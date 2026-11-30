@@ -27,6 +27,7 @@ import {
 import { isEnabled } from "../config/flags";
 import { getNumber } from "../config/settings";
 import { postCard } from "../discord/cards";
+import { splitPayload } from "../discord/split";
 import { oneSendAtATime, readBackDigest, readBackStale } from "../auditions/send";
 import {
   answered,
@@ -158,7 +159,15 @@ async function commit(
   const next = closing ? { ...audition, proposalThreadArchived: true } : audition;
 
   await putAudition(env, next);
-  await refreshCards(env, next);
+  // A card that can't be redrawn (a coach deleted it, say) is decoration, not
+  // the record. It used to throw here — after the record was saved but before
+  // the trainee was told — so they never heard, and one bad card stopped the
+  // daily sweep for everyone after it. Found in review.
+  try {
+    await refreshCards(env, next);
+  } catch (err) {
+    console.error("couldn't redraw the audition cards", next.auditionId, err);
+  }
 
   if (note && next.proposalThreadId) {
     // Trainee-initiated events get the coach role. A proposal doesn't need one
@@ -218,16 +227,27 @@ async function tell(env: Env, audition: AuditionRecord, body: string): Promise<v
   };
 
   // Into the proposal's own thread where there is one, so the notice sits with
-  // the decision that couldn't be delivered.
+  // the decision that couldn't be delivered. Split to fit: a result with full
+  // feedback runs past Discord's 2000 characters, and an unsplit notice was
+  // refused — after the result had been recorded as sent, so nobody was told.
+  // Never throws: by now the record says it's done, and a failure here would
+  // report the action as failed when only the notice was. Found in review.
+  const parts = splitPayload(notice);
   try {
     if (audition.proposalThreadId) {
-      await postMessage(env, audition.proposalThreadId, notice);
+      for (const part of parts) await postMessage(env, audition.proposalThreadId, part);
       return;
     }
   } catch (err) {
     console.error("couldn't post the DM-failure notice to the thread", err);
   }
-  await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_COACHES_CONFIRMATION, notice);
+  try {
+    for (const part of parts) {
+      await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_COACHES_CONFIRMATION, part);
+    }
+  } catch (err) {
+    console.error("couldn't post the DM-failure notice anywhere", audition.discordId, err);
+  }
 }
 
 // ------------------------------------------------------------------- propose
@@ -833,6 +853,9 @@ export async function runAuditionDeadlines(env: Env): Promise<DeadlineResult> {
       const audition = await env.KV.get<AuditionRecord>(key.name, "json");
       if (!audition || auditionState(audition) !== "approved") continue;
       scanned++;
+      // One trainee's trouble stays theirs: the rest still get today's reminder
+      // or lapse.
+      try {
 
       if (hasLapsed(audition, lapseDays, now)) {
         const updated: AuditionRecord = { ...audition, lapsedOn: now.toISOString() };
@@ -863,6 +886,9 @@ export async function runAuditionDeadlines(env: Env): Promise<DeadlineResult> {
         );
         reminded++;
       }
+      } catch (err) {
+        console.error("audition deadline failed", audition.auditionId, err);
+      }
     }
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
@@ -892,8 +918,13 @@ export async function reopenAudition(env: Env, auditionId: string): Promise<Flow
     };
   }
 
+  // A new deadline from today. Reopening used to leave the old one in place —
+  // already past — so the next morning's sweep lapsed it again, right after the
+  // trainee was told it had been reopened. Found in review.
+  const extendedTo = dueDateFrom(new Date().toISOString(), await getNumber(env, "audition_days"));
   const updated: AuditionRecord = {
     ...audition,
+    extendedTo,
     lapsedOn: undefined,
     remindedOn: undefined,
     // Cleared so a second lapse archives the thread again — posting the note
@@ -901,6 +932,11 @@ export async function reopenAudition(env: Env, auditionId: string): Promise<Flow
     proposalThreadArchived: undefined,
   };
   await commit(env, updated, "↩️ Reopened — the deadline is a coach's call.");
-  await tell(env, updated, "Your audition has been reopened — check with a coach on the new deadline.");
+  const unix = Math.floor(new Date(extendedTo).getTime() / 1000);
+  await tell(
+    env,
+    updated,
+    `↩️ **Your audition has been reopened** — your new deadline is <t:${unix}:D> (<t:${unix}:R>).`,
+  );
   return { ok: true, audition: updated };
 }

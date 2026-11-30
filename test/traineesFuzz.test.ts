@@ -17,7 +17,7 @@ const discord = vi.hoisted(() => {
   const roles = new Map<string, Set<string>>();
   const dms: { to: string; content: string }[] = [];
   /** Flipped per step: closed DMs are where role and record fell out of step. */
-  const failing = { dms: false };
+  const failing = { dms: false, cards: false };
   let posts = 0;
   return {
     roles,
@@ -28,9 +28,17 @@ const discord = vi.hoisted(() => {
       dms.push({ to, content: payload.content ?? "" });
       return true;
     },
-    postToChannelByName: async () => ({ id: `msg${++posts}`, channelId: "chan" }),
-    postMessage: async () => ({ id: `msg${++posts}` }),
-    editMessage: async () => {},
+    postToChannelByName: async (_env: unknown, _g: string, _c: string, payload: { content?: string }) => {
+      if ((payload.content ?? "").length > 2000) throw new Error("Discord 400: content too long");
+      return { id: `msg${++posts}`, channelId: "chan" };
+    },
+    postMessage: async (_env: unknown, _channel: string, payload: { content?: string }) => {
+      if ((payload.content ?? "").length > 2000) throw new Error("Discord 400: content too long");
+      return { id: `msg${++posts}` };
+    },
+    editMessage: async () => {
+      if (failing.cards) throw new Error("Discord 404: Unknown Message");
+    },
     archiveThread: async () => {},
     createThreadOnMessage: async () => `thread${++posts}`,
     addRole: async (_env: unknown, _guild: string, user: string, role: string) => {
@@ -234,13 +242,21 @@ function violations(step: Step, before: AuditionRecord | undefined, after: Audit
   // 4. A deadline only moves while the audition is waiting on a video. Closed
   //    means closed: an extension landing on a submitted or lapsed audition
   //    moves nothing that matters, and says it did.
-  if (dueBefore && dueAfter !== dueBefore && was !== "approved") {
+  //    Reopening a lapse is the exception: it hands back a fresh deadline.
+  if (dueBefore && dueAfter !== dueBefore && was !== "approved" && !(was === "lapsed" && step.name === "reopen")) {
     broke.push(`deadline moved while "${was}" (via ${step.name})`);
   }
 
   // 5. A video is only taken while the audition is open for one.
   if (!before.submittedOn && after.submittedOn && was !== "approved") {
     broke.push(`a submission was taken while "${was}"`);
+  }
+
+  // 4b. A reopened audition gets a deadline that hasn't already passed, so the
+  //     next sweep doesn't lapse it straight back.
+  if (was === "lapsed" && now === "approved" && step.name === "reopen") {
+    const due = deadline(after);
+    if (!due || new Date(due).getTime() <= Date.now()) broke.push("reopened with a deadline already past");
   }
 
   // 6. Closed stays closed, except a lapse that a coach reopens.
@@ -269,6 +285,7 @@ async function play(seed: number) {
     now = new Date(now.getTime() + jump * 86400000 + r.int(0, 6) * 3600000);
     vi.setSystemTime(now);
     discord.failing.dms = r.chance(0.12);
+    discord.failing.cards = r.chance(0.08);
 
     const guided = r.chance(0.65) ? await progressStep(env, r, r.pick(TRAINEES)) : undefined;
     const step: Step = r.chance(0.08)
