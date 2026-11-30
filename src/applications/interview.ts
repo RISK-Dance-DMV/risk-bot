@@ -201,8 +201,7 @@ export async function draftInterview(
 
   // A new slot replaces the earlier invitation draft, if it hasn't gone out, so
   // only one invitation can be approved.
-  const previous = record.interview?.draftId;
-  if (previous && record.interview?.state === "drafted") await withdrawDraft(env, previous, userId);
+  const previous = record.interview?.state === "drafted" ? record.interview.draftId : undefined;
 
   const draft = await createDraft(env, {
     kind: INTERVIEW_TEMPLATE_KEY,
@@ -214,6 +213,8 @@ export async function draftInterview(
     meta: { hook: "interview-offer", row: String(row) },
   });
   if (!draft.ok) return { content: `❌ ${draft.reason}` };
+  // Withdrawn only once the new invitation exists.
+  if (previous && previous !== draft.draft.id) await withdrawDraft(env, previous, userId);
 
   const interview: InterviewRecord = {
     state: "drafted",

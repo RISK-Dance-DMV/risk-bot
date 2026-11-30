@@ -1270,7 +1270,7 @@ export async function takePractice(
   if (record.withdrawnAt) {
     return { ok: false, reason: "You've withdrawn from this audition, so there's nothing to carry on." };
   }
-  const ends = runEndsAt(record, policy.runDays);
+  const ends = runEndsAt(record, policy.runDays, now);
   if (record.expiredAt || (ends && now.getTime() > new Date(ends).getTime())) {
     return {
       ok: false,
@@ -1863,7 +1863,7 @@ export async function runDiamondsSweep(
         !current.runWarnedAt &&
         !auditionFinished(current)
       ) {
-        const ends = Math.floor(new Date(runEndsAt(current, policy.runDays)!).getTime() / 1000);
+        const ends = Math.floor(new Date(runEndsAt(current, policy.runDays, now)!).getTime() / 1000);
         await sendDirectMessage(env, current.discordId, {
           content:
             `**${left} days left on your audition.**\n\n` +
@@ -2541,6 +2541,11 @@ async function sendResultUnlocked(
           memberSince: at,
           enforcedAt: enforcementFor(at),
           renewalNoticedAt: undefined,
+          // A pass after a lapse is a new membership. Left set, the old lapse
+          // mark told the sweep this one had already ended — so the new date
+          // would never be warned about or enforced. Found by the
+          // random-sequence test.
+          lapsedAt: undefined,
         }
       : record;
 

@@ -233,16 +233,22 @@ async function tell(env: Env, audition: AuditionRecord, body: string): Promise<v
   // Never throws: by now the record says it's done, and a failure here would
   // report the action as failed when only the notice was. Found in review.
   const parts = splitPayload(notice);
+  // Counted, so a thread that takes the first part and refuses the second
+  // hands only the rest to the channel rather than repeating what's posted.
+  let posted = 0;
   try {
     if (audition.proposalThreadId) {
-      for (const part of parts) await postMessage(env, audition.proposalThreadId, part);
+      for (const part of parts) {
+        await postMessage(env, audition.proposalThreadId, part);
+        posted++;
+      }
       return;
     }
   } catch (err) {
     console.error("couldn't post the DM-failure notice to the thread", err);
   }
   try {
-    for (const part of parts) {
+    for (const part of parts.slice(posted)) {
       await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_COACHES_CONFIRMATION, part);
     }
   } catch (err) {

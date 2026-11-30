@@ -435,7 +435,7 @@ function roundZeroPanel(
  * and a clock nobody mentions is a clock people find out about afterwards.
  */
 function runLine(record: DiamondsRecord, ctx: PanelContext, now: Date): string {
-  const ends = runEndsAt(record, ctx.runDays);
+  const ends = runEndsAt(record, ctx.runDays, now);
   if (!ends) return "";
   const left = runDaysLeft(record, ctx.runDays, now) ?? 0;
   const needed = ctx.reviewMaxDays * 2 + ctx.windowDays * 2;

@@ -3274,7 +3274,9 @@ describe("the two-month clock", () => {
     dancer({
       registeredAt: JOINED,
       document: feedbackSent(),
-      rounds: { 0: zeroPassed() },
+      // Decided the moment it arrived, so no wait on the directors is credited
+      // and these tests see the 60 days alone. The credit has its own tests.
+      rounds: { 0: zeroPassed("2026-11-16T00:00:00.000Z") },
       ...sealed,
       ...over,
     });
@@ -4353,6 +4355,35 @@ describe("the 60 days and what pauses them", () => {
     expect(runExpired(open, 60, new Date("2026-12-06T12:00:00Z"), POLICY.windowDays)).toBe(true);
   });
 
+  it("credits the wait on the directors to the run, so a late result can be used", () => {
+    const decidedLate = dancer({
+      ...base,
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-10-05T00:00:00.000Z" },
+        1: {
+          assignedPiece: "https://p",
+          windowOpenedAt: "2026-11-25T00:00:00.000Z",
+          submittedAt: "2026-11-27T00:00:00.000Z",
+          resultSentAt: "2026-12-03T00:00:00.000Z",
+          outcome: "advanced",
+        },
+      },
+    });
+    // Run ended Nov 30; the six days waiting on Round 1's result are theirs.
+    expect(runExpired(decidedLate, 60, new Date("2026-12-04T00:00:00Z"), POLICY.windowDays)).toBe(false);
+  });
+
+  it("caps the credit, so a round nobody decides can't hold the clock for ever", () => {
+    const stuck = dancer({
+      ...base,
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-10-05T00:00:00.000Z" },
+        1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-25T00:00:00.000Z", submittedAt: "2026-11-27T00:00:00.000Z" },
+      },
+    });
+    expect(runExpired(stuck, 60, new Date("2027-01-20T00:00:00Z"), POLICY.windowDays)).toBe(true);
+  });
+
   it("doesn't run out while a submitted round waits on the directors", () => {
     const waiting = dancer({
       ...base,
@@ -4439,5 +4470,34 @@ describe("status after the audition has finished", () => {
     const panel = statusPanel(passed, 0, CTX, new Date("2026-12-01T00:00:00Z"), "You're a Diamond.");
     expect(panel.content).toContain("You're a Diamond.");
     expect(panel.content).toMatch(/Membership · renews by/);
+  });
+});
+
+describe("passing after a lapse", () => {
+  it("starts a membership the sweep will enforce", async () => {
+    const lapsedFinalist = dancer({
+      cohort: "returning",
+      lapsedAt: "2026-11-01T00:00:00.000Z",
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-11-05T00:00:00.000Z" },
+        1: { outcome: "advanced", resultSentAt: "2026-11-15T00:00:00.000Z" },
+        2: {
+          assignedPiece: "https://final",
+          windowOpenedAt: "2026-11-20T00:00:00.000Z",
+          submittedAt: "2026-11-21T00:00:00.000Z",
+          ballots: {
+            d1: { scores: { technicality: 8, execution: 8, performance: 8, musicality: 8 }, at: "x" },
+            d2: { scores: { technicality: 8, execution: 8, performance: 8, musicality: 8 }, at: "x" },
+          },
+          feedback: { d1: { text: "Lines held.", at: "x" } },
+        },
+      },
+      ...sealed,
+      document: feedbackSent(),
+    });
+    const { env } = envWith(Object.fromEntries([seed(lapsedFinalist)]));
+    const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, new Date("2026-11-24T12:00:00Z"));
+    expect(sent.ok && sent.outcome).toBe("passed");
+    expect((await getRecord(env, "100"))!.lapsedAt).toBeUndefined();
   });
 });
