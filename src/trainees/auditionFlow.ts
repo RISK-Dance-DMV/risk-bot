@@ -26,6 +26,9 @@ import {
 } from "./review";
 import { isEnabled } from "../config/flags";
 import { getNumber } from "../config/settings";
+import { postCard } from "../discord/cards";
+import { splitPayload } from "../discord/split";
+import { oneSendAtATime, readBackDigest, readBackStale } from "../auditions/send";
 import {
   answered,
   answerRefusal,
@@ -37,7 +40,6 @@ import {
   addRole,
   archiveThread,
   memberRoles,
-  createThreadOnMessage,
   editMessage,
   postMessage,
   postToChannelByName,
@@ -157,7 +159,15 @@ async function commit(
   const next = closing ? { ...audition, proposalThreadArchived: true } : audition;
 
   await putAudition(env, next);
-  await refreshCards(env, next);
+  // A card that can't be redrawn (a coach deleted it, say) is decoration, not
+  // the record. It used to throw here — after the record was saved but before
+  // the trainee was told — so they never heard, and one bad card stopped the
+  // daily sweep for everyone after it. Found in review.
+  try {
+    await refreshCards(env, next);
+  } catch (err) {
+    console.error("couldn't redraw the audition cards", next.auditionId, err);
+  }
 
   if (note && next.proposalThreadId) {
     // Trainee-initiated events get the coach role. A proposal doesn't need one
@@ -217,16 +227,33 @@ async function tell(env: Env, audition: AuditionRecord, body: string): Promise<v
   };
 
   // Into the proposal's own thread where there is one, so the notice sits with
-  // the decision that couldn't be delivered.
+  // the decision that couldn't be delivered. Split to fit: a result with full
+  // feedback runs past Discord's 2000 characters, and an unsplit notice was
+  // refused — after the result had been recorded as sent, so nobody was told.
+  // Never throws: by now the record says it's done, and a failure here would
+  // report the action as failed when only the notice was. Found in review.
+  const parts = splitPayload(notice);
+  // Counted, so a thread that takes the first part and refuses the second
+  // hands only the rest to the channel rather than repeating what's posted.
+  let posted = 0;
   try {
     if (audition.proposalThreadId) {
-      await postMessage(env, audition.proposalThreadId, notice);
+      for (const part of parts) {
+        await postMessage(env, audition.proposalThreadId, part);
+        posted++;
+      }
       return;
     }
   } catch (err) {
     console.error("couldn't post the DM-failure notice to the thread", err);
   }
-  await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_COACHES_CONFIRMATION, notice);
+  try {
+    for (const part of parts.slice(posted)) {
+      await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_COACHES_CONFIRMATION, part);
+    }
+  } catch (err) {
+    console.error("couldn't post the DM-failure notice anywhere", audition.discordId, err);
+  }
 }
 
 // ------------------------------------------------------------------- propose
@@ -253,28 +280,15 @@ async function postProposal(
   audition: AuditionRecord,
   displayName: string,
 ): Promise<{ id: string; channelId: string; threadId?: string }> {
-  const posted = await postToChannelByName(
+  return postCard(
     env,
-    env.GUILD_DANCE_ID,
-    env.CH_COACHES_CONFIRMATION,
+    {
+      guildId: env.GUILD_DANCE_ID,
+      channel: env.CH_COACHES_CONFIRMATION,
+      threadName: `${displayName || audition.discordId} · ${audition.song}`,
+    },
     renderProposalCard(audition),
   );
-
-  // Best-effort: a proposal without a thread is still a working proposal, and
-  // losing it because the thread failed would be the worse trade.
-  let threadId: string | undefined;
-  try {
-    threadId = await createThreadOnMessage(
-      env,
-      posted.channelId,
-      posted.id,
-      `${displayName || audition.discordId} · ${audition.song}`,
-    );
-  } catch (err) {
-    console.error("couldn't open a proposal thread", audition.auditionId, err);
-  }
-
-  return { ...posted, threadId };
 }
 
 export async function proposeAudition(
@@ -586,11 +600,38 @@ export async function recordReviewFinal(
  * Deliberately a separate press rather than something the settling vote does
  * on its own — it's the only irreversible step in rank 12.
  */
+/**
+ * What decides a trainee's result: where they're placed, and the feedback.
+ * Read back in the send form and checked again on confirm.
+ */
+export function resultDigest(placed: readonly string[], feedback: string): string {
+  return readBackDigest(placed.join("+"), feedback);
+}
+
 export async function sendReviewResult(
   env: Env,
   auditionId: string,
   userId: string,
   body = "",
+  /** The digest from the form that was read back. Without one, nothing is checked. */
+  readBack?: string,
+): Promise<FlowResult> {
+  // One send at a time per audition, and only what was read back — the shared
+  // guards, in `auditions/send.ts`.
+  return oneSendAtATime<FlowResult>(
+    env,
+    `aud:${auditionId}`,
+    { ok: false, reason: "The result is being sent right now — check the card in a minute." },
+    () => sendReviewResultUnlocked(env, auditionId, userId, body, readBack),
+  );
+}
+
+async function sendReviewResultUnlocked(
+  env: Env,
+  auditionId: string,
+  userId: string,
+  body: string,
+  readBack: string | undefined,
 ): Promise<FlowResult> {
   const loaded = await loadReviewable(env, auditionId);
   if ("reason" in loaded) return { ok: false, reason: loaded.reason };
@@ -604,6 +645,13 @@ export async function sendReviewResult(
   const placed = reviewPlacement(loaded.decision, minVotes) ?? [];
   const target = loaded.audition.targetSubunit;
   const feedback = composeFeedback(loaded.decision, directorIds);
+
+  // The message was fixed when the form opened, but the placement — and so the
+  // roles — is worked out here. If a vote or a note moved in between, the text
+  // and the roles would disagree; refuse instead, and ask for a fresh read.
+  if (readBack && readBack !== resultDigest(placed, feedback)) {
+    return { ok: false, reason: readBackStale("The result", "Review & send") };
+  }
   let clubsLeft = false;
 
   if (placed.length > 0) {
@@ -811,6 +859,9 @@ export async function runAuditionDeadlines(env: Env): Promise<DeadlineResult> {
       const audition = await env.KV.get<AuditionRecord>(key.name, "json");
       if (!audition || auditionState(audition) !== "approved") continue;
       scanned++;
+      // One trainee's trouble stays theirs: the rest still get today's reminder
+      // or lapse.
+      try {
 
       if (hasLapsed(audition, lapseDays, now)) {
         const updated: AuditionRecord = { ...audition, lapsedOn: now.toISOString() };
@@ -841,6 +892,9 @@ export async function runAuditionDeadlines(env: Env): Promise<DeadlineResult> {
         );
         reminded++;
       }
+      } catch (err) {
+        console.error("audition deadline failed", audition.auditionId, err);
+      }
     }
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
@@ -870,8 +924,13 @@ export async function reopenAudition(env: Env, auditionId: string): Promise<Flow
     };
   }
 
+  // A new deadline from today. Reopening used to leave the old one in place —
+  // already past — so the next morning's sweep lapsed it again, right after the
+  // trainee was told it had been reopened. Found in review.
+  const extendedTo = dueDateFrom(new Date().toISOString(), await getNumber(env, "audition_days"));
   const updated: AuditionRecord = {
     ...audition,
+    extendedTo,
     lapsedOn: undefined,
     remindedOn: undefined,
     // Cleared so a second lapse archives the thread again — posting the note
@@ -879,6 +938,11 @@ export async function reopenAudition(env: Env, auditionId: string): Promise<Flow
     proposalThreadArchived: undefined,
   };
   await commit(env, updated, "↩️ Reopened — the deadline is a coach's call.");
-  await tell(env, updated, "Your audition has been reopened — check with a coach on the new deadline.");
+  const unix = Math.floor(new Date(extendedTo).getTime() / 1000);
+  await tell(
+    env,
+    updated,
+    `↩️ **Your audition has been reopened** — your new deadline is <t:${unix}:D> (<t:${unix}:R>).`,
+  );
   return { ok: true, audition: updated };
 }

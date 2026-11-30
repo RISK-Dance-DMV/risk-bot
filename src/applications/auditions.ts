@@ -26,6 +26,12 @@ export type AuditionOutcome =
   /** Card had already been closed; the late submission reopens it as submitted. */
   | "matched_late"
   | "already_submitted"
+  /**
+   * Their outcome email has already gone out, so the card is decided. Noted
+   * for the directors, never reopened: reopening made the card votable again
+   * and invited a second outcome email.
+   */
+  | "already_decided"
   /** No application row carries that email. */
   | "unmatched"
   /** Matched an applicant who chose the video-submission route instead. */
@@ -83,6 +89,15 @@ async function processRow(
   if (!record) return result("no_card");
   if (record.method !== "risk_process") return result("wrong_method");
   if (record.state === "submitted") return result("already_submitted");
+  if (record.outcome?.sentAt) {
+    await alertDirectors(
+      env,
+      `ℹ️ Row ${applicationRow} sent in an audition after their **${record.outcome.outcome}** ` +
+        `email had already gone out. Their card stays closed — nothing has been reopened ` +
+        `or sent. If it changes anything, it's a conversation rather than a vote.`,
+    );
+    return result("already_decided");
+  }
 
   const sheetRow = applications.rows.find((r) => r.row === applicationRow);
   if (!sheetRow) return result("no_card");

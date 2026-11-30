@@ -122,6 +122,7 @@ import {
   assignToAll,
   answerAsk,
   askForDays,
+  extendWindow,
   fileFeedback,
   getRecord,
   grantExtension,
@@ -1071,7 +1072,7 @@ describe("membership", () => {
   it("refuses a second Send while the first is still going", async () => {
     const { env } = envWith({
       ...Object.fromEntries([seed(finalist())]),
-      "dia:sending:100": "x",
+      "sending:dia:100": "x",
     });
     const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, new Date("2026-11-24T12:00:00Z"));
     expect(sent.ok).toBe(false);
@@ -1911,7 +1912,12 @@ describe("starting a window", () => {
     dancer({
       rounds: {
         2: { assignedPiece: "https://piece", assignedAt: "2026-12-01T00:00:00.000Z", ...over },
-        1: { submittedAt: "2026-11-30T00:00:00.000Z" },
+        // Round 1 decided: Round 2 only opens after its result.
+        1: {
+          submittedAt: "2026-11-30T00:00:00.000Z",
+          resultSentAt: "2026-12-01T00:00:00.000Z",
+          outcome: "advanced",
+        },
       },
     });
   const now = new Date("2026-12-02T12:00:00Z");
@@ -3269,7 +3275,9 @@ describe("the two-month clock", () => {
     dancer({
       registeredAt: JOINED,
       document: feedbackSent(),
-      rounds: { 0: zeroPassed() },
+      // Decided the moment it arrived, so no wait on the directors is credited
+      // and these tests see the 60 days alone. The credit has its own tests.
+      rounds: { 0: zeroPassed("2026-11-16T00:00:00.000Z") },
       ...sealed,
       ...over,
     });
@@ -4272,5 +4280,265 @@ describe("asks left stuck before the fix", () => {
       request: { days: 2, reason: "ill", at: "2026-11-24T00:00:00.000Z", round: 1 },
     });
     expect(requestPending(stuck)).toBe(false);
+  });
+});
+
+describe("review round two", () => {
+  const ROLE = { "config:role.diamonds": "role-diamonds" };
+
+  it("a failed renewal doesn't hold the role past the date by taking practice", async () => {
+    const renewing = dancer({
+      cohort: "returning",
+      memberSince: "2026-01-01T00:00:00.000Z",
+      enforcedAt: "2027-01-01T05:00:00.000Z",
+      registeredAt: "2026-12-01T00:00:00.000Z",
+      practiceFrom: 2,
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-12-05T00:00:00.000Z" },
+        1: { outcome: "failed", resultSentAt: "2026-12-20T00:00:00.000Z" },
+      },
+    });
+    expect(renewalUnderway(renewing)).toBe(false);
+    const { env } = envWith({ ...ROLE, ...Object.fromEntries([seed(renewing)]) });
+    removeRole.mockClear();
+    const run = await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2027-01-02T12:00:00Z"));
+    expect(run.lapsed).toBe(1);
+    expect(removeRole).toHaveBeenCalled();
+  });
+
+  it("the sweep doesn't erase a video submitted while it was messaging", async () => {
+    const open = dancer({
+      registeredAt: "2026-11-10T00:00:00.000Z",
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-11-12T00:00:00.000Z" },
+        1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-20T00:00:00.000Z" },
+      },
+      ...sealed,
+      document: feedbackSent(),
+    });
+    const { env } = envWith(Object.fromEntries([seed(open)]));
+    // The dancer submits while the sweep is sending their closing reminder.
+    sendDirectMessage.mockImplementationOnce(async () => {
+      const now = (await getRecord(env, "100"))!;
+      await env.KV.put(
+        "dia:rec:100",
+        JSON.stringify({
+          ...now,
+          rounds: { ...now.rounds, 1: { ...now.rounds[1], submittedAt: "2026-11-22T20:00:00.000Z", submissionUrl: "https://v" } },
+        }),
+      );
+      return true;
+    });
+    await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2026-11-22T12:00:00Z"));
+    const entry = roundOf((await getRecord(env, "100"))!, 1);
+    expect(entry.submittedAt).toBe("2026-11-22T20:00:00.000Z");
+    expect(entry.remindedAt).toBeTruthy();
+  });
+});
+
+describe("the 60 days and what pauses them", () => {
+  const base = {
+    registeredAt: "2026-10-01T00:00:00.000Z",
+    document: feedbackSent(),
+    ...sealed,
+  };
+  const day61 = new Date("2026-12-01T12:00:00Z");
+
+  it("lets an open window finish past day 60, granted days included", () => {
+    const open = dancer({
+      ...base,
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-10-05T00:00:00.000Z" },
+        1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-27T00:00:00.000Z", extension: { days: 5, reason: "ill", by: "d1", at: "x" } },
+      },
+    });
+    expect(runExpired(open, 60, day61, POLICY.windowDays)).toBe(false);
+    expect(runExpired(open, 60, new Date("2026-12-06T12:00:00Z"), POLICY.windowDays)).toBe(true);
+  });
+
+  it("credits the wait on the directors to the run, so a late result can be used", () => {
+    const decidedLate = dancer({
+      ...base,
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-10-05T00:00:00.000Z" },
+        1: {
+          assignedPiece: "https://p",
+          windowOpenedAt: "2026-11-25T00:00:00.000Z",
+          submittedAt: "2026-11-27T00:00:00.000Z",
+          resultSentAt: "2026-12-03T00:00:00.000Z",
+          outcome: "advanced",
+        },
+      },
+    });
+    // Run ended Nov 30; the six days waiting on Round 1's result are theirs.
+    expect(runExpired(decidedLate, 60, new Date("2026-12-04T00:00:00Z"), POLICY.windowDays)).toBe(false);
+  });
+
+  it("caps the credit, so a round nobody decides can't hold the clock for ever", () => {
+    const stuck = dancer({
+      ...base,
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-10-05T00:00:00.000Z" },
+        1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-25T00:00:00.000Z", submittedAt: "2026-11-27T00:00:00.000Z" },
+      },
+    });
+    expect(runExpired(stuck, 60, new Date("2027-01-20T00:00:00Z"), POLICY.windowDays)).toBe(true);
+  });
+
+  it("doesn't run out while a submitted round waits on the directors", () => {
+    const waiting = dancer({
+      ...base,
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-10-05T00:00:00.000Z" },
+        1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-25T00:00:00.000Z", submittedAt: "2026-11-27T00:00:00.000Z" },
+      },
+    });
+    expect(runExpired(waiting, 60, day61, POLICY.windowDays)).toBe(false);
+  });
+});
+
+describe("adding someone back by hand", () => {
+  const later = new Date("2027-01-10T00:00:00Z");
+
+  it("gives a withdrawn dancer a fresh 60 days", async () => {
+    const gone = dancer({
+      registeredAt: "2026-11-01T00:00:00.000Z",
+      withdrawnAt: "2026-11-05T00:00:00.000Z",
+      rounds: { 0: { submittedAt: "2026-11-02T00:00:00.000Z" } },
+    });
+    const { env } = envWith(Object.fromEntries([seed(gone)]));
+    await addEntry(env, "100", "new", 0, TIMELINE, POLICY, later);
+    const stored = (await getRecord(env, "100"))!;
+    expect(stored.registeredAt).toBe(later.toISOString());
+    expect(runExpired(stored, 60, new Date("2027-01-12T00:00:00Z"), POLICY.windowDays)).toBe(false);
+  });
+
+  it("gives a granted member a registration date, so their renewal counts", async () => {
+    const member = dancer({
+      cohort: "returning",
+      memberSince: "2026-01-01T00:00:00.000Z",
+      enforcedAt: "2027-01-01T05:00:00.000Z",
+    });
+    const { env } = envWith(Object.fromEntries([seed(member)]));
+    await addEntry(env, "100", "returning", 0, TIMELINE, POLICY, new Date("2026-12-01T00:00:00Z"));
+    const stored = (await getRecord(env, "100"))!;
+    expect(stored.registeredAt).toBe("2026-12-01T00:00:00.000Z");
+    expect(renewalUnderway(stored)).toBe(true);
+    expect(roundOf(stored, 0).reviewMessageId).toBeTruthy();
+  });
+});
+
+describe("Round 2 waits for Round 1's result", () => {
+  const inRound1 = () =>
+    dancer({
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-11-18T00:00:00.000Z" },
+        1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-20T00:00:00.000Z", submittedAt: "2026-11-21T00:00:00.000Z" },
+      },
+      ...sealed,
+      document: feedbackSent(),
+    });
+
+  it("saves an early Round 2 piece without telling them", async () => {
+    const { env } = envWith(Object.fromEntries([seed(inRound1())]));
+    sendDirectMessage.mockClear();
+    const result = await assignPiece(env, "100", 2, "https://final", { note: undefined, before: undefined }, TIMELINE, POLICY, new Date("2026-11-22T00:00:00Z"));
+    expect(result.ok && result.warning).toMatch(/hasn't been told/);
+    expect(sendDirectMessage).not.toHaveBeenCalled();
+  });
+
+  it("won't open Round 2 before Round 1 is decided", async () => {
+    const early = inRound1();
+    early.rounds[2] = { assignedPiece: "https://final" };
+    const { env } = envWith(Object.fromEntries([seed(early)]));
+    const started = await startWindow(env, "100", 2, TIMELINE, POLICY, new Date("2026-11-22T00:00:00Z"));
+    expect(started.ok).toBe(false);
+  });
+});
+
+describe("status after the audition has finished", () => {
+  it("still says where everything stands, with the dates", () => {
+    const passed = dancer({
+      cohort: "returning",
+      memberSince: "2026-11-24T12:00:00.000Z",
+      enforcedAt: "2028-01-01T05:00:00.000Z",
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-11-01T00:00:00.000Z" },
+        1: { outcome: "advanced", resultSentAt: "2026-11-10T00:00:00.000Z" },
+        2: { outcome: "passed", resultSentAt: "2026-11-24T12:00:00.000Z" },
+      },
+    });
+    const panel = statusPanel(passed, 0, CTX, new Date("2026-12-01T00:00:00Z"), "You're a Diamond.");
+    expect(panel.content).toContain("You're a Diamond.");
+    expect(panel.content).toMatch(/Membership · renews by/);
+  });
+});
+
+describe("passing after a lapse", () => {
+  it("starts a membership the sweep will enforce", async () => {
+    const lapsedFinalist = dancer({
+      cohort: "returning",
+      lapsedAt: "2026-11-01T00:00:00.000Z",
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-11-05T00:00:00.000Z" },
+        1: { outcome: "advanced", resultSentAt: "2026-11-15T00:00:00.000Z" },
+        2: {
+          assignedPiece: "https://final",
+          windowOpenedAt: "2026-11-20T00:00:00.000Z",
+          submittedAt: "2026-11-21T00:00:00.000Z",
+          ballots: {
+            d1: { scores: { technicality: 8, execution: 8, performance: 8, musicality: 8 }, at: "x" },
+            d2: { scores: { technicality: 8, execution: 8, performance: 8, musicality: 8 }, at: "x" },
+          },
+          feedback: { d1: { text: "Lines held.", at: "x" } },
+        },
+      },
+      ...sealed,
+      document: feedbackSent(),
+    });
+    const { env } = envWith(Object.fromEntries([seed(lapsedFinalist)]));
+    const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, new Date("2026-11-24T12:00:00Z"));
+    expect(sent.ok && sent.outcome).toBe("passed");
+    expect((await getRecord(env, "100"))!.lapsedAt).toBeUndefined();
+  });
+});
+
+describe("a director extending a window", () => {
+  const lapsedR1 = () =>
+    dancer({
+      cohort: "returning",
+      registeredAt: "2026-11-10T00:00:00.000Z",
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-11-12T00:00:00.000Z" },
+        1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-20T00:00:00.000Z" },
+      },
+      ...sealed,
+      document: feedbackSent(),
+    });
+  // Closed at 2026-11-23T00:00; a minute later.
+  const justAfter = new Date("2026-11-23T00:01:00Z");
+
+  it("reopens a window that closed a minute ago, and tells them", async () => {
+    const { env } = envWith(Object.fromEntries([seed(lapsedR1())]));
+    sendDirectMessage.mockClear();
+    const result = await extendWindow(env, "100", 2, "meant to ask, missed it by a minute", "d1", POLICY, justAfter);
+    expect(result.ok && result.round).toBe(1);
+    const entry = roundOf((await getRecord(env, "100"))!, 1);
+    expect(entry.extension?.days).toBe(2);
+    expect(sendDirectMessage).toHaveBeenCalledTimes(1);
+    // Open again: they can submit.
+    const sent = await submit(env, "100", 1, "https://v", TIMELINE, POLICY, new Date("2026-11-23T12:00:00Z"));
+    expect(sent.ok).toBe(true);
+  });
+
+  it("won't reopen something too long gone for the days given", async () => {
+    const { env } = envWith(Object.fromEntries([seed(lapsedR1())]));
+    const late = await extendWindow(env, "100", 1, "late", "d1", POLICY, new Date("2026-11-30T00:00:00Z"));
+    expect(late.ok).toBe(false);
+  });
+
+  it("won't extend a finished audition", async () => {
+    const { env } = envWith(Object.fromEntries([seed({ ...lapsedR1(), withdrawnAt: "2026-11-22T00:00:00.000Z" })]));
+    expect((await extendWindow(env, "100", 2, "x", "d1", POLICY, justAfter)).ok).toBe(false);
   });
 });

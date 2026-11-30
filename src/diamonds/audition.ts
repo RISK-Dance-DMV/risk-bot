@@ -489,10 +489,57 @@ export function anyPractice(record: DiamondsRecord): boolean {
  * before this existed: inventing a deadline for somebody who was never told
  * about one is worse than having no deadline.
  */
-export function runEndsAt(record: DiamondsRecord, runDays: number): string | undefined {
+export function runEndsAt(
+  record: DiamondsRecord,
+  runDays: number,
+  now: Date = new Date(),
+): string | undefined {
   if (!record.registeredAt || runDays <= 0) return undefined;
   const added = (record.runExtensions ?? []).reduce((sum, one) => sum + one.days, 0);
-  return addDays(record.registeredAt, runDays + added);
+  const end = addDays(record.registeredAt, runDays + added);
+  return new Date(new Date(end).getTime() + waitingOnUs(record, now)).toISOString();
+}
+
+/** The most one round's wait on the directors can add to the run. */
+export const MAX_WAIT_CREDIT_DAYS = 14;
+
+/**
+ * Time the dancer spent waiting on the directors, credited back to their run.
+ *
+ * The 60 days are the dancer's half of the process. While a round is in and
+ * undecided, the only outstanding work is ours — so that time is added to the
+ * run rather than taken from it. Measured from the submission (a returning
+ * dancer's Round 0 waits from registering) to the result, or to now while it
+ * still waits. **Capped per round**, so a round that never gets decided — a
+ * split vote, DMs closed so the result can't be sent — can't hold the clock,
+ * or a renewing member's role, for ever.
+ *
+ * Replaces a pause that only postponed the expiry: it stopped the clock while
+ * waiting, then the result arrived past day 60 and the dancer was expired the
+ * next morning, holding a "you're through" message for a round they couldn't
+ * start. Found in review.
+ */
+export function waitingOnUs(record: DiamondsRecord, now: Date): number {
+  const cap = MAX_WAIT_CREDIT_DAYS * 24 * 60 * 60 * 1000;
+  let credit = 0;
+  for (const round of [0, 1] as Round[]) {
+    const entry = roundOf(record, round);
+    const from =
+      round === 0 && record.cohort === "returning" ? record.registeredAt : entry.submittedAt;
+    if (!from) continue;
+    // Decided is decided, whichever mark says so: older records can carry an
+    // outcome, or a delivered Round 0 document, without a send time. Only a
+    // round with no decision at all is still waiting.
+    const decidedAt =
+      entry.resultSentAt ??
+      entry.outcomeAt ??
+      (round === 0 ? record.document?.deliveredAt : undefined) ??
+      (entry.outcome ? from : undefined);
+    const to = decidedAt ?? now.toISOString();
+    const waited = new Date(to).getTime() - new Date(from).getTime();
+    if (waited > 0) credit += Math.min(waited, cap);
+  }
+  return credit;
 }
 
 /**
@@ -507,10 +554,31 @@ export function runEndsAt(record: DiamondsRecord, runDays: number): string | und
  * charging them six months for our turnaround. The clock measures their half of
  * the process, which is the only half they can do anything about.
  */
-export function runExpired(record: DiamondsRecord, runDays: number, now: Date): boolean {
+export function runExpired(
+  record: DiamondsRecord,
+  runDays: number,
+  now: Date,
+  /** Pass the window length so an open window can finish past the run's end. */
+  windowDays?: number,
+): boolean {
   if (auditionFinished(record)) return false;
   if (roundOf(record, 2).submittedAt) return false;
-  const ends = runEndsAt(record, runDays);
+
+  // Time waiting on the directors is credited to the run in `runEndsAt`,
+  // capped, rather than pausing it here — see `waitingOnUs`.
+
+  // An open window finishes, granted days included. A dancer told "granted —
+  // closes on the 64th" was expired on day 60 and couldn't submit.
+  if (windowDays !== undefined) {
+    for (const round of [1, 2] as Round[]) {
+      const entry = roundOf(record, round);
+      if (!entry.windowOpenedAt || entry.submittedAt) continue;
+      const closes = windowClosesAt(entry, windowDays);
+      if (closes && new Date(closes).getTime() > now.getTime()) return false;
+    }
+  }
+
+  const ends = runEndsAt(record, runDays, now);
   if (!ends) return false;
   return now.getTime() > new Date(ends).getTime();
 }
@@ -521,7 +589,7 @@ export function runDaysLeft(
   runDays: number,
   now: Date,
 ): number | undefined {
-  const ends = runEndsAt(record, runDays);
+  const ends = runEndsAt(record, runDays, now);
   return ends === undefined ? undefined : daysUntil(ends, now);
 }
 
@@ -1584,6 +1652,14 @@ export function noticeDue(
 export function renewalUnderway(record: DiamondsRecord): boolean {
   if (!record.memberSince || !record.registeredAt) return false;
   if (auditionFinished(record)) return false;
+  // Only a renewal that can still renew. A practice run can't pass, and a
+  // failed round has already decided this one — so neither holds the role past
+  // the member's date. Before this, taking practice after a failed renewal
+  // (or registering for one) kept the role on until the practice ended.
+  if (record.practiceFrom !== undefined) return false;
+  if (([0, 1, 2] as Round[]).some((round) => roundOf(record, round).outcome === "failed")) {
+    return false;
+  }
   return record.registeredAt > record.memberSince;
 }
 

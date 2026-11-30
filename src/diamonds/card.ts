@@ -435,7 +435,7 @@ function roundZeroPanel(
  * and a clock nobody mentions is a clock people find out about afterwards.
  */
 function runLine(record: DiamondsRecord, ctx: PanelContext, now: Date): string {
-  const ends = runEndsAt(record, ctx.runDays);
+  const ends = runEndsAt(record, ctx.runDays, now);
   if (!ends) return "";
   const left = runDaysLeft(record, ctx.runDays, now) ?? 0;
   const needed = ctx.reviewMaxDays * 2 + ctx.windowDays * 2;
@@ -620,8 +620,17 @@ export function statusPanel(
   round: Round,
   ctx: PanelContext,
   now: Date,
+  /**
+   * Said in place of the round's panel when there's no round to show — the
+   * audition has finished, or they've withdrawn. Status still answers then:
+   * it's where the membership date and the next-audition date are, and
+   * several messages send people here for exactly those.
+   */
+  headline?: string,
 ): MessagePayload {
-  const panel = roundPanel(record, round, ctx, now);
+  const panel: MessagePayload = headline
+    ? { content: headline, components: [] }
+    : roundPanel(record, round, ctx, now);
   const zero = roundOf(record, 0);
 
   // Round 0 ends in a pass or a fail now, so the outcome is what to say when

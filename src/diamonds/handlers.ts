@@ -34,6 +34,7 @@ import {
   activeRound,
   parseScore,
   roundOf,
+  windowClosesAt,
   composeFeedback,
   MAX_ASK_DAYS,
   roundToScore,
@@ -80,6 +81,7 @@ import {
   noteRound,
   register,
   scoreRound,
+  extendWindow,
   readBackDigest,
   sendResult,
   startWindow,
@@ -126,6 +128,7 @@ async function answer(env: Env, interaction: Interaction, payload: MessagePayloa
 }
 
 const DIRECTOR_ONLY = [
+  "extend",
   "grant",
   "assign",
   "assign-all",
@@ -404,6 +407,15 @@ async function runSubcommand(
 
   if (sub === "status" || sub === "start") {
     const live = await liveRound(env, userId, now);
+    // Status answers even when there's no round to be in. It used to refuse
+    // every finished audition — a passed Diamond, a withdrawal, a run out of
+    // time — while the refusals elsewhere sent people to status for their
+    // membership or next-audition date. Found in review.
+    if (!live.ok && sub === "status") {
+      const record = await getRecord(env, userId);
+      if (!record) return { content: `❌ ${live.reason}` };
+      return statusPanel(record, 0, ctx, now, live.reason);
+    }
     if (!live.ok) return { content: `❌ ${live.reason}` };
     const record = (await getRecord(env, userId))!;
     return sub === "status"
@@ -429,6 +441,30 @@ async function runSubcommand(
         ? "📼 **Submitted.** You can replace it any time before the Round 0 deadline."
         : "📼 **Submitted.** That's the round done — feedback either way, whether or not you advance.",
     );
+  }
+
+  if (sub === "extend") {
+    const dancer = userOption(interaction, "extend", "dancer");
+    if (!dancer) return { content: "❌ Pick whose window." };
+    const days = Number.parseInt(option(interaction, "extend", "days"), 10);
+    const result = await extendWindow(
+      env,
+      dancer,
+      days,
+      option(interaction, "extend", "reason"),
+      userId,
+      policy,
+      now,
+    );
+    if (!result.ok) return { content: `❌ ${result.reason}` };
+    const closes = windowClosesAt(roundOf(result.record, result.round!), policy.windowDays)!;
+    const unix = Math.floor(new Date(closes).getTime() / 1000);
+    return {
+      content:
+        `⏳ <@${dancer}>'s Round ${result.round} window now closes <t:${unix}:F> ` +
+        `(<t:${unix}:R>), and they've been told.` +
+        (result.warning ? `\n⚠️ ${result.warning}` : ""),
+    };
   }
 
   if (sub === "grant") {

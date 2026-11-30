@@ -364,6 +364,11 @@ export interface OutcomeRecord {
   revisitAt?: string;
   /** The draft carrying the email, until it is approved. */
   draftId?: string;
+  /**
+   * When an earlier outcome's email went out, carried through corrections so
+   * a later correction still knows a second email would follow.
+   */
+  sentBefore?: string;
   sentAt?: string;
 }
 

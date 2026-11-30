@@ -75,8 +75,18 @@ const PREFIX = "aud";
  * Keyed by audition id, not by trainee: a trainee has several attempts, and a
  * button left on an old card must never act on the current one.
  */
-export function auditionCustomId(action: AuditionAction, auditionId: string): string {
-  return `${PREFIX}|${action}|${auditionId}`;
+export function auditionCustomId(
+  action: AuditionAction,
+  auditionId: string,
+  /** Anything the action needs to carry, such as a read-back digest. */
+  extra?: string,
+): string {
+  return `${PREFIX}|${action}|${auditionId}${extra ? `|${extra}` : ""}`;
+}
+
+/** The extra a custom id carries, if any. */
+export function auditionCustomIdExtra(value: string): string | undefined {
+  return value.split("|")[3] || undefined;
 }
 
 export function parseAuditionCustomId(
