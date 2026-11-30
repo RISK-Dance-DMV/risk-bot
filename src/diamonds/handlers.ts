@@ -404,6 +404,15 @@ async function runSubcommand(
 
   if (sub === "status" || sub === "start") {
     const live = await liveRound(env, userId, now);
+    // Status answers even when there's no round to be in. It used to refuse
+    // every finished audition — a passed Diamond, a withdrawal, a run out of
+    // time — while the refusals elsewhere sent people to status for their
+    // membership or next-audition date. Found in review.
+    if (!live.ok && sub === "status") {
+      const record = await getRecord(env, userId);
+      if (!record) return { content: `❌ ${live.reason}` };
+      return statusPanel(record, 0, ctx, now, live.reason);
+    }
     if (!live.ok) return { content: `❌ ${live.reason}` };
     const record = (await getRecord(env, userId))!;
     return sub === "status"

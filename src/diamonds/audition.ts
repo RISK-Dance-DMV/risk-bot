@@ -507,9 +507,33 @@ export function runEndsAt(record: DiamondsRecord, runDays: number): string | und
  * charging them six months for our turnaround. The clock measures their half of
  * the process, which is the only half they can do anything about.
  */
-export function runExpired(record: DiamondsRecord, runDays: number, now: Date): boolean {
+export function runExpired(
+  record: DiamondsRecord,
+  runDays: number,
+  now: Date,
+  /** Pass the window length so an open window can finish past the run's end. */
+  windowDays?: number,
+): boolean {
   if (auditionFinished(record)) return false;
   if (roundOf(record, 2).submittedAt) return false;
+
+  // Waiting on us. The same reasoning as Round 2, applied to every round: a
+  // video or a cover in and undecided means the only outstanding work is the
+  // directors', and expiring them for our turnaround charged them six months
+  // for it — and left a submitted round nobody could score. Found in review.
+  if (roundToScore(record, 1) !== undefined) return false;
+
+  // An open window finishes, granted days included. A dancer told "granted —
+  // closes on the 64th" was expired on day 60 and couldn't submit.
+  if (windowDays !== undefined) {
+    for (const round of [1, 2] as Round[]) {
+      const entry = roundOf(record, round);
+      if (!entry.windowOpenedAt || entry.submittedAt) continue;
+      const closes = windowClosesAt(entry, windowDays);
+      if (closes && new Date(closes).getTime() > now.getTime()) return false;
+    }
+  }
+
   const ends = runEndsAt(record, runDays);
   if (!ends) return false;
   return now.getTime() > new Date(ends).getTime();
@@ -1584,6 +1608,14 @@ export function noticeDue(
 export function renewalUnderway(record: DiamondsRecord): boolean {
   if (!record.memberSince || !record.registeredAt) return false;
   if (auditionFinished(record)) return false;
+  // Only a renewal that can still renew. A practice run can't pass, and a
+  // failed round has already decided this one — so neither holds the role past
+  // the member's date. Before this, taking practice after a failed renewal
+  // (or registering for one) kept the role on until the practice ended.
+  if (record.practiceFrom !== undefined) return false;
+  if (([0, 1, 2] as Round[]).some((round) => roundOf(record, round).outcome === "failed")) {
+    return false;
+  }
   return record.registeredAt > record.memberSince;
 }
 

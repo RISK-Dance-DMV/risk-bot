@@ -399,17 +399,36 @@ export async function addEntry(
   // person back on, mid-round, exactly as a dropped one is. It also resets the
   // clock, because `registeredAt` is what the 60 days count from and somebody
   // being let back in needs days to use rather than a date that has gone.
+  // A fresh 60 days for anyone coming back from being off the list — run out,
+  // or withdrawn — and a first registration date for a member who never had
+  // one. Only an expired run used to get one: a withdrawn dancer let back on
+  // kept their old date and was expired by the next morning's sweep, and a
+  // granted member added by hand had no clock and no renewal deferral at all.
+  // Found in review.
+  const comingBack = !!carried && (!!carried.expiredAt || !!carried.withdrawnAt || !carried.registeredAt);
   const record: DiamondsRecord = carried
     ? {
         ...carried,
         cohort,
         withdrawnAt: undefined,
-        ...(carried.expiredAt
+        ...(comingBack
           ? { expiredAt: undefined, registeredAt: now.toISOString(), runWarnedAt: undefined }
           : {}),
       }
     : { discordId, cohort, registeredAt: now.toISOString(), rounds: {} };
   await putRecord(env, record);
+
+  // The Round 0 card, as `register` posts one, so a returning dancer added by
+  // hand has somewhere for the directors to call it. A newcomer's goes up when
+  // their cover arrives, as it always has. Only if there isn't one already.
+  if (
+    record.cohort === "returning" &&
+    !roundOf(record, 0).reviewMessageId &&
+    !roundOf(record, 0).resultSentAt
+  ) {
+    const carded = await postReviewCard(env, record, 0, policy);
+    if (carded !== record) await putRecord(env, carded);
+  }
 
   const reached = await tell(env, record, round, timeline, policy, now);
   return {
@@ -467,6 +486,15 @@ export async function startWindow(
 
   const closed = closedFor(record, policy, now);
   if (closed) return closed;
+
+  // Only the round they're in: Round 2 doesn't open before Round 1 is decided,
+  // whatever an early piece or an old button says.
+  if (round === 2 && !roundOf(record, 1).resultSentAt) {
+    return {
+      ok: false,
+      reason: "Round 2 opens once your Round 1 result has gone out — hold on to this for now.",
+    };
+  }
 
   const allowed = canStartWindow(record, round, policy.windowDays, now);
   if (!allowed.ok) return { ok: false, reason: allowed.reason };
@@ -854,6 +882,20 @@ export async function assignPiece(
   // about "Round 1" before both verdicts and the feedback are in told them they
   // had passed before anybody had decided it. The piece waits, and goes out
   // with their Round 0 result: one message, in the right order.
+  // Round 2's piece likewise waits for Round 1's result. Telling someone still
+  // in Round 1 about "Round 2" told them they were through before it was
+  // decided — and opened a window that could lapse while they waited. It goes
+  // out with their Round 1 result instead. Found in review.
+  if (round === 2 && !roundOf(updated, 1).resultSentAt) {
+    return {
+      ok: true,
+      record: updated,
+      warning:
+        `Piece saved, and <@${discordId}> hasn't been told — their Round 1 result ` +
+        `hasn't gone out yet. It goes out with that result if they're through.`,
+    };
+  }
+
   // Either mark counts as delivered: older records carry only the document's.
   if (round === 1 && !roundOf(updated, 0).resultSentAt && !updated.document?.deliveredAt) {
     return {
@@ -1489,7 +1531,7 @@ function runOut(
   policy: DiamondsPolicy,
   now: Date,
 ): { ok: false; reason: string } | undefined {
-  if (!runExpired(record, policy.runDays, now)) return undefined;
+  if (!runExpired(record, policy.runDays, now, policy.windowDays)) return undefined;
   return runOutMessage(record, policy);
 }
 
@@ -1564,6 +1606,42 @@ async function judgesDiamonds(
 /* -------------------------------------------------------------------------- */
 /* The daily sweep                                                             */
 /* -------------------------------------------------------------------------- */
+
+/**
+ * Writes `ours` without undoing what happened since `base` was read.
+ *
+ * Lays only the fields `ours` changed relative to `base` — top-level, and per
+ * round — onto the record as it is now. Used by the daily sweep, which reads a
+ * record, DMs somebody, and writes; anything the dancer or a director did in
+ * between survives, because the sweep only ever writes its own markers.
+ */
+async function putPatched(
+  env: Env,
+  base: DiamondsRecord,
+  ours: DiamondsRecord,
+): Promise<DiamondsRecord> {
+  const fresh = (await getRecord(env, ours.discordId)) ?? ours;
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const merged: DiamondsRecord = { ...fresh, rounds: { ...fresh.rounds } };
+  for (const key of new Set([...Object.keys(base), ...Object.keys(ours)])) {
+    if (key === "rounds") continue;
+    const k = key as keyof DiamondsRecord;
+    if (!same(base[k], ours[k])) (merged as unknown as Record<string, unknown>)[key] = ours[k];
+  }
+  for (const round of [0, 1, 2] as Round[]) {
+    const was = roundOf(base, round);
+    const now = roundOf(ours, round);
+    if (same(was, now)) continue;
+    const entry: Record<string, unknown> = { ...roundOf(fresh, round) };
+    for (const key of new Set([...Object.keys(was), ...Object.keys(now)])) {
+      const k = key as keyof typeof now;
+      if (!same(was[k], now[k])) entry[key] = now[k];
+    }
+    merged.rounds[round] = entry as typeof now;
+  }
+  await putRecord(env, merged);
+  return merged;
+}
 
 /**
  * A granted member who has started a renewal but has no registration date.
@@ -1657,7 +1735,14 @@ export async function runDiamondsSweep(
   // check below only runs for people who actually have a date.
   const judgeRole = await getDiamondDirectorRoleId(env);
 
-  for (const record of await allRecords(env)) {
+  for (const listed of await allRecords(env)) {
+    // Read again on arrival rather than trusting the list. The list is read
+    // once at the start, and the sweep DMs people as it goes — so by the time
+    // it reached a dancer, their copy could be minutes old, and writing it back
+    // erased whatever they had done since: a Round 1 video submitted in the
+    // final 24 hours, exactly when the closing reminder fires. Found in review.
+    const record = (await getRecord(env, listed.discordId)) ?? listed;
+
     // Withdrawing takes you off the audition, not out of Diamonds. So the round
     // reminders stop and the renewal notice does not — a member who dropped a
     // re-audition is the single person most likely to reach their enforcement
@@ -1666,8 +1751,10 @@ export async function runDiamondsSweep(
 
     // Carried forward rather than re-read: writing the second round from the
     // unpatched record would quietly drop the first round's marker and send its
-    // reminder again tomorrow.
+    // reminder again tomorrow. `saved` is what was last written, so each write
+    // lays only the sweep's own changes onto the record as it is now.
     let current = record;
+    let saved = record;
     let spoke = false;
 
     // **One-time repair, harmless to repeat.** Members put on the books with
@@ -1680,7 +1767,8 @@ export async function runDiamondsSweep(
     // they never had should start when it starts working, not before.
     if (needsRenewalDate(current)) {
       current = { ...current, registeredAt: now.toISOString() };
-      await putRecord(env, current);
+      current = await putPatched(env, saved, current);
+        saved = current;
     }
 
     // Anything that has been sitting on a director's desk longer than the
@@ -1716,7 +1804,8 @@ export async function runDiamondsSweep(
             `on your panel.`,
         });
         current = withRound(current, round, { remindedAt: now.toISOString() });
-        await putRecord(env, current);
+        current = await putPatched(env, saved, current);
+        saved = current;
         reminded += 1;
         spoke = true;
         continue;
@@ -1747,7 +1836,8 @@ export async function runDiamondsSweep(
           `you're not sure what this is, ask a director and they'll fill you in.`,
       });
       current = withRound(current, 0, { startNudgedAt: now.toISOString() });
-      await putRecord(env, current);
+      current = await putPatched(env, saved, current);
+        saved = current;
       round0 += 1;
       spoke = true;
     }
@@ -1786,15 +1876,17 @@ export async function runDiamondsSweep(
             `you, and a director can help if something's unclear.`,
         });
         current = { ...current, runWarnedAt: now.toISOString() };
-        await putRecord(env, current);
+        current = await putPatched(env, saved, current);
+        saved = current;
         warned += 1;
         spoke = true;
       }
     }
 
-    if (runExpired(current, policy.runDays, now)) {
+    if (runExpired(current, policy.runDays, now, policy.windowDays)) {
       current = { ...current, expiredAt: now.toISOString() };
-      await putRecord(env, current);
+      current = await putPatched(env, saved, current);
+        saved = current;
       expired += 1;
 
       const told = await sendDirectMessage(env, current.discordId, {
@@ -1847,7 +1939,8 @@ export async function runDiamondsSweep(
         const ranTo = Math.floor(new Date(current.enforcedAt!).getTime() / 1000);
 
         current = withLapse(current, now.toISOString());
-        await putRecord(env, current);
+        current = await putPatched(env, saved, current);
+        saved = current;
         lapsed += 1;
 
         // The DM is *after* the role comes off and cannot stop it. A membership
@@ -1901,7 +1994,8 @@ export async function runDiamondsSweep(
             ...Object.fromEntries(due.covers.map((rung) => [String(rung), now.toISOString()])),
           },
         };
-        await putRecord(env, current);
+        current = await putPatched(env, saved, current);
+        saved = current;
         renewals += 1;
       }
     }
@@ -2490,6 +2584,13 @@ async function sendResultUnlocked(
   });
   await putRecord(env, updated);
   await refreshReviewCard(env, updated, round, policy);
+
+  // A Round 2 piece put up early waited for this. Now they're through (or
+  // practising on), it's theirs.
+  const carriesOn = settled.outcome === "advanced" || settled.outcome === "practice";
+  if (round === 1 && carriesOn && roundOf(updated, 2).assignedPiece && !roundOf(updated, 2).windowOpenedAt) {
+    await tell(env, updated, 2, ctx.timeline, policy, now);
+  }
 
   return {
     ok: true,
