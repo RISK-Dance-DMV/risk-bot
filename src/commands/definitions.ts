@@ -420,6 +420,33 @@ export const DIAMONDS_COMMAND = {
     },
     {
       type: ApplicationCommandOptionType.SUB_COMMAND,
+      name: "extend",
+      description: "Directors: give someone more days on their window — reopens one that just closed",
+      options: [
+        {
+          type: ApplicationCommandOptionType.USER,
+          name: "dancer",
+          description: "Whose window",
+          required: true,
+        },
+        {
+          type: ApplicationCommandOptionType.INTEGER,
+          name: "days",
+          description: "Days added to the window's close — counted from when it closed, not from today",
+          required: true,
+          min_value: 1,
+          max_value: 21,
+        },
+        {
+          type: ApplicationCommandOptionType.STRING,
+          name: "reason",
+          description: "Why — kept on the record",
+          required: true,
+        },
+      ],
+    },
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND,
       name: "grant",
       description: "Directors: record an existing Diamond's membership, no audition",
       options: [

@@ -1092,6 +1092,57 @@ export async function grantExtension(
   };
 }
 
+/**
+ * A director giving a dancer more days on their window, open or just closed.
+ *
+ * Dancers ask while the window is open; this is the directors' own door, for
+ * the case that rule doesn't cover — someone who meant to ask and missed it by
+ * a minute. Days are added to the close as it stood, so a window that closed
+ * an hour ago and gets 2 more days closes 2 days after it originally would
+ * have. The shared extension rule still applies: if even then it would already
+ * be over, there's nothing to reopen.
+ *
+ * Only a running audition, and only a round with a window started and nothing
+ * submitted — there's nothing to extend otherwise.
+ */
+export async function extendWindow(
+  env: Env,
+  discordId: string,
+  days: number,
+  reason: string,
+  by: string,
+  policy: DiamondsPolicy,
+  now: Date,
+): Promise<FlowResult & { round?: Round }> {
+  const record = await getRecord(env, discordId);
+  if (!record) return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
+  if (auditionFinished(record)) {
+    return {
+      ok: false,
+      reason:
+        `<@${discordId}>'s audition has finished (withdrawn, out of time, or resulted), ` +
+        `so there's no window to extend. \`/diamonds add\` puts them back on.`,
+    };
+  }
+  if (!reason.trim()) return { ok: false, reason: "Give a reason — it's kept on the record." };
+
+  const round = ([2, 1] as Round[]).find((one) => {
+    const entry = roundOf(record, one);
+    return !!entry.windowOpenedAt && !entry.submittedAt;
+  });
+  if (round === undefined) {
+    return {
+      ok: false,
+      reason:
+        `<@${discordId}> has no window to extend — nothing started, or what they ` +
+        `started is already submitted.`,
+    };
+  }
+
+  const granted = await grantExtension(env, discordId, round, days, reason.trim(), by, policy, now);
+  return granted.ok ? { ...granted, round } : granted;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Feedback documents                                                          */
 /* -------------------------------------------------------------------------- */

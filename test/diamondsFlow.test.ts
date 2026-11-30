@@ -122,6 +122,7 @@ import {
   assignToAll,
   answerAsk,
   askForDays,
+  extendWindow,
   fileFeedback,
   getRecord,
   grantExtension,
@@ -4499,5 +4500,45 @@ describe("passing after a lapse", () => {
     const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, new Date("2026-11-24T12:00:00Z"));
     expect(sent.ok && sent.outcome).toBe("passed");
     expect((await getRecord(env, "100"))!.lapsedAt).toBeUndefined();
+  });
+});
+
+describe("a director extending a window", () => {
+  const lapsedR1 = () =>
+    dancer({
+      cohort: "returning",
+      registeredAt: "2026-11-10T00:00:00.000Z",
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-11-12T00:00:00.000Z" },
+        1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-20T00:00:00.000Z" },
+      },
+      ...sealed,
+      document: feedbackSent(),
+    });
+  // Closed at 2026-11-23T00:00; a minute later.
+  const justAfter = new Date("2026-11-23T00:01:00Z");
+
+  it("reopens a window that closed a minute ago, and tells them", async () => {
+    const { env } = envWith(Object.fromEntries([seed(lapsedR1())]));
+    sendDirectMessage.mockClear();
+    const result = await extendWindow(env, "100", 2, "meant to ask, missed it by a minute", "d1", POLICY, justAfter);
+    expect(result.ok && result.round).toBe(1);
+    const entry = roundOf((await getRecord(env, "100"))!, 1);
+    expect(entry.extension?.days).toBe(2);
+    expect(sendDirectMessage).toHaveBeenCalledTimes(1);
+    // Open again: they can submit.
+    const sent = await submit(env, "100", 1, "https://v", TIMELINE, POLICY, new Date("2026-11-23T12:00:00Z"));
+    expect(sent.ok).toBe(true);
+  });
+
+  it("won't reopen something too long gone for the days given", async () => {
+    const { env } = envWith(Object.fromEntries([seed(lapsedR1())]));
+    const late = await extendWindow(env, "100", 1, "late", "d1", POLICY, new Date("2026-11-30T00:00:00Z"));
+    expect(late.ok).toBe(false);
+  });
+
+  it("won't extend a finished audition", async () => {
+    const { env } = envWith(Object.fromEntries([seed({ ...lapsedR1(), withdrawnAt: "2026-11-22T00:00:00.000Z" })]));
+    expect((await extendWindow(env, "100", 2, "x", "d1", POLICY, justAfter)).ok).toBe(false);
   });
 });
