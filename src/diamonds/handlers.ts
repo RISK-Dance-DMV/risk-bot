@@ -992,7 +992,10 @@ export async function handleDiamondsComponent(
     const round = parseRound(roundText ?? "");
     if (!dancer || !/^\d{15,}$/.test(dancer) || round === null || !digest) {
       return json(
-        ephemeral("That read-back is out of date. Press **Read back & send** on the card again."),
+        ephemeral(
+          "⏳ **Out of date — nothing was sent.** Press **Read back & send** on " +
+            "the card again to read the latest version and send it.",
+        ),
       );
     }
 

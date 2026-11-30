@@ -2313,9 +2313,10 @@ async function sendResultUnlocked(
       return {
         ok: false,
         reason:
-          `**Nothing was sent.** <@${discordId}>'s Round ${round} result has ` +
-          `changed since this was read back — a ballot, a note or the bar moved. ` +
-          `Press **Read back & send** again to see what would go out now.`,
+          `⏳ **Out of date — nothing was sent.** <@${discordId}>'s Round ${round} ` +
+          `result changed after this was read back (a ballot, a note or the bar ` +
+          `moved). Press **Read back & send** on the card again to read the ` +
+          `latest version and send it.`,
       };
     }
   }

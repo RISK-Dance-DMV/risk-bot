@@ -1044,7 +1044,7 @@ describe("membership", () => {
       digest: readBackDigest(2, "failed", notes),
     });
     expect(stale.ok).toBe(false);
-    expect(!stale.ok && stale.reason).toMatch(/changed since this was read back/);
+    expect(!stale.ok && stale.reason).toMatch(/Out of date — nothing was sent/);
     expect(sendDirectMessage).not.toHaveBeenCalled();
 
     const fresh = await sendResult(env, "100", DIRECTORS, CTX, POLICY, now, {
