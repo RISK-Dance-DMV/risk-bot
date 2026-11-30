@@ -1464,6 +1464,23 @@ async function judgesDiamonds(
 /* -------------------------------------------------------------------------- */
 
 /**
+ * A granted member who has started a renewal but has no registration date.
+ *
+ * Granted means `memberSince` with no `registeredAt`. Started means the record
+ * has any round activity — registering posts the Round 0 card, so even a
+ * returning member who owes no cover has a Round 0 entry. Finished auditions are
+ * left alone: they aren't a renewal in progress.
+ */
+export function needsRenewalDate(record: DiamondsRecord): boolean {
+  return (
+    !!record.memberSince &&
+    !record.registeredAt &&
+    Object.keys(record.rounds).length > 0 &&
+    !auditionFinished(record)
+  );
+}
+
+/**
  * The daily pass. Everything in it is keyed to one person's own dates, because
  * after the close date went there are no shared ones left.
  *
@@ -1550,6 +1567,19 @@ export async function runDiamondsSweep(
     // reminder again tomorrow.
     let current = record;
     let spoke = false;
+
+    // **One-time repair, harmless to repeat.** Members put on the books with
+    // `/diamonds grant` used to register for their renewal without getting a
+    // registration date, so nothing knew a renewal was underway — renewal
+    // notices kept coming and the role could lapse mid-audition. `register`
+    // sets the date now, but people who registered before that fix won't run
+    // it again. Given today's date rather than a guessed earlier one: an
+    // earlier date could expire somebody's 60 days on the spot, and the clock
+    // they never had should start when it starts working, not before.
+    if (needsRenewalDate(current)) {
+      current = { ...current, registeredAt: now.toISOString() };
+      await putRecord(env, current);
+    }
 
     // Anything that has been sitting on a director's desk longer than the
     // turnaround we promised. Collected here and sent as one message after the

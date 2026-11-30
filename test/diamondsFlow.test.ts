@@ -116,6 +116,7 @@ import {
   panelContext,
   register,
   runDiamondsSweep,
+  needsRenewalDate,
   readBackDigest,
   scoreRound,
   sendResult,
@@ -4103,5 +4104,43 @@ describe("audit fixes", () => {
     const result = await submit(env, "100", 1, "https://v", TIMELINE, POLICY, new Date("2026-11-20T00:00:00Z"));
     expect(!result.ok && result.reason).toMatch(/has closed/);
     expect(!result.ok && result.reason).not.toMatch(/director can grant/);
+  });
+});
+
+/**
+ * The repair for members who registered to renew before `register` started
+ * recording the date.
+ */
+describe("renewal date repair", () => {
+  const ROLE = { "config:role.diamonds": "role-diamonds" };
+  /** Granted, then registered under the old code: a Round 0 card, no date. */
+  const renewing = (over: Partial<DiamondsRecord> = {}): DiamondsRecord =>
+    dancer({
+      cohort: "returning",
+      memberSince: "2026-11-01T00:00:00.000Z",
+      enforcedAt: "2027-01-01T05:00:00.000Z",
+      rounds: { 0: { reviewMessageId: "m1", reviewChannelId: "c1" } },
+      ...over,
+    });
+  const AFTER = new Date("2027-01-02T12:00:00Z");
+
+  it("gives them a date, so the lapse waits for their audition", async () => {
+    const { env } = envWith({ ...ROLE, ...Object.fromEntries([seed(renewing())]) });
+    const run = await runDiamondsSweep(env, TIMELINE, POLICY, AFTER);
+    expect(run.lapsed).toBe(0);
+    expect(removeRole).not.toHaveBeenCalled();
+    expect((await getRecord(env, "100"))!.registeredAt).toBe(AFTER.toISOString());
+  });
+
+  it("leaves a granted member who hasn't registered alone", () => {
+    expect(needsRenewalDate(renewing({ rounds: {} }))).toBe(false);
+  });
+
+  it("leaves anyone who already has a date alone", () => {
+    expect(needsRenewalDate(renewing({ registeredAt: "2026-12-01T00:00:00.000Z" }))).toBe(false);
+  });
+
+  it("leaves a finished audition alone", () => {
+    expect(needsRenewalDate(renewing({ withdrawnAt: "2026-12-01T00:00:00.000Z" }))).toBe(false);
   });
 });
