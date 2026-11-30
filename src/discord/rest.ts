@@ -283,9 +283,12 @@ export async function addRole(
   userId: string,
   roleId: string,
 ): Promise<void> {
-  await discordFetch(env, `/guilds/${guildId}/members/${userId}/roles/${roleId}`, {
+  const res = await discordFetch(env, `/guilds/${guildId}/members/${userId}/roles/${roleId}`, {
     method: "PUT",
   });
+  // Checked, because every caller treats "didn't throw" as "the role is on". A
+  // 403 here is the role hierarchy, and before this it was reported as success.
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
 }
 
 /** The counterpart to addRole, and subject to the same role-hierarchy rule. */
@@ -295,9 +298,13 @@ export async function removeRole(
   userId: string,
   roleId: string,
 ): Promise<void> {
-  await discordFetch(env, `/guilds/${guildId}/members/${userId}/roles/${roleId}`, {
+  const res = await discordFetch(env, `/guilds/${guildId}/members/${userId}/roles/${roleId}`, {
     method: "DELETE",
   });
+  // A 404 means they've left the server, so the role is already off them —
+  // the thing the caller wanted is true. Anything else is a refusal, and saying
+  // "the role has come off" after one is the failure nobody would notice.
+  if (!res.ok && res.status !== 404) throw new DiscordError(res.status, await res.text());
 }
 
 /**

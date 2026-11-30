@@ -77,6 +77,7 @@ import {
   roundOf,
   runDaysLeft,
   runEndsAt,
+  renewalUnderway,
   runExpired,
   settleRound,
   tally,
@@ -115,6 +116,7 @@ import {
   panelContext,
   register,
   runDiamondsSweep,
+  readBackDigest,
   scoreRound,
   sendResult,
   startWindow,
@@ -992,6 +994,88 @@ describe("membership", () => {
     const stored = (await getRecord(env, "100"))!;
     expect(stored.memberSince).toBeUndefined();
     expect(stored.enforcedAt).toBeUndefined();
+  });
+
+  /** A role with no date behind it is one the sweep never enforces. */
+  it("takes the role back off when the result DM fails", async () => {
+    const { env } = envWith({
+      "config:role.diamonds": "role-diamonds",
+      ...Object.fromEntries([seed(finalist())]),
+    });
+    memberRoles.mockResolvedValueOnce([]);
+    sendDirectMessage.mockResolvedValueOnce(false);
+    const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, new Date("2026-11-24T12:00:00Z"));
+    expect(sent.ok).toBe(false);
+    expect(removeRole).toHaveBeenCalledWith(env, "g-dance", "100", "role-diamonds");
+    expect((await getRecord(env, "100"))!.enforcedAt).toBeUndefined();
+  });
+
+  it("leaves a renewing member's role alone when the DM fails", async () => {
+    const { env } = envWith({
+      "config:role.diamonds": "role-diamonds",
+      ...Object.fromEntries([seed(finalist())]),
+    });
+    memberRoles.mockResolvedValueOnce(["role-diamonds"]);
+    sendDirectMessage.mockResolvedValueOnce(false);
+    removeRole.mockClear();
+    await sendResult(env, "100", DIRECTORS, CTX, POLICY, new Date("2026-11-24T12:00:00Z"));
+    expect(removeRole).not.toHaveBeenCalled();
+  });
+
+  it("says so when Discord refused the role", async () => {
+    const { env } = envWith({
+      "config:role.diamonds": "role-diamonds",
+      ...Object.fromEntries([seed(finalist())]),
+    });
+    addRole.mockRejectedValueOnce(new Error("Discord 403"));
+    const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, new Date("2026-11-24T12:00:00Z"));
+    expect(sent.ok && sent.warning).toMatch(/role didn't go on/);
+  });
+
+  /** What was read back is what goes out, or nothing does. */
+  it("sends only what was read back", async () => {
+    const { env } = envWith(Object.fromEntries([seed(finalist())]));
+    const notes = composeFeedback(roundOf(finalist(), 2), DIRECTORS).trim();
+    const now = new Date("2026-11-24T12:00:00Z");
+
+    const stale = await sendResult(env, "100", DIRECTORS, CTX, POLICY, now, {
+      round: 2,
+      digest: readBackDigest(2, "failed", notes),
+    });
+    expect(stale.ok).toBe(false);
+    expect(!stale.ok && stale.reason).toMatch(/changed since this was read back/);
+    expect(sendDirectMessage).not.toHaveBeenCalled();
+
+    const fresh = await sendResult(env, "100", DIRECTORS, CTX, POLICY, now, {
+      round: 2,
+      digest: readBackDigest(2, "passed", notes),
+    });
+    expect(fresh.ok).toBe(true);
+  });
+
+  it("refuses a second Send while the first is still going", async () => {
+    const { env } = envWith({
+      ...Object.fromEntries([seed(finalist())]),
+      "dia:sending:100": "x",
+    });
+    const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, new Date("2026-11-24T12:00:00Z"));
+    expect(sent.ok).toBe(false);
+    expect(sendDirectMessage).not.toHaveBeenCalled();
+  });
+
+  it("sends once when the other director presses Send mid-send", async () => {
+    const { env } = envWith(Object.fromEntries([seed(finalist())]));
+    const now = new Date("2026-11-24T12:00:00Z");
+    let second: Awaited<ReturnType<typeof sendResult>> | undefined;
+    // The second press arrives while the first is still DMing.
+    sendDirectMessage.mockImplementationOnce(async () => {
+      second = await sendResult(env, "100", DIRECTORS, CTX, POLICY, now);
+      return true;
+    });
+    const first = await sendResult(env, "100", DIRECTORS, CTX, POLICY, now);
+    expect(first.ok).toBe(true);
+    expect(second?.ok).toBe(false);
+    expect(sendDirectMessage).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -3842,5 +3926,182 @@ describe("when a dancer's DMs are closed", () => {
 
     // And nothing is recorded as sent.
     expect(roundOf((await getRecord(env, "100"))!, 1).resultSentAt).toBeUndefined();
+  });
+});
+
+
+/**
+ * The audit fixes: each one is a sequence that used to go wrong.
+ */
+describe("audit fixes", () => {
+  /**
+   * The race as it happens: one director's action reads the record, the other
+   * director's whole action lands, then the first one writes. `staleOnce` hands
+   * the first read a copy from before the other director acted.
+   */
+  const staleOnce = (env: Env, before: DiamondsRecord): Env => {
+    let served = false;
+    const kv = env.KV as unknown as { get: (key: string, type?: string) => Promise<unknown> };
+    return {
+      ...env,
+      KV: {
+        ...env.KV,
+        get: async (key: string, type?: string) => {
+          if (!served && key === `dia:rec:${before.discordId}`) {
+            served = true;
+            return structuredClone(before);
+          }
+          return kv.get(key, type);
+        },
+      },
+    } as Env;
+  };
+  const scoring = () =>
+    dancer({
+      rounds: {
+        0: zeroPassed(),
+        1: {
+          assignedPiece: "https://piece",
+          windowOpenedAt: "2026-11-19T00:00:00.000Z",
+          submittedAt: "2026-11-20T00:00:00.000Z",
+        },
+      },
+      ...sealed,
+      document: feedbackSent(),
+    });
+  const doc = {
+    content: "A good season.",
+    strengths: ["held the front line", "learned fast", "showed up"],
+    growthAreas: ["arms"],
+  };
+
+  it("counts a granted member's registration as a renewal underway", async () => {
+    const { env } = envWith();
+    await grantMembership(env, "200", "Jo", "2028-07-01T23:59:00.000Z", new Date("2026-11-20T12:00:00Z"));
+    await register(env, "200", "Jo", "returning", undefined, TIMELINE, POLICY, new Date("2027-01-10T00:00:00Z"));
+    const stored = (await getRecord(env, "200"))!;
+    expect(stored.registeredAt).toBe("2027-01-10T00:00:00.000Z");
+    expect(renewalUnderway(stored)).toBe(true);
+  });
+
+  it("keeps an expired audition closed", async () => {
+    const expired = dancer({
+      registeredAt: "2026-09-01T00:00:00.000Z",
+      expiredAt: "2026-11-01T00:00:00.000Z",
+      rounds: {
+        0: zeroPassed(),
+        1: { assignedPiece: "https://piece" },
+      },
+      document: feedbackSent(),
+    });
+    const { env } = envWith(Object.fromEntries([seed(expired)]));
+    const now = new Date("2026-11-20T00:00:00Z");
+    expect((await startWindow(env, "100", 1, TIMELINE, POLICY, now)).ok).toBe(false);
+    expect((await submit(env, "100", 1, "https://v", TIMELINE, POLICY, now)).ok).toBe(false);
+    expect(roundOf((await getRecord(env, "100"))!, 1).windowOpenedAt).toBeUndefined();
+  });
+
+  it("won't score an expired audition", async () => {
+    const expired = dancer({
+      registeredAt: "2026-09-01T00:00:00.000Z",
+      expiredAt: "2026-11-01T00:00:00.000Z",
+      rounds: { 0: { submittedAt: "2026-09-02T00:00:00.000Z" } },
+    });
+    const { env } = envWith(Object.fromEntries([seed(expired)]));
+    const result = await scoreRound(env, "100", "d1", { verdict: "pass" }, POLICY, new Date("2026-11-20T00:00:00Z"));
+    expect(result.ok).toBe(false);
+  });
+
+  it("starts a clean run after an expired one, and register stays a status check", async () => {
+    const expired = dancer({
+      registeredAt: "2026-01-01T00:00:00.000Z",
+      expiredAt: "2026-03-02T00:00:00.000Z",
+      runWarnedAt: "2026-02-20T00:00:00.000Z",
+      rounds: { 0: { submittedAt: "2026-01-02T00:00:00.000Z" } },
+    });
+    const { env } = envWith(Object.fromEntries([seed(expired)]));
+    const later = new Date("2026-11-20T00:00:00Z");
+    const first = await register(env, "100", "Ada", "new", COVER, TIMELINE, POLICY, later);
+    expect(first.ok).toBe(true);
+    const stored = (await getRecord(env, "100"))!;
+    expect(stored.expiredAt).toBeUndefined();
+    expect(stored.runWarnedAt).toBeUndefined();
+    expect(stored.history).toHaveLength(1);
+    expect(stored.history![0]!.expiredAt).toBe("2026-03-02T00:00:00.000Z");
+
+    await register(env, "100", "Ada", "new", COVER, TIMELINE, POLICY, later);
+    expect((await getRecord(env, "100"))!.history).toHaveLength(1);
+  });
+
+  it("doesn't let a withdrawn dancer open a window from an old button", async () => {
+    const gone = dancer({
+      withdrawnAt: "2026-11-19T00:00:00.000Z",
+      rounds: { 0: zeroPassed(), 1: { assignedPiece: "https://piece" } },
+      document: feedbackSent(),
+    });
+    const { env } = envWith(Object.fromEntries([seed(gone)]));
+    const result = await startWindow(env, "100", 1, TIMELINE, POLICY, new Date("2026-11-20T00:00:00Z"));
+    expect(result.ok).toBe(false);
+  });
+
+  it("holds Round 1's announcement until Round 0 is decided", async () => {
+    const { env } = envWith(
+      Object.fromEntries([seed(dancer({ rounds: { 0: { submittedAt: "2026-11-16T00:00:00.000Z" } } }))]),
+    );
+    const now = new Date("2026-11-20T00:00:00Z");
+    const result = await assignPiece(env, "100", 1, "https://piece", TARGET, TIMELINE, POLICY, now);
+    expect(result.ok && result.warning).toMatch(/hasn't been told/);
+    expect(sendDirectMessage).not.toHaveBeenCalled();
+    expect(roundOf((await getRecord(env, "100"))!, 1).assignedPiece).toBe("https://piece");
+  });
+
+  it("keeps both ballots when two directors score at the same moment", async () => {
+    const { env } = envWith(Object.fromEntries([seed(scoring())]));
+    const now = new Date("2026-11-21T00:00:00Z");
+    await scoreRound(env, "100", "d1", { targetScore: 6 }, POLICY, now);
+    await scoreRound(staleOnce(env, scoring()), "100", "d2", { targetScore: 7 }, POLICY, now);
+    const ballots = roundOf((await getRecord(env, "100"))!, 1).ballots ?? {};
+    expect(Object.keys(ballots).sort()).toEqual(["d1", "d2"]);
+  });
+
+  it("keeps a note written while the other director was scoring", async () => {
+    const { env } = envWith(Object.fromEntries([seed(scoring())]));
+    const now = new Date("2026-11-21T00:00:00Z");
+    await noteRound(env, "100", "d2", "Cleaner arms.", POLICY, now);
+    await scoreRound(staleOnce(env, scoring()), "100", "d1", { targetScore: 6 }, POLICY, now);
+    const entry = roundOf((await getRecord(env, "100"))!, 1);
+    expect(entry.ballots?.d1).toBeTruthy();
+    expect(entry.feedback?.d2?.text).toBe("Cleaner arms.");
+  });
+
+  it("won't send Round 0 feedback a second time", async () => {
+    const { env } = envWith(
+      Object.fromEntries([
+        seed(
+          dancer({
+            rounds: { 0: { ...zeroPassed(), resultSentAt: "2026-11-18T00:00:00.000Z" } },
+            document: feedbackSent(),
+          }),
+        ),
+      ]),
+    );
+    const result = await fileFeedback(env, "100", doc, "d2", TIMELINE, POLICY, new Date("2026-11-20T00:00:00Z"));
+    expect(result.ok).toBe(false);
+    expect(sendDirectMessage).not.toHaveBeenCalled();
+  });
+
+  it("says plainly that a closed window is closed", async () => {
+    const lapsed = dancer({
+      rounds: {
+        0: zeroPassed(),
+        1: { assignedPiece: "https://piece", windowOpenedAt: "2026-11-10T00:00:00.000Z" },
+      },
+      ...sealed,
+      document: feedbackSent(),
+    });
+    const { env } = envWith(Object.fromEntries([seed(lapsed)]));
+    const result = await submit(env, "100", 1, "https://v", TIMELINE, POLICY, new Date("2026-11-20T00:00:00Z"));
+    expect(!result.ok && result.reason).toMatch(/has closed/);
+    expect(!result.ok && result.reason).not.toMatch(/director can grant/);
   });
 });

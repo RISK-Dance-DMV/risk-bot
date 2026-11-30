@@ -574,6 +574,8 @@ export interface FinishedAudition {
   outcome?: RoundOutcome;
   /** Set if it ended by being dropped rather than by a result. */
   withdrawnAt?: string;
+  /** Set when the audition ended by running out of time. */
+  expiredAt?: string;
 }
 
 export function roundOf(record: DiamondsRecord, round: Round): RoundRecord {
@@ -885,8 +887,11 @@ export function canStartWindow(
     return {
       ok: false,
       reason:
-        "Your window has already closed. A director can grant an extension — " +
-        "ask, and say what happened.",
+        // Said plainly, because it's final: extra time has to be asked for
+        // while the window is open. This used to point at an extension that
+        // couldn't be asked for once the window had shut.
+        "Your window for this round has closed, so it can't be started again. " +
+        "Extra time has to be asked for while a window is still open.",
     };
   }
 
@@ -917,7 +922,9 @@ export function canSubmit(
   if (state === "lapsed") {
     return {
       ok: false,
-      reason: "Your window has closed. A director can grant an extension.",
+      reason:
+        "Your window for this round has closed, so it can't be submitted to. " +
+        "Extra time has to be asked for while a window is still open.",
     };
   }
   return pieceReady(entry);
@@ -1341,6 +1348,7 @@ export function reAudition(record: DiamondsRecord, at: string): Restart {
     finishedAt: ended.finishedAt,
     outcome: ended.outcome,
     withdrawnAt: record.withdrawnAt,
+    expiredAt: record.expiredAt,
   };
 
   return {
@@ -1360,12 +1368,26 @@ export function reAudition(record: DiamondsRecord, at: string): Restart {
       // A member who simply didn't re-audition comes back as `returning` — they
       // were a Diamond and nobody has seen them fail anything. Someone who
       // failed, or who dropped out, comes back as `new` and owes a cover.
+      // Running out of time is dropping out too: a newcomer who passed Round 0
+      // and then expired hasn't passed anything that makes them returning.
       cohort:
-        !record.withdrawnAt && ended.outcome === "passed" ? "returning" : "new",
+        !record.withdrawnAt && !record.expiredAt && ended.outcome === "passed"
+          ? "returning"
+          : "new",
       // Round 1's working gap counts from here, so it is this audition's
       // registration rather than the first one ever.
       registeredAt: at,
       withdrawnAt: undefined,
+      // Everything about the last run's clock belongs to the last run. Kept,
+      // `expiredAt` made the new audition finished from its first day — no 60
+      // days, no renewal deferral, and running `register` again to check you
+      // were on the list archived and wiped it, ballots and all. The rest would
+      // silence the new run's warning, carry a stale ask, or lend it last
+      // run's extra days.
+      expiredAt: undefined,
+      runWarnedAt: undefined,
+      request: undefined,
+      runExtensions: undefined,
     },
   };
 }
@@ -1735,7 +1757,10 @@ export function roundToScore(
   record: DiamondsRecord,
   minScores: number,
 ): Round | undefined {
-  if (record.withdrawnAt) return undefined;
+  // Withdrawn or out of time: the audition is over, so nothing in it is waiting
+  // on a decision. Before this an expired run could still be scored and sent
+  // "You're through" after it had been told it was closed.
+  if (record.withdrawnAt || record.expiredAt) return undefined;
 
   // A newcomer has to have sent a cover before Round 0 can be decided; a
   // returning Diamond is judged on their season, so there is nothing to wait
