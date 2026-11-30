@@ -28,7 +28,12 @@ import {
 } from "../discord/types";
 import { modalValue } from "../discord/respond";
 import type { Env } from "../env";
-import { auditionCustomId, parseAuditionCustomId, type AuditionAction } from "./auditionCard";
+import {
+  auditionCustomId,
+  auditionCustomIdExtra,
+  parseAuditionCustomId,
+  type AuditionAction,
+} from "./auditionCard";
 import {
   answerExtension,
   castBallot,
@@ -38,6 +43,7 @@ import {
   recordReviewFinal,
   saveReviewFeedback,
   simulateBallots,
+  resultDigest,
   sendReviewResult,
   proposeAudition,
   reopenAudition,
@@ -302,12 +308,11 @@ export async function handleAuditionComponent(
     }
 
     const placed = reviewPlacement(decision, minVotes) ?? [];
-    const body = resultMessage(
-      audition.targetSubunit,
-      placed,
-      composeFeedback(decision, directorIds),
-    );
-    return json(sendPreviewModal(auditionId, body, placed));
+    const feedback = composeFeedback(decision, directorIds);
+    const body = resultMessage(audition.targetSubunit, placed, feedback);
+    // What decides the result travels with the form, so confirming can refuse
+    // if a vote or a note moved while it was open.
+    return json(sendPreviewModal(auditionId, body, placed, resultDigest(placed, feedback)));
   }
 
   if (action === "feedback") {
@@ -323,7 +328,15 @@ export async function handleAuditionComponent(
     (async () => {
       let payload: MessagePayload;
       try {
-        payload = await runComponent(env, action, auditionId, userId, chosen, note);
+        payload = await runComponent(
+          env,
+          action,
+          auditionId,
+          userId,
+          chosen,
+          note,
+          auditionCustomIdExtra(interaction.data?.custom_id ?? ""),
+        );
       } catch (err) {
         payload = {
           content: `That didn't go through: ${err instanceof Error ? err.message : String(err)}`,
@@ -393,11 +406,16 @@ function rejectionModal(
  * The last look before it goes. Prefilled with the whole message rather than
  * just the feedback, so what a director reads is what the trainee reads.
  */
-function sendPreviewModal(auditionId: string, body: string, placed: string[]): unknown {
+function sendPreviewModal(
+  auditionId: string,
+  body: string,
+  placed: string[],
+  digest: string,
+): unknown {
   return {
     type: InteractionResponseType.MODAL,
     data: {
-      custom_id: auditionCustomId("send-confirm", auditionId),
+      custom_id: auditionCustomId("send-confirm", auditionId, digest),
       title: placed.length > 0 ? "Review before sending" : "Review before sending",
       components: [
         {
@@ -458,6 +476,8 @@ async function runComponent(
   userId: string,
   chosen: string[],
   note: string,
+  /** The read-back digest a send-confirm form carries. */
+  readBack?: string,
 ): Promise<MessagePayload> {
   switch (action) {
     case "approve":
@@ -518,8 +538,16 @@ async function runComponent(
         "Simulated a split — one director voted **did not pass**.",
       );
     case "send-confirm":
+      // A form opened before sends carried a digest can't prove what it read.
+      if (!readBack) {
+        return {
+          content:
+            "⏳ **Out of date — nothing was sent.** Press **Review & send** on the card " +
+            "again to read the latest version and send it.",
+        };
+      }
       return said(
-        await sendReviewResult(env, auditionId, userId, note),
+        await sendReviewResult(env, auditionId, userId, note, readBack),
         "Sent — they have the result and everyone's feedback.",
       );
     default:

@@ -27,6 +27,7 @@ import {
 import { isEnabled } from "../config/flags";
 import { getNumber } from "../config/settings";
 import { postCard } from "../discord/cards";
+import { oneSendAtATime, readBackDigest, readBackStale } from "../auditions/send";
 import {
   answered,
   answerRefusal,
@@ -573,11 +574,38 @@ export async function recordReviewFinal(
  * Deliberately a separate press rather than something the settling vote does
  * on its own — it's the only irreversible step in rank 12.
  */
+/**
+ * What decides a trainee's result: where they're placed, and the feedback.
+ * Read back in the send form and checked again on confirm.
+ */
+export function resultDigest(placed: readonly string[], feedback: string): string {
+  return readBackDigest(placed.join("+"), feedback);
+}
+
 export async function sendReviewResult(
   env: Env,
   auditionId: string,
   userId: string,
   body = "",
+  /** The digest from the form that was read back. Without one, nothing is checked. */
+  readBack?: string,
+): Promise<FlowResult> {
+  // One send at a time per audition, and only what was read back — the shared
+  // guards, in `auditions/send.ts`.
+  return oneSendAtATime<FlowResult>(
+    env,
+    `aud:${auditionId}`,
+    { ok: false, reason: "The result is being sent right now — check the card in a minute." },
+    () => sendReviewResultUnlocked(env, auditionId, userId, body, readBack),
+  );
+}
+
+async function sendReviewResultUnlocked(
+  env: Env,
+  auditionId: string,
+  userId: string,
+  body: string,
+  readBack: string | undefined,
 ): Promise<FlowResult> {
   const loaded = await loadReviewable(env, auditionId);
   if ("reason" in loaded) return { ok: false, reason: loaded.reason };
@@ -591,6 +619,13 @@ export async function sendReviewResult(
   const placed = reviewPlacement(loaded.decision, minVotes) ?? [];
   const target = loaded.audition.targetSubunit;
   const feedback = composeFeedback(loaded.decision, directorIds);
+
+  // The message was fixed when the form opened, but the placement — and so the
+  // roles — is worked out here. If a vote or a note moved in between, the text
+  // and the roles would disagree; refuse instead, and ask for a fresh read.
+  if (readBack && readBack !== resultDigest(placed, feedback)) {
+    return { ok: false, reason: readBackStale("The result", "Review & send") };
+  }
   let clubsLeft = false;
 
   if (placed.length > 0) {

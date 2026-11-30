@@ -1071,7 +1071,7 @@ describe("membership", () => {
   it("refuses a second Send while the first is still going", async () => {
     const { env } = envWith({
       ...Object.fromEntries([seed(finalist())]),
-      "dia:sending:100": "x",
+      "sending:dia:100": "x",
     });
     const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, new Date("2026-11-24T12:00:00Z"));
     expect(sent.ok).toBe(false);

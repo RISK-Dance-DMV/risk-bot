@@ -23,6 +23,7 @@
  * until DEC 14 and Round 2's not until JAN 16, and the pure core already holds
  * the decisions (`advancesRound1`, `round2Outcome`) for when they are.
  */
+import { oneSendAtATime, readBackDigest, readBackStale } from "../auditions/send";
 import { postCard } from "../discord/cards";
 import {
   answered as answeredAsk,
@@ -2296,55 +2297,31 @@ export async function sendResult(
   now: Date,
   expected?: ReadBack,
 ): Promise<FlowResult & { round?: Round; outcome?: RoundOutcome }> {
-  // One send at a time per dancer. Two presses of Send — a double tap on a slow
-  // button, or both directors from their own read-backs — used to both pass the
-  // "not sent yet" check and both DM. KV has no compare-and-set, so this is a
-  // short-lived marker rather than a true lock, but the presses that matter
-  // come from the same people in the same place seconds apart, and that is the
-  // case it closes.
-  const lock = `${SEND_LOCK_PREFIX}${discordId}`;
-  if (await env.KV.get(lock)) {
-    return {
+  // One send at a time per dancer, and only what was read back — the shared
+  // guards, in `auditions/send.ts`.
+  return oneSendAtATime(
+    env,
+    `dia:${discordId}`,
+    {
       ok: false,
       reason:
         `<@${discordId}>'s result is being sent right now. Check ` +
         `\`/diamonds roster\` in a minute rather than pressing Send again.`,
-    };
-  }
-  await env.KV.put(lock, now.toISOString(), { expirationTtl: 60 });
-  try {
-    return await sendResultUnlocked(env, discordId, directorIds, ctx, policy, now, expected);
-  } finally {
-    await env.KV.delete(lock);
-  }
+    },
+    () => sendResultUnlocked(env, discordId, directorIds, ctx, policy, now, expected),
+  );
 }
 
-const SEND_LOCK_PREFIX = "dia:sending:";
-
 /**
- * What a director read back, so Send can refuse to send anything else.
- *
- * The round, and a digest of the outcome and the written feedback — the two
- * things that change what the dancer is told. Not the full message text, which
- * carries a "come back from" date that moves every second.
+ * What a director read back, so Send can refuse to send anything else: the
+ * round, and a digest of the outcome and the written feedback.
  */
 export interface ReadBack {
   round: Round;
   digest: string;
 }
 
-/** FNV-1a, twice over, as 16 hex characters. Not security: change detection. */
-export function readBackDigest(round: Round, outcome: string, feedback: string): string {
-  const text = `${round}|${outcome}|${feedback}`;
-  let a = 0x811c9dc5;
-  let b = 0x01000193;
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    a = Math.imul(a ^ c, 0x01000193) >>> 0;
-    b = Math.imul(b ^ c, 0x811c9dc5) >>> 0;
-  }
-  return a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0");
-}
+export { readBackDigest };
 
 async function sendResultUnlocked(
   env: Env,
@@ -2413,11 +2390,7 @@ async function sendResultUnlocked(
     if (expected.round !== round || expected.digest !== digest) {
       return {
         ok: false,
-        reason:
-          `⏳ **Out of date — nothing was sent.** <@${discordId}>'s Round ${round} ` +
-          `result changed after this was read back (a ballot, a note or the bar ` +
-          `moved). Press **Read back & send** on the card again to read the ` +
-          `latest version and send it.`,
+        reason: readBackStale(`<@${discordId}>'s Round ${round} result`, "Read back & send"),
       };
     }
   }
