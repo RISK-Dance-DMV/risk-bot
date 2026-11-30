@@ -23,6 +23,7 @@
  * until DEC 14 and Round 2's not until JAN 16, and the pure core already holds
  * the decisions (`advancesRound1`, `round2Outcome`) for when they are.
  */
+import { postCard } from "../discord/cards";
 import {
   answered as answeredAsk,
   answerRefusal,
@@ -35,11 +36,9 @@ import { isEnabled } from "../config/flags";
 import {
   addRole,
   alertDirectors,
-  createThreadOnMessage,
   editMessage,
   postToChannelByName,
   memberRoles,
-  postMessage,
   removeRole,
   sendDirectMessage,
 } from "../discord/rest";
@@ -672,48 +671,25 @@ async function postReviewCard(
 
   const card = renderReview(env, record, round, policy);
 
-  // Into their thread, if this audition has one. A thread that's gone (deleted,
-  // or locked) falls through to a fresh card in the channel and a new thread,
-  // rather than costing the card.
-  if (record.reviewThreadId) {
-    try {
-      const posted = await postMessage(env, record.reviewThreadId, card);
-      return withRound(record, round, {
-        reviewMessageId: posted.id,
-        reviewChannelId: record.reviewThreadId,
-      });
-    } catch (err) {
-      console.error("diamonds review card in thread", err);
-    }
-  }
-
+  // Into their thread if this audition has one, otherwise a fresh card in the
+  // channel with their thread started on it.
   try {
-    const posted = await postToChannelByName(
+    const posted = await postCard(
       env,
-      env.GUILD_COMMUNITY_ID,
-      env.CH_AUDITION_REVIEW,
+      {
+        guildId: env.GUILD_COMMUNITY_ID,
+        channel: env.CH_AUDITION_REVIEW,
+        thread: record.reviewThreadId,
+        threadName: `${record.displayName ?? record.discordId} · Diamonds`,
+      },
       card,
     );
-    // The thread starts on this card. Best-effort, like the other flows: a card
-    // without a thread is still a card, and losing the card because the thread
-    // failed would be the worse trade.
-    let threadId: string | undefined;
-    try {
-      threadId = await createThreadOnMessage(
-        env,
-        posted.channelId,
-        posted.id,
-        `${record.displayName ?? record.discordId} · Diamonds`,
-      );
-    } catch (err) {
-      console.error("diamonds review thread", err);
-    }
     return {
       ...withRound(record, round, {
         reviewMessageId: posted.id,
         reviewChannelId: posted.channelId,
       }),
-      ...(threadId ? { reviewThreadId: threadId } : {}),
+      ...(posted.threadId ? { reviewThreadId: posted.threadId } : {}),
     };
   } catch (err) {
     console.error("diamonds review card", err);

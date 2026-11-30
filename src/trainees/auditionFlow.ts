@@ -26,6 +26,7 @@ import {
 } from "./review";
 import { isEnabled } from "../config/flags";
 import { getNumber } from "../config/settings";
+import { postCard } from "../discord/cards";
 import {
   answered,
   answerRefusal,
@@ -37,7 +38,6 @@ import {
   addRole,
   archiveThread,
   memberRoles,
-  createThreadOnMessage,
   editMessage,
   postMessage,
   postToChannelByName,
@@ -253,28 +253,15 @@ async function postProposal(
   audition: AuditionRecord,
   displayName: string,
 ): Promise<{ id: string; channelId: string; threadId?: string }> {
-  const posted = await postToChannelByName(
+  return postCard(
     env,
-    env.GUILD_DANCE_ID,
-    env.CH_COACHES_CONFIRMATION,
+    {
+      guildId: env.GUILD_DANCE_ID,
+      channel: env.CH_COACHES_CONFIRMATION,
+      threadName: `${displayName || audition.discordId} · ${audition.song}`,
+    },
     renderProposalCard(audition),
   );
-
-  // Best-effort: a proposal without a thread is still a working proposal, and
-  // losing it because the thread failed would be the worse trade.
-  let threadId: string | undefined;
-  try {
-    threadId = await createThreadOnMessage(
-      env,
-      posted.channelId,
-      posted.id,
-      `${displayName || audition.discordId} · ${audition.song}`,
-    );
-  } catch (err) {
-    console.error("couldn't open a proposal thread", audition.auditionId, err);
-  }
-
-  return { ...posted, threadId };
 }
 
 export async function proposeAudition(

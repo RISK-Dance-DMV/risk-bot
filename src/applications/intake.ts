@@ -1,3 +1,4 @@
+import { postCard } from "../discord/cards";
 import { readApplications, type SheetPage } from "../appsScript";
 import type { AuditionMethod } from "../config/columns";
 import { getDirectorIds } from "../config/directors";
@@ -5,10 +6,8 @@ import { isEnabled } from "../config/flags";
 import { getNumber } from "../config/settings";
 import {
   alertDirectors,
-  createThreadOnMessage,
   editMessage,
   postMessage,
-  postToChannelByName,
 } from "../discord/rest";
 import type { MessagePayload } from "../discord/types";
 import type { Env } from "../env";
@@ -228,27 +227,17 @@ export async function postRow(
   const videos = await collectVideoGroups(row.values);
   const decision = emptyDecision();
 
-  const msg = await postToChannelByName(
+  // A thread per applicant, so discussion lands beside their card.
+  const msg = await postCard(
     env,
-    env.GUILD_COMMUNITY_ID,
-    env.CH_AUDITION_REVIEW,
+    {
+      guildId: env.GUILD_COMMUNITY_ID,
+      channel: env.CH_AUDITION_REVIEW,
+      threadName: `${row.name || `Row ${row.row}`} · ${row.applicantType || "applicant"}`,
+    },
     await renderCard(env, row, state, waitingSince, videos, decision),
   );
-
-  // A thread per applicant, so discussion lands beside their card. Best-effort:
-  // a card without a thread is still a working card, and losing the card because
-  // the thread failed would be the worse trade.
-  let threadId: string | undefined;
-  try {
-    threadId = await createThreadOnMessage(
-      env,
-      msg.channelId,
-      msg.id,
-      `${row.name || `Row ${row.row}`} · ${row.applicantType || "applicant"}`,
-    );
-  } catch (err) {
-    console.error("thread creation failed", row.row, err);
-  }
+  const threadId = msg.threadId;
 
   await putRecord(env, {
     row: row.row,
