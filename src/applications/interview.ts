@@ -18,7 +18,7 @@ import { modalValue } from "../discord/respond";
 import type { Env } from "../env";
 import { registerPublishHook } from "../drafts/hooks";
 import { describeConfirmation } from "../drafts/draft";
-import { createDraft } from "../drafts/service";
+import { createDraft, withdrawDraft } from "../drafts/service";
 import type { Draft } from "../drafts/draft";
 import { renderForSend } from "../email/service";
 import { isDecidable } from "./card";
@@ -198,6 +198,11 @@ export async function draftInterview(
   // The note is appended rather than merged, so a template with no {{note}}
   // field still works and a blank note doesn't count as unfilled.
   const body = input.note ? `${rendered.body}\n\n${input.note}` : rendered.body;
+
+  // A new slot replaces the earlier invitation draft, if it hasn't gone out, so
+  // only one invitation can be approved.
+  const previous = record.interview?.draftId;
+  if (previous && record.interview?.state === "drafted") await withdrawDraft(env, previous, userId);
 
   const draft = await createDraft(env, {
     kind: INTERVIEW_TEMPLATE_KEY,

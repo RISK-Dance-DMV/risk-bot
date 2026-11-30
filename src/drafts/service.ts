@@ -308,6 +308,21 @@ export async function skipDraft(
 }
 
 
+/**
+ * Withdraws a draft that a newer one replaces, if it hasn't gone out.
+ *
+ * A corrected decision used to leave the earlier draft pending with a live
+ * Approve button — approve it and an applicant got, say, a rejection *and* a
+ * welcome. Skipping it repaints its message as resolved and makes Approve
+ * refuse. A draft that has already been published is left alone: it can't be
+ * unsent, and the caller says so. Returns whether it was withdrawn.
+ */
+export async function withdrawDraft(env: Env, id: string, actor: string): Promise<boolean> {
+  const draft = await getDraft(env, id);
+  if (!draft || draft.state !== "pending") return false;
+  return (await skipDraft(env, id, actor)).ok;
+}
+
 export interface SweepResult {
   pending: number;
   repinged: number;

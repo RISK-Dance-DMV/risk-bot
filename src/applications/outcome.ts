@@ -28,7 +28,7 @@ import {
 import type { Draft } from "../drafts/draft";
 import { registerPublishHook } from "../drafts/hooks";
 import { describeConfirmation } from "../drafts/draft";
-import { createDraft } from "../drafts/service";
+import { createDraft, withdrawDraft } from "../drafts/service";
 import { loadTemplates } from "../email/service";
 import {
   findTemplate,
@@ -315,6 +315,13 @@ export async function completeOutcome(
   const rendered = renderTemplate(template, merge);
   if (!rendered.ok) return { content: `❌ ${rendered.reason}` };
 
+  // A corrected outcome replaces the earlier draft rather than sitting beside
+  // it. Left pending, the earlier one could still be approved, and an applicant
+  // could be sent both a rejection and a welcome.
+  const previous = record.outcome?.draftId;
+  const earlierSent = !!record.outcome?.sentAt;
+  if (previous && !earlierSent) await withdrawDraft(env, previous, userId);
+
   const draft = await createDraft(env, {
     kind: templateKey,
     content: rendered.body,
@@ -348,7 +355,12 @@ export async function completeOutcome(
 
   const placement = subunits.length > 0 ? ` (${formatSubunits(subunits)})` : "";
   return {
-    content: `Recorded **${OUTCOME_LABEL[outcome]}**${placement} and drafted the *${templateKey}* email. **Nothing is sent** until someone approves it ${describeConfirmation(draft.draft, record.threadId)}.`,
+    content:
+      `Recorded **${OUTCOME_LABEL[outcome]}**${placement} and drafted the *${templateKey}* email. **Nothing is sent** until someone approves it ${describeConfirmation(draft.draft, record.threadId)}.` +
+      (previous && !earlierSent ? "\nThe earlier draft has been withdrawn, so only this one can be approved." : "") +
+      (earlierSent
+        ? `\n⚠️ The earlier **${OUTCOME_LABEL[record.outcome!.outcome]}** email has **already been sent**. Approving this one sends a second email.`
+        : ""),
   };
 }
 
