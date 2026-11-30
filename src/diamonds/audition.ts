@@ -138,6 +138,13 @@ export interface ExtensionAsk {
   round: Round;
   /** Absent while no director has answered. */
   granted?: boolean;
+  /**
+   * Closed without an answer, because there was nothing left to extend: the
+   * dancer submitted, or the window shut while the ask waited. Before this an
+   * ask nobody could grant stayed pending for good, hid the Ask button, and
+   * blocked asking in the next round.
+   */
+  voidedAt?: string;
   by?: string;
   answeredAt?: string;
   /** Required on a denial: "no" with no reason just invites asking again. */
@@ -408,6 +415,13 @@ export interface DiamondsRecord {
    */
   history?: FinishedAudition[];
   /**
+   * The thread this audition's review cards live in, started on the first one.
+   * Every later round's card is posted into it, so a dancer's whole audition
+   * reads top to bottom in one place instead of as unrelated cards in the
+   * channel. Per audition: a new one starts a new thread.
+   */
+  reviewThreadId?: string;
+  /**
    * When membership was revoked for not re-auditioning in time.
    *
    * Set only once the role has actually come off, never before — see
@@ -522,7 +536,12 @@ export function runDaysLeft(
 
 /** An ask nobody has answered yet. */
 export function requestPending(record: DiamondsRecord): boolean {
-  return !!record.request && record.request.granted === undefined;
+  const ask = record.request;
+  if (!ask || ask.granted !== undefined || ask.voidedAt) return false;
+  // Read off the round as well as the marker, so asks left stuck before
+  // submitting started closing them are closed too: once that round's video is
+  // in, there's nothing left to extend.
+  return !roundOf(record, ask.round).submittedAt;
 }
 
 /**
@@ -1262,6 +1281,19 @@ export function retryBlockedUntil(
   // asks for practice and then drops it or lets the clock run.
   if (record.practiceFrom === 0) return undefined;
 
+  // **A fail's wait stands, whatever practice follows it.** Taking practice
+  // after a Round 0 or Round 1 fail used to rewrite the wait: finishing the
+  // practice made "practice" the last outcome, so the wait vanished; dropping it
+  // moved the wait to the day they dropped, weeks later. Practice is the offer
+  // the fail message makes — "it doesn't change this result" — so the wait runs
+  // from the fail, as that message says.
+  if (record.practiceFrom === 1 || record.practiceFrom === 2) {
+    const failed = ([0, 1] as Round[])
+      .map((round) => roundOf(record, round))
+      .find((entry) => entry.outcome === "failed" && entry.resultSentAt);
+    if (failed) return waitEndsAt(failed.resultSentAt!, months);
+  }
+
   const ended = endedAs(record);
   // Whichever came last. A result that arrived after they dropped out still
   // counts, and a drop-out with no result at all counts on its own.
@@ -1388,6 +1420,7 @@ export function reAudition(record: DiamondsRecord, at: string): Restart {
       runWarnedAt: undefined,
       request: undefined,
       runExtensions: undefined,
+      reviewThreadId: undefined,
     },
   };
 }

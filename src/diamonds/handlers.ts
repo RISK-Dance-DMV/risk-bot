@@ -316,7 +316,11 @@ export async function handleDiamondsCommand(
     }
     // Round 0's feedback is the one written document; Rounds 1 and 2 take one
     // note per director, like rank 12.
-    return json(round === 0 ? feedbackModal(dancer, record.cohort) : noteModal(dancer, round));
+    return json(
+      round === 0
+        ? feedbackModal(dancer, record.cohort, record.document)
+        : noteModal(dancer, round, roundOf(record, round).feedback?.[userId]?.text),
+    );
   }
 
   // Everything else DMs somebody or lists the whole cohort, both past the 3s
@@ -659,7 +663,7 @@ export async function handleDiamondsComponent(
       );
     }
 
-    if (action === "doc") return json(feedbackModal(dancer, record.cohort));
+    if (action === "doc") return json(feedbackModal(dancer, record.cohort, record.document));
     if (action === "note") {
       return round === 0
         ? json(
@@ -668,7 +672,7 @@ export async function handleDiamondsComponent(
                 "no second place for it to go, because the verdict travels inside it.",
             ),
           )
-        : json(noteModal(dancer, round));
+        : json(noteModal(dancer, round, roundOf(record, round).feedback?.[userId]?.text));
     }
     return round === 0
       ? json(
@@ -926,8 +930,8 @@ export async function handleDiamondsComponent(
         let payload: MessagePayload;
         try {
           const now = new Date();
-          const { ctx: panel } = await context(env);
-          const result = await takePractice(env, userId);
+          const { ctx: panel, policy } = await context(env);
+          const result = await takePractice(env, userId, policy, now);
           if (!result.ok) {
             payload = { content: `❌ ${result.reason}`, components: [] };
           } else {
@@ -1488,7 +1492,11 @@ function lines(value: string): string[] {
  * director saying what they saw, in their own words, and a form would flatten
  * that into the same four paragraphs every time.
  */
-function noteModal(dancer: string, round: Round): unknown {
+/**
+ * A director's own note, opened with what they last wrote. Notes are per
+ * director, so this only ever shows the person their own words back.
+ */
+function noteModal(dancer: string, round: Round, current?: string): unknown {
   return {
     type: InteractionResponseType.MODAL,
     data: {
@@ -1509,6 +1517,7 @@ function noteModal(dancer: string, round: Round): unknown {
                   : "What stood out, and what didn't. Specific beats general.",
               max_length: MODAL_TEXT_LIMIT,
               required: true,
+              ...(current ? { value: current.slice(0, MODAL_TEXT_LIMIT) } : {}),
             },
           ],
         },
@@ -1517,14 +1526,26 @@ function noteModal(dancer: string, round: Round): unknown {
   };
 }
 
-function feedbackModal(dancer: string, cohort: "new" | "returning"): unknown {
+/**
+ * Round 0's one shared document. **Opened with what's already there**, because
+ * there is only one: "Rewrite" used to open an empty form, so adding a line
+ * meant retyping all of it, and saving silently replaced the other director's
+ * text. Now either of you edits the same words.
+ */
+function feedbackModal(
+  dancer: string,
+  cohort: "new" | "returning",
+  current?: { content: string; strengths: string[]; growthAreas: string[] },
+): unknown {
   const against =
     cohort === "returning" ? "this season" : "the cover they sent";
+  const filled = (text: string | undefined) =>
+    text ? { value: text.slice(0, MODAL_TEXT_LIMIT) } : {};
   return {
     type: InteractionResponseType.MODAL,
     data: {
       custom_id: diamondsCustomId("doc-save", dancer),
-      title: "Round 0 feedback",
+      title: current ? "Round 0 feedback — editing" : "Round 0 feedback",
       components: [
         {
           type: ComponentType.ACTION_ROW,
@@ -1537,6 +1558,7 @@ function feedbackModal(dancer: string, cohort: "new" | "returning"): unknown {
               placeholder: `What you saw in ${against}. Specific beats general.`,
               max_length: MODAL_TEXT_LIMIT,
               required: true,
+              ...filled(current?.content),
             },
           ],
         },
@@ -1551,6 +1573,7 @@ function feedbackModal(dancer: string, cohort: "new" | "returning"): unknown {
               placeholder: `What stood out in ${against}.`,
               max_length: MODAL_TEXT_LIMIT,
               required: true,
+              ...filled(current?.strengths.join("\n")),
             },
           ],
         },
@@ -1565,6 +1588,7 @@ function feedbackModal(dancer: string, cohort: "new" | "returning"): unknown {
               placeholder: "Keep it to what one piece in three days could show movement on.",
               max_length: MODAL_TEXT_LIMIT,
               required: true,
+              ...filled(current?.growthAreas.join("\n")),
             },
           ],
         },
