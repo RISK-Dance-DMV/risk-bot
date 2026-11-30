@@ -1,0 +1,66 @@
+# Deploys the Worker whenever main changes, so a change merged from a phone goes
+# live without anyone running `npm run deploy` on a laptop.
+#
+# Typecheck and tests run first, and a failure stops the deploy: what's running
+# stays what was running.
+#
+# Skips pushes that can't change the Worker — docs, the Apps Script, and the
+# weekly keepalive commit, which would otherwise redeploy every Monday for
+# nothing.
+#
+# Slash commands are a separate step, run by hand: the Actions tab -> deploy ->
+# Run workflow, with "register" ticked. Only needed when a command definition in
+# src/commands/definitions.ts changes.
+#
+# Secrets, added by hand under Settings -> Secrets and variables -> Actions:
+#   CLOUDFLARE_API_TOKEN   a Cloudflare API token from the "Edit Cloudflare
+#                          Workers" template
+#   CLOUDFLARE_ACCOUNT_ID  the account the Worker lives in
+#   DISCORD_BOT_TOKEN      only for "register"
+name: deploy
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - ".keepalive"
+      - "apps-script/**"
+  workflow_dispatch:
+    inputs:
+      register:
+        description: "Also register slash commands (only after changing a command definition)"
+        type: boolean
+        default: false
+
+# One deploy at a time, and a newer push waits for the one in flight rather than
+# racing it.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Deploy the Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy
+      - name: Register slash commands
+        if: ${{ inputs.register }}
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: npm run register

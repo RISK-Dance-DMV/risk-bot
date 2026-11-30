@@ -1,5 +1,6 @@
 import type { Env } from "../env";
 import { matchChannel, type ChannelLike } from "./channelName";
+import { splitPayload } from "./split";
 import type { MessagePayload } from "./types";
 
 const API = "https://discord.com/api/v10";
@@ -244,6 +245,10 @@ export async function followUp(
  * routinely have DMs from server members turned off, and that is not a failure
  * of the thing that wanted to tell them something. Callers fall back to saying
  * it somewhere the person can actually see.
+ *
+ * Content over Discord's 2000-character limit is sent as several messages in
+ * order, with any buttons under the last one. Without that, a long result was
+ * refused by Discord and reported here as closed DMs.
  */
 export async function sendDirectMessage(
   env: Env,
@@ -257,7 +262,9 @@ export async function sendDirectMessage(
     });
     const channel = (await res.json()) as { id?: string };
     if (!channel.id) return false;
-    await postMessage(env, channel.id, payload);
+    for (const part of splitPayload(payload)) {
+      await postMessage(env, channel.id, part);
+    }
     return true;
   } catch (err) {
     console.error("DM failed", userId, err);
