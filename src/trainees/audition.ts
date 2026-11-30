@@ -18,6 +18,8 @@ import type { Decision } from "../applications/decision";
  * What a trainee can audition for. Not Clubs — that's the trainee unit they're
  * already in, and they keep it until they hold both Hearts and Spades.
  */
+import { askOpen, type TimeAsk } from "../auditions/extensions";
+
 export const AUDITION_TARGETS = ["Hearts", "Spades"] as const;
 
 export function isAuditionTarget(value: string): boolean {
@@ -29,19 +31,11 @@ export type ProposalStatus = "proposed" | "approved" | "another-song" | "decline
 
 export type AuditionResult = "pass" | "fail";
 
-export interface ExtensionRequest {
-  reason: string;
-  /** How many days they asked for. The coach grants this, or denies it. */
-  days: number;
-  at: string;
-  /** Absent while the coach hasn't answered. */
-  granted?: boolean;
-  by?: string;
-  answeredAt?: string;
-  /** Why it was refused. Required on a denial, for the same reason a rejected
-   * proposal carries one: "no" without a reason just invites asking again. */
-  note?: string;
-}
+/**
+ * A trainee's request for more days. The rules for asking, answering and
+ * closing one are shared with Diamonds, in `auditions/extensions.ts`.
+ */
+export type ExtensionRequest = TimeAsk;
 
 /** What a trainee may ask for. A month is already a conversation, not a form. */
 export const MAX_EXTENSION_DAYS = 30;
@@ -175,10 +169,6 @@ export function dueDateFrom(approvedOn: string, auditionDays: number): string {
   return addDays(approvedOn, auditionDays);
 }
 
-export function extendedDeadline(from: string, extensionDays: number): string {
-  return addDays(from, extensionDays);
-}
-
 /**
  * When an unsubmitted audition lapses.
  *
@@ -236,9 +226,5 @@ export function isProposalClosed(audition: AuditionRecord): boolean {
  * test, the same bug Diamonds had.
  */
 export function extensionPending(audition: AuditionRecord): boolean {
-  return (
-    !!audition.extension &&
-    audition.extension.granted === undefined &&
-    auditionState(audition) === "approved"
-  );
+  return askOpen(audition.extension, auditionState(audition) === "approved");
 }
