@@ -516,7 +516,7 @@ export async function submit(
   // to ask for. Closed rather than left pending, where it hid the Ask button and
   // blocked asking in the next round.
   const updated: DiamondsRecord =
-    requestPending(submitted) && submitted.request!.round === round
+    requestPending(record) && record.request!.round === round
       ? { ...submitted, request: { ...submitted.request!, voidedAt: now.toISOString() } }
       : submitted;
 
