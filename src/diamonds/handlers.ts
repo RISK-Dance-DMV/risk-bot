@@ -80,6 +80,7 @@ import {
   noteRound,
   register,
   scoreRound,
+  readBackDigest,
   sendResult,
   startWindow,
   submit,
@@ -985,8 +986,18 @@ export async function handleDiamondsComponent(
   }
 
   if (action === "send") {
-    const dancer = arg;
-    if (!/^\d{15,}$/.test(dancer)) return json(ephemeral("That button has gone stale."));
+    // `dancer:round:digest`. A bare id is a read-back from before Send checked
+    // what it was sending, so it is treated as stale rather than trusted.
+    const [dancer, roundText, digest] = arg.split(":");
+    const round = parseRound(roundText ?? "");
+    if (!dancer || !/^\d{15,}$/.test(dancer) || round === null || !digest) {
+      return json(
+        ephemeral(
+          "⏳ **Out of date — nothing was sent.** Press **Read back & send** on " +
+            "the card again to read the latest version and send it.",
+        ),
+      );
+    }
 
     // Replaces the preview, so a result that has gone out can't be sent twice
     // by someone scrolling back to an old ephemeral message.
@@ -1003,6 +1014,7 @@ export async function handleDiamondsComponent(
             panels,
             policy,
             now,
+            { round, digest },
           );
           payload = result.ok
             ? {
@@ -1012,7 +1024,8 @@ export async function handleDiamondsComponent(
                   `by, so a later change to the bar won't rewrite it.` +
                   (result.outcome === "advanced"
                     ? `\nTheir final piece is the next thing they're waiting on.`
-                    : ""),
+                    : "") +
+                  (result.warning ? `\n⚠️ ${result.warning}` : ""),
                 components: [],
               }
             : { content: `❌ ${result.reason}`, components: [] };
@@ -1189,7 +1202,12 @@ async function resultPreview(
             type: ComponentType.BUTTON,
             style: ButtonStyle.DANGER,
             label: "Send this result",
-            custom_id: diamondsCustomId("send", dancer),
+            // What was read back travels with the button, so Send can refuse
+            // if anything changed before it was pressed.
+            custom_id: diamondsCustomId(
+              "send",
+              `${dancer}:${round}:${readBackDigest(round, settled.outcome, notes)}`,
+            ),
           },
         ],
       },

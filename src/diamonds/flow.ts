@@ -265,7 +265,17 @@ export async function register(
   const base: DiamondsRecord = resumed
     ? { ...resumed.record, displayName }
     : existing
-      ? { ...existing, displayName, withdrawnAt: undefined }
+      ? {
+          ...existing,
+          displayName,
+          withdrawnAt: undefined,
+          // A member put on the books with `/diamonds grant` has a record but
+          // has never registered, so this *is* their registration. Without the
+          // date, nothing knew a renewal was underway: the 60 days never ran,
+          // renewal notices kept coming mid-audition, and the role could come
+          // off on their date while they were still being judged.
+          registeredAt: existing.registeredAt ?? now.toISOString(),
+        }
       : { discordId, displayName, cohort, registeredAt: now.toISOString(), rounds: {} };
 
   // Only ever set here, and only on: a registration that doesn't ask for
@@ -409,8 +419,8 @@ export async function startWindow(
   const record = await getRecord(env, discordId);
   if (!record) return { ok: false, reason: "You're not registered for this audition." };
 
-  const expired = runOut(record, policy, now);
-  if (expired) return expired;
+  const closed = closedFor(record, policy, now);
+  if (closed) return closed;
 
   const allowed = canStartWindow(record, round, policy.windowDays, now);
   if (!allowed.ok) return { ok: false, reason: allowed.reason };
@@ -450,8 +460,8 @@ export async function submit(
     };
   }
 
-  const expired = runOut(record, policy, now);
-  if (expired) return expired;
+  const closed = closedFor(record, policy, now);
+  if (closed) return closed;
 
   const entry = roundOf(record, round);
   // Round 0 has no window of its own — a cover is a thing you send when you
@@ -701,6 +711,18 @@ export async function assignPiece(
   // point; the order they do the two in no longer matters.
   const held = round === 1 && !!record.document && !record.document.deliveredAt;
 
+  // Over is over: a piece for somebody who has withdrawn, run out of time or
+  // already been given their result would DM them about a round they're not in.
+  if (auditionFinished(record)) {
+    return {
+      ok: false,
+      reason:
+        `<@${discordId}>'s audition has finished (withdrawn, out of time, or ` +
+        `resulted), so there's no round to put a piece up for. \`/diamonds add\` ` +
+        `puts them back on if that's what you mean.`,
+    };
+  }
+
   const entry = roundOf(record, round);
   if (entry.windowOpenedAt) {
     return {
@@ -757,9 +779,27 @@ export async function assignPiece(
         warning: delivered.reached
           ? undefined
           : `Piece is up, but couldn't DM <@${discordId}> — so their feedback hasn't ` +
-            `gone and Round 1 hasn't opened. Fix their DMs and run this again.`,
+            `gone and Round 1 hasn't opened. Fix their DMs, then press their Round 0 ` +
+            `verdict again to send it.`,
       };
     }
+  }
+
+  // **Round 1 is not announced before Round 0 is decided.** Putting the piece up
+  // early is fine — it's how a director gets ahead — but telling the dancer
+  // about "Round 1" before both verdicts and the feedback are in told them they
+  // had passed before anybody had decided it. The piece waits, and goes out
+  // with their Round 0 result: one message, in the right order.
+  // Either mark counts as delivered: older records carry only the document's.
+  if (round === 1 && !roundOf(updated, 0).resultSentAt && !updated.document?.deliveredAt) {
+    return {
+      ok: true,
+      record: updated,
+      warning:
+        `Piece saved, and <@${discordId}> hasn't been told — Round 0 isn't decided ` +
+        `yet. It goes out with their Round 0 result once both verdicts and the ` +
+        `feedback are in.`,
+    };
   }
 
   const reached = await tell(env, updated, round, timeline, policy, now);
@@ -965,6 +1005,17 @@ export async function fileFeedback(
     };
   }
 
+  // Once it has gone out it is their result, not a draft. Filing again used to
+  // send them a second "Round 0 — your result" with different words.
+  if (roundOf(record, 0).resultSentAt || record.document?.deliveredAt) {
+    return {
+      ok: false,
+      reason:
+        `<@${discordId}>'s Round 0 feedback has already been sent, so it can't be ` +
+        `rewritten. Anything to add can go in Round 1's notes.`,
+    };
+  }
+
   const checked = validateDocument(input);
   if (!checked.ok) return { ok: false, reason: checked.reason };
 
@@ -986,7 +1037,7 @@ export async function fileFeedback(
   // moment the second verdict lands.
   const ready = documentReady(written, policy.minScores);
   if (!ready.ok) {
-    await putRecord(env, written);
+    await putMerged(env, record, written, by);
     // The card says whether the document exists, so it changes here too — a
     // held document is the state a director most needs to see from across the
     // channel.
@@ -995,7 +1046,7 @@ export async function fileFeedback(
   }
 
   const delivered = await deliverDocument(env, written, policy, at);
-  await putRecord(env, delivered.record);
+  delivered.record = await putMerged(env, record, delivered.record, by);
   await refreshReviewCard(env, delivered.record, 0, policy);
   if (!delivered.reached) await dmClosed(env, discordId, "their Round 0 result");
   return {
@@ -1139,6 +1190,8 @@ export async function askForDays(
 ): Promise<FlowResult> {
   const record = await getRecord(env, discordId);
   if (!record) return { ok: false, reason: "You're not registered for this audition." };
+  const closed = closedFor(record, policy, now);
+  if (closed) return closed;
   if (requestPending(record)) {
     return {
       ok: false,
@@ -1303,12 +1356,45 @@ export async function answerAsk(
  * the only thing that can help is somebody who can put them back on the list —
  * and they would much rather do that than have this be the end of it.
  */
+/**
+ * Why a dancer can't act on their audition any more, or nothing if they can.
+ *
+ * Shared by starting, submitting and asking for time. Each used to check only
+ * the clock, and the clock stops counting once the sweep has recorded the
+ * expiry — so an expired, withdrawn or finished audition could be started and
+ * submitted to again from an old button, revealing the piece.
+ */
+function closedFor(
+  record: DiamondsRecord,
+  policy: DiamondsPolicy,
+  now: Date,
+): { ok: false; reason: string } | undefined {
+  if (record.withdrawnAt) {
+    return { ok: false, reason: "You've withdrawn from this audition, so there's nothing to do here." };
+  }
+  if (record.expiredAt) return runOutMessage(record, policy);
+  if (auditionResulted(record)) {
+    return {
+      ok: false,
+      reason: "This audition has finished. `/diamonds status` has how it ended.",
+    };
+  }
+  return runOut(record, policy, now);
+}
+
 function runOut(
   record: DiamondsRecord,
   policy: DiamondsPolicy,
   now: Date,
 ): { ok: false; reason: string } | undefined {
   if (!runExpired(record, policy.runDays, now)) return undefined;
+  return runOutMessage(record, policy);
+}
+
+function runOutMessage(
+  record: DiamondsRecord,
+  policy: DiamondsPolicy,
+): { ok: false; reason: string } {
   const ends = runEndsAt(record, policy.runDays)!;
   const unix = Math.floor(new Date(ends).getTime() / 1000);
   return {
@@ -1376,6 +1462,23 @@ async function judgesDiamonds(
 /* -------------------------------------------------------------------------- */
 /* The daily sweep                                                             */
 /* -------------------------------------------------------------------------- */
+
+/**
+ * A granted member who has started a renewal but has no registration date.
+ *
+ * Granted means `memberSince` with no `registeredAt`. Started means the record
+ * has any round activity — registering posts the Round 0 card, so even a
+ * returning member who owes no cover has a Round 0 entry. Finished auditions are
+ * left alone: they aren't a renewal in progress.
+ */
+export function needsRenewalDate(record: DiamondsRecord): boolean {
+  return (
+    !!record.memberSince &&
+    !record.registeredAt &&
+    Object.keys(record.rounds).length > 0 &&
+    !auditionFinished(record)
+  );
+}
 
 /**
  * The daily pass. Everything in it is keyed to one person's own dates, because
@@ -1464,6 +1567,19 @@ export async function runDiamondsSweep(
     // reminder again tomorrow.
     let current = record;
     let spoke = false;
+
+    // **One-time repair, harmless to repeat.** Members put on the books with
+    // `/diamonds grant` used to register for their renewal without getting a
+    // registration date, so nothing knew a renewal was underway — renewal
+    // notices kept coming and the role could lapse mid-audition. `register`
+    // sets the date now, but people who registered before that fix won't run
+    // it again. Given today's date rather than a guessed earlier one: an
+    // earlier date could expire somebody's 60 days on the spot, and the clock
+    // they never had should start when it starts working, not before.
+    if (needsRenewalDate(current)) {
+      current = { ...current, registeredAt: now.toISOString() };
+      await putRecord(env, current);
+    }
 
     // Anything that has been sitting on a director's desk longer than the
     // turnaround we promised. Collected here and sent as one message after the
@@ -1936,7 +2052,7 @@ export async function scoreRound(
     }
   }
 
-  await putRecord(env, updated);
+  updated = await putMerged(env, record, updated, by);
   await refreshReviewCard(env, updated, round, policy);
   return {
     ok: true,
@@ -1989,10 +2105,14 @@ export async function noteRound(
   if (!note) return { ok: false, reason: "Nothing written." };
 
   const entry = roundOf(record, round);
-  const updated = withRound(record, round, {
-    feedback: { ...(entry.feedback ?? {}), [by]: { text: note, at: now.toISOString() } },
-  });
-  await putRecord(env, updated);
+  const updated = await putMerged(
+    env,
+    record,
+    withRound(record, round, {
+      feedback: { ...(entry.feedback ?? {}), [by]: { text: note, at: now.toISOString() } },
+    }),
+    by,
+  );
 
   return {
     ok: true,
@@ -2000,6 +2120,60 @@ export async function noteRound(
     round,
     sealed: !feedbackRevealed(updated, round, policy),
   };
+}
+
+/**
+ * Writes a director's change without erasing the other director's.
+ *
+ * Every write here is the whole record, read at the start of the action and
+ * put at the end — and scoring can DM somebody in between. So two directors
+ * acting close together each saved their own copy, and the second put erased
+ * the first one's ballot, note or document with nothing said. This re-reads the
+ * record just before writing and carries over what *other* directors added in
+ * the meantime: their ballots and notes, and the Round 0 document if this
+ * action didn't touch it.
+ *
+ * It narrows the gap to the time between one read and one write, rather than
+ * closing it: KV has no compare-and-set. With two people pressing buttons by
+ * hand, that's the gap that was being hit.
+ */
+async function putMerged(
+  env: Env,
+  before: DiamondsRecord,
+  ours: DiamondsRecord,
+  by: string,
+): Promise<DiamondsRecord> {
+  const fresh = await getRecord(env, ours.discordId);
+  if (!fresh) {
+    await putRecord(env, ours);
+    return ours;
+  }
+  const merged: DiamondsRecord = { ...ours, rounds: { ...ours.rounds } };
+  for (const round of [0, 1, 2] as Round[]) {
+    const mine = roundOf(ours, round);
+    const theirs = roundOf(fresh, round);
+    const ballots = othersInto(mine.ballots, theirs.ballots, by);
+    const feedback = othersInto(mine.feedback, theirs.feedback, by);
+    if (ballots !== mine.ballots || feedback !== mine.feedback) {
+      merged.rounds[round] = { ...mine, ballots, feedback };
+    }
+  }
+  if (ours.document === before.document && fresh.document !== before.document) {
+    merged.document = fresh.document;
+  }
+  await putRecord(env, merged);
+  return merged;
+}
+
+/** `mine`, plus every entry in `theirs` written by somebody other than `by`. */
+function othersInto<T>(
+  mine: Record<string, T> | undefined,
+  theirs: Record<string, T> | undefined,
+  by: string,
+): Record<string, T> | undefined {
+  const others = Object.entries(theirs ?? {}).filter(([who]) => who !== by);
+  if (others.length === 0) return mine;
+  return { ...(mine ?? {}), ...Object.fromEntries(others) };
 }
 
 /**
@@ -2019,6 +2193,66 @@ export async function sendResult(
   ctx: PanelContext,
   policy: DiamondsPolicy,
   now: Date,
+  expected?: ReadBack,
+): Promise<FlowResult & { round?: Round; outcome?: RoundOutcome }> {
+  // One send at a time per dancer. Two presses of Send — a double tap on a slow
+  // button, or both directors from their own read-backs — used to both pass the
+  // "not sent yet" check and both DM. KV has no compare-and-set, so this is a
+  // short-lived marker rather than a true lock, but the presses that matter
+  // come from the same people in the same place seconds apart, and that is the
+  // case it closes.
+  const lock = `${SEND_LOCK_PREFIX}${discordId}`;
+  if (await env.KV.get(lock)) {
+    return {
+      ok: false,
+      reason:
+        `<@${discordId}>'s result is being sent right now. Check ` +
+        `\`/diamonds roster\` in a minute rather than pressing Send again.`,
+    };
+  }
+  await env.KV.put(lock, now.toISOString(), { expirationTtl: 60 });
+  try {
+    return await sendResultUnlocked(env, discordId, directorIds, ctx, policy, now, expected);
+  } finally {
+    await env.KV.delete(lock);
+  }
+}
+
+const SEND_LOCK_PREFIX = "dia:sending:";
+
+/**
+ * What a director read back, so Send can refuse to send anything else.
+ *
+ * The round, and a digest of the outcome and the written feedback — the two
+ * things that change what the dancer is told. Not the full message text, which
+ * carries a "come back from" date that moves every second.
+ */
+export interface ReadBack {
+  round: Round;
+  digest: string;
+}
+
+/** FNV-1a, twice over, as 16 hex characters. Not security: change detection. */
+export function readBackDigest(round: Round, outcome: string, feedback: string): string {
+  const text = `${round}|${outcome}|${feedback}`;
+  let a = 0x811c9dc5;
+  let b = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ c, 0x811c9dc5) >>> 0;
+  }
+  return a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0");
+}
+
+async function sendResultUnlocked(
+  env: Env,
+  discordId: string,
+  directorIds: readonly string[],
+  ctx: PanelContext,
+  policy: DiamondsPolicy,
+  now: Date,
+  expected: ReadBack | undefined,
 ): Promise<FlowResult & { round?: Round; outcome?: RoundOutcome }> {
   const record = await getRecord(env, discordId);
   if (!record) {
@@ -2067,6 +2301,26 @@ export async function sendResult(
     };
   }
 
+  // **Only what was read back goes out.** Between a read-back and the press of
+  // Send, the other director can rescore (allowed until it's sent), add or
+  // change a note, or someone can move the bar — and before this, Send quietly
+  // sent the new version, possibly with the opposite outcome, that nobody had
+  // read. A preview from an earlier round would send whichever round was
+  // current. Both now refuse and ask for a fresh read-back.
+  if (expected) {
+    const digest = readBackDigest(round, settled.outcome, written);
+    if (expected.round !== round || expected.digest !== digest) {
+      return {
+        ok: false,
+        reason:
+          `⏳ **Out of date — nothing was sent.** <@${discordId}>'s Round ${round} ` +
+          `result changed after this was read back (a ballot, a note or the bar ` +
+          `moved). Press **Read back & send** on the card again to read the ` +
+          `latest version and send it.`,
+      };
+    }
+  }
+
   const at = now.toISOString();
 
   // Membership is written *before* the message goes, so the message can say the
@@ -2092,13 +2346,18 @@ export async function sendResult(
   // been decided should still reach them if Discord is having a bad minute.
   // A director is told instead; they can add it by hand.
   let roleAdded = true;
+  // Whether this send is what put the role on, so a DM that then fails can take
+  // it back off. A renewing member already had it, and keeps it.
+  let roleToUndo: string | undefined;
   if (passed) {
     const roleId = await getDiamondsRoleId(env);
     if (!roleId) {
       roleAdded = false;
     } else {
+      const heldBefore = (await memberRoles(env, env.GUILD_DANCE_ID, discordId))?.includes(roleId);
       try {
         await addRole(env, env.GUILD_DANCE_ID, discordId, roleId);
+        if (heldBefore === false) roleToUndo = roleId;
       } catch (err) {
         console.error("diamonds role", err);
         roleAdded = false;
@@ -2122,6 +2381,18 @@ export async function sendResult(
     components: resultComponents(promoted, round, settled),
   });
   if (!reached) {
+    // Nothing is recorded as sent, so nothing records the membership either —
+    // and a role left on with no date behind it is one the sweep never
+    // enforces. Off again, until the result actually reaches them.
+    let roleStuck = false;
+    if (roleToUndo) {
+      try {
+        await removeRole(env, env.GUILD_DANCE_ID, discordId, roleToUndo);
+      } catch (err) {
+        console.error("diamonds role undo", err);
+        roleStuck = true;
+      }
+    }
     await dmClosed(env, discordId, `their Round ${round} result`);
     return {
       ok: false,
@@ -2129,7 +2400,11 @@ export async function sendResult(
         `Couldn't DM <@${discordId}>, so nothing has been recorded as sent — a ` +
         `result marked sent that never arrived is the worst of both. I've put ` +
         `the details in #${env.CH_DIRECTORS_CONFIRMATION}; try again once their ` +
-        `DMs are open.`,
+        `DMs are open.` +
+        (roleStuck
+          ? ` ⚠️ The Diamonds role went on and I couldn't take it back off — ` +
+            `remove it by hand until the result is sent.`
+          : ""),
     };
   }
 
@@ -2142,5 +2417,15 @@ export async function sendResult(
   await putRecord(env, updated);
   await refreshReviewCard(env, updated, round, policy);
 
-  return { ok: true, record: updated, round, outcome: settled.outcome };
+  return {
+    ok: true,
+    record: updated,
+    round,
+    outcome: settled.outcome,
+    warning:
+      passed && !roleAdded
+        ? `The result went out, but **the Diamonds role didn't go on** — usually ` +
+          `the bot's role sits below it in Server Settings → Roles. Add it by hand.`
+        : undefined,
+  };
 }
