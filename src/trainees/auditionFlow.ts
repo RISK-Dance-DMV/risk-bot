@@ -27,6 +27,13 @@ import {
 import { isEnabled } from "../config/flags";
 import { getNumber } from "../config/settings";
 import {
+  answered,
+  answerRefusal,
+  askRefusal,
+  extendDeadline,
+  voided,
+} from "../auditions/extensions";
+import {
   addRole,
   archiveThread,
   memberRoles,
@@ -45,7 +52,6 @@ import {
   MAX_EXTENSION_DAYS,
   deadline,
   dueDateFrom,
-  extendedDeadline,
   extensionPending,
   hasLapsed,
   isUnresolved,
@@ -698,10 +704,8 @@ export async function requestExtension(
   if (extensionPending(audition)) {
     return { ok: false, reason: "You've already asked — a coach hasn't answered yet." };
   }
-  if (!reason.trim()) return { ok: false, reason: "Say why, so a coach can answer." };
-  if (!Number.isInteger(days) || days < 1 || days > MAX_EXTENSION_DAYS) {
-    return { ok: false, reason: `Ask for between 1 and ${MAX_EXTENSION_DAYS} days.` };
-  }
+  const invalid = askRefusal(days, reason, MAX_EXTENSION_DAYS);
+  if (invalid) return { ok: false, reason: invalid };
 
   const updated: AuditionRecord = {
     ...audition,
@@ -729,14 +733,12 @@ export async function answerExtension(
     return { ok: false, reason: "There's no extension request waiting on this one." };
   }
 
-  const now = new Date().toISOString();
-  const extension = {
-    ...audition.extension!,
-    granted,
-    by: coachId,
-    answeredAt: now,
-    ...(note.trim() ? { note: note.trim() } : {}),
-  };
+  const unanswerable = answerRefusal(granted, note);
+  if (unanswerable) return { ok: false, reason: unanswerable };
+
+  const at = new Date();
+  const now = at.toISOString();
+  const extension = answered(audition.extension!, granted, coachId, at, note);
 
   if (!granted) {
     const denied: AuditionRecord = { ...audition, extension };
@@ -758,9 +760,15 @@ export async function answerExtension(
   // fallback for a request made before the field existed.
   const days = audition.extension?.days ?? (await getNumber(env, "extension_days"));
   // Extended from the existing deadline, not from today: asking early should
-  // not be worth less than asking late.
-  const from = deadline(audition) ?? now;
-  const extendedTo = extendedDeadline(from, days);
+  // not be worth less than asking late. So grants add up, and one that would
+  // still leave the deadline behind us is refused — the shared rule, in
+  // `auditions/extensions.ts`.
+  const moved = extendDeadline(deadline(audition) ?? now, days, at);
+  if (!moved.ok) {
+    await putAudition(env, { ...audition, extension: voided(audition.extension!, at) });
+    return { ok: false, reason: `${moved.reason} Their request is closed.` };
+  }
+  const extendedTo = moved.deadline;
   const updated: AuditionRecord = { ...audition, extension, extendedTo };
   await commit(
     env,

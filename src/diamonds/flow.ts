@@ -23,6 +23,13 @@
  * until DEC 14 and Round 2's not until JAN 16, and the pure core already holds
  * the decisions (`advancesRound1`, `round2Outcome`) for when they are.
  */
+import {
+  answered as answeredAsk,
+  answerRefusal,
+  askRefusal,
+  extendDeadline,
+  voided,
+} from "../auditions/extensions";
 import { getDirectorIds } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import {
@@ -517,7 +524,7 @@ export async function submit(
   // blocked asking in the next round.
   const updated: DiamondsRecord =
     requestPending(record) && record.request!.round === round
-      ? { ...submitted, request: { ...submitted.request!, voidedAt: now.toISOString() } }
+      ? { ...submitted, request: voided(submitted.request!, now) }
       : submitted;
 
   // Written before the card is posted, and written again if the post gives us
@@ -1016,9 +1023,6 @@ export async function grantExtension(
   policy: DiamondsPolicy,
   now = new Date(),
 ): Promise<FlowResult> {
-  if (!Number.isFinite(days) || days <= 0) {
-    return { ok: false, reason: "Days has to be a positive number." };
-  }
   const record = await getRecord(env, discordId);
   if (!record) {
     return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
@@ -1037,24 +1041,14 @@ export async function grantExtension(
     return { ok: false, reason: `<@${discordId}> has already submitted Round ${round}.` };
   }
 
-  // **Added to, never replaced.** A second grant used to overwrite the first,
-  // so 5 extra days followed by 1 more left a window with 1 — closing on a date
-  // that had already gone, with "That's granted" in the DM. The total is what
-  // the window runs to; this grant is how much it moved.
-  const total = (entry.extension?.days ?? 0) + days;
-
-  // And only while there's time left to use it. Closed means closed: extra time
-  // is asked for while the window is open, and a grant landing after it shut
-  // would hand back a window that's already over.
-  const wouldClose = windowClosesAt({ ...entry, extension: { days: total, reason, by, at: "" } }, policy.windowDays)!;
-  if (new Date(wouldClose).getTime() <= now.getTime()) {
-    return {
-      ok: false,
-      reason:
-        `<@${discordId}>'s Round ${round} window has already closed, so there's ` +
-        `nothing left to extend.`,
-    };
+  // Added to, never replaced, and refused if even the extended close has gone
+  // — the shared rule, in `auditions/extensions.ts`. The record keeps the total
+  // days beside the open time, which is how the window's close is computed.
+  const moved = extendDeadline(windowClosesAt(entry, policy.windowDays)!, days, now);
+  if (!moved.ok) {
+    return { ok: false, reason: `<@${discordId}>'s Round ${round} window: ${moved.reason}` };
   }
+  const total = (entry.extension?.days ?? 0) + days;
 
   const updated = withRound(record, round, {
     extension: { days: total, reason, by, at: now.toISOString() },
@@ -1340,15 +1334,8 @@ export async function askForDays(
         "yet. Asking twice doesn't make it arrive twice.",
     };
   }
-  if (!Number.isInteger(days) || days < 1 || days > MAX_ASK_DAYS) {
-    return { ok: false, reason: `Ask for between 1 and ${MAX_ASK_DAYS} days.` };
-  }
-  if (!reason.trim()) {
-    return {
-      ok: false,
-      reason: "Say what's happened — a director is answering a person, not a form.",
-    };
-  }
+  const invalid = askRefusal(days, reason, MAX_ASK_DAYS);
+  if (invalid) return { ok: false, reason: invalid };
 
   // Only an open window. Nothing to extend otherwise, and that's a refusal
   // rather than a fallback to the 60 days: the 60 are generous enough that
@@ -1427,9 +1414,8 @@ export async function answerAsk(
   if (!requestPending(record)) {
     return { ok: false, reason: `There's no open request from <@${discordId}>.` };
   }
-  if (!granted && !note.trim()) {
-    return { ok: false, reason: "A denial needs a reason — they're told what you write." };
-  }
+  const unanswerable = answerRefusal(granted, note);
+  if (unanswerable) return { ok: false, reason: unanswerable };
 
   const ask = record.request!;
   if (granted) {
@@ -1448,7 +1434,7 @@ export async function answerAsk(
     // back, and the ask is closed with it: one nobody can grant used to stay
     // pending for good and block asking in the next round.
     if (!applied.ok) {
-      await putRecord(env, { ...record, request: { ...ask, voidedAt: now.toISOString() } });
+      await putRecord(env, { ...record, request: voided(ask, now) });
       return { ok: false, reason: `${applied.reason} Their request is closed.` };
     }
   }
@@ -1458,13 +1444,7 @@ export async function answerAsk(
   const after = (await getRecord(env, discordId)) ?? record;
   const answered: DiamondsRecord = {
     ...after,
-    request: {
-      ...ask,
-      granted,
-      by,
-      answeredAt: now.toISOString(),
-      ...(note.trim() ? { note: note.trim() } : {}),
-    },
+    request: answeredAsk(ask, granted, by, now, note),
   };
   await putRecord(env, answered);
 

@@ -41,6 +41,8 @@
  * Order is load-bearing wherever the four are read as a list — the card, the
  * ballot, `weightedScore` — so a readout never depends on object key order.
  */
+import { askOpen, type TimeAsk } from "../auditions/extensions";
+
 export const DIMENSIONS = [
   "technicality",
   "execution",
@@ -130,25 +132,14 @@ export const MAX_ASK_DAYS = 21;
  * decided to let back in; there is no way to request that and no command to
  * extend one.
  */
-export interface ExtensionAsk {
-  days: number;
-  reason: string;
-  at: string;
+/**
+ * A Diamonds request for more days. The shared rules for asking, answering
+ * and closing one are in `auditions/extensions.ts`; these are the fields only
+ * Diamonds needs beside them.
+ */
+export interface ExtensionAsk extends TimeAsk {
   /** The round whose window this is about. */
   round: Round;
-  /** Absent while no director has answered. */
-  granted?: boolean;
-  /**
-   * Closed without an answer, because there was nothing left to extend: the
-   * dancer submitted, or the window shut while the ask waited. Before this an
-   * ask nobody could grant stayed pending for good, hid the Ask button, and
-   * blocked asking in the next round.
-   */
-  voidedAt?: string;
-  by?: string;
-  answeredAt?: string;
-  /** Required on a denial: "no" with no reason just invites asking again. */
-  note?: string;
   /** The message in the review channel that carries the two buttons. */
   messageId?: string;
   channelId?: string;
@@ -537,11 +528,10 @@ export function runDaysLeft(
 /** An ask nobody has answered yet. */
 export function requestPending(record: DiamondsRecord): boolean {
   const ask = record.request;
-  if (!ask || ask.granted !== undefined || ask.voidedAt) return false;
-  // Read off the round as well as the marker, so asks left stuck before
-  // submitting started closing them are closed too: once that round's video is
-  // in, there's nothing left to extend.
-  return !roundOf(record, ask.round).submittedAt;
+  // Still waiting on a video for the round it's about. Read off the round as
+  // well as the marker, so asks left stuck before submitting started closing
+  // them are closed too.
+  return askOpen(ask, !!ask && !roundOf(record, ask.round).submittedAt);
 }
 
 /**
