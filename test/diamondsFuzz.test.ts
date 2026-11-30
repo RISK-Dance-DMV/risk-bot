@@ -19,10 +19,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 const discord = vi.hoisted(() => {
   const roles = new Map<string, Set<string>>();
   const dms: { to: string; content: string }[] = [];
+  /** Flipped per step: closed DMs are where role and record fell out of step. */
+  const failing = { dms: false };
   return {
     roles,
     dms,
+    failing,
     sendDirectMessage: async (_env: unknown, to: string, payload: { content?: string }) => {
+      if (failing.dms) return false;
       dms.push({ to, content: payload.content ?? "" });
       return true;
     },
@@ -408,6 +412,7 @@ async function play(seed: number): Promise<{ seed: number; trail: string[]; brok
     const jump = r.chance(0.03) ? r.int(10, 40) : r.chance(0.25) ? r.int(1, 2) : 0;
     now = new Date(now.getTime() + jump * 86400000 + r.int(0, 6) * 3600000);
     vi.setSystemTime(now);
+    discord.failing.dms = r.chance(0.12);
 
     const focus = r.pick(DANCERS);
     const guided = r.chance(0.65) ? progressStep(env, r, now, focus, await getRecord(env, focus)) : undefined;

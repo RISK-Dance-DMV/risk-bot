@@ -228,7 +228,17 @@ export function isProposalClosed(audition: AuditionRecord): boolean {
   );
 }
 
-/** An extension the coach hasn't answered yet. */
+/**
+ * An extension the coach hasn't answered yet — on an audition still waiting on
+ * a video. Once it's submitted, lapsed or decided there's no deadline left to
+ * move, so the question is closed whether or not anyone answered it: granting
+ * it then moved a finished audition's deadline. Found by the random-sequence
+ * test, the same bug Diamonds had.
+ */
 export function extensionPending(audition: AuditionRecord): boolean {
-  return !!audition.extension && audition.extension.granted === undefined;
+  return (
+    !!audition.extension &&
+    audition.extension.granted === undefined &&
+    auditionState(audition) === "approved"
+  );
 }

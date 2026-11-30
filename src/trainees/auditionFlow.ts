@@ -846,6 +846,22 @@ export async function reopenAudition(env: Env, auditionId: string): Promise<Flow
   if (!audition) return { ok: false, reason: "That audition is no longer on file." };
   if (!audition.lapsedOn) return { ok: false, reason: "That audition hasn't lapsed." };
 
+  // Only their latest. The bot follows one audition per trainee — the one they
+  // proposed last — so reopening an older one after they had proposed again
+  // left it open but unreachable: submissions went to the newer one, and
+  // proposing again opened a second audition beside it. Found by the
+  // random-sequence test.
+  const current = await currentAudition(env, audition.discordId);
+  if (current && current.auditionId !== audition.auditionId) {
+    return {
+      ok: false,
+      reason:
+        `<@${audition.discordId}> has proposed again since this lapsed, so this ` +
+        `one can't be reopened — it would sit beside the newer one. Work from ` +
+        `their latest proposal instead.`,
+    };
+  }
+
   const updated: AuditionRecord = {
     ...audition,
     lapsedOn: undefined,
