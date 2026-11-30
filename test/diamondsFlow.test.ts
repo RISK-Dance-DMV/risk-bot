@@ -10,6 +10,8 @@ const {
   removeRole,
   addRole,
   memberRoles,
+  createThreadOnMessage,
+  postMessage,
 } =
   vi.hoisted(() => ({
     sendDirectMessage: vi.fn(
@@ -58,6 +60,15 @@ const {
       ): Promise<void> => {},
     ),
     alertDirectors: vi.fn(async (_env: unknown, _content: string): Promise<void> => {}),
+    createThreadOnMessage: vi.fn(
+      async (_env: unknown, _channelId: string, _messageId: string, _name: string): Promise<string> =>
+        "thread1",
+    ),
+    postMessage: vi.fn(
+      async (_env: unknown, _channelId: string, _payload: unknown): Promise<{ id: string }> => ({
+        id: "msg2",
+      }),
+    ),
   }));
 vi.mock("../src/discord/rest", () => ({
   sendDirectMessage,
@@ -67,11 +78,14 @@ vi.mock("../src/discord/rest", () => ({
   removeRole,
   addRole,
   memberRoles,
+  createThreadOnMessage,
+  postMessage,
 }));
 
 import {
   activeRound,
   composeFeedback,
+  retryBlockedUntil,
   DEFAULT_WEIGHTS,
   feedbackRevealed,
   roundOf,
@@ -2115,11 +2129,36 @@ describe("extensions", () => {
         ),
       ]),
     );
-    const result = await grantExtension(env, "100", 1, 2, "sprained an ankle", "d1", POLICY);
+    const result = await grantExtension(
+      env, "100", 1, 2, "sprained an ankle", "d1", POLICY, new Date("2026-11-26T12:00:00Z"),
+    );
     expect(result.ok).toBe(true);
     const entry = roundOf((await getRecord(env, "100"))!, 1);
     expect(entry.extension?.days).toBe(2);
     expect(entry.remindedAt).toBeUndefined();
+  });
+
+  /** 5 extra days then 1 more is 6, not 1. */
+  it("adds a second grant to the first rather than replacing it", async () => {
+    const { env } = envWith(
+      Object.fromEntries([
+        seed(dancer({ rounds: { 1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-24T12:00:00.000Z" } } })),
+      ]),
+    );
+    const at = new Date("2026-11-26T12:00:00Z");
+    await grantExtension(env, "100", 1, 5, "ill", "d1", POLICY, at);
+    await grantExtension(env, "100", 1, 1, "still ill", "d2", POLICY, at);
+    expect(roundOf((await getRecord(env, "100"))!, 1).extension?.days).toBe(6);
+  });
+
+  it("won't extend a window that has already closed", async () => {
+    const { env } = envWith(
+      Object.fromEntries([
+        seed(dancer({ rounds: { 1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-24T12:00:00.000Z" } } })),
+      ]),
+    );
+    const late = await grantExtension(env, "100", 1, 1, "late", "d1", POLICY, new Date("2026-12-05T12:00:00Z"));
+    expect(late.ok).toBe(false);
   });
 
   it("won't extend a window nobody opened, and says what to do instead", async () => {
@@ -2693,7 +2732,7 @@ describe("feedback, for either cohort", () => {
         ),
       ]),
     );
-    const taken = await takePractice(env, "100");
+    const taken = await takePractice(env, "100", POLICY, new Date("2026-11-25T00:00:00Z"));
     expect(taken.ok).toBe(true);
     expect(taken.ok && taken.record.practiceFrom).toBe(1);
 
@@ -2710,7 +2749,7 @@ describe("feedback, for either cohort", () => {
 
   it("offers that to nobody else", async () => {
     const { env } = envWith(Object.fromEntries([seed(ready())]));
-    const result = await takePractice(env, "100");
+    const result = await takePractice(env, "100", POLICY, new Date("2026-11-25T00:00:00Z"));
     expect(result.ok).toBe(false);
     expect(result.ok === false && result.reason).toMatch(/haven.t got one/);
   });
@@ -4142,5 +4181,85 @@ describe("renewal date repair", () => {
 
   it("leaves a finished audition alone", () => {
     expect(needsRenewalDate(renewing({ withdrawnAt: "2026-12-01T00:00:00.000Z" }))).toBe(false);
+  });
+});
+
+describe("asking for time, then submitting anyway", () => {
+  it("closes the ask, so the next round can be asked about", async () => {
+    const { env } = envWith(
+      Object.fromEntries([
+        seed(
+          dancer({
+            rounds: { 0: zeroPassed(), 1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-24T12:00:00.000Z" } },
+            ...sealed,
+            document: feedbackSent(),
+            request: { days: 2, reason: "ill", at: "2026-11-25T00:00:00.000Z", round: 1 },
+          }),
+        ),
+      ]),
+    );
+    await submit(env, "100", 1, "https://v", TIMELINE, POLICY, new Date("2026-11-25T12:00:00Z"));
+    const stored = (await getRecord(env, "100"))!;
+    expect(stored.request?.voidedAt).toBeTruthy();
+    const answer = await answerAsk(env, "100", "d1", true, "", POLICY, new Date("2026-11-25T13:00:00Z"));
+    expect(answer.ok).toBe(false);
+  });
+});
+
+describe("the wait after a fail, when practice follows it", () => {
+  const failedThenPractised = (over: Partial<DiamondsRecord> = {}) =>
+    dancer({
+      practiceFrom: 2,
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-11-18T00:00:00.000Z" },
+        1: { outcome: "failed", resultSentAt: "2027-01-04T00:00:00.000Z" },
+        2: { outcome: "practice", resultSentAt: "2027-02-01T00:00:00.000Z" },
+      },
+      ...over,
+    });
+
+  it("still runs from the fail after the practice is finished", () => {
+    expect(retryBlockedUntil(failedThenPractised(), 6)).toBe("2027-07-04T00:00:00.000Z");
+  });
+
+  it("still runs from the fail when the practice is dropped", () => {
+    const dropped = failedThenPractised({
+      withdrawnAt: "2027-02-20T00:00:00.000Z",
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-11-18T00:00:00.000Z" },
+        1: { outcome: "failed", resultSentAt: "2027-01-04T00:00:00.000Z" },
+      },
+    });
+    expect(retryBlockedUntil(dropped, 6)).toBe("2027-07-04T00:00:00.000Z");
+  });
+});
+
+describe("one thread per audition", () => {
+  it("starts a thread on the first card and posts later rounds into it", async () => {
+    createThreadOnMessage.mockClear();
+    const { env } = envWith();
+    await register(env, "100", "Ada", "new", COVER, TIMELINE, POLICY, OPEN);
+    expect(createThreadOnMessage).toHaveBeenCalledTimes(1);
+    expect((await getRecord(env, "100"))!.reviewThreadId).toBe("thread1");
+
+    const record = (await getRecord(env, "100"))!;
+    const { env: later } = envWith(
+      Object.fromEntries([
+        seed({
+          ...record,
+          rounds: {
+            ...record.rounds,
+            0: { ...record.rounds[0]!, ...zeroPassed(), resultSentAt: "2026-11-18T00:00:00.000Z" },
+            1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-19T00:00:00.000Z" },
+          },
+          ...sealed,
+          document: feedbackSent(),
+        }),
+      ]),
+    );
+    postMessage.mockClear();
+    await submit(later, "100", 1, "https://v", TIMELINE, POLICY, new Date("2026-11-20T00:00:00Z"));
+    expect(postMessage).toHaveBeenCalledWith(later, "thread1", expect.anything());
+    expect(roundOf((await getRecord(later, "100"))!, 1).reviewChannelId).toBe("thread1");
   });
 });

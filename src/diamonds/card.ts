@@ -221,6 +221,27 @@ export function feedbackArrived(document: string, windowDays: number): MessagePa
 }
 
 /**
+ * A practice run's Round 0: the feedback, and no verdict, because there isn't
+ * one. It used to go out as the fail message — "we've decided not to take it
+ * through", with an offer to practise that they had already taken.
+ */
+export function feedbackPractice(document: string, windowDays: number): MessagePayload {
+  return {
+    content:
+      `**Round 0 — your feedback**\n\n` +
+      `Thanks for sending this in. This run is practice, so there's no pass or ` +
+      `fail — here's what we saw.\n\n` +
+      `${document}\n\n` +
+      `**Round 1 is Director's Choice** — a piece we've picked for you, based ` +
+      `on your feedback.\n` +
+      `${startWarning(ROUND_REVEAL[1], windowDays)}\n\n` +
+      `Press it when you've got ${windowDays} days to give it. Any questions, ` +
+      `just ask.`,
+    components: row(BUTTON.start(1)),
+  };
+}
+
+/**
  * A fail: everything at once, and a way to carry on anyway.
  *
  * Nothing is held back here, and that's the asymmetry. A pass holds the
@@ -510,16 +531,14 @@ export function roundPanel(
           ? `We'll come back within **${ctx.reviewMinDays}–${ctx.reviewMaxDays} days** with feedback and, if ` +
             `you're through, your final piece.`
           : `That's everything. We'll come back within **${ctx.reviewMinDays}–${ctx.reviewMaxDays} days**.`) +
-        `\nEveryone who submits gets feedback, whether or not they advance.`,
-      // Still replaceable while the window is open: the last one in is the one
-      // we watch, and someone who finds a better take at 1am shouldn't have to
-      // ask anybody.
-      components:
-        windowState(entry, ctx.windowDays, now) === "submitted" &&
-        windowClosesAt(entry, ctx.windowDays) &&
-        new Date(windowClosesAt(entry, ctx.windowDays)!).getTime() > now.getTime()
-          ? row(BUTTON.submit(false))
-          : undefined,
+        `\nEveryone who submits gets feedback, whether or not they advance.\n` +
+        `-# Sent the wrong link? Ask a director — they can see what's been submitted.`,
+      // No "Replace it" here. It was offered while the window stayed open, but
+      // submitting a timed round can't be replaced — and its button opened the
+      // form for whichever round came next, so a link meant to replace Round 1
+      // could land in Round 2. Asking a director is the honest route, and the
+      // rare one: by then they may already be watching it.
+      components: [],
     };
   }
 

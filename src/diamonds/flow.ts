@@ -28,9 +28,11 @@ import { isEnabled } from "../config/flags";
 import {
   addRole,
   alertDirectors,
+  createThreadOnMessage,
   editMessage,
   postToChannelByName,
   memberRoles,
+  postMessage,
   removeRole,
   sendDirectMessage,
 } from "../discord/rest";
@@ -90,6 +92,7 @@ import {
   cycleName,
   askCard,
   feedbackArrived,
+  feedbackPractice,
   feedbackRefused,
   resultComponents,
   resultMessage,
@@ -282,6 +285,26 @@ export async function register(
   // practice leaves an existing choice alone rather than silently undoing it,
   // because `/diamonds register` is also the "am I still on the list?" command
   // and running it twice shouldn't change what someone signed up for.
+  // Practice is chosen at the door — before anything has been judged. Switched
+  // on part-way through, it turned the rest of a real audition into practice:
+  // a pass would no longer count, and withdrawing or running out of time would
+  // no longer carry the wait.
+  if (practice && base.practiceFrom !== 0) {
+    const judged = ([0, 1, 2] as Round[]).some(
+      (round) =>
+        Object.keys(roundOf(base, round).ballots ?? {}).length > 0 ||
+        !!roundOf(base, round).resultSentAt,
+    );
+    if (judged) {
+      return {
+        ok: false,
+        reason:
+          "You're part-way through a judged audition, so it can't become practice " +
+          "now — practice is chosen when you register, before anything's been " +
+          "judged. Nothing has changed: you're still on the list as you were.",
+      };
+    }
+  }
   if (practice) base.practiceFrom = 0;
 
   // The cover, which is the registration. Only a newcomer owes one, and only if
@@ -389,10 +412,26 @@ export async function addEntry(
   };
 }
 
-export async function withdraw(env: Env, discordId: string): Promise<FlowResult> {
+export async function withdraw(
+  env: Env,
+  discordId: string,
+  now = new Date(),
+): Promise<FlowResult> {
   const record = await getRecord(env, discordId);
   if (!record) return { ok: false, reason: "You're not registered for this audition." };
-  const updated = { ...record, withdrawnAt: new Date().toISOString() };
+  // Only a running audition can be withdrawn from. On a finished one this used
+  // to stamp a fresh withdrawal — restarting the six-month wait from today, and
+  // turning a Diamond who had passed into "You've withdrawn".
+  if (auditionFinished(record)) {
+    return {
+      ok: false,
+      reason: record.withdrawnAt
+        ? "You've already withdrawn — there's nothing more to do."
+        : "This audition has already finished, so there's nothing to withdraw " +
+          "from. `/diamonds status` has how it ended.",
+    };
+  }
+  const updated = { ...record, withdrawnAt: now.toISOString() };
   await putRecord(env, updated);
   return { ok: true, record: updated };
 }
@@ -469,10 +508,17 @@ export async function submit(
   const allowed = round === 0 ? { ok: true as const } : canSubmit(entry, policy.windowDays, now);
   if (!allowed.ok) return { ok: false, reason: allowed.reason };
 
-  const updated = withRound(record, round, {
+  const submitted = withRound(record, round, {
     submissionUrl: link,
     submittedAt: now.toISOString(),
   });
+  // The video is in, so a request for more time on this round has nothing left
+  // to ask for. Closed rather than left pending, where it hid the Ask button and
+  // blocked asking in the next round.
+  const updated: DiamondsRecord =
+    requestPending(submitted) && submitted.request!.round === round
+      ? { ...submitted, request: { ...submitted.request!, voidedAt: now.toISOString() } }
+      : submitted;
 
   // Written before the card is posted, and written again if the post gives us
   // ids to keep. Two writes rather than one because the order matters: a
@@ -617,17 +663,51 @@ async function postReviewCard(
     return record;
   }
 
+  const card = renderReview(env, record, round, policy);
+
+  // Into their thread, if this audition has one. A thread that's gone (deleted,
+  // or locked) falls through to a fresh card in the channel and a new thread,
+  // rather than costing the card.
+  if (record.reviewThreadId) {
+    try {
+      const posted = await postMessage(env, record.reviewThreadId, card);
+      return withRound(record, round, {
+        reviewMessageId: posted.id,
+        reviewChannelId: record.reviewThreadId,
+      });
+    } catch (err) {
+      console.error("diamonds review card in thread", err);
+    }
+  }
+
   try {
     const posted = await postToChannelByName(
       env,
       env.GUILD_COMMUNITY_ID,
       env.CH_AUDITION_REVIEW,
-      renderReview(env, record, round, policy),
+      card,
     );
-    return withRound(record, round, {
-      reviewMessageId: posted.id,
-      reviewChannelId: posted.channelId,
-    });
+    // The thread starts on this card. Best-effort, like the other flows: a card
+    // without a thread is still a card, and losing the card because the thread
+    // failed would be the worse trade.
+    let threadId: string | undefined;
+    try {
+      threadId = await createThreadOnMessage(
+        env,
+        posted.channelId,
+        posted.id,
+        `${record.displayName ?? record.discordId} · Diamonds`,
+      );
+    } catch (err) {
+      console.error("diamonds review thread", err);
+    }
+    return {
+      ...withRound(record, round, {
+        reviewMessageId: posted.id,
+        reviewChannelId: posted.channelId,
+      }),
+      ...(threadId ? { reviewThreadId: threadId } : {}),
+    };
   } catch (err) {
     console.error("diamonds review card", err);
     await alertDirectors(
@@ -889,12 +969,27 @@ export async function assignToAll(
 
   for (const record of await allRecords(env)) {
     if (record.withdrawnAt) continue;
+    // Over is over: out of time, or already resulted.
+    if (auditionFinished(record)) {
+      skipped.push(record.discordId);
+      continue;
+    }
     const entry = roundOf(record, round);
     if (entry.windowOpenedAt || entry.submittedAt) {
       skipped.push(record.discordId);
       continue;
     }
-    if (roundOf(record, 1).outcome !== "advanced") {
+    // Everyone whose Round 1 has gone out and who carries on to Round 2:
+    // through on merit, or practising — from the start, or after a Round 1 fail
+    // they chose to dance on from. Only "advanced" used to count, so practice
+    // dancers sat on "waiting on us" until their 60 days ran out.
+    const one = roundOf(record, 1);
+    const carriesOn =
+      one.outcome === "advanced" ||
+      one.outcome === "practice" ||
+      (one.outcome === "failed" && record.practiceFrom === 2);
+    // An outcome is only recorded when that result goes out.
+    if (!carriesOn) {
       skipped.push(record.discordId);
       continue;
     }
@@ -919,6 +1014,7 @@ export async function grantExtension(
   reason: string,
   by: string,
   policy: DiamondsPolicy,
+  now = new Date(),
 ): Promise<FlowResult> {
   if (!Number.isFinite(days) || days <= 0) {
     return { ok: false, reason: "Days has to be a positive number." };
@@ -941,8 +1037,27 @@ export async function grantExtension(
     return { ok: false, reason: `<@${discordId}> has already submitted Round ${round}.` };
   }
 
+  // **Added to, never replaced.** A second grant used to overwrite the first,
+  // so 5 extra days followed by 1 more left a window with 1 — closing on a date
+  // that had already gone, with "That's granted" in the DM. The total is what
+  // the window runs to; this grant is how much it moved.
+  const total = (entry.extension?.days ?? 0) + days;
+
+  // And only while there's time left to use it. Closed means closed: extra time
+  // is asked for while the window is open, and a grant landing after it shut
+  // would hand back a window that's already over.
+  const wouldClose = windowClosesAt({ ...entry, extension: { days: total, reason, by, at: "" } }, policy.windowDays)!;
+  if (new Date(wouldClose).getTime() <= now.getTime()) {
+    return {
+      ok: false,
+      reason:
+        `<@${discordId}>'s Round ${round} window has already closed, so there's ` +
+        `nothing left to extend.`,
+    };
+  }
+
   const updated = withRound(record, round, {
-    extension: { days, reason, by, at: new Date().toISOString() },
+    extension: { days: total, reason, by, at: now.toISOString() },
     // The deadline reminder has to be able to fire again against the new close
     // time — otherwise an extension silently costs them their reminder.
     remindedAt: undefined,
@@ -954,7 +1069,8 @@ export async function grantExtension(
   const reached = await sendDirectMessage(env, discordId, {
     content:
       `⏳ **That's granted** — Round ${round} now closes <t:${unix}:D> ` +
-      `(<t:${unix}:R>). ${days} extra day${days === 1 ? "" : "s"}.`,
+      `(<t:${unix}:R>). ${days} extra day${days === 1 ? "" : "s"}` +
+      (total > days ? `, ${total} in all.` : "."),
   });
   return {
     ok: true,
@@ -1091,7 +1207,9 @@ async function deliverDocument(
     record.discordId,
     passed
       ? feedbackArrived(written, policy.windowDays)
-      : feedbackRefused(written, policy.windowDays),
+      : settled?.outcome === "practice"
+        ? feedbackPractice(written, policy.windowDays)
+        : feedbackRefused(written, policy.windowDays),
   );
   if (!reached) return { record, reached };
   return {
@@ -1118,13 +1236,35 @@ async function deliverDocument(
  * Round 1 carry keeps its fail. The verdict stands; what changes is that there
  * are two more rounds after it.
  */
-export async function takePractice(env: Env, discordId: string): Promise<FlowResult> {
+export async function takePractice(
+  env: Env,
+  discordId: string,
+  policy: DiamondsPolicy,
+  now: Date,
+): Promise<FlowResult> {
   const record = await getRecord(env, discordId);
   if (!record) {
     return { ok: false, reason: "You're not registered for this audition." };
   }
   if (record.practiceFrom !== undefined) {
     return { ok: false, reason: "You're already down as practice — nothing to change." };
+  }
+
+  // Practice carries on the audition they're in, so it needs one that's still
+  // running. Found by the random-sequence test: an old "Dance the rest as
+  // practice" button reopened an audition whose 60 days were already up, or
+  // one they had withdrawn from.
+  if (record.withdrawnAt) {
+    return { ok: false, reason: "You've withdrawn from this audition, so there's nothing to carry on." };
+  }
+  const ends = runEndsAt(record, policy.runDays);
+  if (record.expiredAt || (ends && now.getTime() > new Date(ends).getTime())) {
+    return {
+      ok: false,
+      reason:
+        `Your ${policy.runDays} days for this audition are up, so there's no time ` +
+        `left to dance the rest of it — practice or otherwise.`,
+    };
   }
 
   // Whichever round didn't go through — practice starts after it. Round 0's
@@ -1301,11 +1441,16 @@ export async function answerAsk(
       ask.reason,
       by,
       policy,
+      now,
     );
     // Refused by the thing that would have done the work — a window that closed
-    // while the ask sat there, say. Said as it came back rather than translated:
-    // a director needs to know which clock refused and why.
-    if (!applied.ok) return applied;
+    // while the ask sat there, or a video that arrived first. Said as it came
+    // back, and the ask is closed with it: one nobody can grant used to stay
+    // pending for good and block asking in the next round.
+    if (!applied.ok) {
+      await putRecord(env, { ...record, request: { ...ask, voidedAt: now.toISOString() } });
+      return { ok: false, reason: `${applied.reason} Their request is closed.` };
+    }
   }
 
   // Re-read, because granting wrote the record. Writing the answer from the
