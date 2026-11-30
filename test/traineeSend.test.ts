@@ -110,3 +110,14 @@ describe("sending a trainee's result", () => {
     expect(rest.dms).toBe(0);
   });
 });
+
+describe("the send marker", () => {
+  it("never turns a sent result into a failure when clearing it is refused", async () => {
+    const env = envWith({ "aud:rec:abcdef01": JSON.stringify(audition()) });
+    (env.KV as unknown as { delete: () => Promise<void> }).delete = async () => {
+      throw new Error("KV PUT failed: 429 Too Many Requests");
+    };
+    const sent = await sendReviewResult(env, "abcdef01", D1, "Well done.", digestOf(audition()));
+    expect(sent.ok).toBe(true);
+  });
+});

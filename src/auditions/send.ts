@@ -66,6 +66,15 @@ export async function oneSendAtATime<T>(
   try {
     return await send();
   } finally {
-    await env.KV.delete(marker);
+    // Never allowed to replace the answer. KV allows about one write a second
+    // per key and a delete counts as one, so clearing the marker milliseconds
+    // after setting it — a quick refusal, or a fast send — can be refused. Left
+    // alone, that error replaced the real result: a send that went out reported
+    // as failed. The marker expires on its own within a minute anyway.
+    try {
+      await env.KV.delete(marker);
+    } catch (err) {
+      console.error("couldn't clear the send marker; it expires on its own", marker, err);
+    }
   }
 }
