@@ -536,7 +536,12 @@ export function runDaysLeft(
 
 /** An ask nobody has answered yet. */
 export function requestPending(record: DiamondsRecord): boolean {
-  return !!record.request && record.request.granted === undefined && !record.request.voidedAt;
+  const ask = record.request;
+  if (!ask || ask.granted !== undefined || ask.voidedAt) return false;
+  // Read off the round as well as the marker, so asks left stuck before
+  // submitting started closing them are closed too: once that round's video is
+  // in, there's nothing left to extend.
+  return !roundOf(record, ask.round).submittedAt;
 }
 
 /**

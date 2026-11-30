@@ -4263,3 +4263,14 @@ describe("one thread per audition", () => {
     expect(roundOf((await getRecord(later, "100"))!, 1).reviewChannelId).toBe("thread1");
   });
 });
+
+describe("asks left stuck before the fix", () => {
+  it("counts as closed once that round's video is in", async () => {
+    const { requestPending } = await import("../src/diamonds/audition");
+    const stuck = dancer({
+      rounds: { 1: { assignedPiece: "https://p", windowOpenedAt: "x", submittedAt: "2026-11-25T00:00:00.000Z" } },
+      request: { days: 2, reason: "ill", at: "2026-11-24T00:00:00.000Z", round: 1 },
+    });
+    expect(requestPending(stuck)).toBe(false);
+  });
+});
