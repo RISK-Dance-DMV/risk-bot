@@ -83,6 +83,7 @@ import {
   scoreRound,
   extendWindow,
   readBackDigest,
+  resendFeedback,
   sendResult,
   startWindow,
   submit,
@@ -127,7 +128,50 @@ async function answer(env: Env, interaction: Interaction, payload: MessagePayloa
   }
 }
 
+/**
+ * Whether a message is one of the bot's round panels — the only messages a
+ * button is allowed to replace. Every panel starts "**Round N · ".
+ *
+ * Tested this way round, rather than by recognising results, because a result
+ * can be anything else: a long one is split, and its button rides on the last
+ * part, which starts mid-feedback. Anything that isn't a panel is kept.
+ */
+export function isPanelMessage(content: string | undefined): boolean {
+  return /^\*\*Round [0-2] · /.test(content ?? "");
+}
+
+/**
+ * Answers a button without touching the message it was on, except to take its
+ * buttons off once they've done their job. For buttons that sit under a
+ * dancer's result: replacing that message used to erase their written
+ * feedback. The answer — the panel, or an error — arrives as a new message.
+ */
+async function replyBeside(
+  env: Env,
+  interaction: Interaction,
+  payload: MessagePayload,
+  done: boolean,
+): Promise<void> {
+  if (done) {
+    try {
+      await editOriginalResponse(env, interaction.application_id, interaction.token, {
+        components: [],
+      });
+    } catch (err) {
+      console.error("couldn't take the buttons off", err);
+    }
+  }
+  try {
+    for (const part of splitPayload(payload)) {
+      await followUp(env, interaction.application_id, interaction.token, part);
+    }
+  } catch (err) {
+    console.error("couldn't post the reply beside the message", err);
+  }
+}
+
 const DIRECTOR_ONLY = [
+  "resend",
   "extend",
   "grant",
   "assign",
@@ -441,6 +485,16 @@ async function runSubcommand(
         ? "📼 **Submitted.** You can replace it any time before the Round 0 deadline."
         : "📼 **Submitted.** That's the round done — feedback either way, whether or not you advance.",
     );
+  }
+
+  if (sub === "resend") {
+    const dancer = userOption(interaction, "resend", "dancer");
+    if (!dancer) return { content: "❌ Pick who to send it to." };
+    const round = parseRound(option(interaction, "resend", "round") || "0") ?? 0;
+    const result = await resendFeedback(env, dancer, round, await getDirectorIds(env));
+    return result.ok
+      ? { content: `📨 Sent <@${dancer}> their Round ${round} feedback again.` }
+      : { content: `❌ ${result.reason}` };
   }
 
   if (sub === "extend") {
@@ -961,13 +1015,17 @@ export async function handleDiamondsComponent(
   // Taking the practice offer on a failed round. Replaces the offer with their
   // panel for the next round, so the next thing they see is what they asked for.
   if (action === "practice") {
+    // Sits under a fail result, so the result stays put — see `replyBeside`.
+    const replaces = isPanelMessage(interaction.message?.content);
     ctx.waitUntil(
       (async () => {
         let payload: MessagePayload;
+        let done = false;
         try {
           const now = new Date();
           const { ctx: panel, policy } = await context(env);
           const result = await takePractice(env, userId, policy, now);
+          done = result.ok;
           if (!result.ok) {
             payload = { content: `❌ ${result.reason}`, components: [] };
           } else {
@@ -991,7 +1049,8 @@ export async function handleDiamondsComponent(
             content: `That didn't go through: ${err instanceof Error ? err.message : String(err)}`,
           };
         }
-        await answer(env, interaction, payload);
+        if (replaces) await answer(env, interaction, payload);
+        else await replyBeside(env, interaction, payload, done);
       })(),
     );
     return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
@@ -1004,13 +1063,21 @@ export async function handleDiamondsComponent(
     // Replaces the panel rather than replying beside it: the button has been
     // used, and an irreversible one that stays pressable is an invitation to
     // wonder whether it worked.
+    //
+    // **Only on a panel, though.** Start also sits under the Round 0 result,
+    // and replacing *that* message erased the dancer's written feedback. Any
+    // message that isn't a panel is kept — buttons off once used, the panel or
+    // any refusal posted as a new message. See `replyBeside`.
+    const replaces = isPanelMessage(interaction.message?.content);
     ctx.waitUntil(
       (async () => {
         let payload: MessagePayload;
+        let done = false;
         try {
           const now = new Date();
           const { timeline, policy, ctx } = await context(env);
           const result = await startWindow(env, userId, round, timeline, policy, now);
+          done = result.ok;
           payload = result.ok
             ? roundPanel(result.record, round, ctx, now)
             : { content: `❌ ${result.reason}`, components: [] };
@@ -1019,7 +1086,8 @@ export async function handleDiamondsComponent(
             content: `That didn't go through: ${err instanceof Error ? err.message : String(err)}`,
           };
         }
-        await answer(env, interaction, payload);
+        if (replaces) await answer(env, interaction, payload);
+        else await replyBeside(env, interaction, payload, done);
       })(),
     );
     return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });

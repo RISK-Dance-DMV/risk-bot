@@ -123,6 +123,7 @@ import {
   answerAsk,
   askForDays,
   extendWindow,
+  resendFeedback,
   fileFeedback,
   getRecord,
   grantExtension,
@@ -4540,5 +4541,27 @@ describe("a director extending a window", () => {
   it("won't extend a finished audition", async () => {
     const { env } = envWith(Object.fromEntries([seed({ ...lapsedR1(), withdrawnAt: "2026-11-22T00:00:00.000Z" })]));
     expect((await extendWindow(env, "100", 2, "x", "d1", POLICY, justAfter)).ok).toBe(false);
+  });
+});
+
+describe("feedback that went missing", () => {
+  it("sends Round 0 feedback again, as text only", async () => {
+    const { env } = envWith(
+      Object.fromEntries([
+        seed(dancer({ rounds: { 0: { ...zeroPassed(), resultSentAt: "2026-11-18T00:00:00.000Z" } }, document: feedbackSent() })),
+      ]),
+    );
+    sendDirectMessage.mockClear();
+    const result = await resendFeedback(env, "100", 0, DIRECTORS);
+    expect(result.ok).toBe(true);
+    const sent = sendDirectMessage.mock.calls[0]![2];
+    expect(sent.content).toMatch(/Round 0 — your feedback, sent again/);
+    expect(sent.content).toContain("A good season.");
+    expect(sent.components).toBeUndefined();
+  });
+
+  it("won't send feedback that hasn't gone out yet", async () => {
+    const { env } = envWith(Object.fromEntries([seed(dancer({ rounds: { 0: { submittedAt: "x" } } }))]));
+    expect((await resendFeedback(env, "100", 0, DIRECTORS)).ok).toBe(false);
   });
 });

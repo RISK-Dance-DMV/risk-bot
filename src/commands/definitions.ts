@@ -144,6 +144,30 @@ export const AUDITION_COMMAND = {
     },
     {
       type: ApplicationCommandOptionType.SUB_COMMAND,
+      name: "resend",
+      description: "Directors: DM someone the written feedback from a result they've already had",
+      options: [
+        {
+          type: ApplicationCommandOptionType.USER,
+          name: "dancer",
+          description: "Who to send it to",
+          required: true,
+        },
+        {
+          type: ApplicationCommandOptionType.STRING,
+          name: "round",
+          description: "Which round's feedback (defaults to Round 0)",
+          required: false,
+          choices: [
+            { name: "Round 0", value: "0" },
+            { name: "Round 1", value: "1" },
+            { name: "Round 2", value: "2" },
+          ],
+        },
+      ],
+    },
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND,
       name: "extend",
       description: "Ask a coach for more time",
       options: [

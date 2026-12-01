@@ -52,6 +52,8 @@ export interface Interaction {
   type: number;
   token: string;
   application_id: string;
+  /** For a button press, the message the button was on. */
+  message?: { id?: string; content?: string };
   data?: {
     custom_id?: string;
     component_type?: number;

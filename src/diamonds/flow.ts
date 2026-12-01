@@ -1093,6 +1093,52 @@ export async function grantExtension(
 }
 
 /**
+ * Sends a dancer the written feedback from a result they've already had.
+ *
+ * For when the message they had it in is gone — deleted, or (before that was
+ * fixed) replaced by the Round 1 panel when they pressed Start under it. Text
+ * only: the result itself stands, so nothing here changes the record or
+ * offers a button. Only feedback that has actually been sent can be sent again.
+ */
+export async function resendFeedback(
+  env: Env,
+  discordId: string,
+  round: Round,
+  directorIds: readonly string[],
+): Promise<FlowResult> {
+  const record = await getRecord(env, discordId);
+  if (!record) return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
+
+  let body: string | undefined;
+  if (round === 0) {
+    const doc = record.document;
+    if (doc?.deliveredAt || roundOf(record, 0).resultSentAt) {
+      body = doc ? feedbackMessage(doc.content, doc.strengths, doc.growthAreas) : undefined;
+    }
+  } else if (roundOf(record, round).resultSentAt) {
+    // Everyone who wrote a note, including a director who has since left the
+    // roster — the dancer was sent their words, so they're sent again.
+    const entry = roundOf(record, round);
+    const authors = [...new Set([...directorIds, ...Object.keys(entry.feedback ?? {})])];
+    body = composeFeedback(entry, authors).trim() || undefined;
+  }
+  if (!body) {
+    return {
+      ok: false,
+      reason: `<@${discordId}> hasn't been sent Round ${round} feedback yet, so there's nothing to send again.`,
+    };
+  }
+
+  const reached = await sendDirectMessage(env, discordId, {
+    content: `**Round ${round} — your feedback, sent again**\n\n${body}`,
+  });
+  if (!reached) {
+    return { ok: false, reason: `Couldn't DM <@${discordId}> — their DMs are closed.` };
+  }
+  return { ok: true, record };
+}
+
+/**
  * A director giving a dancer more days on their window, open or just closed.
  *
  * Dancers ask while the window is open; this is the directors' own door, for
