@@ -83,6 +83,7 @@ import {
   scoreRound,
   extendWindow,
   readBackDigest,
+  resendFeedback,
   sendResult,
   startWindow,
   submit,
@@ -127,7 +128,18 @@ async function answer(env: Env, interaction: Interaction, payload: MessagePayloa
   }
 }
 
+/**
+ * Whether a message is a dancer's result — Round 0's feedback or a later
+ * round's — rather than a panel. Results start with their own headline; panels
+ * start "**Round N · ".
+ */
+export function isResultMessage(content: string | undefined): boolean {
+  if (!content) return false;
+  return /^\*\*Round 0 — your (result|feedback)\*\*/.test(content) || /^\*\*[^*\n]+ — Round [12]\b/.test(content);
+}
+
 const DIRECTOR_ONLY = [
+  "resend",
   "extend",
   "grant",
   "assign",
@@ -441,6 +453,16 @@ async function runSubcommand(
         ? "📼 **Submitted.** You can replace it any time before the Round 0 deadline."
         : "📼 **Submitted.** That's the round done — feedback either way, whether or not you advance.",
     );
+  }
+
+  if (sub === "resend") {
+    const dancer = userOption(interaction, "resend", "dancer");
+    if (!dancer) return { content: "❌ Pick who to send it to." };
+    const round = parseRound(option(interaction, "resend", "round") || "0") ?? 0;
+    const result = await resendFeedback(env, dancer, round, await getDirectorIds(env));
+    return result.ok
+      ? { content: `📨 Sent <@${dancer}> their Round ${round} feedback again.` }
+      : { content: `❌ ${result.reason}` };
   }
 
   if (sub === "extend") {
@@ -1004,6 +1026,12 @@ export async function handleDiamondsComponent(
     // Replaces the panel rather than replying beside it: the button has been
     // used, and an irreversible one that stays pressable is an invitation to
     // wonder whether it worked.
+    //
+    // **Except on a result.** Start also sits under the Round 0 and Round 1
+    // results, and replacing *that* message replaced the dancer's written
+    // feedback with a panel — gone from their DMs for good. There, the button
+    // comes off, the feedback stays, and the panel arrives as a new message.
+    const onResult = isResultMessage(interaction.message?.content);
     ctx.waitUntil(
       (async () => {
         let payload: MessagePayload;
@@ -1014,6 +1042,19 @@ export async function handleDiamondsComponent(
           payload = result.ok
             ? roundPanel(result.record, round, ctx, now)
             : { content: `❌ ${result.reason}`, components: [] };
+          if (onResult && result.ok) {
+            try {
+              await editOriginalResponse(env, interaction.application_id, interaction.token, {
+                components: [],
+              });
+            } catch (err) {
+              console.error("couldn't take the button off the result", err);
+            }
+            for (const part of splitPayload(payload)) {
+              await followUp(env, interaction.application_id, interaction.token, part);
+            }
+            return;
+          }
         } catch (err) {
           payload = {
             content: `That didn't go through: ${err instanceof Error ? err.message : String(err)}`,
