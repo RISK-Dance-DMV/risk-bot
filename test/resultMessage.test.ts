@@ -1,20 +1,27 @@
 import { describe, expect, it } from "vitest";
 import { feedbackArrived, feedbackPractice, feedbackRefused } from "../src/diamonds/card";
-import { isResultMessage } from "../src/diamonds/handlers";
+import { isPanelMessage } from "../src/diamonds/handlers";
+import { splitPayload } from "../src/discord/split";
 
-describe("telling a result from a panel", () => {
-  it("knows every Round 0 result message", () => {
+describe("which messages a button may replace", () => {
+  it("keeps every Round 0 result, however long", () => {
     for (const make of [feedbackArrived, feedbackRefused, feedbackPractice]) {
-      expect(isResultMessage(make("Feedback.", 3).content)).toBe(true);
+      for (const feedback of ["Short.", "Long feedback. ".repeat(300)]) {
+        // Whichever part the button ends up on.
+        for (const part of splitPayload(make(feedback, 3))) {
+          expect(isPanelMessage(part.content)).toBe(false);
+        }
+      }
     }
   });
 
-  it("knows a later round's result", () => {
-    expect(isResultMessage("**Diamonds 2026 — Round 1**\n\nThanks for sending this in.")).toBe(true);
+  it("replaces a round panel", () => {
+    expect(isPanelMessage("**Round 1 · Diamonds 2026**\n⏱️ Your window is open")).toBe(true);
+    expect(isPanelMessage("**Round 0 · Diamonds 2026 · practice**")).toBe(true);
   });
 
-  it("doesn't mistake a panel for one", () => {
-    expect(isResultMessage("**Round 1 · Diamonds 2026**\n⏱️ Your window is open")).toBe(false);
-    expect(isResultMessage(undefined)).toBe(false);
+  it("keeps anything it can't identify", () => {
+    expect(isPanelMessage(undefined)).toBe(false);
+    expect(isPanelMessage("**Diamonds 2026 — Round 1**")).toBe(false);
   });
 });

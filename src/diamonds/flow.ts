@@ -1116,7 +1116,11 @@ export async function resendFeedback(
       body = doc ? feedbackMessage(doc.content, doc.strengths, doc.growthAreas) : undefined;
     }
   } else if (roundOf(record, round).resultSentAt) {
-    body = composeFeedback(roundOf(record, round), directorIds).trim() || undefined;
+    // Everyone who wrote a note, including a director who has since left the
+    // roster — the dancer was sent their words, so they're sent again.
+    const entry = roundOf(record, round);
+    const authors = [...new Set([...directorIds, ...Object.keys(entry.feedback ?? {})])];
+    body = composeFeedback(entry, authors).trim() || undefined;
   }
   if (!body) {
     return {
