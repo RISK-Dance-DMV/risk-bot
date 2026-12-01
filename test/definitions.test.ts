@@ -13,7 +13,13 @@ const registered = (command: { options: readonly { name: string }[] }) =>
 
 /** Every `sub === "name"` the handler checks for. */
 const handled = (path: string) =>
-  [...new Set([...readFileSync(path, "utf8").matchAll(/sub === "([a-z-]+)"/g)].map((m) => m[1]!))].sort();
+  [
+    ...new Set(
+      [...readFileSync(new URL(`../${path}`, import.meta.url), "utf8").matchAll(/sub === "([a-z-]+)"/g)].map(
+        (m) => m[1]!,
+      ),
+    ),
+  ].sort();
 
 describe("registered commands match their handlers", () => {
   it("/diamonds", () => {
