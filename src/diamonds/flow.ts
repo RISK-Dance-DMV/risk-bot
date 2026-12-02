@@ -70,6 +70,9 @@ import {
   noticeDue,
   reAudition,
   documentReady,
+  combineOpen,
+  isLegacyDocument,
+  feedbackOwed,
   composeRoundZero,
   roundZeroDocs,
   waitEndsAt,
@@ -2582,6 +2585,51 @@ export async function scoreRound(
 }
 
 /**
+ * Both directors' Round 0 feedback, rewritten into one voice.
+ *
+ * Open once everyone who called it has written their own — before that there's
+ * nothing to combine, and the other's words are still sealed. Saved only; Read
+ * back & send shows it before it goes. Rewriting your own feedback afterwards
+ * makes this out of date, and the plain combination goes instead until someone
+ * edits again.
+ */
+export async function saveCombined(
+  env: Env,
+  discordId: string,
+  input: DocumentInput,
+  by: string,
+  policy: DiamondsPolicy,
+  now: Date,
+): Promise<FlowResult> {
+  const record = await getRecord(env, discordId);
+  if (!record) return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
+  if (roundOf(record, 0).resultSentAt || record.document?.deliveredAt) {
+    return { ok: false, reason: `<@${discordId}>'s Round 0 result has already been sent.` };
+  }
+  const open = combineOpen(record, policy.minScores);
+  if (!open.ok) return { ok: false, reason: open.reason };
+  const checked = validateDocument(input);
+  if (!checked.ok) return { ok: false, reason: checked.reason };
+
+  const at = now.toISOString();
+  const updated = withComposite(
+    withRound(record, 0, {
+      combined: { content: checked.content, strengths: checked.strengths, growthAreas: checked.growthAreas, by, at },
+    }),
+    by,
+    at,
+  );
+  const saved = await putMerged(env, record, updated, by);
+  await refreshReviewCard(env, saved, 0, policy);
+  const ready = documentReady(saved, policy.minScores);
+  return {
+    ok: true,
+    record: saved,
+    warning: ready.ok ? "Round 0 is ready: *Read back & send* on the card shows it as they'll get it." : ready.reason,
+  };
+}
+
+/**
  * The call on a split Round 0, recorded by either director once they've talked
  * it through.
  *
@@ -2810,6 +2858,13 @@ async function putMerged(
     const wasFinal = roundOf(before, round).finalCall;
     const revoted = round === 0 && mine.ballots?.[by] !== roundOf(before, round).ballots?.[by];
     const finalCall = revoted ? mine.finalCall : mine.finalCall === wasFinal ? theirs.finalCall : mine.finalCall;
+    // The one-voice edit: the newer of the two saves.
+    const combined =
+      mine.combined === roundOf(before, round).combined
+        ? theirs.combined
+        : theirs.combined && mine.combined && theirs.combined.at > mine.combined.at
+          ? theirs.combined
+          : mine.combined;
     // Pass anyway set or cleared by someone else, when we didn't touch it.
     const was = roundOf(before, round).passAnyway;
     // A ballot of ours that changed cancels it, whoever set it.
@@ -2824,9 +2879,10 @@ async function putMerged(
       feedback !== mine.feedback ||
       docs !== mine.docs ||
       passAnyway !== mine.passAnyway ||
-      finalCall !== mine.finalCall
+      finalCall !== mine.finalCall ||
+      combined !== mine.combined
     ) {
-      merged.rounds[round] = { ...mine, ballots, feedback, docs, passAnyway, finalCall };
+      merged.rounds[round] = { ...mine, ballots, feedback, docs, passAnyway, finalCall, combined };
     }
   }
   if (ours.document === before.document && fresh.document !== before.document) {

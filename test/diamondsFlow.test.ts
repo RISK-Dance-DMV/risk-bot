@@ -147,6 +147,7 @@ import {
   scoreRound,
   sendResult,
   setFinalCall,
+  saveCombined,
   setPassAnyway,
   roundZeroDigest,
   startWindow,
@@ -5218,6 +5219,33 @@ describe("Round 0, written by each director", () => {
     expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(false);
     await fileFeedback(env, "100", own("From d2."), "d2", TIMELINE, POLICY, OPEN);
     expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(true);
+  });
+
+  it("sends the one-voice version when one of you has combined them", async () => {
+    const { env } = envWith(Object.fromEntries([seed(decided(["pass", "pass"]))]));
+    await fileFeedback(env, "100", own("From d1."), "d1", TIMELINE, POLICY, OPEN);
+    expect((await saveCombined(env, "100", own("Too early."), "d1", POLICY, OPEN)).ok).toBe(false);
+    await fileFeedback(env, "100", own("From d2."), "d2", TIMELINE, POLICY, OPEN);
+    const later = new Date(OPEN.getTime() + 60_000);
+    expect((await saveCombined(env, "100", own("One voice."), "d1", POLICY, later)).ok).toBe(true);
+
+    await sendResult(env, "100", DIRECTORS, CTX, POLICY, later);
+    const sent = sendDirectMessage.mock.calls[0]![2].content!;
+    expect(sent).toContain("One voice.");
+    expect(sent).not.toContain("From d1.");
+  });
+
+  it("drops a one-voice version once someone rewrites their own after it", async () => {
+    const { env } = envWith(Object.fromEntries([seed(decided(["pass", "pass"]))]));
+    await fileFeedback(env, "100", own("From d1."), "d1", TIMELINE, POLICY, OPEN);
+    await fileFeedback(env, "100", own("From d2."), "d2", TIMELINE, POLICY, OPEN);
+    await saveCombined(env, "100", own("One voice."), "d1", POLICY, new Date(OPEN.getTime() + 60_000));
+    await fileFeedback(env, "100", own("d2 again."), "d2", TIMELINE, POLICY, new Date(OPEN.getTime() + 120_000));
+
+    await sendResult(env, "100", DIRECTORS, CTX, POLICY, new Date(OPEN.getTime() + 180_000));
+    const sent = sendDirectMessage.mock.calls[0]![2].content!;
+    expect(sent).not.toContain("One voice.");
+    expect(sent).toContain("d2 again.");
   });
 
   it("refuses a final call when there's no split", async () => {

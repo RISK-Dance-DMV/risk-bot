@@ -42,6 +42,9 @@ import {
   settleRound,
   tally,
   roundZeroDocs,
+  combineOpen,
+  combinedCurrent,
+  composeRoundZero,
   type Cohort,
   type Scores,
   type DiamondsTimeline,
@@ -89,6 +92,7 @@ import {
   readBackDigest,
   setPassAnyway,
   setFinalCall,
+  saveCombined,
   feedbackMessage,
   outcomeRead,
   roundZeroDigest,
@@ -867,10 +871,71 @@ export async function handleDiamondsComponent(
         ([who, doc]) =>
           `**<@${who}>**\n${feedbackMessage(doc.content, doc.strengths, doc.growthAreas)}`,
       )
-      .join("\n\n———\n\n");
+      .join("\n\n———\n\n") +
+      (combinedCurrent(record)
+        ? `\n\n———\n\n**One voice** (what they'll get)\n${feedbackMessage(
+            combinedCurrent(record)!.content,
+            combinedCurrent(record)!.strengths,
+            combinedCurrent(record)!.growthAreas,
+          )}`
+        : "");
     // Each director's can run to 4000 characters, so this can be several
     // messages: deferred, then answered in parts rather than cut off.
     ctx.waitUntil(answer(env, interaction, { content: text }));
+    return json({
+      type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      data: { flags: MessageFlags.EPHEMERAL },
+    });
+  }
+
+  // Both directors' feedback in one form, to rewrite in one voice. Opens with
+  // the current combination: the last one-voice edit, or both sets merged.
+  if (action === "combine") {
+    const dancer = arg;
+    if (!/^\d{15,}$/.test(dancer)) return json(ephemeral("That button has gone stale."));
+    const record = await getRecord(env, dancer);
+    if (!record) return json(ephemeral(`<@${dancer}> isn't registered.`));
+    const policy = await getDiamondsPolicy(env);
+    const open = combineOpen(record, policy.minScores);
+    if (!open.ok) return json(ephemeral(open.reason));
+    return json(feedbackModal(dancer, record.cohort, composeRoundZero(record), policy.windowDays, true));
+  }
+
+  if (action === "combine-save") {
+    const dancer = arg;
+    if (!/^\d{15,}$/.test(dancer)) return json(ephemeral("That form has gone stale."));
+    ctx.waitUntil(
+      (async () => {
+        let payload: MessagePayload;
+        try {
+          const policy = await getDiamondsPolicy(env);
+          const result = await saveCombined(
+            env,
+            dancer,
+            {
+              content: modalValue(interaction, DOC_CONTENT),
+              strengths: lines(modalValue(interaction, DOC_STRENGTHS)),
+              growthAreas: lines(modalValue(interaction, DOC_GROWTH)),
+            },
+            userId,
+            policy,
+            new Date(),
+          );
+          payload = result.ok
+            ? {
+                content:
+                  `📄 **One-voice version saved for <@${dancer}>. Nothing has been sent.**` +
+                  (result.warning ? `\n${result.warning}` : ""),
+              }
+            : { content: `❌ ${result.reason}` };
+        } catch (err) {
+          payload = {
+            content: `That didn't go through: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
+        await answer(env, interaction, payload);
+      })(),
+    );
     return json({
       type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
       data: { flags: MessageFlags.EPHEMERAL },
@@ -1824,6 +1889,7 @@ function feedbackModal(
   cohort: "new" | "returning",
   current?: { content: string; strengths: string[]; growthAreas: string[] },
   windowDays = 3,
+  combining = false,
 ): unknown {
   const against =
     cohort === "returning" ? "this season" : "the cover they sent";
@@ -1832,8 +1898,12 @@ function feedbackModal(
   return {
     type: InteractionResponseType.MODAL,
     data: {
-      custom_id: diamondsCustomId("doc-save", dancer),
-      title: current ? "Round 0 feedback — editing" : "Round 0 feedback",
+      custom_id: diamondsCustomId(combining ? "combine-save" : "doc-save", dancer),
+      title: combining
+        ? "Round 0 feedback — one voice"
+        : current
+          ? "Round 0 feedback — editing"
+          : "Round 0 feedback",
       components: [
         {
           type: ComponentType.ACTION_ROW,

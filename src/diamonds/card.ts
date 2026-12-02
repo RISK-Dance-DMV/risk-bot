@@ -50,6 +50,8 @@ import {
   carriedPast,
   documentReady,
   feedbackOwed,
+  combineOpen,
+  combinedCurrent,
   roundZeroDocs,
   roundZeroVerdict,
 } from "./audition";
@@ -76,6 +78,9 @@ export type DiamondsAction =
   /** Round 0: everyone's feedback, once both calls are in; the call on a split. */
   | "docs"
   | "final"
+  /** Round 0: both directors' feedback edited into one voice. */
+  | "combine"
+  | "combine-save"
   /** Round 1 didn't move: carry them into Round 2 as practice instead. */
   /** The dancer's own four, so `register` is the only thing anyone types. */
   | "submit"
@@ -105,6 +110,8 @@ const ACTIONS: DiamondsAction[] = [
   "anyway",
   "docs",
   "final",
+  "combine",
+  "combine-save",
   "submit",
   "submit-save",
   "leave",
@@ -1405,6 +1412,14 @@ function reviewRows(
         custom_id: diamondsCustomId("docs", id),
       });
     }
+    if (combineOpen(record, minScores).ok && feedbackOwed(record).length === 0) {
+      second.push({
+        type: ComponentType.BUTTON,
+        style: ButtonStyle.PRIMARY,
+        label: "Edit combined",
+        custom_id: diamondsCustomId("combine", id),
+      });
+    }
     if (counted.complete && counted.verdict === "split") {
       second.push(
         {
@@ -1473,11 +1488,18 @@ function reviewAsk(
     // calls are in, so neither of you writes to match the other.
     const writers = Object.keys(roundZeroDocs(record));
     const owed = feedbackOwed(record);
+    const combined = roundOf(record, 0).combined;
+    const oneVoice = combined
+      ? combinedCurrent(record)
+        ? ` Combined into one voice by <@${combined.by}>.`
+        : ` ⚠️ The combined version is out of date — feedback was rewritten after it. *Edit combined* again, or the plain combination goes.`
+      : "";
     const written =
       writers.length === 0
         ? `**Feedback:** none yet — each of you writes your own with *Your feedback* below.`
         : `**Feedback:** written by ${writers.map((id) => `<@${id}>`).join(", ")}` +
-          (owed.length ? `; waiting on ${owed.map((id) => `<@${id}>`).join(", ")}.` : ".");
+          (owed.length ? `; waiting on ${owed.map((id) => `<@${id}>`).join(", ")}.` : ".") +
+          oneVoice;
     let sends: string;
     if (verdict === "split") {
       sends =
