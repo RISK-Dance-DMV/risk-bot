@@ -15,7 +15,12 @@
  * runs in #trainee-bot with every reply ephemeral and there is nowhere else to
  * say it.
  */
-import { getCoachRoleId, getDirectorIds, getSubunitRoleId } from "../config/directors";
+import {
+  getCoachRoleId,
+  getDirectorIds,
+  getSubunitRoleId,
+  mentionDirectors,
+} from "../config/directors";
 import { emptyDecision, type Decision } from "../applications/decision";
 import {
   composeFeedback,
@@ -441,11 +446,15 @@ export async function submitAudition(
 
   // The video is judged in #audition-review, in the community guild, alongside
   // applicant videos.
+  // The directors are mentioned on the card itself, which is where they judge it.
   const posted = await postToChannelByName(
     env,
     env.GUILD_COMMUNITY_ID,
     env.CH_AUDITION_REVIEW,
-    renderReviewCard(submitted, await reviewOptions(env)),
+    {
+      ...renderReviewCard(submitted, await reviewOptions(env)),
+      ...(await mentionDirectors(env, `new trainee audition from <@${discordId}>.`)),
+    },
   );
 
   const stored: AuditionRecord = {

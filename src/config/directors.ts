@@ -1,4 +1,5 @@
 import type { Env } from "../env";
+import { isEnabled } from "./flags";
 
 /**
  * The director roster, as explicit Discord IDs.
@@ -62,4 +63,22 @@ export async function getSubunitRoleId(env: Env, subunit: string): Promise<strin
   const raw = await env.KV.get(`config:role.${subunit.toLowerCase()}`);
   const id = (raw ?? "").trim();
   return /^\d+$/.test(id) ? id : null;
+}
+
+/**
+ * A line that mentions every director, for the message that tells them there's
+ * something new to look at — a submission, in any of the three flows. Honours
+ * `features.quiet_pings`: while that's on, the line says the same thing with
+ * nobody pinged.
+ */
+export async function mentionDirectors(
+  env: Env,
+  text: string,
+): Promise<{ content: string; allowed_mentions: { parse: string[]; users: string[] } }> {
+  const [ids, quiet] = await Promise.all([getDirectorIds(env), isEnabled(env, "quiet_pings")]);
+  if (quiet || ids.length === 0) return { content: text, allowed_mentions: { parse: [], users: [] } };
+  return {
+    content: `${ids.map((id) => `<@${id}>`).join(" ")} — ${text}`,
+    allowed_mentions: { parse: [], users: ids },
+  };
 }

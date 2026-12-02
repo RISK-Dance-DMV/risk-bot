@@ -146,6 +146,8 @@ export interface ExtensionAsk extends TimeAsk {
 }
 
 export interface RoundRecord {
+  /** When the directors were told this round's window closed with nothing in. */
+  lapseNotedAt?: string;
   /**
    * The piece they're to learn. Assigned by a director ahead of the round so
    * that retrieval needs nobody present — Round 1 is per-person, Round 2 is the
@@ -496,50 +498,37 @@ export function runEndsAt(
 ): string | undefined {
   if (!record.registeredAt || runDays <= 0) return undefined;
   const added = (record.runExtensions ?? []).reduce((sum, one) => sum + one.days, 0);
-  const end = addDays(record.registeredAt, runDays + added);
-  return new Date(new Date(end).getTime() + waitingOnUs(record, now)).toISOString();
+  void now;
+  return addDays(record.registeredAt, runDays + added);
 }
 
-/** The most one round's wait on the directors can add to the run. */
-export const MAX_WAIT_CREDIT_DAYS = 14;
+/**
+ * Days a dancer is left with, at least, when a "you're through" result reaches
+ * them. Enough for a window and a little slack: a result the directors sent
+ * late shouldn't land on someone with no time left to dance the next round.
+ */
+export const ROOM_AFTER_RESULT_DAYS = 7;
 
 /**
- * Time the dancer spent waiting on the directors, credited back to their run.
- *
- * The 60 days are the dancer's half of the process. While a round is in and
- * undecided, the only outstanding work is ours — so that time is added to the
- * run rather than taken from it. Measured from the submission (a returning
- * dancer's Round 0 waits from registering) to the result, or to now while it
- * still waits. **Capped per round**, so a round that never gets decided — a
- * split vote, DMs closed so the result can't be sent — can't hold the clock,
- * or a renewing member's role, for ever.
- *
- * Replaces a pause that only postponed the expiry: it stopped the clock while
- * waiting, then the result arrived past day 60 and the dancer was expired the
- * next morning, holding a "you're through" message for a round they couldn't
- * start. Found in review.
+ * The run extension that leaves `ROOM_AFTER_RESULT_DAYS` from now, if the run
+ * would leave less — or nothing if there's room already.
  */
-export function waitingOnUs(record: DiamondsRecord, now: Date): number {
-  const cap = MAX_WAIT_CREDIT_DAYS * 24 * 60 * 60 * 1000;
-  let credit = 0;
-  for (const round of [0, 1] as Round[]) {
-    const entry = roundOf(record, round);
-    const from =
-      round === 0 && record.cohort === "returning" ? record.registeredAt : entry.submittedAt;
-    if (!from) continue;
-    // Decided is decided, whichever mark says so: older records can carry an
-    // outcome, or a delivered Round 0 document, without a send time. Only a
-    // round with no decision at all is still waiting.
-    const decidedAt =
-      entry.resultSentAt ??
-      entry.outcomeAt ??
-      (round === 0 ? record.document?.deliveredAt : undefined) ??
-      (entry.outcome ? from : undefined);
-    const to = decidedAt ?? now.toISOString();
-    const waited = new Date(to).getTime() - new Date(from).getTime();
-    if (waited > 0) credit += Math.min(waited, cap);
-  }
-  return credit;
+export function roomToFinish(
+  record: DiamondsRecord,
+  runDays: number,
+  now: Date,
+): Extension | undefined {
+  const ends = runEndsAt(record, runDays, now);
+  if (!ends) return undefined;
+  const short =
+    now.getTime() + ROOM_AFTER_RESULT_DAYS * 24 * 60 * 60 * 1000 - new Date(ends).getTime();
+  if (short <= 0) return undefined;
+  return {
+    days: Math.ceil(short / (24 * 60 * 60 * 1000)),
+    reason: "Their result reached them close to the end of their 60 days",
+    by: "bot",
+    at: now.toISOString(),
+  };
 }
 
 /**
@@ -564,8 +553,11 @@ export function runExpired(
   if (auditionFinished(record)) return false;
   if (roundOf(record, 2).submittedAt) return false;
 
-  // Time waiting on the directors is credited to the run in `runEndsAt`,
-  // capped, rather than pausing it here — see `waitingOnUs`.
+  // Waiting on us. While a round is in and undecided, the only outstanding work
+  // is the directors' — so the run doesn't close under them. Review time still
+  // counts toward the 60 days (it isn't added back); a result that then lands
+  // late tops the run up instead — see `roomToFinish`.
+  if (roundToScore(record, 1) !== undefined) return false;
 
   // An open window finishes, granted days included. A dancer told "granted —
   // closes on the 64th" was expired on day 60 and couldn't submit.
@@ -1044,7 +1036,19 @@ export function needsStartHeadsUp(
   // Counted from the assignment, which is also when the feedback went out —
   // the two are the same sitting, and Round 1's gate is the feedback.
   if (!feedbackReady(record, round).ok || !entry.assignedAt) return false;
-  const waiting = now.getTime() - new Date(entry.assignedAt).getTime();
+  if (auditionFinished(record)) return false;
+  // Counted from when they actually had it: a piece put up early only reaches
+  // them with the previous round's result, so the later of the two.
+  const previous = roundOf(record, (round - 1) as Round);
+  const reached = [
+    entry.assignedAt,
+    previous.resultSentAt,
+    round === 1 ? record.document?.deliveredAt : undefined,
+  ]
+    .filter((one): one is string => !!one)
+    .sort()
+    .at(-1)!;
+  const waiting = now.getTime() - new Date(reached).getTime();
   return waiting >= headsUpDays * 24 * 60 * 60 * 1000;
 }
 
@@ -2089,7 +2093,6 @@ export function ballotComplete(round: Round, ballot: Ballot): Check {
 }
 
 export const MIN_STRENGTHS = 3;
-export const MAX_GROWTH_AREAS = 3;
 
 export type DocumentInput = {
   content: string;
@@ -2128,12 +2131,6 @@ export function validateDocument(input: DocumentInput): DocumentResult {
     return {
       ok: false,
       reason: "At least one opportunity to grow — otherwise there's no Round 1 target.",
-    };
-  }
-  if (growthAreas.length > MAX_GROWTH_AREAS) {
-    return {
-      ok: false,
-      reason: `At most ${MAX_GROWTH_AREAS} opportunities to grow — you've given ${growthAreas.length}.`,
     };
   }
   return { ok: true, strengths, growthAreas, content };

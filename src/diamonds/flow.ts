@@ -32,7 +32,7 @@ import {
   extendDeadline,
   voided,
 } from "../auditions/extensions";
-import { getDirectorIds } from "../config/directors";
+import { getDirectorIds, mentionDirectors } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import {
   addRole,
@@ -73,6 +73,9 @@ import {
   feedbackReady,
   feedbackSentOut,
   needsRound0Nudge,
+  needsStartHeadsUp,
+  roomToFinish,
+  windowState,
   needsReminder,
   roundOf,
   roundToScore,
@@ -537,6 +540,18 @@ export async function submit(
   const closed = closedFor(record, policy, now);
   if (closed) return closed;
 
+  // A cover is locked once the directors have started deciding on it, so their
+  // calls are about the video they actually watched. A director can still
+  // change it for them.
+  if (round === 0 && Object.keys(roundOf(record, 0).ballots ?? {}).length > 0) {
+    return {
+      ok: false,
+      reason:
+        "Your cover is locked — the directors have started deciding on it. If " +
+        "you need to change it, ask a director.",
+    };
+  }
+
   const entry = roundOf(record, round);
   // Round 0 has no window of its own — a cover is a thing you send when you
   // have one — so the only clock on it is the two months for the whole run.
@@ -698,7 +713,17 @@ async function postReviewCard(
     return record;
   }
 
-  const card = renderReview(env, record, round, policy);
+  // Mentions the directors on the new card — every submission is something for
+  // them to watch. Edits to the card later leave the line as it was.
+  const card = {
+    ...renderReview(env, record, round, policy),
+    ...(await mentionDirectors(
+      env,
+      round === 0 && record.cohort === "returning"
+        ? `<@${record.discordId}> is renewing — Round 0 to call.`
+        : `new Round ${round} submission from <@${record.discordId}>.`,
+    )),
+  };
 
   // Into their thread if this audition has one, otherwise a fresh card in the
   // channel with their thread started on it.
@@ -1322,11 +1347,17 @@ async function deliverDocument(
         : feedbackRefused(written, policy.windowDays),
   );
   if (!reached) return { record, reached };
+  // Through (or practising on) to Round 1: make sure there's room to dance it.
+  const room =
+    settled?.outcome === "passed" || settled?.outcome === "practice"
+      ? roomToFinish(record, policy.runDays, new Date(at))
+      : undefined;
   return {
     record: withRound(
       {
         ...record,
         document: { ...doc, deliveredAt: at },
+        ...(room ? { runExtensions: [...(record.runExtensions ?? []), room] } : {}),
       },
       0,
       { resultSentAt: at, outcome: settled?.outcome, outcomeAt: at },
@@ -1840,10 +1871,9 @@ export async function runDiamondsSweep(
     // final 24 hours, exactly when the closing reminder fires. Found in review.
     const record = (await getRecord(env, listed.discordId)) ?? listed;
 
-    // Withdrawing takes you off the audition, not out of Diamonds. So the round
-    // reminders stop and the renewal notice does not — a member who dropped a
-    // re-audition is the single person most likely to reach their enforcement
-    // date, and silence is what would take them there.
+    // Withdrawing takes you off the audition, not out of Diamonds: round
+    // reminders and renewal reminders both stop, and the membership still ends
+    // on its date.
     const quiet = !!record.withdrawnAt;
 
     // Carried forward rather than re-read: writing the second round from the
@@ -1908,11 +1938,43 @@ export async function runDiamondsSweep(
         continue;
       }
 
-      // Two messages used to sit here: "you said you'd start today", and "your
-      // piece has been waiting ten days". Both are gone. The 60-day clock
-      // reminds people on its own schedule and does it once; a bot that also
-      // chases you about a date you volunteered, and again about a piece you
-      // haven't got round to, is three messages for one fact.
+      // A piece they've had for a while and not started. Once, counted from
+      // when the piece actually reached them.
+      if (needsStartHeadsUp(current, round, policy.headsUpDays, now)) {
+        const ends = runEndsAt(current, policy.runDays, now);
+        const endsUnix = ends ? Math.floor(new Date(ends).getTime() / 1000) : undefined;
+        await sendDirectMessage(env, current.discordId, {
+          content:
+            `**Round ${round} — your piece is waiting.** You've had it ` +
+            `${policy.headsUpDays} days and haven't started yet. Your ` +
+            `${policy.windowDays}-day window opens when you press **Start** on your ` +
+            `panel, or run \`/diamonds start\`.` +
+            (endsUnix ? `\nYour audition's 60 days run to <t:${endsUnix}:D>.` : ""),
+        });
+        current = withRound(current, round, { startHeadsUpAt: now.toISOString() });
+        current = await putPatched(env, saved, current);
+        saved = current;
+        headsUp += 1;
+        spoke = true;
+        continue;
+      }
+    }
+
+    // A window that closed with nothing in. The dancer can't reopen it; the
+    // directors can, with \`/diamonds extend\`, but only if they know. Told once.
+    if (!quiet) {
+      for (const round of [1, 2] as Round[]) {
+        const entry = roundOf(current, round);
+        if (entry.lapseNotedAt || windowState(entry, policy.windowDays, now) !== "lapsed") continue;
+        await alertDirectors(
+          env,
+          `⌛ <@${current.discordId}>'s **Round ${round}** window closed with nothing ` +
+            `submitted. \`/diamonds extend\` reopens it if you want to give them more time.`,
+        );
+        current = withRound(current, round, { lapseNotedAt: now.toISOString() });
+        current = await putPatched(env, saved, current);
+        saved = current;
+      }
     }
 
     // On the list with no cover in.
@@ -2069,7 +2131,10 @@ export async function runDiamondsSweep(
     // Last, and behind `spoke`, because everything above means they are already
     // mid-audition: a person who is being reminded to submit does not also need
     // telling that failing to re-audition will remove them.
-    if (!spoke) {
+    //
+    // Not after withdrawing, either: someone who dropped their renewal audition
+    // knows where they stand, and the role still comes off on their date.
+    if (!spoke && !current.withdrawnAt) {
       const due = noticeDue(current, policy.noticeDays, now);
       if (due && !(await judgesDiamonds(env, judgeRole, current.discordId))) {
         await sendDirectMessage(
@@ -2678,12 +2743,18 @@ async function sendResultUnlocked(
     };
   }
 
-  const updated = withRound(promoted, round, {
+  const resulted = withRound(promoted, round, {
     outcome: settled.outcome,
     outcomeAt: at,
     resultSentAt: at,
     scoredAgainst: settled.against,
   });
+  // Through (or practising on) to Round 2: make sure there's room to dance it.
+  const goesOn = round === 1 && (settled.outcome === "advanced" || settled.outcome === "practice");
+  const room = goesOn ? roomToFinish(resulted, policy.runDays, now) : undefined;
+  const updated: DiamondsRecord = room
+    ? { ...resulted, runExtensions: [...(resulted.runExtensions ?? []), room] }
+    : resulted;
   await putRecord(env, updated);
   await refreshReviewCard(env, updated, round, policy);
 

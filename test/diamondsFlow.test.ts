@@ -1319,15 +1319,15 @@ describe("the renewal notices", () => {
   });
 
   /**
-   * Withdrawing takes you off the audition, not out of Diamonds. The round
-   * reminders stop; the one about your membership doesn't.
+   * Withdrawing stops the renewal reminders too: they dropped their renewal
+   * audition and know where they stand. The membership still ends on its date.
    */
-  it("still warns a member who dropped their re-audition", async () => {
+  it("doesn't remind a member who dropped their re-audition", async () => {
     const { env } = envWith(
       Object.fromEntries([seed(member({ withdrawnAt: "2028-06-01T00:00:00.000Z" }))]),
     );
     const run = await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2028-12-20T12:00:00Z"));
-    expect(run).toEqual({ ...quiet, renewals: 1 });
+    expect(run).toEqual(quiet);
   });
 
   it("stops the round reminders for someone who withdrew", async () => {
@@ -4357,33 +4357,16 @@ describe("the 60 days and what pauses them", () => {
     expect(runExpired(open, 60, new Date("2026-12-06T12:00:00Z"), POLICY.windowDays)).toBe(true);
   });
 
-  it("credits the wait on the directors to the run, so a late result can be used", () => {
-    const decidedLate = dancer({
+  it("doesn't add review time back to the run", () => {
+    const decided = dancer({
       ...base,
       rounds: {
         0: { ...zeroPassed(), resultSentAt: "2026-10-05T00:00:00.000Z" },
-        1: {
-          assignedPiece: "https://p",
-          windowOpenedAt: "2026-11-25T00:00:00.000Z",
-          submittedAt: "2026-11-27T00:00:00.000Z",
-          resultSentAt: "2026-12-03T00:00:00.000Z",
-          outcome: "advanced",
-        },
+        1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-01T00:00:00.000Z", submittedAt: "2026-11-02T00:00:00.000Z", resultSentAt: "2026-11-20T00:00:00.000Z", outcome: "advanced" },
       },
     });
-    // Run ended Nov 30; the six days waiting on Round 1's result are theirs.
-    expect(runExpired(decidedLate, 60, new Date("2026-12-04T00:00:00Z"), POLICY.windowDays)).toBe(false);
-  });
-
-  it("caps the credit, so a round nobody decides can't hold the clock for ever", () => {
-    const stuck = dancer({
-      ...base,
-      rounds: {
-        0: { ...zeroPassed(), resultSentAt: "2026-10-05T00:00:00.000Z" },
-        1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-25T00:00:00.000Z", submittedAt: "2026-11-27T00:00:00.000Z" },
-      },
-    });
-    expect(runExpired(stuck, 60, new Date("2027-01-20T00:00:00Z"), POLICY.windowDays)).toBe(true);
+    // Registered Oct 1: the run ends Nov 30, however long the review took.
+    expect(runEndsAt(decided, 60, new Date("2026-11-21T00:00:00Z"))).toBe("2026-11-30T00:00:00.000Z");
   });
 
   it("doesn't run out while a submitted round waits on the directors", () => {
@@ -4563,5 +4546,103 @@ describe("feedback that went missing", () => {
   it("won't send feedback that hasn't gone out yet", async () => {
     const { env } = envWith(Object.fromEntries([seed(dancer({ rounds: { 0: { submittedAt: "x" } } }))]));
     expect((await resendFeedback(env, "100", 0, DIRECTORS)).ok).toBe(false);
+  });
+});
+
+describe("corrections from the rules review", () => {
+  it("tops the run up when a 'through' result lands late", async () => {
+    const late = dancer({
+      registeredAt: "2026-10-01T00:00:00.000Z",
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-10-05T00:00:00.000Z" },
+        1: {
+          assignedPiece: "https://p",
+          windowOpenedAt: "2026-11-25T00:00:00.000Z",
+          submittedAt: "2026-11-27T00:00:00.000Z",
+          ballots: { d1: { targetScore: 7, at: "x" }, d2: { targetScore: 7, at: "x" } },
+          feedback: { d1: { text: "Arms held.", at: "x" } },
+        },
+      },
+      ...sealed,
+      document: feedbackSent(),
+    });
+    const { env } = envWith(Object.fromEntries([seed(late)]));
+    const sentAt = new Date("2026-12-03T00:00:00Z");
+    const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, sentAt);
+    expect(sent.ok && sent.outcome).toBe("advanced");
+    const stored = (await getRecord(env, "100"))!;
+    const ends = new Date(runEndsAt(stored, 60, sentAt)!).getTime();
+    expect(ends - sentAt.getTime()).toBeGreaterThanOrEqual(7 * 24 * 60 * 60 * 1000);
+    expect(runExpired(stored, 60, new Date("2026-12-05T00:00:00Z"), POLICY.windowDays)).toBe(false);
+  });
+
+  it("locks the cover once a director has called it", async () => {
+    const called = dancer({
+      rounds: { 0: { submittedAt: "2026-11-16T00:00:00.000Z", ballots: { d1: { verdict: "pass", at: "x" } } } },
+    });
+    const { env } = envWith(Object.fromEntries([seed(called)]));
+    const swap = await submit(env, "100", 0, "https://other", TIMELINE, POLICY, new Date("2026-11-17T00:00:00Z"));
+    expect(swap.ok).toBe(false);
+  });
+
+  it("reminds someone sitting on a piece, 10 days after it reached them", async () => {
+    const waiting = dancer({
+      registeredAt: "2026-11-01T00:00:00.000Z",
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-11-10T00:00:00.000Z" },
+        1: { assignedPiece: "https://p", assignedAt: "2026-11-05T00:00:00.000Z" },
+      },
+      ...sealed,
+      document: feedbackSent("2026-11-10T00:00:00.000Z"),
+    });
+    const { env } = envWith(Object.fromEntries([seed(waiting)]));
+    sendDirectMessage.mockClear();
+    // Assigned Nov 5, but only reached them Nov 10: not yet on Nov 16.
+    expect((await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2026-11-16T12:00:00Z"))).headsUp).toBe(0);
+    expect((await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2026-11-20T12:00:00Z"))).headsUp).toBe(1);
+    expect(String(sendDirectMessage.mock.calls.at(-1)?.[2]?.content)).toMatch(/your piece is waiting/);
+    // Once.
+    expect((await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2026-11-21T12:00:00Z"))).headsUp).toBe(0);
+  });
+
+  it("tells the directors once when a window closes with nothing in", async () => {
+    const lapsed = dancer({
+      registeredAt: "2026-11-01T00:00:00.000Z",
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-11-10T00:00:00.000Z" },
+        1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-11T00:00:00.000Z" },
+      },
+      ...sealed,
+      document: feedbackSent(),
+    });
+    const { env } = envWith(Object.fromEntries([seed(lapsed)]));
+    alertDirectors.mockClear();
+    await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2026-11-15T12:00:00Z"));
+    await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2026-11-16T12:00:00Z"));
+    const notes = alertDirectors.mock.calls.filter((call) => /closed with nothing/.test(String(call[1])));
+    expect(notes).toHaveLength(1);
+  });
+});
+
+describe("directors are mentioned on new submissions", () => {
+  it("mentions them on a new review card", async () => {
+    const { env } = envWith({ "config:director_ids": "900000000000000001,900000000000000002" });
+    postToChannelByName.mockClear();
+    await register(env, "100", "Ada", "new", COVER, TIMELINE, POLICY, OPEN);
+    const payload = postToChannelByName.mock.calls.at(-1)?.[3] as { content?: string; allowed_mentions?: { users?: string[] } };
+    expect(payload.content).toContain("<@900000000000000001>");
+    expect(payload.allowed_mentions?.users).toEqual(["900000000000000001", "900000000000000002"]);
+  });
+
+  it("says it without pinging while quiet pings are on", async () => {
+    const { env } = envWith({
+      "config:director_ids": "900000000000000001",
+      "config:features.quiet_pings": "true",
+    });
+    postToChannelByName.mockClear();
+    await register(env, "100", "Ada", "new", COVER, TIMELINE, POLICY, OPEN);
+    const payload = postToChannelByName.mock.calls.at(-1)?.[3] as { content?: string; allowed_mentions?: { users?: string[] } };
+    expect(payload.content).not.toContain("<@900000000000000001>");
+    expect(payload.allowed_mentions?.users).toEqual([]);
   });
 });
