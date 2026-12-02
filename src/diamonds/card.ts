@@ -1412,7 +1412,7 @@ function reviewRows(
         custom_id: diamondsCustomId("docs", id),
       });
     }
-    if (combineOpen(record, minScores).ok && feedbackOwed(record).length === 0) {
+    if (combineOpen(record, minScores).ok) {
       second.push({
         type: ComponentType.BUTTON,
         style: ButtonStyle.PRIMARY,
@@ -1496,9 +1496,9 @@ function reviewAsk(
       : "";
     const written =
       writers.length === 0
-        ? `**Feedback:** none yet — each of you writes your own with *Your feedback* below.`
+        ? `**Feedback:** none yet — *Your feedback* below. One of you is enough; both is fine.`
         : `**Feedback:** written by ${writers.map((id) => `<@${id}>`).join(", ")}` +
-          (owed.length ? `; waiting on ${owed.map((id) => `<@${id}>`).join(", ")}.` : ".") +
+          (owed.length ? `; not yet from ${owed.map((id) => `<@${id}>`).join(", ")} (optional).` : ".") +
           oneVoice;
     let sends: string;
     if (verdict === "split") {
@@ -1506,8 +1506,8 @@ function reviewAsk(
         `🗣️ **Discussing — one pass, one fail.** Talk it through in this card's ` +
         `thread (*Read feedback* shows what you both wrote), then either of you ` +
         `records the final call below.`;
-    } else if (owed.length > 0 || writers.length === 0) {
-      sends = counted.complete ? `Waiting on feedback before it can go.` : ``;
+    } else if (writers.length === 0) {
+      sends = counted.complete ? `Waiting on feedback — one of you writing is enough.` : ``;
     } else if (!counted.complete) {
       sends = `Ready to send once you've both called it.`;
     } else if (verdict === "pass" && !piece) {

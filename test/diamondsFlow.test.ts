@@ -5148,11 +5148,10 @@ describe("Round 0, written by each director", () => {
       ...sealed,
     });
 
-  it("waits for both, then sends both in one message", async () => {
+  it("is ready with one director's feedback, and sends both when both wrote", async () => {
     const { env } = envWith(Object.fromEntries([seed(decided(["pass", "pass"]))]));
     const first = await fileFeedback(env, "100", own("From d1."), "d1", TIMELINE, POLICY, OPEN);
-    expect(first.ok && first.warning).toMatch(/Waiting on feedback from <@d2>/);
-    expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(false);
+    expect(first.ok && first.warning).toMatch(/Read back & send/);
 
     await fileFeedback(env, "100", own("From d2."), "d2", TIMELINE, POLICY, OPEN);
     expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(true);
@@ -5209,7 +5208,7 @@ describe("Round 0, written by each director", () => {
     expect(sendDirectMessage.mock.calls[0]![2].content!).toContain("Shared.");
   });
 
-  it("keeps a practice Round 0 sealed until both have written", async () => {
+  it("sends a practice Round 0 with one director's feedback", async () => {
     const practice = dancer({
       cohort: "new",
       practiceFrom: 0,
@@ -5218,15 +5217,12 @@ describe("Round 0, written by each director", () => {
     });
     const { env } = envWith(Object.fromEntries([seed(practice)]));
     await fileFeedback(env, "100", own("From d1."), "d1", TIMELINE, POLICY, OPEN);
-    expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(false);
-    await fileFeedback(env, "100", own("From d2."), "d2", TIMELINE, POLICY, OPEN);
     expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(true);
   });
 
   it("sends the one-voice version when one of you has combined them", async () => {
     const { env } = envWith(Object.fromEntries([seed(decided(["pass", "pass"]))]));
     await fileFeedback(env, "100", own("From d1."), "d1", TIMELINE, POLICY, OPEN);
-    expect((await saveCombined(env, "100", own("Too early."), "d1", POLICY, OPEN)).ok).toBe(false);
     await fileFeedback(env, "100", own("From d2."), "d2", TIMELINE, POLICY, OPEN);
     const later = new Date(OPEN.getTime() + 60_000);
     expect((await saveCombined(env, "100", own("One voice."), "d1", POLICY, later)).ok).toBe(true);

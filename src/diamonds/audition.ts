@@ -1938,17 +1938,12 @@ export function combineOpen(record: DiamondsRecord, minScores: number): { ok: tr
   const writers = Object.keys(roundZeroDocs(record)).length;
   if (writers === 0) return { ok: false, reason: "Nothing written yet to combine." };
   if (isPractice(record, 0)) {
-    return isLegacyDocument(record) || writers >= minScores
-      ? { ok: true }
-      : { ok: false, reason: "Both of you write your own first — then there's something to combine." };
+    return { ok: true };
   }
   if (!tally(roundOf(record, 0), minScores).complete) {
     return { ok: false, reason: "Sealed until both of you have made your call." };
   }
-  const owed = feedbackOwed(record);
-  return owed.length
-    ? { ok: false, reason: `Waiting on feedback from ${owed.map((id) => `<@${id}>`).join(" and ")} first.` }
-    : { ok: true };
+  return { ok: true };
 }
 
 /** Whether a "pass anyway" still applies: set, and decided on today's score. */
@@ -2155,12 +2150,7 @@ export function documentReady(record: DiamondsRecord, minScores: number): Check 
   // Round 0 for them. It still waits for Round 1's piece, because the message
   // carries the Start button and a button to nothing is a dead end.
   if (isPractice(record, 0)) {
-    // Both of you write, even with no call to make — and neither sees the
-    // other's until both are in, read-back included.
-    const writers = Object.keys(roundZeroDocs(record)).length;
-    if (!isLegacyDocument(record) && writers < minScores) {
-      return { ok: false, reason: "Waiting on feedback from both of you — each writes your own." };
-    }
+    // One director's feedback is enough, here as for a judged Round 0.
     return roundOf(record, 1).assignedPiece
       ? { ok: true }
       : {
@@ -2188,15 +2178,7 @@ export function documentReady(record: DiamondsRecord, minScores: number): Check 
         "either of you records the final call on the card.",
     };
   }
-  const owed = feedbackOwed(record);
-  if (owed.length > 0) {
-    return {
-      ok: false,
-      reason:
-        `Waiting on feedback from ${owed.map((id) => `<@${id}>`).join(" and ")} — ` +
-        `each of you writes your own, and they go out together.`,
-    };
-  }
+  // One director's feedback is enough to send; a second is welcome, not owed.
   const counted = { verdict };
 
   // A pass waits for Round 1's piece as well, so the two arrive together.
