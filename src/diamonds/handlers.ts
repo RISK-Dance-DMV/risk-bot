@@ -41,6 +41,7 @@ import {
   documentReady,
   settleRound,
   tally,
+  roundZeroDocs,
   type Cohort,
   type Scores,
   type DiamondsTimeline,
@@ -87,6 +88,8 @@ import {
   lateWarning,
   readBackDigest,
   setPassAnyway,
+  setFinalCall,
+  feedbackMessage,
   outcomeRead,
   roundZeroDigest,
   roundZeroMessage,
@@ -372,7 +375,7 @@ export async function handleDiamondsCommand(
     // note per director, like rank 12.
     return json(
       round === 0
-        ? feedbackModal(dancer, record.cohort, record.document, policy.windowDays)
+        ? feedbackModal(dancer, record.cohort, roundZeroDocs(record)[userId], policy.windowDays)
         : noteModal(dancer, round, roundOf(record, round).feedback?.[userId]?.text),
     );
   }
@@ -785,7 +788,8 @@ export async function handleDiamondsComponent(
       );
     }
 
-    if (action === "doc") return json(feedbackModal(dancer, record.cohort, record.document, policy.windowDays));
+    // Your own feedback only: the other director's stays sealed.
+    if (action === "doc") return json(feedbackModal(dancer, record.cohort, roundZeroDocs(record)[userId], policy.windowDays));
     if (action === "note") {
       return round === 0
         ? json(
@@ -842,6 +846,61 @@ export async function handleDiamondsComponent(
     return ballotReply(env, interaction, ctx, dancer, userId, {
       targetScore: target,
       scores,
+    });
+  }
+
+  // Everyone's Round 0 feedback, once both calls are in — for talking a split
+  // through, or checking before Read back & send. Private to whoever pressed.
+  if (action === "docs") {
+    const dancer = arg;
+    if (!/^\d{15,}$/.test(dancer)) return json(ephemeral("That button has gone stale."));
+    const record = await getRecord(env, dancer);
+    if (!record) return json(ephemeral(`<@${dancer}> isn't registered.`));
+    const policy = await getDiamondsPolicy(env);
+    if (!tally(roundOf(record, 0), policy.minScores).complete) {
+      return json(ephemeral("Sealed until both of you have made your call, so neither of you writes to match the other."));
+    }
+    const docs = Object.entries(roundZeroDocs(record));
+    if (docs.length === 0) return json(ephemeral("Nobody has written feedback yet."));
+    const text = docs
+      .map(
+        ([who, doc]) =>
+          `**<@${who}>**\n${feedbackMessage(doc.content, doc.strengths, doc.growthAreas)}`,
+      )
+      .join("\n\n———\n\n");
+    return json(ephemeral(text.slice(0, 1990)));
+  }
+
+  // The call on a split Round 0, after talking it through in the thread.
+  if (action === "final") {
+    const [dancer, verdict] = arg.split(":");
+    if (!dancer || !/^\d{15,}$/.test(dancer) || (verdict !== "pass" && verdict !== "fail")) {
+      return json(ephemeral("That button has gone stale."));
+    }
+    ctx.waitUntil(
+      (async () => {
+        let payload: MessagePayload;
+        try {
+          const policy = await getDiamondsPolicy(env);
+          const result = await setFinalCall(env, dancer, userId, verdict, policy, new Date());
+          payload = result.ok
+            ? {
+                content:
+                  `🗣️ **Final call: ${verdict}** for <@${dancer}>, recorded. Nothing has been sent.` +
+                  (result.warning ? `\n${result.warning}` : ""),
+              }
+            : { content: `❌ ${result.reason}` };
+        } catch (err) {
+          payload = {
+            content: `That didn't go through: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
+        await answer(env, interaction, payload);
+      })(),
+    );
+    return json({
+      type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      data: { flags: MessageFlags.EPHEMERAL },
     });
   }
 

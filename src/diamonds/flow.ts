@@ -42,6 +42,7 @@ import {
   memberRoles,
   removeRole,
   sendDirectMessage,
+  authorsSince,
 } from "../discord/rest";
 import type { MessagePayload } from "../discord/types";
 import type { Env } from "../env";
@@ -69,6 +70,8 @@ import {
   noticeDue,
   reAudition,
   documentReady,
+  composeRoundZero,
+  roundZeroDocs,
   waitEndsAt,
   isPractice,
   feedbackRevealed,
@@ -1409,16 +1412,13 @@ export async function fileFeedback(
   if (!checked.ok) return { ok: false, reason: checked.reason };
 
   const at = now.toISOString();
-  const written: DiamondsRecord = {
-    ...record,
-    document: {
-      content: checked.content,
-      strengths: checked.strengths,
-      growthAreas: checked.growthAreas,
-      writtenBy: by,
-      submittedAt: at,
-    },
+  // Each director writes their own; the record's `document` is kept as the
+  // combined version so everything that asks "is there feedback?" still works.
+  const docs = {
+    ...roundZeroDocs(record),
+    [by]: { content: checked.content, strengths: checked.strengths, growthAreas: checked.growthAreas, at },
   };
+  const written = withComposite(withRound(record, 0, { docs }), by, at);
 
   // Saved, never sent from here. Round 0 is read back and sent from its card
   // like Rounds 1 and 2, so a director sees exactly what goes before it goes.
@@ -1441,8 +1441,15 @@ export async function fileFeedback(
  * and the feedback is owed either way — what differs is what comes after it:
  * a pass has a button to the next round, a fail has one to practice.
  */
+/** The record with `document` rebuilt from every director's feedback. */
+function withComposite(record: DiamondsRecord, by: string, at: string): DiamondsRecord {
+  const composed = composeRoundZero(record);
+  if (!composed) return record;
+  return { ...record, document: { ...composed, writtenBy: by, submittedAt: at } };
+}
+
 export function roundZeroMessage(record: DiamondsRecord, policy: DiamondsPolicy): MessagePayload {
-  const doc = record.document!;
+  const doc = composeRoundZero(record)!;
   const outcome = settleRound(record, 0, policy)?.outcome;
   const written = feedbackMessage(doc.content, doc.strengths, doc.growthAreas);
   return outcome === "passed"
@@ -1457,7 +1464,7 @@ export function roundZeroMessage(record: DiamondsRecord, policy: DiamondsPolicy)
 
 /** What a Round 0 read-back promised: the call, and every word of the feedback. */
 export function roundZeroDigest(record: DiamondsRecord, policy: DiamondsPolicy): string {
-  const doc = record.document;
+  const doc = composeRoundZero(record);
   return readBackDigest(
     0,
     settleRound(record, 0, policy)?.outcome ?? "",
@@ -1483,7 +1490,8 @@ async function deliverDocument(
   policy: DiamondsPolicy,
   at: string,
 ): Promise<{ record: DiamondsRecord; reached: boolean; late?: string }> {
-  const doc = record.document!;
+  // What was sent, kept as the record's document: `/diamonds resend` reads it.
+  const doc = { ...record.document!, ...composeRoundZero(record)! };
   const settled = settleRound(record, 0, policy);
   const reached = await sendDirectMessage(env, record.discordId, roundZeroMessage(record, policy));
   if (!reached) return { record, reached };
@@ -2547,6 +2555,8 @@ export async function scoreRound(
     ballots: { ...(roundOf(record, round).ballots ?? {}), [by]: ballot },
     // A new score means a new decision: "pass anyway" was about the old one.
     ...(round === 1 && roundOf(record, 1).passAnyway ? { passAnyway: undefined } : {}),
+    // Likewise a changed Round 0 call: the final call was about the old split.
+    ...(round === 0 && roundOf(record, 0).finalCall ? { finalCall: undefined } : {}),
   });
 
   const counted = tally(roundOf(withBallot, round), policy.minScores);
@@ -2568,6 +2578,79 @@ export async function scoreRound(
     splits,
     settled: settleRound(updated, round, policy),
     warning,
+  };
+}
+
+/**
+ * The call on a split Round 0, recorded by either director once they've talked
+ * it through.
+ *
+ * "Talked it through" is checked rather than trusted: both directors who voted
+ * have to have posted in the card's thread since the second ballot. Nothing
+ * goes to the dancer from here — the result still goes out through Read back
+ * & send — and changing a vote clears it.
+ */
+export async function setFinalCall(
+  env: Env,
+  discordId: string,
+  by: string,
+  verdict: Verdict,
+  policy: DiamondsPolicy,
+  now: Date,
+): Promise<FlowResult> {
+  const record = await getRecord(env, discordId);
+  if (!record) return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
+  if (roundToScore(record, policy.minScores) !== 0) {
+    return { ok: false, reason: `<@${discordId}> has no Round 0 waiting on a decision.` };
+  }
+  const entry = roundOf(record, 0);
+  const counted = tally(entry, policy.minScores);
+  if (!counted.complete || counted.verdict !== "split") {
+    return { ok: false, reason: "There's no split to decide — the two of you agree." };
+  }
+
+  // The discussion, checked. Since the later of the two ballots: talk before
+  // the split doesn't count as talking about it.
+  const voters = Object.keys(entry.ballots ?? {});
+  const splitAt = new Date(
+    Math.max(...Object.values(entry.ballots ?? {}).map((one) => new Date(one.at).getTime())),
+  );
+  if (!record.reviewThreadId) {
+    return {
+      ok: false,
+      reason:
+        "This card has no thread to talk it through in, so I can't check the " +
+        "discussion happened. Talk it over, then one of you change your vote so you agree.",
+    };
+  }
+  let spoke: Set<string>;
+  try {
+    spoke = await authorsSince(env, record.reviewThreadId, splitAt);
+  } catch (err) {
+    console.error("diamonds final call: thread", err);
+    return {
+      ok: false,
+      reason: "Couldn't read the card's thread to check you've talked it through. Try again in a minute.",
+    };
+  }
+  const silent = voters.filter((id) => !spoke.has(id));
+  if (silent.length > 0) {
+    return {
+      ok: false,
+      reason:
+        `Talk it through in the card's thread first — I haven't seen ` +
+        `${silent.map((id) => `<@${id}>`).join(" or ")} post there since the split.`,
+    };
+  }
+
+  const updated = withRound(record, 0, { finalCall: { verdict, by, at: now.toISOString() } });
+  const saved = await putMerged(env, record, updated, by);
+  await refreshReviewCard(env, saved, 0, policy);
+  const ready = documentReady(saved, policy.minScores);
+  return {
+    ok: true,
+    record: saved,
+    warning: ready.ok ? "Round 0 is ready: *Read back & send* on the card." : ready.reason,
   };
 }
 
@@ -2721,6 +2804,12 @@ async function putMerged(
     }
     const ballots = othersInto(mine.ballots, theirs.ballots, by);
     const feedback = othersInto(mine.feedback, theirs.feedback, by);
+    const docs = othersInto(mine.docs, theirs.docs, by);
+    // A final call set or cleared by someone else, when we didn't touch it; a
+    // Round 0 ballot of ours that changed cancels it.
+    const wasFinal = roundOf(before, round).finalCall;
+    const revoted = round === 0 && mine.ballots?.[by] !== roundOf(before, round).ballots?.[by];
+    const finalCall = revoted ? mine.finalCall : mine.finalCall === wasFinal ? theirs.finalCall : mine.finalCall;
     // Pass anyway set or cleared by someone else, when we didn't touch it.
     const was = roundOf(before, round).passAnyway;
     // A ballot of ours that changed cancels it, whoever set it.
@@ -2730,12 +2819,24 @@ async function putMerged(
       : mine.passAnyway === was
         ? theirs.passAnyway
         : mine.passAnyway;
-    if (ballots !== mine.ballots || feedback !== mine.feedback || passAnyway !== mine.passAnyway) {
-      merged.rounds[round] = { ...mine, ballots, feedback, passAnyway };
+    if (
+      ballots !== mine.ballots ||
+      feedback !== mine.feedback ||
+      docs !== mine.docs ||
+      passAnyway !== mine.passAnyway ||
+      finalCall !== mine.finalCall
+    ) {
+      merged.rounds[round] = { ...mine, ballots, feedback, docs, passAnyway, finalCall };
     }
   }
   if (ours.document === before.document && fresh.document !== before.document) {
     merged.document = fresh.document;
+  }
+  // Both directors writing at once: the combined document is rebuilt from
+  // everyone's, so neither save drops the other's words.
+  if (roundOf(merged, 0).docs && !merged.document?.deliveredAt) {
+    const composed = composeRoundZero(merged);
+    if (composed && merged.document) merged.document = { ...merged.document, ...composed };
   }
   await putRecord(env, merged);
   return merged;

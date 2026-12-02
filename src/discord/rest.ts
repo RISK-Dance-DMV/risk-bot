@@ -344,6 +344,19 @@ export interface FetchedPoll {
   };
 }
 
+/**
+ * Who has posted in a channel or thread since a moment, newest 100 messages.
+ * Used to check a discussion actually happened before a split is decided.
+ */
+export async function authorsSince(env: Env, channelId: string, since: Date): Promise<Set<string>> {
+  // A snowflake for the moment: milliseconds since Discord's epoch, shifted.
+  const after = ((BigInt(since.getTime()) - 1420070400000n) << 22n).toString();
+  const res = await discordFetch(env, `/channels/${channelId}/messages?after=${after}&limit=100`);
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
+  const messages = (await res.json()) as { author?: { id: string; bot?: boolean } }[];
+  return new Set(messages.filter((m) => m.author && !m.author.bot).map((m) => m.author!.id));
+}
+
 /** One message, for reading a poll's results off it. */
 export async function getMessage(
   env: Env,

@@ -12,8 +12,13 @@ const {
   memberRoles,
   createThreadOnMessage,
   postMessage,
+  authorsSince,
 } =
   vi.hoisted(() => ({
+    // Who posted in a card's thread since the split: both directors, by default.
+    authorsSince: vi.fn(
+      async (_env: unknown, _channelId: string, _since: Date): Promise<Set<string>> => new Set(["d1", "d2"]),
+    ),
     sendDirectMessage: vi.fn(
       async (
         _env: unknown,
@@ -80,6 +85,7 @@ vi.mock("../src/discord/rest", () => ({
   memberRoles,
   createThreadOnMessage,
   postMessage,
+  authorsSince,
 }));
 
 import {
@@ -140,6 +146,7 @@ import {
   readBackDigest,
   scoreRound,
   sendResult,
+  setFinalCall,
   setPassAnyway,
   roundZeroDigest,
   startWindow,
@@ -848,7 +855,7 @@ describe("the review card's buttons", () => {
       POLICY,
       OPEN,
     );
-    expect(cardText(editMessage)).toMatch(/Feedback written/);
+    expect(cardText(editMessage)).toMatch(/Feedback:\*\* written by <@d1>/);
     expect(cardButtons(editMessage)).toContain("dia|doc|100");
   });
 
@@ -1995,7 +2002,9 @@ describe("starting a window", () => {
     // because the verdict travels out inside it.
     const held = await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, joined);
     expect(held.ok).toBe(true);
-    expect(held.ok && held.warning).toMatch(/waiting on the verdict/);
+    expect(held.ok && held.warning).toMatch(/waiting on the verdict/i);
+    // Each of them writes their own.
+    await fileFeedback(env, "100", doc, "d2", TIMELINE, POLICY, joined);
     expect((await getRecord(env, "100"))?.document?.deliveredAt).toBeUndefined();
 
     const reviewed = new Date("2026-11-18T10:00:00Z");
@@ -2006,7 +2015,7 @@ describe("starting a window", () => {
     // Two verdicts are no longer enough to release a pass: it waits for the
     // piece as well, so the one message they get has everything behind it.
     expect(second.ok && second.record.document?.deliveredAt).toBeUndefined();
-    expect((second.ok ? ballotReceipt(second.record, second.round, second.tally, second.splits, second.settled, POLICY).content : "")).toMatch(/Round 1 piece up next/);
+    expect((second.ok ? ballotReceipt(second.record, second.round, second.tally, second.splits, second.settled, POLICY).content : "")).toMatch(/held until their Round 1 piece is up/);
 
     // The piece makes it ready, and nothing goes until a director sends it.
     const up = await assignPiece(env, "100", 1, "https://piece", TARGET, TIMELINE, POLICY, reviewed);
@@ -2437,6 +2446,7 @@ describe("the Round 1 target", () => {
       ]),
     );
     await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, OPEN);
+    await fileFeedback(env, "100", doc, "d2", TIMELINE, POLICY, OPEN);
     const result = await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
     expect(!result.ok && result.reason).toMatch(/Couldn't DM/);
     expect((await getRecord(env, "100"))?.document?.deliveredAt).toBeUndefined();
@@ -2662,6 +2672,7 @@ describe("feedback, for either cohort", () => {
     sendDirectMessage.mockResolvedValueOnce(false);
     const { env } = envWith(Object.fromEntries([seed(ready())]));
     await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, OPEN);
+    await fileFeedback(env, "100", doc, "d2", TIMELINE, POLICY, OPEN);
     const result = await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
     expect(!result.ok && result.reason).toMatch(/hasn't opened/);
     const record = (await getRecord(env, "100"))!;
@@ -2681,6 +2692,7 @@ describe("feedback, for either cohort", () => {
   it("sends the pass, the document and the start button as one message", async () => {
     const { env } = envWith(Object.fromEntries([seed(ready())]));
     await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, OPEN);
+    await fileFeedback(env, "100", doc, "d2", TIMELINE, POLICY, OPEN);
     // Saving sends nothing; the directors' Send does.
     expect(sendDirectMessage).not.toHaveBeenCalled();
     await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
@@ -2724,6 +2736,7 @@ describe("feedback, for either cohort", () => {
       ]),
     );
     await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, OPEN);
+    await fileFeedback(env, "100", doc, "d2", TIMELINE, POLICY, OPEN);
     await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
     const sent = sendDirectMessage.mock.calls[0]![2];
     expect(sent.content!).toMatch(/not to take it through/);
@@ -2790,7 +2803,8 @@ describe("feedback, for either cohort", () => {
       ]),
     );
     const held = await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, OPEN);
-    expect(held.ok && held.warning).toMatch(/waiting on the verdict/);
+    expect(held.ok && held.warning).toMatch(/waiting on the verdict/i);
+    await fileFeedback(env, "100", doc, "d2", TIMELINE, POLICY, OPEN);
     expect(sendDirectMessage).not.toHaveBeenCalled();
 
     await scoreRound(env, "100", "d1", { verdict: "pass" }, POLICY, OPEN);
@@ -2808,6 +2822,7 @@ describe("feedback, for either cohort", () => {
     const { env } = envWith(
       Object.fromEntries([seed(dancer({ cohort: "returning", rounds: { 0: bothPass() } }))]),
     );
+    await fileFeedback(env, "100", doc, "d2", TIMELINE, POLICY, OPEN);
     const waiting = await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, OPEN);
     expect(waiting.ok && waiting.warning).toMatch(/piece is up/);
     expect(sendDirectMessage).not.toHaveBeenCalled();
@@ -2826,6 +2841,7 @@ describe("feedback, for either cohort", () => {
   it("holds a document while the two of them disagree", async () => {
     const { env } = envWith(Object.fromEntries([seed(dancer({ cohort: "returning" }))]));
     await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, OPEN);
+    await fileFeedback(env, "100", doc, "d2", TIMELINE, POLICY, OPEN);
     await scoreRound(env, "100", "d1", { verdict: "pass" }, POLICY, OPEN);
     const second = await scoreRound(env, "100", "d2", { verdict: "fail" }, POLICY, OPEN);
     expect((second.ok ? ballotReceipt(second.record, second.round, second.tally, second.splits, second.settled, POLICY).content : "")).toMatch(/One pass, one fail/);
@@ -3206,7 +3222,9 @@ describe("practice, asked for at the door", () => {
     // Round 0 has no verdict to wait for, so the document *is* the round and
     // is ready the moment it's written. Nobody has called anything.
     const filed = await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, joined);
-    expect(filed.ok && filed.warning).toMatch(/Read back & send/);
+    // It carries their Start button, so it waits for the Round 1 piece.
+    expect(filed.ok && filed.warning).toMatch(/Round 1 piece is up/);
+    await assignPiece(env, "100", 1, "https://piece", TARGET, TIMELINE, POLICY, joined);
     expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, joined)).ok).toBe(true);
     const zero = (await getRecord(env, "100"))!;
     expect(roundOf(zero, 0).outcome).toBe("practice");
@@ -3894,6 +3912,7 @@ describe("what a dancer's messages never contain", () => {
         ]),
       );
       await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, now);
+      await fileFeedback(env, "100", doc, "d2", TIMELINE, POLICY, now);
       await sendResult(env, "100", DIRECTORS, CTX, POLICY, now);
       const sent = sendDirectMessage.mock.calls.at(-1)![2].content!;
       expect(sent.match(phrase)).toHaveLength(1);
@@ -4840,7 +4859,8 @@ describe("the review card", () => {
       ...sealed,
       document: feedbackSent("2026-11-28T00:00:00.000Z"),
     });
-  const card0 = { reviewMessageId: "m0", reviewChannelId: "c" };
+  const own = { content: "x", strengths: ["a", "b", "c"], growthAreas: ["d"], at: "x" };
+  const card0 = { reviewMessageId: "m0", reviewChannelId: "c", docs: { a: own, b: own } };
   const opts = { minScores: 2, weights: DEFAULT_WEIGHTS, bar: 7.5, floor: 6, commandChannel: "diamonds-bot", windowDays: 3 };
   const card = (record: DiamondsRecord, now: string) => {
     const payload = reviewCard(record, 0, tally(roundOf(record, 0), 2), settleRound(record, 0, POLICY), { ...opts, now: new Date(now) });
@@ -4871,7 +4891,7 @@ describe("the review card", () => {
       ...sealed,
       document: { content: "x", strengths: ["a", "b", "c"], growthAreas: [], writtenBy: "a", submittedAt: "x" },
     });
-    expect(card(split, "2026-11-29T00:00:00Z").description).toMatch(/Split — one pass, one fail.*Nothing goes out/s);
+    expect(card(split, "2026-11-29T00:00:00Z").description).toMatch(/Discussing — one pass, one fail.*final call/s);
   });
 
   it("says what a passed Round 0 is waiting on before it sends", () => {
@@ -4939,6 +4959,7 @@ describe("sending Round 0", () => {
     );
     const doc = { content: "Good season.", strengths: ["a", "b", "c"], growthAreas: ["d"] };
     await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, OPEN);
+    await fileFeedback(env, "100", doc, "d2", TIMELINE, POLICY, OPEN);
     const read = roundZeroDigest((await getRecord(env, "100"))!, POLICY);
 
     // The feedback is rewritten after the read-back.
@@ -4960,6 +4981,7 @@ describe("sending Round 0", () => {
       ]),
     );
     await fileFeedback(env, "100", { content: "x", strengths: ["a", "b", "c"], growthAreas: ["d"] }, "d1", TIMELINE, POLICY, OPEN);
+    await fileFeedback(env, "100", { content: "x", strengths: ["a", "b", "c"], growthAreas: ["d"] }, "d2", TIMELINE, POLICY, OPEN);
     expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(true);
     expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(false);
     expect(sendDirectMessage).toHaveBeenCalledTimes(1);
@@ -5099,5 +5121,83 @@ describe("wording review fixes", () => {
 
   it("tells a Round 0 fail when they can audition again", () => {
     expect(feedbackRefused("doc", 3, { again: "<t:1:D>" }).content).toMatch(/audition again from <t:1:D>/);
+  });
+});
+
+
+describe("Round 0, written by each director", () => {
+  const own = (content: string) => ({ content, strengths: ["a", "b", "c"], growthAreas: ["arms"] });
+  const decided = (verdicts: ["pass" | "fail", "pass" | "fail"], extra: Record<string, unknown> = {}) =>
+    dancer({
+      cohort: "returning",
+      reviewThreadId: "thread1",
+      rounds: {
+        0: {
+          ballots: {
+            d1: { verdict: verdicts[0], at: "2026-11-18T00:00:00.000Z" },
+            d2: { verdict: verdicts[1], at: "2026-11-18T00:00:00.000Z" },
+          },
+          ...extra,
+        },
+        1: { assignedPiece: "https://piece" },
+      },
+      ...sealed,
+    });
+
+  it("waits for both, then sends both in one message", async () => {
+    const { env } = envWith(Object.fromEntries([seed(decided(["pass", "pass"]))]));
+    const first = await fileFeedback(env, "100", own("From d1."), "d1", TIMELINE, POLICY, OPEN);
+    expect(first.ok && first.warning).toMatch(/Waiting on feedback from <@d2>/);
+    expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(false);
+
+    await fileFeedback(env, "100", own("From d2."), "d2", TIMELINE, POLICY, OPEN);
+    expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(true);
+    const sent = sendDirectMessage.mock.calls[0]![2].content!;
+    expect(sent).toContain("From d1.");
+    expect(sent).toContain("From d2.");
+    // One strengths list, not two copies of the same three.
+    expect(sent.match(/· a\n/g)).toHaveLength(1);
+  });
+
+  it("rewriting your own leaves the other director's alone", async () => {
+    const { env } = envWith(Object.fromEntries([seed(decided(["pass", "pass"]))]));
+    await fileFeedback(env, "100", own("From d1."), "d1", TIMELINE, POLICY, OPEN);
+    await fileFeedback(env, "100", own("From d2."), "d2", TIMELINE, POLICY, OPEN);
+    await fileFeedback(env, "100", own("d1 again."), "d1", TIMELINE, POLICY, OPEN);
+    const docs = roundOf((await getRecord(env, "100"))!, 0).docs!;
+    expect(docs.d1!.content).toBe("d1 again.");
+    expect(docs.d2!.content).toBe("From d2.");
+  });
+
+  it("decides a split only after both have talked in the thread", async () => {
+    const { env } = envWith(Object.fromEntries([seed(decided(["pass", "fail"]))]));
+    await fileFeedback(env, "100", own("From d1."), "d1", TIMELINE, POLICY, OPEN);
+    await fileFeedback(env, "100", own("From d2."), "d2", TIMELINE, POLICY, OPEN);
+    expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(false);
+
+    authorsSince.mockResolvedValueOnce(new Set(["d1"]));
+    const quiet = await setFinalCall(env, "100", "d1", "pass", POLICY, OPEN);
+    expect(!quiet.ok && quiet.reason).toMatch(/haven't seen <@d2>/);
+
+    const called = await setFinalCall(env, "100", "d2", "pass", POLICY, OPEN);
+    expect(called.ok).toBe(true);
+    expect(settleRound((await getRecord(env, "100"))!, 0, POLICY)?.outcome).toBe("passed");
+    const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
+    expect(sent.ok && sent.outcome).toBe("passed");
+  });
+
+  it("drops the final call if either of them changes their vote", async () => {
+    const { env } = envWith(Object.fromEntries([seed(decided(["pass", "fail"]))]));
+    await setFinalCall(env, "100", "d1", "fail", POLICY, OPEN);
+    await scoreRound(env, "100", "d1", { verdict: "fail" }, POLICY, OPEN);
+    await scoreRound(env, "100", "d1", { verdict: "pass" }, POLICY, OPEN);
+    expect(roundOf((await getRecord(env, "100"))!, 0).finalCall).toBeUndefined();
+    expect(settleRound((await getRecord(env, "100"))!, 0, POLICY)).toBeUndefined();
+  });
+
+  it("refuses a final call when there's no split", async () => {
+    const { env } = envWith(Object.fromEntries([seed(decided(["pass", "pass"]))]));
+    const r = await setFinalCall(env, "100", "d1", "fail", POLICY, OPEN);
+    expect(!r.ok && r.reason).toMatch(/no split/);
   });
 });
