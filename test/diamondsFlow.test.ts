@@ -100,6 +100,8 @@ import {
   renewalUnderway,
   runExpired,
   settleRound,
+  docsFingerprint,
+  composeRoundZero,
   tally,
   type Round,
   type DiamondsRecord,
@@ -5233,6 +5235,26 @@ describe("Round 0, written by each director", () => {
     const sent = sendDirectMessage.mock.calls[0]![2].content!;
     expect(sent).toContain("One voice.");
     expect(sent).not.toContain("From d1.");
+  });
+
+  it("won't save a one-voice edit made from words that have since changed", async () => {
+    const { env } = envWith(Object.fromEntries([seed(decided(["pass", "pass"]))]));
+    await fileFeedback(env, "100", own("From d1."), "d1", TIMELINE, POLICY, OPEN);
+    await fileFeedback(env, "100", own("From d2."), "d2", TIMELINE, POLICY, OPEN);
+    const opened = docsFingerprint((await getRecord(env, "100"))!);
+    // d2 rewrites while d1 has the combined form open.
+    await fileFeedback(env, "100", own("d2 rewrote."), "d2", TIMELINE, POLICY, new Date(OPEN.getTime() + 60_000));
+    const r = await saveCombined(env, "100", own("One voice."), "d1", POLICY, new Date(OPEN.getTime() + 120_000), opened);
+    expect(!r.ok && r.reason).toMatch(/changed while you were editing/);
+  });
+
+  it("saving your own again unchanged doesn't make the one-voice version out of date", async () => {
+    const { env } = envWith(Object.fromEntries([seed(decided(["pass", "pass"]))]));
+    await fileFeedback(env, "100", own("From d1."), "d1", TIMELINE, POLICY, OPEN);
+    await fileFeedback(env, "100", own("From d2."), "d2", TIMELINE, POLICY, OPEN);
+    await saveCombined(env, "100", own("One voice."), "d1", POLICY, new Date(OPEN.getTime() + 60_000));
+    await fileFeedback(env, "100", own("From d2."), "d2", TIMELINE, POLICY, new Date(OPEN.getTime() + 120_000));
+    expect(composeRoundZero((await getRecord(env, "100"))!)!.content).toBe("One voice.");
   });
 
   it("drops a one-voice version once someone rewrites their own after it", async () => {

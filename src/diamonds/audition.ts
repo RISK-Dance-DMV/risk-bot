@@ -1887,6 +1887,21 @@ export function composeRoundZero(
 }
 
 /**
+ * A short fingerprint of everyone's own Round 0 feedback. The one-voice form
+ * carries it, so a save made from words that have since changed is refused
+ * rather than quietly replacing someone's rewrite.
+ */
+export function docsFingerprint(record: DiamondsRecord): string {
+  const text = Object.entries(roundZeroDocs(record))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([id, one]) => `${id}|${one.content}|${one.strengths.join("~")}|${one.growthAreas.join("~")}`)
+    .join("#");
+  let a = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) a = Math.imul(a ^ text.charCodeAt(i), 0x01000193) >>> 0;
+  return a.toString(16).padStart(8, "0");
+}
+
+/**
  * The one-voice version, if there is one and it's still current: saved after
  * every director's own feedback was last changed.
  */

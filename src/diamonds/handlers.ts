@@ -43,6 +43,7 @@ import {
   tally,
   roundZeroDocs,
   combineOpen,
+  docsFingerprint,
   combinedCurrent,
   composeRoundZero,
   type Cohort,
@@ -898,12 +899,29 @@ export async function handleDiamondsComponent(
     const policy = await getDiamondsPolicy(env);
     const open = combineOpen(record, policy.minScores);
     if (!open.ok) return json(ephemeral(open.reason));
-    return json(feedbackModal(dancer, record.cohort, composeRoundZero(record), policy.windowDays, true));
+    const both = composeRoundZero(record)!;
+    // Discord's form boxes hold 4000 characters. Opening a combination longer
+    // than that would cut the end off without anyone noticing.
+    const tooLong = [both.content, both.strengths.join("\n"), both.growthAreas.join("\n")].some(
+      (text) => text.length > MODAL_TEXT_LIMIT,
+    );
+    if (tooLong) {
+      return json(
+        ephemeral(
+          "Together your feedback is longer than one Discord form can hold (4000 " +
+            "characters a box), so it can't be opened for editing without cutting " +
+            "words off. Shorten your own feedback first, then try again.",
+        ),
+      );
+    }
+    return json(
+      feedbackModal(`${dancer}:${docsFingerprint(record)}`, record.cohort, both, policy.windowDays, true),
+    );
   }
 
   if (action === "combine-save") {
-    const dancer = arg;
-    if (!/^\d{15,}$/.test(dancer)) return json(ephemeral("That form has gone stale."));
+    const [dancer, openedOn] = arg.split(":");
+    if (!dancer || !/^\d{15,}$/.test(dancer) || !openedOn) return json(ephemeral("That form has gone stale."));
     ctx.waitUntil(
       (async () => {
         let payload: MessagePayload;
@@ -920,6 +938,7 @@ export async function handleDiamondsComponent(
             userId,
             policy,
             new Date(),
+            openedOn,
           );
           payload = result.ok
             ? {

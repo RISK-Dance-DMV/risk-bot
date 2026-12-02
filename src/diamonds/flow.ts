@@ -71,6 +71,7 @@ import {
   reAudition,
   documentReady,
   combineOpen,
+  docsFingerprint,
   isLegacyDocument,
   feedbackOwed,
   composeRoundZero,
@@ -1417,9 +1418,17 @@ export async function fileFeedback(
   const at = now.toISOString();
   // Each director writes their own; the record's `document` is kept as the
   // combined version so everything that asks "is there feedback?" still works.
+  const previous = roundZeroDocs(record)[by];
+  const unchanged =
+    previous &&
+    previous.content === checked.content &&
+    previous.strengths.join("\n") === checked.strengths.join("\n") &&
+    previous.growthAreas.join("\n") === checked.growthAreas.join("\n");
   const docs = {
     ...roundZeroDocs(record),
-    [by]: { content: checked.content, strengths: checked.strengths, growthAreas: checked.growthAreas, at },
+    // Saved again unchanged keeps its time, so a one-voice edit isn't marked
+    // out of date for nothing.
+    [by]: unchanged ? previous : { content: checked.content, strengths: checked.strengths, growthAreas: checked.growthAreas, at },
   };
   const written = withComposite(withRound(record, 0, { docs }), by, at);
 
@@ -2600,11 +2609,22 @@ export async function saveCombined(
   by: string,
   policy: DiamondsPolicy,
   now: Date,
+  /** `docsFingerprint` when the form was opened; a save from older words is refused. */
+  openedOn?: string,
 ): Promise<FlowResult> {
   const record = await getRecord(env, discordId);
   if (!record) return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
   if (roundOf(record, 0).resultSentAt || record.document?.deliveredAt) {
     return { ok: false, reason: `<@${discordId}>'s Round 0 result has already been sent.` };
+  }
+  if (openedOn !== undefined && openedOn !== docsFingerprint(record)) {
+    return {
+      ok: false,
+      reason:
+        "Someone's feedback changed while you were editing, so this wasn't saved — " +
+        "it would have replaced their new words. Press *Edit combined* again to start " +
+        "from the latest. (Copy what you wrote first if you want to keep it.)",
+    };
   }
   const open = combineOpen(record, policy.minScores);
   if (!open.ok) return { ok: false, reason: open.reason };
@@ -2614,6 +2634,9 @@ export async function saveCombined(
   const at = now.toISOString();
   const updated = withComposite(
     withRound(record, 0, {
+      // An older record's one shared document becomes its writer's own, so it
+      // isn't lost under the combined version.
+      docs: roundZeroDocs(record),
       combined: { content: checked.content, strengths: checked.strengths, growthAreas: checked.growthAreas, by, at },
     }),
     by,
