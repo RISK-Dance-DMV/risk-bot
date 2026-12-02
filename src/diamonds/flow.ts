@@ -461,6 +461,7 @@ export async function withdraw(
   }
   const updated = { ...record, withdrawnAt: now.toISOString() };
   await putRecord(env, updated);
+  await refreshCurrentCard(env, updated, await getDiamondsPolicy(env));
   return { ok: true, record: updated };
 }
 
@@ -503,6 +504,7 @@ export async function startWindow(
 
   const updated = withRound(record, round, { windowOpenedAt: now.toISOString() });
   await putRecord(env, updated);
+  await refreshCurrentCard(env, updated, policy);
   return { ok: true, record: updated };
 }
 
@@ -682,7 +684,7 @@ function renderReview(
     round,
     tally(roundOf(record, round), policy.minScores),
     settleRound(record, round, policy),
-    reviewOptions(env, policy),
+    { ...reviewOptions(env, policy), windowDays: policy.windowDays, now: new Date() },
   );
 }
 
@@ -737,13 +739,18 @@ async function postReviewCard(
       },
       card,
     );
-    return {
+    const withCard = {
       ...withRound(record, round, {
         reviewMessageId: posted.id,
         reviewChannelId: posted.channelId,
       }),
       ...(posted.threadId ? { reviewThreadId: posted.threadId } : {}),
     };
+    // The card before this one carried the "Now" line until a moment ago;
+    // redrawn, it drops it, so only the newest card says where they are.
+    const before = ([1, 0] as Round[]).find((one) => one < round && roundOf(withCard, one).reviewMessageId);
+    if (before !== undefined) await refreshReviewCard(env, withCard, before, policy);
+    return withCard;
   } catch (err) {
     console.error("diamonds review card", err);
     await alertDirectors(
@@ -765,6 +772,22 @@ async function postReviewCard(
  * command as failed when the only thing that went wrong was the decoration.
  * The record is the truth and `/diamonds roster` reads it directly.
  */
+/**
+ * Brings the dancer's newest card up to date — the one a director is looking
+ * at. Each card shows where the dancer is now, so actions that never touched
+ * a card (starting a window, withdrawing, taking practice, an extension) left
+ * it describing the past: "not started" on someone halfway through their
+ * window.
+ */
+async function refreshCurrentCard(
+  env: Env,
+  record: DiamondsRecord,
+  policy: DiamondsPolicy,
+): Promise<void> {
+  const round = ([2, 1, 0] as Round[]).find((one) => roundOf(record, one).reviewMessageId);
+  if (round !== undefined) await refreshReviewCard(env, record, round, policy);
+}
+
 async function refreshReviewCard(
   env: Env,
   record: DiamondsRecord,
@@ -879,6 +902,8 @@ export async function assignPiece(
     assignedAt: now.toISOString(),
   });
   await putRecord(env, updated);
+  // The card's "Now" line moves from waiting on a piece to the piece being up.
+  if (!held) await refreshCurrentCard(env, updated, policy);
 
   // The held document, if this call is what unblocked it. One message rather
   // than two: the notice is the thing that tells them there's a piece, and a
@@ -888,7 +913,7 @@ export async function assignPiece(
     if (ready.ok) {
       const delivered = await deliverDocument(env, updated, policy, now.toISOString());
       await putRecord(env, delivered.record);
-      await refreshReviewCard(env, delivered.record, 0, policy);
+      await refreshCurrentCard(env, delivered.record, policy);
       return {
         ok: true,
         record: delivered.record,
@@ -1102,6 +1127,7 @@ export async function grantExtension(
     remindedAt: undefined,
   });
   await putRecord(env, updated);
+  await refreshCurrentCard(env, updated, policy);
 
   const closes = windowClosesAt(roundOf(updated, round), policy.windowDays)!;
   const unix = Math.floor(new Date(closes).getTime() / 1000);
@@ -1543,6 +1569,7 @@ export async function takePractice(
 
   const practising: DiamondsRecord = { ...record, practiceFrom: (failed + 1) as Round };
   await putRecord(env, practising);
+  await refreshCurrentCard(env, practising, policy);
   return { ok: true, record: practising };
 }
 
@@ -2199,6 +2226,7 @@ export async function runDiamondsSweep(
           (told ? "" : ` ⚠️ Couldn't DM them, so they've not been told.`) +
           `\n\`/diamonds add\` puts them back on if you want to.`,
       );
+      await refreshCurrentCard(env, current, policy);
       continue;
     }
 
@@ -2291,6 +2319,11 @@ export async function runDiamondsSweep(
         renewals += 1;
       }
     }
+
+    // Cards show where the dancer is now — how long a piece has waited, how
+    // much of a window is left — so a running audition's card is redrawn once
+    // a day, which also corrects any card an action left behind.
+    if (!auditionFinished(current)) await refreshCurrentCard(env, current, policy);
   }
 
   // One message to the two of them, every morning there is anything late.

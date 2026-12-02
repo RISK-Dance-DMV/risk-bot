@@ -47,6 +47,7 @@ import {
   type Tally,
   type Weights,
   type WindowState,
+  carriedPast,
 } from "./audition";
 
 export type DiamondsAction =
@@ -1061,6 +1062,47 @@ export interface ReviewOptions {
   floor: number;
   /** Where the scoring commands work, since they don't work where this is posted. */
   commandChannel: string;
+  /** For the "Now" line: where the dancer is since this card's round. */
+  windowDays?: number;
+  now?: Date;
+}
+
+/**
+ * Where the dancer is now, said on their newest card once its round has gone
+ * out — the card a director looks at. Without it, the card stopped at the last
+ * submission: a dancer halfway through their next window looked exactly like
+ * one who hadn't started.
+ */
+function nowLine(record: DiamondsRecord, round: Round, opts: ReviewOptions): string | undefined {
+  const newest = ([2, 1, 0] as Round[]).find((one) => roundOf(record, one).reviewMessageId);
+  if (newest !== undefined && newest !== round) return undefined;
+  if (record.withdrawnAt) return "**Now:** withdrawn.";
+  if (record.expiredAt) return "**Now:** their audition closed — their time ran out.";
+  if (!roundOf(record, round).resultSentAt) return undefined;
+  if (round === 2) return undefined;
+  const outcome = roundOf(record, round).outcome;
+  if (outcome === "failed" && !carriedPast(record, round)) return "**Now:** audition finished.";
+
+  const next = (round + 1) as Round;
+  const entry = roundOf(record, next);
+  const now = opts.now ?? new Date();
+  const state = windowState(entry, opts.windowDays ?? 3, now);
+  if (state === "unavailable") return `**Now:** waiting on their **Round ${next}** piece to go up.`;
+  if (state === "not-started") {
+    const since = entry.assignedAt ? ` (up ${day(entry.assignedAt)})` : "";
+    return `**Now:** **Round ${next}** piece is up${since}, not started yet.`;
+  }
+  if (state === "open") {
+    const closes = windowClosesAt(entry, opts.windowDays ?? 3)!;
+    return (
+      `**Now:** **Round ${next}** window open — closes ${when(closes)}` +
+      `${entry.extension ? ` (includes ${entry.extension.days} extra days)` : ""}.`
+    );
+  }
+  if (state === "lapsed") {
+    return `**Now:** **Round ${next}** window closed with nothing in. \`/diamonds extend\` can reopen it — the days count from when it closed.`;
+  }
+  return undefined;
 }
 
 /**
@@ -1160,17 +1202,16 @@ export function reviewCard(
   const entry = roundOf(record, round);
   const sent = !!entry.resultSentAt;
 
+  // A returning Diamond's Round 0 is judged on their season, so there is no
+  // video to show — "nothing submitted" read as if something were missing.
+  const nothingToSubmit = round === 0 && record.cohort === "returning";
   const fields: { name: string; value: string; inline?: boolean }[] = [
-    {
-      name: "Video",
-      value: entry.submissionUrl ?? "— nothing submitted",
-      inline: false,
-    },
-    {
-      name: "Submitted",
-      value: entry.submittedAt ? day(entry.submittedAt) : "—",
-      inline: true,
-    },
+    ...(nothingToSubmit
+      ? [{ name: "Video", value: "None needed — judged on their season", inline: false }]
+      : [
+          { name: "Video", value: entry.submissionUrl ?? "— not in yet", inline: false },
+          { name: "Submitted", value: entry.submittedAt ? day(entry.submittedAt) : "—", inline: true },
+        ]),
     {
       name: "Cohort",
       value: record.cohort === "returning" ? "Returning Diamond" : "Newcomer",
@@ -1196,18 +1237,22 @@ export function reviewCard(
     );
   }
 
-  const blocks: string[] = [reviewAsk(record, round, counted, opts)];
+  const ask = reviewAsk(record, round, counted, opts);
+  const blocks: string[] = ask ? [ask] : [];
   if (settled) blocks.push(reviewOutcome(record, round, counted, settled, opts));
   if (sent) blocks.push(`📨 Result sent ${day(entry.resultSentAt!)}.`);
+  const now = nowLine(record, round, opts);
+  if (now) blocks.push(now);
 
   return {
     embeds: [
       {
-        title: `${record.displayName || `Dancer ${record.discordId}`} · Round ${round}`,
+        // The round first, so it's the first thing read on a busy channel.
+        title: `💎 Round ${round} · ${record.displayName || `Dancer ${record.discordId}`}`,
         description: blocks.join("\n\n").slice(0, 4000),
         fields,
         footer: {
-          text: `${counted.count} of ${opts.minScores} ballots · ${
+          text: `Round ${round} · ${counted.count} of ${opts.minScores} ballots · ${
             sent ? "result sent" : settled ? "settled, not sent" : "open"
           }`,
         },
@@ -1309,12 +1354,21 @@ function reviewAsk(
   counted: Tally,
   opts: ReviewOptions,
 ): string {
-  if (roundOf(record, round).resultSentAt) return `Done — nothing owed on this one.`;
+  if (roundOf(record, round).resultSentAt) return "";
 
   // Practice still wants both reads — they're what the feedback is built from —
   // but it's worth saying out loud that there's no decision at the end of them,
   // because the card otherwise looks exactly like one that needs deciding.
   if (isPractice(record, round)) {
+    // Round 0 practice has no calls to make: the feedback is the whole of it,
+    // and it goes out on its own as soon as it's saved.
+    if (round === 0) {
+      return record.document
+        ? `**Practice — nothing to decide.** Feedback written, so it goes out on ` +
+            `its own. If the footer still says *not sent*, the DM didn't reach them.`
+        : `**Practice — nothing to decide.** *Write feedback* below; it goes to ` +
+            `them as soon as it's saved.`;
+    }
     const outstanding = Math.max(0, opts.minScores - counted.count);
     return outstanding === 0
       ? `**Practice — nothing to decide.** Both reads in; write the feedback and send it.`
@@ -1325,34 +1379,43 @@ function reviewAsk(
   const outstanding = Math.max(0, opts.minScores - counted.count);
   const ballots =
     outstanding === 0
-      ? `All ${counted.count} ballots in.`
-      : `${counted.count} of ${opts.minScores} ballots in — ${outstanding} to come. ` +
-        `Nobody sees anybody else's until they are.`;
-  // The commands still work and still do exactly this. Named as the fallback
-  // rather than the route, because a button that stops working at 11pm is worth
-  // a line of text.
-  const fallback = `\`/diamonds score\` in #${opts.commandChannel} does the same.`;
+      ? opts.minScores === 2 ? `Both ballots in.` : `All ${counted.count} ballots in.`
+      : `${counted.count} of ${opts.minScores} ballots in. Nobody sees anybody ` +
+        `else's until they're all in.`;
 
   if (round === 0) {
-    const doc = record.document
-      ? `Feedback written.`
-      : `**Feedback not written yet** — *Write feedback* below. Round 0's result ` +
-        `**is** that document, so it sends itself once it exists and you've both ` +
-        `called it.`;
-    return (
-      `**Pass or fail**, no numbers — the two buttons below.\n` +
-      `${ballots} ${fallback}\n${doc}`
-    );
+    // There's no Send button on Round 0: the feedback goes out on its own once
+    // nothing is holding it. So the card says what's holding it, every time.
+    const piece = !!roundOf(record, 1).assignedPiece;
+    let sends: string;
+    if (counted.complete && counted.verdict === "split") {
+      sends =
+        `⚖️ **Split — one pass, one fail.** Nothing goes out on a split. Talk it ` +
+        `through, and one of you changes your call.`;
+    } else if (!record.document) {
+      sends =
+        `**Feedback not written yet** — *Write feedback* below. The result goes ` +
+        `out with it, on its own, once it's written and you've both called it.`;
+    } else if (!counted.complete) {
+      sends = `Feedback written. It goes out on its own once you've both called it.`;
+    } else if (counted.verdict === "pass" && !piece) {
+      sends =
+        `Feedback written. **Held until their Round 1 piece is up**, so the two ` +
+        `arrive together — \`/diamonds assign\` sends both.`;
+    } else {
+      // Normally gone within a second. Still showing means the DM didn't land.
+      sends =
+        `Feedback written and the call made, so this goes out on its own. If the ` +
+        `footer still says *not sent*, the DM didn't reach them.`;
+    }
+    return `**Pass or fail** — the buttons below.\n${ballots}\n${sends}`;
   }
 
   if (round === 1) {
-    return (
-      `**Score the one named thing**, 0–10 as it is now — *Score* below.\n` +
-      `${ballots} ${fallback}`
-    );
+    return `**Score the one named thing**, 0–10 as it is now — *Score* below.\n${ballots}`;
   }
 
-  return `**All four dimensions**, 0–10 — *Score* below.\n${ballots} ${fallback}`;
+  return `**All four dimensions**, 0–10 — *Score* below.\n${ballots}`;
 }
 
 /** What the ballots came to, once there is no seal left to break. */
@@ -1363,19 +1426,23 @@ function reviewOutcome(
   settled: Settled,
   opts: ReviewOptions,
 ): string {
+  const sent = !!roundOf(record, round).resultSentAt;
+  const practice = `📝 **Practice** — feedback only, nothing decided.`;
+  if (settled.outcome === "practice" && !(round === 2 && counted.scores)) return practice;
+
   if (round === 0) {
     return settled.outcome === "passed" ? `🎉 **Through to Round 1.**` : `🚫 **Not through.**`;
   }
 
   if (round === 1 && settled.advancement) {
-    const { before, after, steps } = settled.advancement;
+    const { before, after } = settled.advancement;
     return (
       `**${record.target ?? "the target"}:** ${before.toFixed(2)} → ` +
-      `${after.toFixed(2)} (${steps.toFixed(1)} anchor steps)
+      `${after.toFixed(2)}
 ` +
       (settled.outcome === "advanced"
-        ? `🎉 **Advances.**`
-        : `🚫 **Doesn't advance** — no real movement on the thing we named.`)
+        ? `🎉 **${sent ? "Advanced" : "Advances"}.**`
+        : `🚫 **${sent ? "Didn't advance" : "Doesn't advance"}** — no real movement on the thing we named.`)
     );
   }
 
@@ -1384,13 +1451,22 @@ function reviewOutcome(
       `${scoreLine(counted.scores, opts.weights)}
 ${overallBand(counted.scores, opts.bar)}
 ` +
-      (settled.outcome === "passed"
-        ? `🎉 **Passes** — clears ${opts.bar} with nothing below ${opts.floor}.`
-        : `🚫 **Doesn't pass** against ${opts.bar} / floor ${opts.floor}.`)
+      (settled.outcome === "practice"
+        ? practice
+        : settled.outcome === "passed"
+          ? `🎉 **${sent ? "Passed" : "Passes"}** — clears ${opts.bar} with nothing below ${opts.floor}.`
+          : `🚫 **${sent ? "Didn't pass" : "Doesn't pass"}** against ${opts.bar} / floor ${opts.floor}.`)
     );
   }
 
-  return `Settled.`;
+  // Round 1 once sent: the stored outcome, without the numbers if they can't
+  // be worked out again.
+  if (round === 1) {
+    return settled.outcome === "advanced"
+      ? `🎉 **Advanced.**`
+      : `🚫 **Didn't advance** — no real movement on the thing we named.`;
+  }
+  return settled.outcome === "passed" ? `🎉 **Passed.**` : `🚫 **Didn't pass.**`;
 }
 
 /**
