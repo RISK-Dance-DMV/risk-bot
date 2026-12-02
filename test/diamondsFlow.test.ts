@@ -3221,6 +3221,7 @@ describe("practice, asked for at the door", () => {
 
     // Round 0 has no verdict to wait for, so the document *is* the round and
     // is ready the moment it's written. Nobody has called anything.
+    await fileFeedback(env, "100", doc, "d2", TIMELINE, POLICY, joined);
     const filed = await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, joined);
     // It carries their Start button, so it waits for the Round 1 piece.
     expect(filed.ok && filed.warning).toMatch(/Round 1 piece is up/);
@@ -5193,6 +5194,30 @@ describe("Round 0, written by each director", () => {
     await scoreRound(env, "100", "d1", { verdict: "pass" }, POLICY, OPEN);
     expect(roundOf((await getRecord(env, "100"))!, 0).finalCall).toBeUndefined();
     expect(settleRound((await getRecord(env, "100"))!, 0, POLICY)).toBeUndefined();
+  });
+
+  it("lets a record from before this change finish with its one shared document", async () => {
+    // Written by d1 under the old way; both called it. Nothing more owed.
+    const legacy = decided(["pass", "pass"]);
+    legacy.document = { content: "Shared.", strengths: ["a", "b", "c"], growthAreas: ["arms"], writtenBy: "d1", submittedAt: "x" };
+    const { env } = envWith(Object.fromEntries([seed(legacy)]));
+    const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
+    expect(sent.ok && sent.outcome).toBe("passed");
+    expect(sendDirectMessage.mock.calls[0]![2].content!).toContain("Shared.");
+  });
+
+  it("keeps a practice Round 0 sealed until both have written", async () => {
+    const practice = dancer({
+      cohort: "new",
+      practiceFrom: 0,
+      rounds: { 0: { submittedAt: "2026-11-16T00:00:00.000Z", submissionUrl: "https://c" }, 1: { assignedPiece: "https://p" } },
+      ...sealed,
+    });
+    const { env } = envWith(Object.fromEntries([seed(practice)]));
+    await fileFeedback(env, "100", own("From d1."), "d1", TIMELINE, POLICY, OPEN);
+    expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(false);
+    await fileFeedback(env, "100", own("From d2."), "d2", TIMELINE, POLICY, OPEN);
+    expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(true);
   });
 
   it("refuses a final call when there's no split", async () => {

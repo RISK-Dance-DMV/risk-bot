@@ -1444,9 +1444,10 @@ function reviewAsk(
     // Round 0 practice has no calls to make: the feedback is the whole of it,
     // and it goes out on its own as soon as it's saved.
     if (round === 0) {
-      return record.document
+      const ready = documentReady(record, opts.minScores);
+      return ready.ok
         ? `**Practice — nothing to decide.** Feedback written — *Read back & send* below.`
-        : `**Practice — nothing to decide.** *Write feedback* below, then read it back and send it.`;
+        : `**Practice — nothing to decide.** ${ready.reason}`;
     }
     const outstanding = Math.max(0, opts.minScores - counted.count);
     return outstanding === 0

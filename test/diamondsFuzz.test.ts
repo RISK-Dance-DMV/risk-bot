@@ -69,6 +69,7 @@ import {
   roundOf,
   roundToScore,
   feedbackOwed,
+  roundZeroDocs,
   roundZeroVerdict,
   runEndsAt,
   windowClosesAt,
@@ -222,7 +223,13 @@ function progressStep(env: Env, r: Rand, now: Date, dancer: string, record: Diam
     const missing = DIRECTORS.filter((d) => !entry.ballots?.[d]);
     if (missing.length > 0 && r.chance(0.8)) return scoreBy(r.pick(missing));
     // Each director who called it writes their own.
-    const unwritten = owed === 0 ? feedbackOwed(record) : [];
+    // (Practice has no calls, so it's simply whoever hasn't written yet.)
+    const unwritten =
+      owed !== 0
+        ? []
+        : record.practiceFrom === 0
+          ? DIRECTORS.filter((d) => !roundZeroDocs(record)[d])
+          : feedbackOwed(record);
     if (owed === 0 && (unwritten.length > 0 || !record.document)) {
       const writer = unwritten[0] ?? director;
       return { name: "feedback", who: dancer, run: () => fileFeedback(env, dancer, DOC, writer, TIMELINE, POLICY, now) };

@@ -1841,6 +1841,12 @@ export interface Settled {
   passedAnyway?: boolean;
 }
 
+/** One shared Round 0 document from before per-director feedback, and nothing newer. */
+export function isLegacyDocument(record: DiamondsRecord): boolean {
+  const docs = roundOf(record, 0).docs;
+  return !!record.document && (!docs || Object.keys(docs).length === 0);
+}
+
 /** Each director's Round 0 feedback; an older shared document counts as its writer's. */
 export function roundZeroDocs(
   record: DiamondsRecord,
@@ -1856,8 +1862,8 @@ export function roundZeroDocs(
 /**
  * Every director's Round 0 feedback as the one document the dancer receives:
  * the paragraphs one after another, the strengths and growth areas listed
- * together (an item both wrote word for word appears once). Oldest first, so
- * the order doesn't move when someone rewrites theirs.
+ * together (an item both wrote word for word appears once). In the order they
+ * were last saved; the read-back digest covers any reordering.
  */
 export function composeRoundZero(
   record: DiamondsRecord,
@@ -1872,8 +1878,15 @@ export function composeRoundZero(
   };
 }
 
-/** Directors who've called Round 0 but haven't written their feedback yet. */
+/**
+ * Directors who've called Round 0 but haven't written their feedback yet.
+ *
+ * A record from before per-director feedback, with one shared document, owes
+ * nothing: that document was usually written by both of them, and asking the
+ * other to write again would send the dancer the same points twice.
+ */
 export function feedbackOwed(record: DiamondsRecord): string[] {
+  if (isLegacyDocument(record)) return [];
   const docs = roundZeroDocs(record);
   return Object.keys(roundOf(record, 0).ballots ?? {}).filter((id) => !docs[id]);
 }
@@ -2090,6 +2103,12 @@ export function documentReady(record: DiamondsRecord, minScores: number): Check 
   // Round 0 for them. It still waits for Round 1's piece, because the message
   // carries the Start button and a button to nothing is a dead end.
   if (isPractice(record, 0)) {
+    // Both of you write, even with no call to make — and neither sees the
+    // other's until both are in, read-back included.
+    const writers = Object.keys(roundZeroDocs(record)).length;
+    if (!isLegacyDocument(record) && writers < minScores) {
+      return { ok: false, reason: "Waiting on feedback from both of you — each writes your own." };
+    }
     return roundOf(record, 1).assignedPiece
       ? { ok: true }
       : {

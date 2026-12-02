@@ -868,7 +868,13 @@ export async function handleDiamondsComponent(
           `**<@${who}>**\n${feedbackMessage(doc.content, doc.strengths, doc.growthAreas)}`,
       )
       .join("\n\n———\n\n");
-    return json(ephemeral(text.slice(0, 1990)));
+    // Each director's can run to 4000 characters, so this can be several
+    // messages: deferred, then answered in parts rather than cut off.
+    ctx.waitUntil(answer(env, interaction, { content: text }));
+    return json({
+      type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      data: { flags: MessageFlags.EPHEMERAL },
+    });
   }
 
   // The call on a split Round 0, after talking it through in the thread.
