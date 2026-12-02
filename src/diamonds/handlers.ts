@@ -951,9 +951,13 @@ export async function handleDiamondsComponent(
   if (action === "preview") {
     const dancer = arg;
     if (!/^\d{15,}$/.test(dancer)) return json(ephemeral("That button has gone stale."));
-    const { policy, ctx: panels } = await context(env);
-    const form = await resultForm(env, dancer, panels, policy);
-    return json(form.ok ? form.modal : ephemeral(`❌ ${form.reason}`));
+    try {
+      const { policy, ctx: panels } = await context(env);
+      const form = await resultForm(env, dancer, panels, policy);
+      return json(form.ok ? form.modal : ephemeral(`❌ ${form.reason}`));
+    } catch (err) {
+      return json(ephemeral(`That didn't go through: ${err instanceof Error ? err.message : String(err)}`));
+    }
   }
 
   if (action === "quit") {
@@ -1220,6 +1224,11 @@ export async function handleDiamondsComponent(
     // what it was sending, so it is treated as stale rather than trusted.
     // From the form, what's in the box is what goes.
     const edited = action === "send-form" ? modalValue(interaction, SEND_FORM_INPUT) : undefined;
+    // An emptied box isn't a message; refused rather than quietly sending the
+    // generated one instead.
+    if (action === "send-form" && !edited?.trim()) {
+      return json(ephemeral("❌ The box was empty, so nothing was sent. Press **Review & send** again."));
+    }
     const [dancer, roundText, digest] = arg.split(":");
     const round = parseRound(roundText ?? "");
     if (!dancer || !/^\d{15,}$/.test(dancer) || round === null || !digest) {

@@ -1170,7 +1170,9 @@ export async function resendFeedback(
   const sentText = roundOf(record, round).resultSentAt ? roundOf(record, round).sentText : undefined;
   if (sentText) {
     const reached = await sendDirectMessage(env, discordId, {
-      content: `**Round ${round} — your result, sent again**\n\n${sentText}`,
+      content:
+        `**Round ${round} — your result, sent again**\n` +
+        `-# Any buttons are on the original message.\n\n${sentText}`,
     });
     return reached
       ? { ok: true, record }
@@ -2601,7 +2603,7 @@ export async function scoreRound(
  *
  * "Talked it through" is checked rather than trusted: both directors who voted
  * have to have posted in the card's thread since the second ballot. Nothing
- * goes to the dancer from here — the result still goes out through Read back
+ * goes to the dancer from here — the result still goes out through Review &
  * & send — and changing a vote clears it.
  */
 export async function setFinalCall(

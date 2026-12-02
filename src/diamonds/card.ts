@@ -68,7 +68,7 @@ export type DiamondsAction =
   | "note"
   | "doc-save"
   | "note-save"
-  /** The ephemeral read-back that the one irreversible button lives on. */
+  /** The Review & send: the editable form the result goes out from. */
   | "preview"
   | "send"
   /** Review & send's form, submitted: what's in the box is what goes. */
