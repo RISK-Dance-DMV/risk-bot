@@ -4699,3 +4699,42 @@ describe("batch A review fixes", () => {
     expect(new Date(runEndsAt(stored, 60, at)!).getTime() - at.getTime()).toBeGreaterThanOrEqual(7 * 86400000);
   });
 });
+
+describe("practice after a fail that arrived after the run ended", () => {
+  it("can still be taken, with room to dance it", async () => {
+    const pastEnd = dancer({
+      registeredAt: "2026-01-01T00:00:00.000Z",
+      rounds: {
+        0: { submittedAt: "2026-02-25T00:00:00.000Z", outcome: "failed", resultSentAt: "2026-03-05T00:00:00.000Z" },
+      },
+      document: feedbackSent("2026-03-05T00:00:00.000Z"),
+    });
+    const { env } = envWith(Object.fromEntries([seed(pastEnd)]));
+    const at = new Date("2026-03-05T12:00:00Z");
+    const taken = await takePractice(env, "100", POLICY, at);
+    expect(taken.ok).toBe(true);
+    const stored = (await getRecord(env, "100"))!;
+    expect(new Date(runEndsAt(stored, 60, at)!).getTime() - at.getTime()).toBeGreaterThanOrEqual(7 * 86400000);
+  });
+
+  it("can't be taken once the audition was closed for running out", async () => {
+    const closed = dancer({
+      registeredAt: "2026-01-01T00:00:00.000Z",
+      expiredAt: "2026-03-02T00:00:00.000Z",
+      rounds: { 0: { submittedAt: "2026-01-02T00:00:00.000Z", outcome: "failed", resultSentAt: "2026-01-05T00:00:00.000Z" } },
+    });
+    const { env } = envWith(Object.fromEntries([seed(closed)]));
+    expect((await takePractice(env, "100", POLICY, new Date("2026-03-05T00:00:00Z"))).ok).toBe(false);
+  });
+});
+
+describe("the practice offer closes", () => {
+  it("can't be picked back up months after an early fail", async () => {
+    const early = dancer({
+      registeredAt: "2026-01-01T00:00:00.000Z",
+      rounds: { 0: { submittedAt: "2026-01-02T00:00:00.000Z", outcome: "failed", resultSentAt: "2026-01-10T00:00:00.000Z" } },
+    });
+    const { env } = envWith(Object.fromEntries([seed(early)]));
+    expect((await takePractice(env, "100", POLICY, new Date("2026-06-01T00:00:00Z"))).ok).toBe(false);
+  });
+});

@@ -74,6 +74,7 @@ import {
   feedbackSentOut,
   needsRound0Nudge,
   needsStartHeadsUp,
+  ROOM_AFTER_RESULT_DAYS,
   roomToFinish,
   windowState,
   needsReminder,
@@ -1400,13 +1401,16 @@ export async function takePractice(
   if (record.withdrawnAt) {
     return { ok: false, reason: "You've withdrawn from this audition, so there's nothing to carry on." };
   }
-  const ends = runEndsAt(record, policy.runDays, now);
-  if (record.expiredAt || (ends && now.getTime() > new Date(ends).getTime())) {
+  // Only an audition that has actually been closed for running out of time.
+  // Past the end of the run isn't enough: the run doesn't close while a round
+  // waits on the directors, so a fail decided late lands after the end — and
+  // the top-up below is what gives practice room in exactly that case.
+  if (record.expiredAt) {
     return {
       ok: false,
       reason:
-        `Your ${policy.runDays} days for this audition are up, so there's no time ` +
-        `left to dance the rest of it — practice or otherwise.`,
+        `Your ${policy.runDays} days for this audition ran out, so there's no ` +
+        `time left to dance the rest of it — practice or otherwise.`,
     };
   }
 
@@ -1426,6 +1430,26 @@ export async function takePractice(
   // Room to dance the practice: a fail that reached them near the end of their
   // run left them no time for it, same as a late pass.
   const room = roomToFinish(record, policy.runDays, now);
+  // Until the end of their run, or for a week after the fail reached them,
+  // whichever is later. The run doesn't close while a round waits on the
+  // directors, so a fail decided late lands after the end; the week is their
+  // time to choose, and the top-up below is room to dance it. Without the
+  // limit, a fail from months ago could be picked back up at any time.
+  const ends = runEndsAt(record, policy.runDays, now);
+  const failedAt = roundOf(record, failed).resultSentAt;
+  const choosingUntil = Math.max(
+    ends ? new Date(ends).getTime() : 0,
+    failedAt ? new Date(failedAt).getTime() + ROOM_AFTER_RESULT_DAYS * 24 * 60 * 60 * 1000 : 0,
+  );
+  if (now.getTime() > choosingUntil) {
+    return {
+      ok: false,
+      reason:
+        `The offer to dance the rest as practice has closed — your ${policy.runDays} ` +
+        `days for this audition are up.`,
+    };
+  }
+
   const practising: DiamondsRecord = {
     ...record,
     practiceFrom: (failed + 1) as Round,

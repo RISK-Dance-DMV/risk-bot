@@ -390,7 +390,15 @@ function violations(
   const outOfTime =
     !!before.expiredAt ||
     (!!ends && at.getTime() > new Date(ends).getTime() && !roundOf(before, 2).submittedAt);
-  if (outOfTime && auditionFinished(before) && !auditionFinished(after) && !["register", "add"].includes(step.name)) {
+  // Practice within a week of a fail that landed after the end is the owner's
+  // rule: the run doesn't close while a round waits on the directors.
+  const lateFail = ([0, 1] as Round[]).some((r) => {
+    const sent = roundOf(before, r).resultSentAt;
+    return roundOf(before, r).outcome === "failed" && !!sent &&
+      at.getTime() - new Date(sent).getTime() <= 7 * 86400000;
+  });
+  const allowed = ["register", "add"].includes(step.name) || (step.name === "practice" && lateFail && !before.expiredAt);
+  if (outOfTime && auditionFinished(before) && !auditionFinished(after) && !allowed) {
     broke.push(`"${step.name}" reopened an audition whose ${POLICY.runDays} days were up`);
   }
 
