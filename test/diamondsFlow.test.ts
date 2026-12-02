@@ -5250,3 +5250,27 @@ describe("Review & send", () => {
     expect(sendForm("dia|send-form|x", "short").ok).toBe(true);
   });
 });
+
+describe("small fixes from the wording review", () => {
+  it("tells a practice dancer their Round 0 feedback has been sent", () => {
+    const practice = dancer({
+      practiceFrom: 0,
+      rounds: { 0: { submittedAt: "2026-11-16T00:00:00.000Z", outcome: "practice", resultSentAt: "2026-11-18T00:00:00.000Z" } },
+      ...sealed,
+      document: feedbackSent(),
+    });
+    const text = statusPanel(practice, 1, CTX, OPEN).content!;
+    expect(text).toMatch(/Round 0 · practice — feedback sent/);
+    expect(text).not.toMatch(/waiting on your feedback/);
+  });
+
+  it("shows when a window closes as a Discord date, not a raw timestamp", async () => {
+    const { env } = envWith(
+      Object.fromEntries([
+        seed(dancer({ rounds: { 0: zeroPassed(), 1: { assignedPiece: "https://p", windowOpenedAt: OPEN.toISOString() } }, ...sealed, document: feedbackSent() })),
+      ]),
+    );
+    const r = await startWindow(env, "100", 1, TIMELINE, POLICY, OPEN);
+    expect(!r.ok && r.reason).toMatch(/closes <t:\d+:F>/);
+  });
+});

@@ -681,6 +681,14 @@ export function statusPanel(
       ? "passed"
       : zero.outcome === "failed"
         ? "not through"
+        : zero.outcome === "practice"
+          ? "practice — feedback sent"
+          : isPractice(record, 0)
+            ? record.cohort === "returning"
+              ? "practice — waiting on your feedback"
+              : zero.submittedAt
+                ? "practice — submitted, waiting on your feedback"
+                : "practice — not submitted"
         : record.cohort === "returning"
           ? "waiting on your feedback and the call"
           : zero.submittedAt
