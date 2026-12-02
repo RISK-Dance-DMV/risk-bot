@@ -1004,17 +1004,16 @@ export function ballotReceipt(
     if (counted.verdict !== "split") {
       lines.push(
         record.document?.deliveredAt
-          ? `Sent, with the feedback and their start button on it. Round 1 is ` +
-            `theirs to begin.`
+          ? `Already sent.`
           : record.document
-            ? roundOf(record, 1).assignedPiece
-              ? `Their feedback is written and goes out with this. Nothing has ` +
+            ? counted.verdict === "fail" || roundOf(record, 1).assignedPiece
+              ? `✅ **Ready** — *Read back & send* on the card. Nothing has ` +
                 `reached them yet.`
-              : `Their feedback is written and **waiting on Round 1's piece** — ` +
-                `the two go out as one message, so \`/diamonds assign\` sends it.`
-            : `Nothing has reached them yet: Round 0's result **is** their ` +
-              `feedback, so write it with \`/diamonds feedback\` and it sends ` +
-              `itself.`,
+              : `Feedback written. **Put their Round 1 piece up next** ` +
+                `(\`/diamonds assign\`) — it goes out inside this result. ` +
+                `Nothing has reached them yet.`
+            : `Nothing has reached them yet. Write the feedback with *Write ` +
+              `feedback* on the card, then *Read back & send*.`,
       );
     }
     return { content: lines.join("\n") + splitWarning(splits) };
@@ -1074,12 +1073,17 @@ export interface ReviewOptions {
  * submission: a dancer halfway through their next window looked exactly like
  * one who hadn't started.
  */
+/** When a round's result went out. Older records mark Round 0 on the document only. */
+function sentAt(record: DiamondsRecord, round: Round): string | undefined {
+  return roundOf(record, round).resultSentAt ?? (round === 0 ? record.document?.deliveredAt : undefined);
+}
+
 function nowLine(record: DiamondsRecord, round: Round, opts: ReviewOptions): string | undefined {
   const newest = ([2, 1, 0] as Round[]).find((one) => roundOf(record, one).reviewMessageId);
   if (newest !== undefined && newest !== round) return undefined;
   if (record.withdrawnAt) return "**Now:** withdrawn.";
   if (record.expiredAt) return "**Now:** their audition closed — their time ran out.";
-  if (!roundOf(record, round).resultSentAt) return undefined;
+  if (!sentAt(record, round)) return undefined;
   if (round === 2) return undefined;
   const outcome = roundOf(record, round).outcome;
   if (outcome === "failed" && !carriedPast(record, round)) return "**Now:** audition finished.";
@@ -1201,7 +1205,8 @@ export function reviewCard(
   opts: ReviewOptions,
 ): MessagePayload {
   const entry = roundOf(record, round);
-  const sent = !!entry.resultSentAt;
+  // Older records mark a sent Round 0 on the document only.
+  const sent = !!sentAt(record, round);
 
   // A returning Diamond's Round 0 is judged on their season, so there is no
   // video to show — "nothing submitted" read as if something were missing.
@@ -1241,7 +1246,7 @@ export function reviewCard(
   const ask = reviewAsk(record, round, counted, opts);
   const blocks: string[] = ask ? [ask] : [];
   if (settled) blocks.push(reviewOutcome(record, round, counted, settled, opts));
-  if (sent) blocks.push(`📨 Result sent ${day(entry.resultSentAt!)}.`);
+  if (sent) blocks.push(`📨 Result sent ${day(sentAt(record, round)!)}.`);
   const now = nowLine(record, round, opts);
   if (now) blocks.push(now);
 
@@ -1358,7 +1363,7 @@ function reviewAsk(
   counted: Tally,
   opts: ReviewOptions,
 ): string {
-  if (roundOf(record, round).resultSentAt) return "";
+  if (sentAt(record, round)) return "";
 
   // Practice still wants both reads — they're what the feedback is built from —
   // but it's worth saying out loud that there's no decision at the end of them,
@@ -1426,7 +1431,7 @@ function reviewOutcome(
   settled: Settled,
   opts: ReviewOptions,
 ): string {
-  const sent = !!roundOf(record, round).resultSentAt;
+  const sent = !!sentAt(record, round);
   const practice = `📝 **Practice** — feedback only, nothing decided.`;
   if (settled.outcome === "practice" && !(round === 2 && counted.scores)) return practice;
 

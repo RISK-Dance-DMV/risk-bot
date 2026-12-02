@@ -837,7 +837,7 @@ export async function assignPiece(
     return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
   }
 
-  // **The piece goes up before the feedback goes out, and sends it.**
+  // **The piece goes up before the feedback goes out, and goes out inside it.**
   //
   // The ordering used to be the other way round, and it put the dancer in a
   // state nobody wanted: reading the document opened Round 1, so a read that
@@ -916,9 +916,12 @@ export async function assignPiece(
         ok: true,
         record: updated,
         warning:
-          `Piece saved. <@${discordId}> hasn't been told yet — it goes out inside ` +
-          `their Round 0 result. Round 0 is ready to go: press **Read back & send** on their card to ` +
-          `read it as they will, then send it.`,
+          (settleRound(updated, 0, policy)?.outcome === "failed"
+            ? `Piece saved, but their Round 0 is a fail, so the piece doesn't go ` +
+              `out with it. `
+            : `Piece saved. <@${discordId}> hasn't been told yet — it goes out ` +
+              `inside their Round 0 result. `) +
+          `Round 0 is ready: *Read back & send* on their card.`,
       };
     }
   }
@@ -1352,7 +1355,7 @@ export async function extendWindow(
 /* -------------------------------------------------------------------------- */
 
 /**
- * Write someone's Round 0 feedback, and it goes out at once.
+ * Write someone's Round 0 feedback. Saved only: it goes out from the card's Read back & send.
  *
  * **Both cohorts.** A newcomer's is written against the cover they submitted, a
  * returning Diamond's against their season — one path, because delivering it is
@@ -2550,11 +2553,7 @@ export async function scoreRound(
   // still holding it, or that it's ready.
   let updated = withBallot;
   let warning: string | undefined;
-  if (round === 0 && counted.complete) {
-    const ready = documentReady(updated, policy.minScores);
-    warning = ready.ok ? `Round 0 is ready to go: press **Read back & send** on their card to ` +
-          `read it as they will, then send it.` : ready.reason;
-  }
+  // (The ballot receipt says what's next for Round 0, so no warning here.)
 
   updated = await putMerged(env, record, updated, by);
   await refreshReviewCard(env, updated, round, policy);

@@ -86,6 +86,7 @@ import {
   runDiamondsSweep,
   scoreRound,
   sendResult,
+  roundZeroDigest,
   startWindow,
   submit,
   takePractice,
@@ -222,7 +223,11 @@ function progressStep(env: Env, r: Rand, now: Date, dancer: string, record: Diam
       };
     }
     // Round 0 is read back and sent like the others once it's ready.
-    if (owed === 0) return { name: "send", who: dancer, run: () => sendResult(env, dancer, DIRECTORS, CTX, POLICY, now) };
+    // Usually through a read-back, as the card does it, so the digest check runs.
+    if (owed === 0) {
+      const expected = r.chance(0.7) ? { round: 0 as Round, digest: roundZeroDigest(record, POLICY) } : undefined;
+      return { name: "send", who: dancer, run: () => sendResult(env, dancer, DIRECTORS, CTX, POLICY, now, expected) };
+    }
     if (owed > 0 && !entry.feedback?.[director]) {
       return { name: "note", who: dancer, run: () => noteRound(env, dancer, director, "Clean lines.", POLICY, now) };
     }
@@ -473,6 +478,9 @@ async function play(seed: number): Promise<{ seed: number; trail: string[]; brok
       const key = `${dm.to}:${auditionNo(await getRecord(env, dm.to))}:${round}`;
       sent.set(key, (sent.get(key) ?? 0) + 1);
       if (sent.get(key)! > 1) broke.push(`dancer ${dm.to.slice(-1)}: Round ${round} result DMed twice`);
+      // 13. Results only ever go out from a director's Send — nothing else
+      // (feedback, a verdict, a piece) sends one.
+      if (step.name !== "send") broke.push(`"${step.name}" sent a Round ${round} result; only Send may`);
     }
 
     if (broke.length > 0) return { seed, trail, broke };

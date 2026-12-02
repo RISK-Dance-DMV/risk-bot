@@ -1314,7 +1314,7 @@ async function resultPreview(
     const ends = runEndsAt(record, policy.runDays, new Date());
     return {
       content: (
-        (outcome === "passed" && ends && new Date(ends).getTime() <= Date.now()
+        ((outcome === "passed" || outcome === "practice") && ends && new Date(ends).getTime() <= Date.now()
           ? `⚠️ ${lateWarning(record, 1, ends, policy)}\n\n`
           : "") +
         `**This is what <@${dancer}> will receive. Nothing has been sent yet.**` +
@@ -1395,8 +1395,8 @@ async function resultPreview(
  * One ballot, from a button or a form, answered with the same sealed receipt
  * the command gives.
  *
- * Ephemeral and deferred: scoring touches KV, sends Round 0's document when the
- * second verdict lands, and edits the review card, which is more than the
+ * Ephemeral and deferred: scoring touches KV and edits the review card,
+ * which is more than the
  * three-second interaction budget should be asked to cover.
  */
 async function ballotReply(

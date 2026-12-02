@@ -2003,7 +2003,7 @@ describe("starting a window", () => {
     // Two verdicts are no longer enough to release a pass: it waits for the
     // piece as well, so the one message they get has everything behind it.
     expect(second.ok && second.record.document?.deliveredAt).toBeUndefined();
-    expect(second.ok && second.warning).toMatch(/piece is up/);
+    expect((second.ok ? ballotReceipt(second.record, second.round, second.tally, second.splits, second.settled, POLICY).content : "")).toMatch(/Round 1 piece up next/);
 
     // The piece makes it ready, and nothing goes until a director sends it.
     const up = await assignPiece(env, "100", 1, "https://piece", TARGET, TIMELINE, POLICY, reviewed);
@@ -2794,7 +2794,7 @@ describe("feedback, for either cohort", () => {
     const second = await scoreRound(env, "100", "d2", { verdict: "pass" }, POLICY, OPEN);
     // Ready now, and still not sent: that's the directors' Send.
     expect(second.ok && second.record.document?.deliveredAt).toBeUndefined();
-    expect(second.ok && second.warning).toMatch(/Read back & send/);
+    expect((second.ok ? ballotReceipt(second.record, second.round, second.tally, second.splits, second.settled, POLICY).content : "")).toMatch(/Read back & send/);
     expect(sendDirectMessage).not.toHaveBeenCalled();
     await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
     expect((await getRecord(env, "100"))?.document?.deliveredAt).toBe(OPEN.toISOString());
@@ -2825,7 +2825,7 @@ describe("feedback, for either cohort", () => {
     await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, OPEN);
     await scoreRound(env, "100", "d1", { verdict: "pass" }, POLICY, OPEN);
     const second = await scoreRound(env, "100", "d2", { verdict: "fail" }, POLICY, OPEN);
-    expect(second.ok && second.warning).toMatch(/one of you/);
+    expect((second.ok ? ballotReceipt(second.record, second.round, second.tally, second.splits, second.settled, POLICY).content : "")).toMatch(/One pass, one fail/);
     expect(sendDirectMessage).not.toHaveBeenCalled();
   });
 

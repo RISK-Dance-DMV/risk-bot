@@ -1845,7 +1845,8 @@ export function roundToScore(
   // result has gone out.
   const zero = roundOf(record, 0);
   const zeroReady = record.cohort === "returning" || !!zero.submittedAt;
-  if (zeroReady && !zero.resultSentAt) return 0;
+  // Either mark means it went out: older records carry only the document's.
+  if (zeroReady && !zero.resultSentAt && !record.document?.deliveredAt) return 0;
 
   for (const round of [1, 2] as Round[]) {
     const entry = roundOf(record, round);
@@ -2001,6 +2002,13 @@ export function feedbackWritten(entry: RoundRecord): string[] {
 export function documentReady(record: DiamondsRecord, minScores: number): Check {
   if (!record.document) {
     return { ok: false, reason: "Nothing written yet." };
+  }
+  // Already out — older records mark it on the document only.
+  if (record.document.deliveredAt || roundOf(record, 0).resultSentAt) {
+    return { ok: false, reason: "Round 0's result has already been sent." };
+  }
+  if (record.withdrawnAt || record.expiredAt) {
+    return { ok: false, reason: "Their audition has finished, so there's nothing to send." };
   }
   // Practice has no verdict to wait for, so the document *is* the whole of
   // Round 0 for them and goes as soon as it's written.
