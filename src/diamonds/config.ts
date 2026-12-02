@@ -300,7 +300,7 @@ export async function setDiamondsTimeline(
     changed.push(key);
   }
   if (changed.length === 0) {
-    return { ok: false, reason: "Nothing to set — give me an open date, a close date, or both." };
+    return { ok: false, reason: "Nothing to set — give me an open date." };
   }
 
   for (const key of changed) {

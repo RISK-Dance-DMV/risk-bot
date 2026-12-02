@@ -103,6 +103,8 @@ import {
   ballotReceipt,
   parseDiamondsCustomId,
   reviewCard,
+  feedbackArrived,
+  feedbackRefused,
   rosterReadout,
   roundPanel,
   statusPanel,
@@ -3731,7 +3733,7 @@ describe("asking for more days", () => {
     expect(result.ok).toBe(false);
     expect(result.ok === false && result.reason).toMatch(/no window open/);
     // And points at the one door that can still move it, which isn't theirs.
-    expect(result.ok === false && result.reason).toMatch(/a director can move/);
+    expect(result.ok === false && result.reason).toMatch(/a director can give you more of your 60 days/);
     expect((await getRecord(env, "100"))!.request).toBeUndefined();
   });
 
@@ -5071,5 +5073,31 @@ describe("passing Round 1 anyway", () => {
     expect(buttons(missed())).toContain("Pass anyway");
     expect(buttons(missed({ passAnyway: { by: "d1", at: "x", after: 2 } }))).toContain("Undo pass anyway");
     expect(buttons(missed({ ballots: { d1: { targetScore: 9, at: "x" }, d2: { targetScore: 9, at: "x" } } }))).not.toContain("Pass anyway");
+  });
+});
+
+describe("wording review fixes", () => {
+  it("thanks a returning Diamond for their season, not for sending something", () => {
+    expect(feedbackArrived("doc", 3, true).content).toMatch(/Thanks for this season\. \*\*You're through/);
+    expect(feedbackArrived("doc", 3).content).toMatch(/Thanks for sending this in\./);
+    expect(feedbackRefused("doc", 3, { returning: true }).content).toMatch(/Thanks for this season\./);
+  });
+
+  it("tells someone through Round 1 they're waiting on the group piece, not a review", () => {
+    const through = dancer({
+      rounds: {
+        0: zeroPassed(),
+        1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-18T00:00:00.000Z", submittedAt: "2026-11-19T00:00:00.000Z", outcome: "advanced", resultSentAt: "2026-11-20T00:00:00.000Z" },
+      },
+      ...sealed,
+      document: feedbackSent(),
+    });
+    const text = roundPanel(through, 2, CTX, OPEN).content!;
+    expect(text).toMatch(/Waiting on the Round 2 piece/);
+    expect(text).not.toMatch(/being reviewed/);
+  });
+
+  it("tells a Round 0 fail when they can audition again", () => {
+    expect(feedbackRefused("doc", 3, { again: "<t:1:D>" }).content).toMatch(/audition again from <t:1:D>/);
   });
 });

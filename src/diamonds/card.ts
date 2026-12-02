@@ -209,11 +209,13 @@ export interface PanelContext {
  * Keyed to the round rather than to the person: the clicker's own id comes off
  * the interaction, so the same message is safe anywhere.
  */
-export function feedbackArrived(document: string, windowDays: number): MessagePayload {
+export function feedbackArrived(document: string, windowDays: number, returning = false): MessagePayload {
   return {
     content:
       `**Round 0 — your result**\n\n` +
-      `Thanks for sending this in. **You're through to Round 1** — nicely done.\n\n` +
+      // Returning Diamonds sent nothing; they're judged on their season.
+      `${returning ? "Thanks for this season." : "Thanks for sending this in."} ` +
+      `**You're through to Round 1** — nicely done.\n\n` +
       `${document}\n\n` +
       `**Round 1 is Director's Choice** — a piece we've picked for you, based ` +
       `on your feedback. It's an opportunity to push yourself.\n` +
@@ -259,13 +261,20 @@ export function feedbackPractice(document: string, windowDays: number): MessageP
  * because it is the dancer's call, and this is the moment they have the
  * information to make it.
  */
-export function feedbackRefused(document: string, windowDays: number): MessagePayload {
+export function feedbackRefused(
+  document: string,
+  windowDays: number,
+  opts: { returning?: boolean; again?: string } = {},
+): MessagePayload {
   return {
     content:
       `**Round 0 — your result**\n\n` +
-      `Thanks for putting this together. We've decided not to take it through ` +
-      `to Round 1. Our feedback is below.\n\n` +
+      `${opts.returning ? "Thanks for this season." : "Thanks for putting this together."} ` +
+      `We've decided not to take it through to Round 1. Our feedback is below.\n\n` +
       `${document}\n\n` +
+      (opts.again
+        ? `You're welcome to audition again from ${opts.again}, and we'd be glad to see you back.\n\n`
+        : "") +
       `**If you'd like to dance Rounds 1 and 2 as practice, you're very ` +
       `welcome to.** The button below sets it up: the same pieces, the same ` +
       `${windowDays}-day windows, the same written feedback from both of us, and ` +
@@ -389,9 +398,11 @@ function roundZeroPanel(
       content:
         `${head}\n✅ **Submitted** ${when(entry.submittedAt)}.\n${entry.submissionUrl ?? ""}\n\n` +
         `We'll come back to you within **${ctx.reviewMinDays}–${ctx.reviewMaxDays} days** with ` +
-        `written feedback and whether you're through to Round 1 — one message, ` +
-        `both things. You can replace it until one of us has called it; after ` +
-        `that it's locked.`,
+        (isPractice(record, 0)
+          ? `written feedback.`
+          : `written feedback and whether you're through to Round 1 — one message, ` +
+            `both things. You can replace it until one of us has called it; after ` +
+            `that it's locked.`),
       // Offered only while it can still be replaced.
       components: Object.keys(entry.ballots ?? {}).length > 0 ? [] : row(BUTTON.cover(false)),
     };
@@ -569,6 +580,17 @@ export function roundPanel(
     };
   }
 
+  // Through Round 1 and waiting for the group piece, which goes up twice a
+  // year — not "being reviewed", which they'd read for months.
+  if (state === "unavailable" && round === 2 && roundOf(record, 1).resultSentAt) {
+    return {
+      content:
+        `${head}\n⏳ **Waiting on the Round 2 piece.** It's one group piece for ` +
+        `everyone, put up each January and July, and it'll arrive here when it's ` +
+        `up. Nothing for you to do until then.`,
+    };
+  }
+
   if (state === "unavailable") {
     // Rolling rounds mean the wait between rounds is invisible unless someone
     // says how long it is, and an invisible wait is the thing people will
@@ -592,8 +614,9 @@ export function roundPanel(
       // start button — the first was on their Round 0 result, which explained
       // the whole mechanic — so repeating the explanation reads as though we'd
       // forgotten. For Round 2 it's the first, and the warning carries it.
-      `${head}\n**Your piece is ready.** Start it whenever you like — there's no ` +
-      `deadline on starting, and nobody needs to be around for it.\n\n` +
+      `${head}\n**Your piece is ready.** Start it when you're ready — nobody ` +
+      `needs to be around for it. Your ${ctx.runDays} days are running, though, ` +
+      `so don't leave it too long.\n\n` +
       `${startWarning(ROUND_REVEAL[round], ctx.windowDays)}` +
       targetLine(record, round) +
       runLine(record, ctx, now),
@@ -696,7 +719,7 @@ export function statusPanel(
       `Each window is ${ctx.windowDays} days and we review within ` +
       `${ctx.reviewMinDays}–${ctx.reviewMaxDays}, so all three rounds take about ` +
       `${ctx.reviewMaxDays * 2 + ctx.windowDays * 2} days end to end at worst — ` +
-      `whenever you choose to spend them.`,
+      `all within your ${ctx.runDays} days.`,
     // Withdrawing lives here rather than on a round panel, because this is the
     // panel about *them* rather than about a round — and because the one button
     // that costs six months should not sit next to the one that submits a video.
@@ -880,11 +903,6 @@ export function configReadout(readout: {
       "heads-up",
       `${policy.headsUpDays} days sitting on a piece, or registered with no cover`,
     ],
-    [
-      "diamonds_start_nudge_days",
-      "unread nudge",
-      `${policy.nudgeDays} days of unopened feedback`,
-    ],
   ] as const;
 
   const lines = [
@@ -907,7 +925,7 @@ export function configReadout(readout: {
         : "not set, so **everyone counts as new** and Round 0 will ask them all for a cover"
     }`,
     `${readout.enabled ? "✅" : "⬜"} \`config:features.diamonds\` — ${
-      readout.enabled ? "**on**" : "off, so every subcommand but this one refuses"
+      readout.enabled ? "**on**" : "off, so everything except config and schedule refuses"
     }`,
   ];
 
@@ -917,7 +935,7 @@ export function configReadout(readout: {
   lines.push(
     "",
     "`·` means still on the built-in default. That's fine where it matches what " +
-      "you announced — check the two timeline above against the announcement, then " +
+      "you announced — check the open date above against the announcement, then " +
       "turn the flag on.",
   );
 
@@ -1540,11 +1558,11 @@ export function resultMessage(
     return (
       `**${name} — Round ${round}, practice**\n\n` +
       `Thanks for dancing it. This round was practice, so there's no pass or ` +
-      `fail attached and nothing is recorded against you — here's what we saw.` +
+      `fail attached and it doesn't change any result you've had — here's what we saw.` +
       notes +
       (round === 2
-        ? `\n\nThat's the end of the run, and we're glad you did it. You're ` +
-          `welcome to audition for real whenever you like.\n\n` +
+        ? `\n\nThat's the end of the run, and we're glad you did it. When you'd ` +
+          `like to audition for real, \`/diamonds status\` shows when you can.\n\n` +
           `Any questions, just ask.`
         : `\n\nYour next piece will arrive here the same way.\n\nAny questions, ` +
           `just ask.`)

@@ -69,6 +69,7 @@ import {
   noticeDue,
   reAudition,
   documentReady,
+  waitEndsAt,
   isPractice,
   feedbackRevealed,
   feedbackReady,
@@ -758,7 +759,7 @@ async function postReviewCard(
       env,
       `⚠️ <@${record.discordId}> submitted Round ${round}, and the review card ` +
         `couldn't be posted to #${env.CH_AUDITION_REVIEW}. **The submission is ` +
-        `recorded** — score it from \`/diamonds roster\`.\n` +
+        `recorded** — score it with \`/diamonds score\`.\n` +
         (entry.submissionUrl ?? ""),
     );
     return record;
@@ -1103,7 +1104,7 @@ export async function grantExtension(
       ok: false,
       reason:
         `<@${discordId}> hasn't started Round ${round}, so there's no window to ` +
-        `extend. If they're out of time to start one, assign and let them start late.`,
+        `extend. They can start it whenever they like within their ${policy.runDays} days.`,
     };
   }
   if (entry.submittedAt) {
@@ -1445,10 +1446,13 @@ export function roundZeroMessage(record: DiamondsRecord, policy: DiamondsPolicy)
   const outcome = settleRound(record, 0, policy)?.outcome;
   const written = feedbackMessage(doc.content, doc.strengths, doc.growthAreas);
   return outcome === "passed"
-    ? feedbackArrived(written, policy.windowDays)
+    ? feedbackArrived(written, policy.windowDays, record.cohort === "returning")
     : outcome === "practice"
       ? feedbackPractice(written, policy.windowDays)
-      : feedbackRefused(written, policy.windowDays);
+      : feedbackRefused(written, policy.windowDays, {
+          returning: record.cohort === "returning",
+          again: `<t:${Math.floor(new Date(waitEndsAt(new Date().toISOString(), policy.retryMonths)).getTime() / 1000)}:D>`,
+        });
 }
 
 /** What a Round 0 read-back promised: the call, and every word of the feedback. */
@@ -1640,10 +1644,9 @@ export async function askForDays(
     return {
       ok: false,
       reason:
-        "You've no window open, so there's nothing to extend — the clock that " +
-        "matters starts when you press start, and nothing is running down while " +
-        "you wait. If something bigger is in the way, say so in #diamonds-bot " +
-        "and a director can move your whole deadline.",
+        "You've no window open, so there's nothing to extend — you can ask once " +
+        `you've pressed Start. If something bigger is in the way, say so in ` +
+        `#diamonds-bot and a director can give you more of your ${policy.runDays} days.`,
     };
   }
 
@@ -2097,7 +2100,7 @@ export async function runDiamondsSweep(
           content:
             `**Round ${round} — your piece is waiting.** You've had it ` +
             `${policy.headsUpDays} days and haven't started yet. Your ` +
-            `${policy.windowDays}-day window opens when you press **Start** on your ` +
+            `${policy.windowDays}-day window opens when you press **Start time now** on your ` +
             `panel, or run \`/diamonds start\`.` +
             (endsUnix ? `\nYour audition's ${policy.runDays} days run to <t:${endsUnix}:D>.` : ""),
         });
@@ -2277,7 +2280,7 @@ export async function runDiamondsSweep(
         await alertDirectors(
           env,
           `💎 **<@${current.discordId}> has come off Diamonds** — their membership ` +
-            `ran out today with no re-audition.` +
+            `ran out <t:${ranTo}:D> with no re-audition.` +
             (told ? "" : ` ⚠️ Couldn't DM them, so they've not been told.`),
         );
         continue;
