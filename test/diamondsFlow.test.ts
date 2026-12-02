@@ -3277,8 +3277,8 @@ describe("the two-month clock", () => {
     dancer({
       registeredAt: JOINED,
       document: feedbackSent(),
-      // Decided the moment it arrived, so no wait on the directors is credited
-      // and these tests see the 60 days alone. The credit has its own tests.
+      // Decided the moment it arrived, so nothing here is waiting on the
+      // directors and these tests see the 60 days alone.
       rounds: { 0: zeroPassed("2026-11-16T00:00:00.000Z") },
       ...sealed,
       ...over,
@@ -4571,7 +4571,7 @@ describe("corrections from the rules review", () => {
     const sentAt = new Date("2026-12-03T00:00:00Z");
     const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, sentAt);
     expect(sent.ok && sent.outcome).toBe("advanced");
-    expect(sent.ok && sent.warning).toMatch(/can't start Round 2 until you give them more time/);
+    expect(sent.ok && sent.warning).toMatch(/Give them more time before tomorrow morning's sweep/);
     const stored = (await getRecord(env, "100"))!;
     expect(stored.runExtensions).toBeUndefined();
     expect(runExpired(stored, 60, new Date("2026-12-04T00:00:00Z"), POLICY.windowDays)).toBe(true);
@@ -4747,5 +4747,22 @@ describe("practice with no run deadline", () => {
     });
     const { env } = envWith(Object.fromEntries([seed(undated)]));
     expect((await takePractice(env, "100", POLICY, new Date("2026-06-01T00:00:00Z"))).ok).toBe(true);
+  });
+});
+
+describe("extending someone's 60 days after they ended", () => {
+  it("counts the days from today", async () => {
+    const ended = dancer({
+      registeredAt: "2026-01-01T00:00:00.000Z",
+      rounds: { 0: { ...zeroPassed(), resultSentAt: "2026-03-25T00:00:00.000Z" }, 1: { assignedPiece: "https://p" } },
+      ...sealed,
+      document: feedbackSent("2026-03-25T00:00:00.000Z"),
+    });
+    const { env } = envWith(Object.fromEntries([seed(ended)]));
+    const now = new Date("2026-03-25T12:00:00Z");
+    const extended = await extendRun(env, "100", 14, "late result", "d1", POLICY, now);
+    expect(extended.ok).toBe(true);
+    expect(new Date(extended.ok ? extended.ends! : "").getTime()).toBeGreaterThanOrEqual(now.getTime() + 14 * 86400000 - 86400000);
+    expect(runExpired((await getRecord(env, "100"))!, 60, new Date("2026-03-26T12:00:00Z"), POLICY.windowDays)).toBe(false);
   });
 });

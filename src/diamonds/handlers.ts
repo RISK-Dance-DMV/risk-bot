@@ -33,6 +33,7 @@ import {
   activeRound,
   parseScore,
   roundOf,
+  runEndsAt,
   windowClosesAt,
   composeFeedback,
   MAX_ASK_DAYS,
@@ -82,6 +83,7 @@ import {
   scoreRound,
   extendRun,
   extendWindow,
+  lateWarning,
   readBackDigest,
   resendFeedback,
   sendResult,
@@ -1238,10 +1240,15 @@ export async function handleDiamondsComponent(
         // Not `said`: a held document must not be announced as sent, and the
         // held case is the normal one when you write before you've both
         // decided. So the two outcomes get two different sentences.
+        // Delivered is read off the record, not the warning: a document that
+        // went out can still carry one (their 60 days are up).
+        const delivered = result.ok && !!result.record.document?.deliveredAt;
         payload = !result.ok
           ? { content: `❌ ${result.reason}` }
-          : result.warning
-            ? { content: `📄 **Written for <@${dancer}>.**\n⚠️ ${result.warning}` }
+          : !delivered
+            ? { content: `📄 **Written for <@${dancer}>.**\n⚠️ ${result.warning ?? ""}` }
+            : result.warning
+              ? { content: `📄 **Sent to <@${dancer}>, verdict and all.**\n⚠️ ${result.warning}` }
             : {
                 content:
                   `📄 **Sent to <@${dancer}>, verdict and all.** That opens ` +
@@ -1318,6 +1325,13 @@ async function resultPreview(
 
   return {
     content:
+      // Said before sending, so the directors can extend first.
+      (round === 1 &&
+      (settled.outcome === "advanced" || settled.outcome === "practice") &&
+      runEndsAt(record, policy.runDays, new Date()) &&
+      new Date(runEndsAt(record, policy.runDays, new Date())!).getTime() <= Date.now()
+        ? `⚠️ ${lateWarning(record, 2, runEndsAt(record, policy.runDays, new Date())!, policy)}\n\n`
+        : "") +
       `**This is what <@${dancer}> will receive. Nothing has been sent yet.**` +
       `\n\n${resultMessage(record, round, settled, notes, ctx, new Date())}`,
     components: [

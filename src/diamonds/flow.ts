@@ -1170,8 +1170,8 @@ export async function resendFeedback(
  * The run doesn't close while a round waits on the directors, so a result can
  * reach someone after their 60 days are up — and carrying on from there is
  * the directors' explicit choice, made here. Days are added to the run's end
- * as it stands. An audition already closed for running out is reopened with
- * `/diamonds add` instead.
+ * as it stands, or counted from today if that end has already passed. An
+ * audition already closed for running out is reopened with `/diamonds add`.
  */
 export async function extendRun(
   env: Env,
@@ -1201,11 +1201,15 @@ export async function extendRun(
     return { ok: false, reason: `<@${discordId}> has no ${policy.runDays}-day clock to extend.` };
   }
 
+  // Counted from today when the run has already ended, so "7 days" always
+  // means seven days they can use — never an end date that's already gone.
+  const ended = runEndsAt(record, policy.runDays, now)!;
+  const behind = Math.max(0, Math.ceil((now.getTime() - new Date(ended).getTime()) / (24 * 60 * 60 * 1000)));
   const updated: DiamondsRecord = {
     ...record,
     runExtensions: [
       ...(record.runExtensions ?? []),
-      { days, reason: reason.trim(), by, at: now.toISOString() },
+      { days: days + behind, reason: reason.trim(), by, at: now.toISOString() },
     ],
     // A new end means the ten-days-left warning can matter again.
     runWarnedAt: undefined,
@@ -1235,10 +1239,23 @@ export async function extendRun(
 function pastTheirRun(record: DiamondsRecord, next: Round, policy: DiamondsPolicy, now: Date): string | undefined {
   const ends = runEndsAt(record, policy.runDays, now);
   if (!ends || new Date(ends).getTime() > now.getTime()) return undefined;
+  return lateWarning(record, next, ends, policy);
+}
+
+/** The words for that warning, shared with the read-back before sending. */
+export function lateWarning(
+  record: DiamondsRecord,
+  next: Round,
+  ends: string,
+  policy: DiamondsPolicy,
+): string {
   return (
-    `Their ${policy.runDays} days ended <t:${Math.floor(new Date(ends).getTime() / 1000)}:D>, ` +
-    `so they can't start Round ${next} until you give them more time: ` +
-    `\`/diamonds extend dancer:@them days:<n> what:Their 60 days\`.`
+    `<@${record.discordId}>'s ${policy.runDays} days ended ` +
+    `<t:${Math.floor(new Date(ends).getTime() / 1000)}:D>, so they can't start ` +
+    `Round ${next} yet. **Give them more time before tomorrow morning's sweep, or ` +
+    `their audition closes:** \`/diamonds extend dancer:@them days:7 ` +
+    `what:Their 60 days\` (days count from today). If it closes first, ` +
+    `\`/diamonds add\` puts them back with a fresh ${policy.runDays} days.`
   );
 }
 
