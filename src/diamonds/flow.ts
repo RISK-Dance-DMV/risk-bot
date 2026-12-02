@@ -2545,7 +2545,6 @@ export async function scoreRound(
 
   const counted = tally(roundOf(withBallot, round), policy.minScores);
   const splits = ballotSplits(roundOf(withBallot, round));
-  // exactly this.
   // Round 0 no longer sends itself when the second verdict lands: it's read
   // back and sent from the card like the other rounds. This only says what's
   // still holding it, or that it's ready.
