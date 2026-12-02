@@ -224,6 +224,23 @@ export interface RoundRecord {
    */
   passAnyway?: { by: string; at: string; after: number };
   /**
+   * Round 0 only: each director's own feedback, keyed by director. Sealed from
+   * the other until both calls are in; sent to the dancer combined, in one
+   * message. Older records hold a single shared `document` instead, which
+   * `roundZeroDocs` reads as written by whoever wrote it.
+   */
+  docs?: Record<string, { content: string; strengths: string[]; growthAreas: string[]; at: string }>;
+  /**
+   * Round 0 only: the call recorded on a split, after the two of them talked it
+   * through in the card's thread. Any new Round 0 ballot clears it.
+   */
+  finalCall?: { verdict: Verdict; by: string; at: string };
+  /**
+   * The result exactly as it went, after any edit in Review & send — so
+   * `/diamonds resend` sends what they actually got.
+   */
+  sentText?: string;
+  /**
    * One director's note on this round, keyed by their id. Rounds 1 and 2.
    *
    * Written **before or after** their ballot, whenever suits — rank 12 works
@@ -1829,6 +1846,64 @@ export interface Settled {
   passedAnyway?: boolean;
 }
 
+/** One shared Round 0 document from before per-director feedback, and nothing newer. */
+export function isLegacyDocument(record: DiamondsRecord): boolean {
+  const docs = roundOf(record, 0).docs;
+  return !!record.document && (!docs || Object.keys(docs).length === 0);
+}
+
+/** Each director's Round 0 feedback; an older shared document counts as its writer's. */
+export function roundZeroDocs(
+  record: DiamondsRecord,
+): Record<string, { content: string; strengths: string[]; growthAreas: string[]; at: string }> {
+  const docs = roundOf(record, 0).docs;
+  if (docs && Object.keys(docs).length > 0) return docs;
+  const doc = record.document;
+  return doc
+    ? { [doc.writtenBy]: { content: doc.content, strengths: doc.strengths, growthAreas: doc.growthAreas, at: doc.submittedAt } }
+    : {};
+}
+
+/**
+ * Every director's Round 0 feedback as the one document the dancer receives:
+ * the paragraphs one after another, the strengths and growth areas listed
+ * together (an item both wrote word for word appears once). In the order they
+ * were last saved; the read-back digest covers any reordering.
+ */
+export function composeRoundZero(
+  record: DiamondsRecord,
+): { content: string; strengths: string[]; growthAreas: string[] } | undefined {
+  const all = Object.values(roundZeroDocs(record)).sort((a, b) => a.at.localeCompare(b.at));
+  if (all.length === 0) return undefined;
+  const unique = (items: string[]) => [...new Set(items.map((one) => one.trim()).filter(Boolean))];
+  return {
+    content: all.map((one) => one.content.trim()).join("\n\n"),
+    strengths: unique(all.flatMap((one) => one.strengths)),
+    growthAreas: unique(all.flatMap((one) => one.growthAreas)),
+  };
+}
+
+/**
+ * Directors who've called Round 0 but haven't written their feedback yet.
+ *
+ * A record from before per-director feedback, with one shared document, owes
+ * nothing: that document was usually written by both of them, and asking the
+ * other to write again would send the dancer the same points twice.
+ */
+export function feedbackOwed(record: DiamondsRecord): string[] {
+  if (isLegacyDocument(record)) return [];
+  const docs = roundZeroDocs(record);
+  return Object.keys(roundOf(record, 0).ballots ?? {}).filter((id) => !docs[id]);
+}
+
+/** Round 0's call: agreed, or the final call recorded on a split. */
+export function roundZeroVerdict(record: DiamondsRecord, minScores: number): Verdict | "split" | undefined {
+  const counted = tally(roundOf(record, 0), minScores);
+  if (!counted.complete) return undefined;
+  if (counted.verdict === "split") return roundOf(record, 0).finalCall?.verdict ?? "split";
+  return counted.verdict;
+}
+
 /** Whether a "pass anyway" still applies: set, and decided on today's score. */
 export function passAnywayHolds(entry: RoundRecord, targetScore: number | undefined): boolean {
   return !!entry.passAnyway && targetScore !== undefined && entry.passAnyway.after === targetScore;
@@ -1923,7 +1998,7 @@ export function settleRound(
   // is being decided. Still waits for both of them — the ballots are what the
   // feedback is built from, and a practice dancer asked for the feedback.
   if (isPractice(record, round)) {
-    if (round === 0) return record.document ? { outcome: "practice" } : undefined;
+    if (round === 0) return composeRoundZero(record) ? { outcome: "practice" } : undefined;
     return tally(entry, policy.minScores).complete ? { outcome: "practice" } : undefined;
   }
 
@@ -1931,8 +2006,9 @@ export function settleRound(
   if (!counted.complete) return undefined;
 
   if (round === 0) {
-    if (counted.verdict === undefined || counted.verdict === "split") return undefined;
-    return { outcome: counted.verdict === "pass" ? "passed" : "failed" };
+    const verdict = roundZeroVerdict(record, policy.minScores);
+    if (verdict === undefined || verdict === "split") return undefined;
+    return { outcome: verdict === "pass" ? "passed" : "failed" };
   }
 
   if (round === 1) {
@@ -2018,38 +2094,50 @@ export function feedbackWritten(entry: RoundRecord): string[] {
  * 12 makes the same call for the same reason.
  */
 export function documentReady(record: DiamondsRecord, minScores: number): Check {
-  if (!record.document) {
-    return { ok: false, reason: "Nothing written yet." };
-  }
   // Already out — older records mark it on the document only.
-  if (record.document.deliveredAt || roundOf(record, 0).resultSentAt) {
+  if (record.document?.deliveredAt || roundOf(record, 0).resultSentAt) {
     return { ok: false, reason: "Round 0's result has already been sent." };
   }
   if (record.withdrawnAt || record.expiredAt) {
     return { ok: false, reason: "Their audition has finished, so there's nothing to send." };
   }
-  // Practice has no verdict to wait for, so the document *is* the whole of
-  // Round 0 for them and goes as soon as it's written.
-  if (isPractice(record, 0)) return { ok: true };
+  if (!composeRoundZero(record)) {
+    return { ok: false, reason: "Nothing written yet — each of you writes your own feedback." };
+  }
+  // Practice has no verdict to wait for, so the feedback *is* the whole of
+  // Round 0 for them. It still waits for Round 1's piece, because the message
+  // carries the Start button and a button to nothing is a dead end.
+  if (isPractice(record, 0)) {
+    // One director's feedback is enough, here as for a judged Round 0.
+    return roundOf(record, 1).assignedPiece
+      ? { ok: true }
+      : {
+          ok: false,
+          reason:
+            "Written — held until their Round 1 piece is up, because the message " +
+            "carries their Start button. Put it up with `/diamonds assign`.",
+        };
+  }
 
-  const counted = tally(roundOf(record, 0), minScores);
-  if (!counted.complete || counted.verdict === undefined) {
+  const verdict = roundZeroVerdict(record, minScores);
+  if (verdict === undefined) {
     return {
       ok: false,
       reason:
-        "Written, and waiting on the verdict: it goes out with it, so it can be " +
+        "Waiting on the verdict: the feedback goes out with it, so it can be " +
         "sent once both of you have called it.",
     };
   }
-  if (counted.verdict === "split") {
+  if (verdict === "split") {
     return {
       ok: false,
       reason:
-        "Written, but split: one of you has this as a pass and the other as a " +
-        "fail. Nothing goes out on a split — talk it through, and one of you " +
-        "changes your call.",
+        "Split — one pass, one fail. Talk it through in the card's thread, then " +
+        "either of you records the final call on the card.",
     };
   }
+  // One director's feedback is enough to send; a second is welcome, not owed.
+  const counted = { verdict };
 
   // A pass waits for Round 1's piece as well, so the two arrive together.
   //
@@ -2066,7 +2154,7 @@ export function documentReady(record: DiamondsRecord, minScores: number): Check 
       reason:
         "Written, and you've both called it a pass — held until their Round 1 " +
         "piece is up, so the two arrive together. Put it up with `/diamonds " +
-        "assign`, then read back & send.",
+        "assign`, then review & send.",
     };
   }
   return { ok: true };

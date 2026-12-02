@@ -10,6 +10,7 @@
  * guild, the channel allowlist is #diamonds-bot, and the dancer-facing
  * subcommands are for everyone, so the director check is per-subcommand here.
  */
+import { sendForm, SEND_FORM_INPUT } from "../auditions/sendForm";
 import { getDirectorIds, getSubunitRoleId, isDirector } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import { ephemeral, json, modalValue } from "../discord/respond";
@@ -41,6 +42,7 @@ import {
   documentReady,
   settleRound,
   tally,
+  roundZeroDocs,
   type Cohort,
   type Scores,
   type DiamondsTimeline,
@@ -87,6 +89,8 @@ import {
   lateWarning,
   readBackDigest,
   setPassAnyway,
+  setFinalCall,
+  feedbackMessage,
   outcomeRead,
   roundZeroDigest,
   roundZeroMessage,
@@ -372,7 +376,7 @@ export async function handleDiamondsCommand(
     // note per director, like rank 12.
     return json(
       round === 0
-        ? feedbackModal(dancer, record.cohort, record.document, policy.windowDays)
+        ? feedbackModal(dancer, record.cohort, roundZeroDocs(record)[userId], policy.windowDays)
         : noteModal(dancer, round, roundOf(record, round).feedback?.[userId]?.text),
     );
   }
@@ -785,7 +789,8 @@ export async function handleDiamondsComponent(
       );
     }
 
-    if (action === "doc") return json(feedbackModal(dancer, record.cohort, record.document, policy.windowDays));
+    // Your own feedback only: the other director's stays sealed.
+    if (action === "doc") return json(feedbackModal(dancer, record.cohort, roundZeroDocs(record)[userId], policy.windowDays));
     if (action === "note") {
       return round === 0
         ? json(
@@ -845,6 +850,67 @@ export async function handleDiamondsComponent(
     });
   }
 
+  // Everyone's Round 0 feedback, once both calls are in — for talking a split
+  // through, or checking before Review & send. Private to whoever pressed.
+  if (action === "docs") {
+    const dancer = arg;
+    if (!/^\d{15,}$/.test(dancer)) return json(ephemeral("That button has gone stale."));
+    const record = await getRecord(env, dancer);
+    if (!record) return json(ephemeral(`<@${dancer}> isn't registered.`));
+    const policy = await getDiamondsPolicy(env);
+    if (!tally(roundOf(record, 0), policy.minScores).complete) {
+      return json(ephemeral("Sealed until both of you have made your call, so neither of you writes to match the other."));
+    }
+    const docs = Object.entries(roundZeroDocs(record));
+    if (docs.length === 0) return json(ephemeral("Nobody has written feedback yet."));
+    const text = docs
+      .map(
+        ([who, doc]) =>
+          `**<@${who}>**\n${feedbackMessage(doc.content, doc.strengths, doc.growthAreas)}`,
+      )
+      .join("\n\n———\n\n");
+    // Each director's can run to 4000 characters, so this can be several
+    // messages: deferred, then answered in parts rather than cut off.
+    ctx.waitUntil(answer(env, interaction, { content: text }));
+    return json({
+      type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      data: { flags: MessageFlags.EPHEMERAL },
+    });
+  }
+
+  // The call on a split Round 0, after talking it through in the thread.
+  if (action === "final") {
+    const [dancer, verdict] = arg.split(":");
+    if (!dancer || !/^\d{15,}$/.test(dancer) || (verdict !== "pass" && verdict !== "fail")) {
+      return json(ephemeral("That button has gone stale."));
+    }
+    ctx.waitUntil(
+      (async () => {
+        let payload: MessagePayload;
+        try {
+          const policy = await getDiamondsPolicy(env);
+          const result = await setFinalCall(env, dancer, userId, verdict, policy, new Date());
+          payload = result.ok
+            ? {
+                content:
+                  `🗣️ **Final call: ${verdict}** for <@${dancer}>, recorded. Nothing has been sent.` +
+                  (result.warning ? `\n${result.warning}` : ""),
+              }
+            : { content: `❌ ${result.reason}` };
+        } catch (err) {
+          payload = {
+            content: `That didn't go through: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
+        await answer(env, interaction, payload);
+      })(),
+    );
+    return json({
+      type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      data: { flags: MessageFlags.EPHEMERAL },
+    });
+  }
+
   if (action === "anyway") {
     const [dancer, how] = arg.split(":");
     if (!dancer || !/^\d{15,}$/.test(dancer) || (how !== "on" && how !== "off")) {
@@ -862,7 +928,7 @@ export async function handleDiamondsComponent(
               ? {
                   content:
                     `🟡 **Passing <@${dancer}> anyway.** Nothing has been sent. ` +
-                    `*Read back & send* on the card shows the message — it tells ` +
+                    `*Review & send* on the card shows the message — it tells ` +
                     `them they're through and that the standard is still to meet.`,
                 }
               : { content: `↩️ **Undone.** <@${dancer}>'s Round 1 reads as a fail again. Nothing has been sent.` };
@@ -880,31 +946,18 @@ export async function handleDiamondsComponent(
     });
   }
 
+  // Review & send: the form opens straight away (a form can't be deferred),
+  // so the reads it needs happen inside Discord's three seconds.
   if (action === "preview") {
     const dancer = arg;
     if (!/^\d{15,}$/.test(dancer)) return json(ephemeral("That button has gone stale."));
-
-    // Ephemeral, and deliberately *not* an update of the card it was pressed
-    // from: the card belongs to the channel and the read-back belongs to
-    // whichever of them pressed it.
-    ctx.waitUntil(
-      (async () => {
-        let payload: MessagePayload;
-        try {
-          const { policy, ctx: panels } = await context(env);
-          payload = await resultPreview(env, dancer, panels, policy);
-        } catch (err) {
-          payload = {
-            content: `That didn't go through: ${err instanceof Error ? err.message : String(err)}`,
-          };
-        }
-        await answer(env, interaction, payload);
-      })(),
-    );
-    return json({
-      type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
-      data: { flags: MessageFlags.EPHEMERAL },
-    });
+    try {
+      const { policy, ctx: panels } = await context(env);
+      const form = await resultForm(env, dancer, panels, policy);
+      return json(form.ok ? form.modal : ephemeral(`❌ ${form.reason}`));
+    } catch (err) {
+      return json(ephemeral(`That didn't go through: ${err instanceof Error ? err.message : String(err)}`));
+    }
   }
 
   if (action === "quit") {
@@ -1166,15 +1219,22 @@ export async function handleDiamondsComponent(
     return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
   }
 
-  if (action === "send") {
+  if (action === "send" || action === "send-form") {
     // `dancer:round:digest`. A bare id is a read-back from before Send checked
     // what it was sending, so it is treated as stale rather than trusted.
+    // From the form, what's in the box is what goes.
+    const edited = action === "send-form" ? modalValue(interaction, SEND_FORM_INPUT) : undefined;
+    // An emptied box isn't a message; refused rather than quietly sending the
+    // generated one instead.
+    if (action === "send-form" && !edited?.trim()) {
+      return json(ephemeral("❌ The box was empty, so nothing was sent. Press **Review & send** again."));
+    }
     const [dancer, roundText, digest] = arg.split(":");
     const round = parseRound(roundText ?? "");
     if (!dancer || !/^\d{15,}$/.test(dancer) || round === null || !digest) {
       return json(
         ephemeral(
-          "⏳ **Out of date — nothing was sent.** Press **Read back & send** on " +
+          "⏳ **Out of date — nothing was sent.** Press **Review & send** on " +
             "the card again to read the latest version and send it.",
         ),
       );
@@ -1196,6 +1256,7 @@ export async function handleDiamondsComponent(
             policy,
             now,
             { round, digest },
+            edited,
           );
           const said: Record<string, string> = {
             passed: result.round === 2 ? "passed" : "through",
@@ -1229,7 +1290,13 @@ export async function handleDiamondsComponent(
         await answer(env, interaction, payload);
       })(),
     );
-    return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+    // The old preview's Send replaces that preview, so it can't be pressed
+    // twice; the form answers privately instead, leaving the card alone.
+    return json(
+      action === "send-form"
+        ? { type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE, data: { flags: MessageFlags.EPHEMERAL } }
+        : { type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE },
+    );
   }
 
   if (action === "note-save") {
@@ -1308,7 +1375,7 @@ export async function handleDiamondsComponent(
         // went out can still carry one (their 60 days are up).
         
         // Never sent from here any more: saving is all this does, and the
-        // card's Read back & send is the one way it goes out.
+        // card's Review & send is the one way it goes out.
 
         payload = !result.ok
           ? { content: `❌ ${result.reason}` }
@@ -1333,12 +1400,91 @@ export async function handleDiamondsComponent(
 }
 
 /**
- * The result read back exactly as the dancer will read it, with the one
- * irreversible button under it.
- *
- * Shared by `/diamonds result` and the card's *Read back & send*, because two
- * copies of this would eventually disagree and the preview would be a lie. The
- * preview is built from the same function the DM is, for the same reason.
+ * What a result would say, worked out once for the read-back and for Review &
+ * send: the whole message as the dancer gets it, the digest that proves what
+ * was read, and the warning to show first if their 60 days are already up.
+ * Built from the same functions the send uses, so the two can't disagree.
+ */
+async function resultBody(
+  env: Env,
+  dancer: string,
+  ctx: PanelContext,
+  policy: DiamondsPolicy,
+): Promise<{ ok: false; reason: string } | { ok: true; round: Round; body: string; digest: string; late?: string }> {
+  const record = await getRecord(env, dancer);
+  if (!record) return { ok: false, reason: `<@${dancer}> isn't registered.` };
+
+  const round = roundToScore(record, policy.minScores);
+  if (round === undefined) return { ok: false, reason: `Nothing of <@${dancer}>'s is waiting on a result.` };
+  const ends = runEndsAt(record, policy.runDays, new Date());
+  const pastEnd = !!ends && new Date(ends).getTime() <= Date.now();
+
+  if (round === 0) {
+    const ready = documentReady(record, policy.minScores);
+    if (!ready.ok) return { ok: false, reason: ready.reason };
+    const outcome = settleRound(record, 0, policy)?.outcome;
+    return {
+      ok: true,
+      round,
+      body: roundZeroMessage(record, policy).content ?? "",
+      digest: roundZeroDigest(record, policy),
+      late: (outcome === "passed" || outcome === "practice") && pastEnd ? lateWarning(record, 1, ends!, policy) : undefined,
+    };
+  }
+
+  const settled = settleRound(record, round, policy);
+  const counted = tally(roundOf(record, round), policy.minScores);
+  if (!settled) {
+    return { ok: false, reason: `Round ${round} isn't settled — ${counted.count} of ${policy.minScores} ballots in.` };
+  }
+  const notes = composeFeedback(roundOf(record, round), await getDirectorIds(env)).trim();
+  // Refused rather than shown. The result *is* the feedback, so a message with
+  // none is one that can't go out.
+  if (!notes) {
+    return {
+      ok: false,
+      reason:
+        `**Nothing written for Round ${round} yet.** The result *is* the feedback — ` +
+        `the scores don't go to the dancer — so there's nothing to send until one of ` +
+        `you has written something. Use the **Note** button on the card.`,
+    };
+  }
+  return {
+    ok: true,
+    round,
+    body: resultMessage(record, round, settled, notes, ctx, new Date()),
+    digest: readBackDigest(round, outcomeRead(settled), notes),
+    late:
+      round === 1 && (settled.outcome === "advanced" || settled.outcome === "practice") && pastEnd
+        ? lateWarning(record, 2, ends!, policy)
+        : undefined,
+  };
+}
+
+/**
+ * Review & send: the whole message in an editable box — the same form trainee
+ * results use (`auditions/sendForm`). Rewrite it into one voice if you like;
+ * what's in the box when you submit is what goes.
+ */
+async function resultForm(
+  env: Env,
+  dancer: string,
+  ctx: PanelContext,
+  policy: DiamondsPolicy,
+): Promise<{ ok: true; modal: unknown } | { ok: false; reason: string }> {
+  const result = await resultBody(env, dancer, ctx, policy);
+  if (!result.ok) return result;
+  return sendForm(
+    diamondsCustomId("send-form", `${dancer}:${result.round}:${result.digest}`),
+    result.body,
+    // The label is the one place a form can say anything; 45 characters.
+    result.late ? "⚠️ Their 60 days are up — extend first?" : undefined,
+  );
+}
+
+/**
+ * `/diamonds result`: the read-back as text, for a director away from the
+ * card, with Review & send under it.
  */
 async function resultPreview(
   env: Env,
@@ -1346,94 +1492,21 @@ async function resultPreview(
   ctx: PanelContext,
   policy: DiamondsPolicy,
 ): Promise<MessagePayload> {
-  const record = await getRecord(env, dancer);
-  if (!record) return { content: `❌ <@${dancer}> isn't registered.` };
-
-  const round = roundToScore(record, policy.minScores);
-  if (round === undefined) {
-    return { content: `❌ Nothing of <@${dancer}>'s is waiting on a result.` };
-  }
-
-  // Round 0's result is the feedback document. Read back from the same
-  // function the send uses, with the same digest check behind the button.
-  if (round === 0) {
-    const ready = documentReady(record, policy.minScores);
-    if (!ready.ok) return { content: `❌ ${ready.reason}` };
-    const message = roundZeroMessage(record, policy);
-    const outcome = settleRound(record, 0, policy)?.outcome;
-    const ends = runEndsAt(record, policy.runDays, new Date());
-    return {
-      content: (
-        ((outcome === "passed" || outcome === "practice") && ends && new Date(ends).getTime() <= Date.now()
-          ? `⚠️ ${lateWarning(record, 1, ends, policy)}\n\n`
-          : "") +
-        `**This is what <@${dancer}> will receive. Nothing has been sent yet.**` +
-        `\n\n${message.content ?? ""}`
-      ).slice(0, 2000),
-      components: [
-        {
-          type: ComponentType.ACTION_ROW,
-          components: [
-            {
-              type: ComponentType.BUTTON,
-              style: ButtonStyle.DANGER,
-              label: "Send this result",
-              custom_id: diamondsCustomId("send", `${dancer}:0:${roundZeroDigest(record, policy)}`),
-            },
-          ],
-        },
-      ],
-    };
-  }
-
-  const settled = settleRound(record, round, policy);
-  const counted = tally(roundOf(record, round), policy.minScores);
-  if (!settled) {
-    return {
-      content:
-        `❌ Round ${round} isn't settled — ${counted.count} of ${policy.minScores} ` +
-        `ballots in.`,
-    };
-  }
-
-  const notes = composeFeedback(roundOf(record, round), await getDirectorIds(env)).trim();
-  // Refused rather than previewed. `sendResult` won't send it either, and a
-  // read-back of a message that can't go out is a button that does nothing.
-  if (!notes) {
-    return {
-      content:
-        `❌ **Nothing written for Round ${round} yet.** The result *is* the ` +
-        `feedback — the scores don't go to the dancer — so there's no message to ` +
-        `read back until one of you has written something. Use the **Note** ` +
-        `button on the card, or \`/diamonds feedback\`.`,
-    };
-  }
-
+  const result = await resultBody(env, dancer, ctx, policy);
+  if (!result.ok) return { content: `❌ ${result.reason}` };
   return {
     content:
-      // Said before sending, so the directors can extend first.
-      (round === 1 &&
-      (settled.outcome === "advanced" || settled.outcome === "practice") &&
-      runEndsAt(record, policy.runDays, new Date()) &&
-      new Date(runEndsAt(record, policy.runDays, new Date())!).getTime() <= Date.now()
-        ? `⚠️ ${lateWarning(record, 2, runEndsAt(record, policy.runDays, new Date())!, policy)}\n\n`
-        : "") +
-      `**This is what <@${dancer}> will receive. Nothing has been sent yet.**` +
-      `\n\n${resultMessage(record, round, settled, notes, ctx, new Date())}`,
+      (result.late ? `⚠️ ${result.late}\n\n` : "") +
+      `**This is what <@${dancer}> will receive. Nothing has been sent yet.**\n\n${result.body}`,
     components: [
       {
         type: ComponentType.ACTION_ROW,
         components: [
           {
             type: ComponentType.BUTTON,
-            style: ButtonStyle.DANGER,
-            label: "Send this result",
-            // What was read back travels with the button, so Send can refuse
-            // if anything changed before it was pressed.
-            custom_id: diamondsCustomId(
-              "send",
-              `${dancer}:${round}:${readBackDigest(round, outcomeRead(settled), notes)}`,
-            ),
+            style: ButtonStyle.SUCCESS,
+            label: "Review & send",
+            custom_id: diamondsCustomId("preview", dancer),
           },
         ],
       },

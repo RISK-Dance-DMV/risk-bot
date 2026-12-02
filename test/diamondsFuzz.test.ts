@@ -47,6 +47,7 @@ const discord = vi.hoisted(() => {
     ],
   };
 });
+let talked = 0;
 vi.mock("../src/discord/rest", () => ({
   sendDirectMessage: discord.sendDirectMessage,
   postToChannelByName: discord.postToChannelByName,
@@ -57,6 +58,9 @@ vi.mock("../src/discord/rest", () => ({
   memberRoles: discord.memberRoles,
   createThreadOnMessage: discord.createThreadOnMessage,
   postMessage: discord.postMessage,
+  // The thread check for a final call: sometimes they've talked, sometimes not.
+  // Deterministic, so a failing seed replays the same way.
+  authorsSince: async () => (++talked % 3 === 0 ? new Set<string>() : new Set(["900000000000000001", "900000000000000002"])),
 }));
 
 import {
@@ -64,6 +68,9 @@ import {
   requestPending,
   roundOf,
   roundToScore,
+  feedbackOwed,
+  roundZeroDocs,
+  roundZeroVerdict,
   runEndsAt,
   windowClosesAt,
   type DiamondsRecord,
@@ -86,6 +93,7 @@ import {
   runDiamondsSweep,
   scoreRound,
   sendResult,
+  setFinalCall,
   setPassAnyway,
   roundZeroDigest,
   startWindow,
@@ -214,8 +222,21 @@ function progressStep(env: Env, r: Rand, now: Date, dancer: string, record: Diam
     const entry = roundOf(record, owed);
     const missing = DIRECTORS.filter((d) => !entry.ballots?.[d]);
     if (missing.length > 0 && r.chance(0.8)) return scoreBy(r.pick(missing));
-    if (owed === 0 && !record.document) {
-      return { name: "feedback", who: dancer, run: () => fileFeedback(env, dancer, DOC, director, TIMELINE, POLICY, now) };
+    // Each director who called it writes their own.
+    // (Practice has no calls, so it's simply whoever hasn't written yet.)
+    const unwritten =
+      owed !== 0
+        ? []
+        : record.practiceFrom === 0
+          ? DIRECTORS.filter((d) => !roundZeroDocs(record)[d])
+          : feedbackOwed(record);
+    if (owed === 0 && (unwritten.length > 0 || !record.document)) {
+      const writer = unwritten[0] ?? director;
+      return { name: "feedback", who: dancer, run: () => fileFeedback(env, dancer, DOC, writer, TIMELINE, POLICY, now) };
+    }
+    // A split gets talked through and called.
+    if (owed === 0 && missing.length === 0 && roundZeroVerdict(record, POLICY.minScores) === "split") {
+      return { name: "final call", who: dancer, run: () => setFinalCall(env, dancer, director, r.chance(0.6) ? "pass" : "fail", POLICY, now) };
     }
     if (owed === 0 && !roundOf(record, 1).assignedPiece) {
       return {
@@ -304,7 +325,8 @@ function chooseStep(env: Env, r: Rand, now: Date): Step {
     }],
     [3, { name: "note", who: dancer, run: () => noteRound(env, dancer, director, "Clean lines.", POLICY, now) }],
     [3, { name: "feedback", who: dancer, run: () => fileFeedback(env, dancer, DOC, director, TIMELINE, POLICY, now) }],
-    [4, { name: "send", who: dancer, run: () => sendResult(env, dancer, DIRECTORS, CTX, POLICY, now) }],
+    [4, { name: "send", who: dancer, run: () => sendResult(env, dancer, DIRECTORS, CTX, POLICY, now, undefined, r.chance(0.3) ? "Edited in Review & send." : undefined) }],
+    [1, { name: "final call", who: dancer, run: () => setFinalCall(env, dancer, director, r.chance(0.5) ? "pass" : "fail", POLICY, now) }],
     [2, { name: "pass anyway", who: dancer, run: () => setPassAnyway(env, dancer, director, r.chance(0.8), POLICY, now) }],
   ];
   const total = options.reduce((sum, [weight]) => sum + weight, 0);

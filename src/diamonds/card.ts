@@ -49,6 +49,9 @@ import {
   type WindowState,
   carriedPast,
   documentReady,
+  feedbackOwed,
+  roundZeroDocs,
+  roundZeroVerdict,
 } from "./audition";
 
 export type DiamondsAction =
@@ -65,11 +68,16 @@ export type DiamondsAction =
   | "note"
   | "doc-save"
   | "note-save"
-  /** The ephemeral read-back that the one irreversible button lives on. */
+  /** The Review & send: the editable form the result goes out from. */
   | "preview"
   | "send"
+  /** Review & send's form, submitted: what's in the box is what goes. */
+  | "send-form"
   /** Round 1 missed the standard: move them on regardless, or take that back. */
   | "anyway"
+  /** Round 0: everyone's feedback, once both calls are in; the call on a split. */
+  | "docs"
+  | "final"
   /** Round 1 didn't move: carry them into Round 2 as practice instead. */
   /** The dancer's own four, so `register` is the only thing anyone types. */
   | "submit"
@@ -96,7 +104,10 @@ const ACTIONS: DiamondsAction[] = [
   "note-save",
   "preview",
   "send",
+  "send-form",
   "anyway",
+  "docs",
+  "final",
   "submit",
   "submit-save",
   "leave",
@@ -1011,9 +1022,9 @@ export function ballotReceipt(
     lines.push(
       "",
       counted.verdict === "split"
-        ? `⚠️ **One pass, one fail.** Nothing settles on that — there's no ` +
-          `tiebreak here and no average to take. Talk it through and whichever ` +
-          `of you moves, score again.`
+        ? `🗣️ **One pass, one fail — discussing.** Talk it through in the card's ` +
+          `thread, then either of you records the final call on the card ` +
+          `(*Final: Pass* / *Final: Fail*). Nothing has reached them.`
         : counted.verdict === "pass"
           ? settled
             ? `🎉 **Through to Round 1.**`
@@ -1023,18 +1034,14 @@ export function ballotReceipt(
             : `🚫 **Both of you say fail.**`,
     );
     if (counted.verdict !== "split") {
+      // What's next is exactly what's still holding the send.
+      const ready = documentReady(record, policy.minScores);
       lines.push(
         record.document?.deliveredAt
           ? `Already sent.`
-          : record.document
-            ? counted.verdict === "fail" || roundOf(record, 1).assignedPiece
-              ? `✅ **Ready** — *Read back & send* on the card. Nothing has ` +
-                `reached them yet.`
-              : `Feedback written. **Put their Round 1 piece up next** ` +
-                `(\`/diamonds assign\`) — it goes out inside this result. ` +
-                `Nothing has reached them yet.`
-            : `Nothing has reached them yet. Write the feedback with *Write ` +
-              `feedback* on the card, then *Read back & send*.`,
+          : ready.ok
+            ? `✅ **Ready** — *Review & send* on the card. Nothing has reached them yet.`
+            : `${ready.reason} Nothing has reached them yet.`,
       );
     }
     return { content: lines.join("\n") + splitWarning(splits) };
@@ -1338,7 +1345,8 @@ function reviewRows(
           {
             type: ComponentType.BUTTON,
             style: ButtonStyle.SECONDARY,
-            label: record.document ? "Rewrite feedback" : "Write feedback",
+            // Each director writes their own; the form opens with theirs.
+            label: "Your feedback",
             custom_id: diamondsCustomId("doc", id),
           },
         ]
@@ -1367,7 +1375,7 @@ function reviewRows(
     buttons.push({
       type: ComponentType.BUTTON,
       style: ButtonStyle.SUCCESS,
-      label: "Read back & send",
+      label: "Review & send",
       custom_id: diamondsCustomId("preview", id),
     });
   }
@@ -1387,7 +1395,40 @@ function reviewRows(
   // after a Round 1 fail. It's gone: the offer is on every failed result now,
   // as the dancer's own button. Whether to dance the rest of it is their call,
   // and a director choosing for them made it a favour rather than an option.
-  return [{ type: ComponentType.ACTION_ROW, components: buttons }];
+  // Round 0's second row: reading what you both wrote once both calls are in,
+  // and the final call on a split. A row holds five buttons at most.
+  const second: unknown[] = [];
+  if (round === 0) {
+    const counted = tally(roundOf(record, 0), minScores);
+    if (counted.complete && Object.keys(roundZeroDocs(record)).length > 0) {
+      second.push({
+        type: ComponentType.BUTTON,
+        style: ButtonStyle.SECONDARY,
+        label: "Read feedback",
+        custom_id: diamondsCustomId("docs", id),
+      });
+    }
+    if (counted.complete && counted.verdict === "split") {
+      second.push(
+        {
+          type: ComponentType.BUTTON,
+          style: ButtonStyle.SUCCESS,
+          label: "Final: Pass",
+          custom_id: diamondsCustomId("final", `${id}:pass`),
+        },
+        {
+          type: ComponentType.BUTTON,
+          style: ButtonStyle.DANGER,
+          label: "Final: Fail",
+          custom_id: diamondsCustomId("final", `${id}:fail`),
+        },
+      );
+    }
+  }
+  return [
+    { type: ComponentType.ACTION_ROW, components: buttons },
+    ...(second.length ? [{ type: ComponentType.ACTION_ROW, components: second }] : []),
+  ];
 }
 
 /** What the two of them still owe this video. */
@@ -1406,9 +1447,10 @@ function reviewAsk(
     // Round 0 practice has no calls to make: the feedback is the whole of it,
     // and it goes out on its own as soon as it's saved.
     if (round === 0) {
-      return record.document
-        ? `**Practice — nothing to decide.** Feedback written — *Read back & send* below.`
-        : `**Practice — nothing to decide.** *Write feedback* below, then read it back and send it.`;
+      const ready = documentReady(record, opts.minScores);
+      return ready.ok
+        ? `**Practice — nothing to decide.** Feedback written — *Review & send* below.`
+        : `**Practice — nothing to decide.** ${ready.reason}`;
     }
     const outstanding = Math.max(0, opts.minScores - counted.count);
     return outstanding === 0
@@ -1428,26 +1470,39 @@ function reviewAsk(
     // What's still holding Round 0's result, every time, so nobody has to work
     // out why there's no Send button yet.
     const piece = !!roundOf(record, 1).assignedPiece;
+    const final = roundOf(record, 0).finalCall;
+    const verdict = roundZeroVerdict(record, opts.minScores);
+    // Whose feedback is in. Names only: the words stay sealed until both
+    // calls are in, so neither of you writes to match the other.
+    const writers = Object.keys(roundZeroDocs(record));
+    const owed = feedbackOwed(record);
+    const written =
+      writers.length === 0
+        ? `**Feedback:** none yet — *Your feedback* below. One of you is enough; both is fine.`
+        : `**Feedback:** written by ${writers.map((id) => `<@${id}>`).join(", ")}` +
+          (owed.length ? `; not yet from ${owed.map((id) => `<@${id}>`).join(", ")} (optional).` : ".");
     let sends: string;
-    if (counted.complete && counted.verdict === "split") {
+    if (verdict === "split") {
       sends =
-        `⚖️ **Split — one pass, one fail.** Nothing goes out on a split. Talk it ` +
-        `through, and one of you changes your call.`;
-    } else if (!record.document) {
-      sends =
-        `**Feedback not written yet** — *Write feedback* below. The result goes ` +
-        `out with it, once you've both called it.`;
+        `🗣️ **Discussing — one pass, one fail.** Talk it through in this card's ` +
+        `thread (*Read feedback* shows what you both wrote), then either of you ` +
+        `records the final call below.`;
+    } else if (writers.length === 0) {
+      sends = counted.complete ? `Waiting on feedback — one of you writing is enough.` : ``;
     } else if (!counted.complete) {
-      sends = `Feedback written. Ready to send once you've both called it.`;
-    } else if (counted.verdict === "pass" && !piece) {
+      sends = `Ready to send once you've both called it.`;
+    } else if (verdict === "pass" && !piece) {
       sends =
         `Feedback written. **Put their Round 1 piece up next** ` +
         `(\`/diamonds assign\`) — it goes out inside this result, so the send ` +
         `waits for it.`;
     } else {
-      sends = `✅ **Ready** — *Read back & send* below.`;
+      sends = `✅ **Ready** — *Review & send* below.`;
     }
-    return `**Pass or fail** — the buttons below.\n${ballots}\n${sends}`;
+    const decided = final
+      ? `\n🗣️ Final call **${final.verdict}**, recorded by <@${final.by}> after discussion.`
+      : "";
+    return `**Pass or fail** — the buttons below.\n${ballots}${decided}\n${written}${sends ? `\n${sends}` : ""}`;
   }
 
   if (round === 1) {
