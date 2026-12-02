@@ -398,6 +398,13 @@ function violations(
       at.getTime() - new Date(sent).getTime() <= 7 * 86400000;
   });
   const allowed = ["register", "add"].includes(step.name) || (step.name === "practice" && lateFail && !before.expiredAt);
+  // And a late practice comes with room to dance it.
+  if (step.name === "practice" && outOfTime && before.practiceFrom === undefined && after.practiceFrom !== undefined) {
+    const endsNow = runEndsAt(after, POLICY.runDays, at);
+    if (endsNow && new Date(endsNow).getTime() - at.getTime() < 7 * 86400000) {
+      broke.push("a late practice was left with under 7 days to dance it");
+    }
+  }
   if (outOfTime && auditionFinished(before) && !auditionFinished(after) && !allowed) {
     broke.push(`"${step.name}" reopened an audition whose ${POLICY.runDays} days were up`);
   }

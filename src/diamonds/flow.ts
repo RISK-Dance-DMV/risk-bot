@@ -1437,10 +1437,14 @@ export async function takePractice(
   // limit, a fail from months ago could be picked back up at any time.
   const ends = runEndsAt(record, policy.runDays, now);
   const failedAt = roundOf(record, failed).resultSentAt;
-  const choosingUntil = Math.max(
-    ends ? new Date(ends).getTime() : 0,
-    failedAt ? new Date(failedAt).getTime() + ROOM_AFTER_RESULT_DAYS * 24 * 60 * 60 * 1000 : 0,
-  );
+  // No run deadline at all (an old record with no registration date, or the
+  // run switched off) means no cutoff either.
+  const choosingUntil = ends
+    ? Math.max(
+        new Date(ends).getTime(),
+        failedAt ? new Date(failedAt).getTime() + ROOM_AFTER_RESULT_DAYS * 24 * 60 * 60 * 1000 : 0,
+      )
+    : Infinity;
   if (now.getTime() > choosingUntil) {
     return {
       ok: false,

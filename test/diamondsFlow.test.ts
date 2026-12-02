@@ -4738,3 +4738,13 @@ describe("the practice offer closes", () => {
     expect((await takePractice(env, "100", POLICY, new Date("2026-06-01T00:00:00Z"))).ok).toBe(false);
   });
 });
+
+describe("practice with no run deadline", () => {
+  it("has no cutoff", async () => {
+    const undated = dancer({
+      rounds: { 0: { submittedAt: "2026-01-02T00:00:00.000Z", outcome: "failed" } },
+    });
+    const { env } = envWith(Object.fromEntries([seed(undated)]));
+    expect((await takePractice(env, "100", POLICY, new Date("2026-06-01T00:00:00Z"))).ok).toBe(true);
+  });
+});
