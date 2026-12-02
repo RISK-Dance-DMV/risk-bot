@@ -38,6 +38,9 @@ import {
   addRole,
   alertDirectors,
   editMessage,
+  createThreadOnMessage,
+  DiscordError,
+  postMessage,
   postToChannelByName,
   memberRoles,
   removeRole,
@@ -719,11 +722,78 @@ async function postReviewCard(
     return record;
   }
 
+  // **One card per dancer.** A later round redraws the card they already have,
+  // the way trainee and application cards move through their stages, so their
+  // whole audition is one card. Editing a message notifies nobody, so the
+  // directors are mentioned in the card's thread instead.
+  const earlier = ([1, 0] as Round[]).find(
+    (one) => one < round && roundOf(record, one).reviewMessageId && roundOf(record, one).reviewChannelId,
+  );
+  if (earlier !== undefined) {
+    const prev = roundOf(record, earlier);
+    let moved: DiamondsRecord = withRound(record, round, {
+      reviewMessageId: prev.reviewMessageId,
+      reviewChannelId: prev.reviewChannelId,
+    });
+    try {
+      // The text above the card was the first round's ping ("new Round 0
+      // submission…"); emptied, so it doesn't sit over a later round.
+      await editMessage(env, prev.reviewChannelId!, prev.reviewMessageId!, {
+        ...renderReview(env, moved, round, policy),
+        content: "",
+      });
+      // Their thread: the one on record, else one started on the card. If the
+      // card already has a thread we never recorded, Discord refuses a second —
+      // and a thread started on a message has that message's id, so that's it.
+      let thread = moved.reviewThreadId;
+      if (!thread) {
+        try {
+          thread = await createThreadOnMessage(
+            env,
+            prev.reviewChannelId!,
+            prev.reviewMessageId!,
+            `${record.displayName ?? record.discordId} · Diamonds`,
+          );
+        } catch (err) {
+          console.error("diamonds card thread; using the card's own", err);
+          thread = prev.reviewMessageId!;
+        }
+        moved = { ...moved, reviewThreadId: thread };
+      }
+      try {
+        await postMessage(
+          env,
+          thread!,
+          await mentionDiamondDirectors(
+            env,
+            `new Round ${round} submission from <@${record.discordId}> — the card above is now Round ${round}.`,
+          ),
+        );
+      } catch (err) {
+        console.error("diamonds card ping", err);
+      }
+      return moved;
+    } catch (err) {
+      // Only a card that's gone (deleted, or its channel is) gets a fresh one.
+      // Anything else — a rate limit, a Discord hiccup — would leave the dancer
+      // with two cards, so the record stays pointed at the one they have and
+      // the next refresh redraws it.
+      if (!(err instanceof DiscordError && err.status === 404)) {
+        console.error("diamonds card update failed; will redraw later", err);
+        return withRound(record, round, {
+          reviewMessageId: prev.reviewMessageId,
+          reviewChannelId: prev.reviewChannelId,
+        });
+      }
+      console.error("diamonds card gone; posting a new one", err);
+    }
+  }
+
   // Mentions the directors on the new card — every submission is something for
   // them to watch. Edits to the card later leave the line as it was.
   const card = {
     ...renderReview(env, record, round, policy),
-    ...(await mentionDirectors(
+    ...(await mentionDiamondDirectors(
       env,
       round === 0 && record.cohort === "returning"
         ? `<@${record.discordId}> is renewing — Round 0 to call.`
@@ -801,12 +871,14 @@ async function refreshReviewCard(
 ): Promise<void> {
   const entry = roundOf(record, round);
   if (!entry.reviewMessageId || !entry.reviewChannelId) return;
+  // One card can carry several rounds now; it always shows the latest of them.
+  const shown = ([2, 1, 0] as Round[]).find((one) => roundOf(record, one).reviewMessageId === entry.reviewMessageId) ?? round;
   try {
     await editMessage(
       env,
       entry.reviewChannelId,
       entry.reviewMessageId,
-      renderReview(env, record, round, policy),
+      renderReview(env, record, shown, policy),
     );
   } catch (err) {
     console.error("diamonds review card refresh", err);
@@ -1894,6 +1966,35 @@ async function dmClosed(env: Env, discordId: string, what: string): Promise<void
  * exempt either — a notice someone can ignore is a smaller failure than a
  * membership that silently stops being enforced.
  */
+/**
+ * Mentions for a Diamonds card: only the directors who hold the Diamond
+ * Director role, because Diamonds is theirs to judge.
+ *
+ * The role lives in the dance server and the cards in the community one, and a
+ * role mention can't reach across servers, so it's the people who hold it,
+ * by name. With no role configured, or nobody holding it, every director is
+ * mentioned as before rather than nobody. Quiet pings still mean no pings.
+ */
+async function mentionDiamondDirectors(
+  env: Env,
+  text: string,
+): Promise<{ content: string; allowed_mentions: { parse: string[]; users: string[] } }> {
+  const everyone = await mentionDirectors(env, text);
+  if (everyone.allowed_mentions.users.length === 0) return everyone; // quiet, or no directors
+  const roleId = await getDiamondDirectorRoleId(env);
+  if (!roleId) return everyone;
+  const ids = await getDirectorIds(env);
+  const holds = await Promise.all(
+    ids.map((id) => judgesDiamonds(env, roleId, id).catch(() => false)),
+  );
+  const judges = ids.filter((_, i) => holds[i]);
+  if (judges.length === 0) return everyone;
+  return {
+    content: `${judges.map((id) => `<@${id}>`).join(" ")} — ${text}`,
+    allowed_mentions: { parse: [], users: judges },
+  };
+}
+
 async function judgesDiamonds(
   env: Env,
   roleId: string | null,

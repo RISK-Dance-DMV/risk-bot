@@ -86,6 +86,11 @@ vi.mock("../src/discord/rest", () => ({
   createThreadOnMessage,
   postMessage,
   authorsSince,
+  DiscordError: class DiscordError extends Error {
+    constructor(readonly status: number, readonly body: string) {
+      super(`Discord ${status}: ${body}`);
+    }
+  },
 }));
 
 import { sendForm } from "../src/auditions/sendForm";
@@ -4292,7 +4297,7 @@ describe("the wait after a fail, when practice follows it", () => {
 });
 
 describe("one thread per audition", () => {
-  it("starts a thread on the first card and posts later rounds into it", async () => {
+  it("starts a thread on the first card, and later rounds update that card and ping in its thread", async () => {
     createThreadOnMessage.mockClear();
     const { env } = envWith();
     await register(env, "100", "Ada", "new", COVER, TIMELINE, POLICY, OPEN);
@@ -4315,9 +4320,17 @@ describe("one thread per audition", () => {
       ]),
     );
     postMessage.mockClear();
+    editMessage.mockClear();
+    postToChannelByName.mockClear();
     await submit(later, "100", 1, "https://v", TIMELINE, POLICY, new Date("2026-11-20T00:00:00Z"));
-    expect(postMessage).toHaveBeenCalledWith(later, "thread1", expect.anything());
-    expect(roundOf((await getRecord(later, "100"))!, 1).reviewChannelId).toBe("thread1");
+    const after = (await getRecord(later, "100"))!;
+    // The same card, now showing Round 1 — no second card.
+    expect(roundOf(after, 1).reviewMessageId).toBe(roundOf(after, 0).reviewMessageId);
+    expect(postToChannelByName).not.toHaveBeenCalled();
+    expect(JSON.stringify(editMessage.mock.calls.at(-1))).toContain("Round 1");
+    expect(JSON.stringify(editMessage.mock.calls.at(-1))).toContain("Earlier rounds");
+    // And the directors hear about it in the thread.
+    expect(postMessage).toHaveBeenCalledWith(later, "thread1", expect.objectContaining({ content: expect.stringContaining("Round 1 submission") }));
   });
 });
 
@@ -5288,5 +5301,78 @@ describe("small fixes from the wording review", () => {
     );
     const r = await startWindow(env, "100", 1, TIMELINE, POLICY, OPEN);
     expect(!r.ok && r.reason).toMatch(/closes <t:\d+:F>/);
+  });
+});
+
+describe("one card per dancer", () => {
+  const atRound1 = (extra: Record<string, unknown> = {}) =>
+    dancer({
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-11-18T00:00:00.000Z", reviewMessageId: "card0", reviewChannelId: "review" },
+        1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-19T00:00:00.000Z" },
+      },
+      ...sealed,
+      document: feedbackSent(),
+      ...extra,
+    });
+
+  it("starts a thread on the card for a dancer from before threads were kept", async () => {
+    createThreadOnMessage.mockClear();
+    const { env } = envWith(Object.fromEntries([seed(atRound1())]));
+    await submit(env, "100", 1, "https://v", TIMELINE, POLICY, new Date("2026-11-20T00:00:00Z"));
+    expect(createThreadOnMessage).toHaveBeenCalledWith(env, "review", "card0", expect.any(String));
+    const after = (await getRecord(env, "100"))!;
+    expect(after.reviewThreadId).toBe("thread1");
+    expect(roundOf(after, 1).reviewMessageId).toBe("card0");
+  });
+
+  it("keeps the card it has when Discord just has a hiccup", async () => {
+    const { DiscordError } = await import("../src/discord/rest");
+    editMessage.mockRejectedValueOnce(new DiscordError(429, "rate limited"));
+    postToChannelByName.mockClear();
+    const { env } = envWith(Object.fromEntries([seed(atRound1({ reviewThreadId: "t0" }))]));
+    await submit(env, "100", 1, "https://v", TIMELINE, POLICY, new Date("2026-11-20T00:00:00Z"));
+    expect(postToChannelByName).not.toHaveBeenCalled();
+    expect(roundOf((await getRecord(env, "100"))!, 1).reviewMessageId).toBe("card0");
+  });
+
+  it("finds a thread it never recorded: the one on the card", async () => {
+    createThreadOnMessage.mockRejectedValueOnce(new Error("thread already exists"));
+    const { env } = envWith(Object.fromEntries([seed(atRound1())]));
+    await submit(env, "100", 1, "https://v", TIMELINE, POLICY, new Date("2026-11-20T00:00:00Z"));
+    expect((await getRecord(env, "100"))!.reviewThreadId).toBe("card0");
+    expect(postMessage).toHaveBeenCalledWith(env, "card0", expect.anything());
+  });
+
+  it("posts a fresh card if the old one has gone", async () => {
+    const { DiscordError } = await import("../src/discord/rest");
+    editMessage.mockRejectedValueOnce(new DiscordError(404, "Unknown Message"));
+    postToChannelByName.mockClear();
+    const { env } = envWith(Object.fromEntries([seed(atRound1({ reviewThreadId: "t0" }))]));
+    await submit(env, "100", 1, "https://v", TIMELINE, POLICY, new Date("2026-11-20T00:00:00Z"));
+    expect(roundOf((await getRecord(env, "100"))!, 1).reviewMessageId).not.toBe("card0");
+  });
+});
+
+describe("who a Diamonds card pings", () => {
+  it("mentions only the directors with the Diamond Director role", async () => {
+    postToChannelByName.mockClear();
+    memberRoles.mockImplementation(async (_env, _guild, userId) => (userId === "111" ? ["role-dd"] : []));
+    const { env } = envWith({ "config:director_ids": "111,222", "config:role.diamonds_director": "role-dd" });
+    await register(env, "100", "Ada", "new", COVER, TIMELINE, POLICY, OPEN);
+    const posted = postToChannelByName.mock.calls.at(-1)![3] as { content: string; allowed_mentions: { users: string[] } };
+    expect(posted.content).toContain("<@111>");
+    expect(posted.content).not.toContain("<@222>");
+    expect(posted.allowed_mentions.users).toEqual(["111"]);
+    memberRoles.mockImplementation(async () => []);
+  });
+
+  it("mentions every director when no Diamond Director role is set", async () => {
+    postToChannelByName.mockClear();
+    const { env } = envWith({ "config:director_ids": "111,222" });
+    await register(env, "100", "Ada", "new", COVER, TIMELINE, POLICY, OPEN);
+    const posted = postToChannelByName.mock.calls.at(-1)![3] as { content: string };
+    expect(posted.content).toContain("<@111>");
+    expect(posted.content).toContain("<@222>");
   });
 });
