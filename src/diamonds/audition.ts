@@ -236,17 +236,6 @@ export interface RoundRecord {
    */
   finalCall?: { verdict: Verdict; by: string; at: string };
   /**
-   * Round 0 only: both directors' feedback rewritten into one voice by either
-   * of them. What the dancer gets, as long as nobody has rewritten their own
-   * since — then it's out of date and the plain combination is used instead.
-   */
-  combined?: { content: string; strengths: string[]; growthAreas: string[]; by: string; at: string };
-  /**
-   * Rounds 1 and 2: the directors' notes rewritten into one voice. Used while
-   * nobody has rewritten their own note since.
-   */
-  combinedNote?: { text: string; by: string; at: string };
-  /**
    * One director's note on this round, keyed by their id. Rounds 1 and 2.
    *
    * Written **before or after** their ballot, whenever suits — rank 12 works
@@ -1879,8 +1868,6 @@ export function roundZeroDocs(
 export function composeRoundZero(
   record: DiamondsRecord,
 ): { content: string; strengths: string[]; growthAreas: string[] } | undefined {
-  const edited = combinedCurrent(record);
-  if (edited) return { content: edited.content, strengths: edited.strengths, growthAreas: edited.growthAreas };
   const all = Object.values(roundZeroDocs(record)).sort((a, b) => a.at.localeCompare(b.at));
   if (all.length === 0) return undefined;
   const unique = (items: string[]) => [...new Set(items.map((one) => one.trim()).filter(Boolean))];
@@ -1889,43 +1876,6 @@ export function composeRoundZero(
     strengths: unique(all.flatMap((one) => one.strengths)),
     growthAreas: unique(all.flatMap((one) => one.growthAreas)),
   };
-}
-
-/** A fingerprint of a round's notes, so a one-voice save from older notes is refused. */
-export function notesFingerprint(entry: RoundRecord): string {
-  const text = Object.entries(entry.feedback ?? {})
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([id, one]) => `${id}|${one.text}`)
-    .join("#");
-  let a = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) a = Math.imul(a ^ text.charCodeAt(i), 0x01000193) >>> 0;
-  return a.toString(16).padStart(8, "0");
-}
-
-/**
- * A short fingerprint of everyone's own Round 0 feedback. The one-voice form
- * carries it, so a save made from words that have since changed is refused
- * rather than quietly replacing someone's rewrite.
- */
-export function docsFingerprint(record: DiamondsRecord): string {
-  const text = Object.entries(roundZeroDocs(record))
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([id, one]) => `${id}|${one.content}|${one.strengths.join("~")}|${one.growthAreas.join("~")}`)
-    .join("#");
-  let a = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) a = Math.imul(a ^ text.charCodeAt(i), 0x01000193) >>> 0;
-  return a.toString(16).padStart(8, "0");
-}
-
-/**
- * The one-voice version, if there is one and it's still current: saved after
- * every director's own feedback was last changed.
- */
-export function combinedCurrent(record: DiamondsRecord): RoundRecord["combined"] {
-  const combined = roundOf(record, 0).combined;
-  if (!combined) return undefined;
-  const newer = Object.values(roundOf(record, 0).docs ?? {}).some((one) => one.at > combined.at);
-  return newer ? undefined : combined;
 }
 
 /**
@@ -1947,19 +1897,6 @@ export function roundZeroVerdict(record: DiamondsRecord, minScores: number): Ver
   if (!counted.complete) return undefined;
   if (counted.verdict === "split") return roundOf(record, 0).finalCall?.verdict ?? "split";
   return counted.verdict;
-}
-
-/** Whether the one-voice edit is open: everyone's in, and the calls are made. */
-export function combineOpen(record: DiamondsRecord, minScores: number): { ok: true } | { ok: false; reason: string } {
-  const writers = Object.keys(roundZeroDocs(record)).length;
-  if (writers === 0) return { ok: false, reason: "Nothing written yet to combine." };
-  if (isPractice(record, 0)) {
-    return { ok: true };
-  }
-  if (!tally(roundOf(record, 0), minScores).complete) {
-    return { ok: false, reason: "Sealed until both of you have made your call." };
-  }
-  return { ok: true };
 }
 
 /** Whether a "pass anyway" still applies: set, and decided on today's score. */
@@ -2122,23 +2059,11 @@ export function feedbackRevealed(
   return settleRound(record, round, policy) !== undefined;
 }
 
-/**
- * The notes for the dancer's DM: the one-voice version if someone wrote one
- * and nobody's note changed since; otherwise every note, in roster order.
- */
+/** The notes, in roster order, for the dancer's DM. */
 export function composeFeedback(
   entry: RoundRecord,
   directorIds: readonly string[],
 ): string {
-  const edited = entry.combinedNote;
-  if (edited && !Object.values(entry.feedback ?? {}).some((one) => one.at > edited.at)) {
-    return edited.text;
-  }
-  return composeNotes(entry, directorIds);
-}
-
-/** Every director's note as written, in roster order — what the one-voice form opens with. */
-export function composeNotes(entry: RoundRecord, directorIds: readonly string[]): string {
   return directorIds
     .map((id) => entry.feedback?.[id]?.text.trim() ?? "")
     .filter(Boolean)

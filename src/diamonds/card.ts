@@ -50,8 +50,6 @@ import {
   carriedPast,
   documentReady,
   feedbackOwed,
-  combineOpen,
-  combinedCurrent,
   roundZeroDocs,
   roundZeroVerdict,
 } from "./audition";
@@ -78,12 +76,6 @@ export type DiamondsAction =
   /** Round 0: everyone's feedback, once both calls are in; the call on a split. */
   | "docs"
   | "final"
-  /** Round 0: both directors' feedback edited into one voice. */
-  | "combine"
-  | "combine-save"
-  /** Rounds 1 and 2: the notes edited into one voice. */
-  | "unify"
-  | "unify-save"
   /** Round 1 didn't move: carry them into Round 2 as practice instead. */
   /** The dancer's own four, so `register` is the only thing anyone types. */
   | "submit"
@@ -113,10 +105,6 @@ const ACTIONS: DiamondsAction[] = [
   "anyway",
   "docs",
   "final",
-  "combine",
-  "combine-save",
-  "unify",
-  "unify-save",
   "submit",
   "submit-save",
   "leave",
@@ -1284,16 +1272,6 @@ export function reviewCard(
 
   const ask = reviewAsk(record, round, counted, opts);
   const blocks: string[] = ask ? [ask] : [];
-  // Rounds 1 and 2: whether the one-voice version is the one that'll go.
-  const unified = round !== 0 && !sent ? entry.combinedNote : undefined;
-  if (unified) {
-    const stale = Object.values(entry.feedback ?? {}).some((one) => one.at > unified.at);
-    blocks.push(
-      stale
-        ? `⚠️ The one-voice version is out of date — a note was rewritten after it. *Edit combined* again, or the notes go as written.`
-        : `📝 Feedback combined into one voice by <@${unified.by}>.`,
-    );
-  }
   if (settled) blocks.push(reviewOutcome(record, round, counted, settled, opts));
   if (sent) blocks.push(`📨 Result sent ${day(sentAt(record, round)!)}.`);
   const now = nowLine(record, round, opts);
@@ -1399,16 +1377,6 @@ function reviewRows(
     });
   }
 
-  // Rounds 1 and 2: once settled, the notes can be rewritten into one voice.
-  if (round !== 0 && settled && Object.keys(roundOf(record, round).feedback ?? {}).length > 0) {
-    buttons.push({
-      type: ComponentType.BUTTON,
-      style: ButtonStyle.SECONDARY,
-      label: "Edit combined",
-      custom_id: diamondsCustomId("unify", id),
-    });
-  }
-
   // Round 1 missed the standard: the directors can move them on regardless.
   // Shown only when the numbers fell short, and as an undo once it's set.
   if (round === 1 && settled?.advancement && (!settled.advancement.advanced || roundOf(record, 1).passAnyway)) {
@@ -1435,14 +1403,6 @@ function reviewRows(
         style: ButtonStyle.SECONDARY,
         label: "Read feedback",
         custom_id: diamondsCustomId("docs", id),
-      });
-    }
-    if (combineOpen(record, minScores).ok) {
-      second.push({
-        type: ComponentType.BUTTON,
-        style: ButtonStyle.PRIMARY,
-        label: "Edit combined",
-        custom_id: diamondsCustomId("combine", id),
       });
     }
     if (counted.complete && counted.verdict === "split") {
@@ -1513,18 +1473,11 @@ function reviewAsk(
     // calls are in, so neither of you writes to match the other.
     const writers = Object.keys(roundZeroDocs(record));
     const owed = feedbackOwed(record);
-    const combined = roundOf(record, 0).combined;
-    const oneVoice = combined
-      ? combinedCurrent(record)
-        ? ` Combined into one voice by <@${combined.by}>.`
-        : ` ⚠️ The combined version is out of date — feedback was rewritten after it. *Edit combined* again, or the plain combination goes.`
-      : "";
     const written =
       writers.length === 0
         ? `**Feedback:** none yet — *Your feedback* below. One of you is enough; both is fine.`
         : `**Feedback:** written by ${writers.map((id) => `<@${id}>`).join(", ")}` +
-          (owed.length ? `; not yet from ${owed.map((id) => `<@${id}>`).join(", ")} (optional).` : ".") +
-          oneVoice;
+          (owed.length ? `; not yet from ${owed.map((id) => `<@${id}>`).join(", ")} (optional).` : ".");
     let sends: string;
     if (verdict === "split") {
       sends =

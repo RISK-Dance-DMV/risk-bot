@@ -100,9 +100,6 @@ import {
   renewalUnderway,
   runExpired,
   settleRound,
-  docsFingerprint,
-  notesFingerprint,
-  composeRoundZero,
   tally,
   type Round,
   type DiamondsRecord,
@@ -150,8 +147,6 @@ import {
   scoreRound,
   sendResult,
   setFinalCall,
-  saveCombined,
-  saveCombinedNote,
   setPassAnyway,
   roundZeroDigest,
   startWindow,
@@ -5222,104 +5217,9 @@ describe("Round 0, written by each director", () => {
     expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(true);
   });
 
-  it("sends the one-voice version when one of you has combined them", async () => {
-    const { env } = envWith(Object.fromEntries([seed(decided(["pass", "pass"]))]));
-    await fileFeedback(env, "100", own("From d1."), "d1", TIMELINE, POLICY, OPEN);
-    await fileFeedback(env, "100", own("From d2."), "d2", TIMELINE, POLICY, OPEN);
-    const later = new Date(OPEN.getTime() + 60_000);
-    expect((await saveCombined(env, "100", own("One voice."), "d1", POLICY, later)).ok).toBe(true);
-
-    await sendResult(env, "100", DIRECTORS, CTX, POLICY, later);
-    const sent = sendDirectMessage.mock.calls[0]![2].content!;
-    expect(sent).toContain("One voice.");
-    expect(sent).not.toContain("From d1.");
-  });
-
-  it("won't save a one-voice edit made from words that have since changed", async () => {
-    const { env } = envWith(Object.fromEntries([seed(decided(["pass", "pass"]))]));
-    await fileFeedback(env, "100", own("From d1."), "d1", TIMELINE, POLICY, OPEN);
-    await fileFeedback(env, "100", own("From d2."), "d2", TIMELINE, POLICY, OPEN);
-    const opened = docsFingerprint((await getRecord(env, "100"))!);
-    // d2 rewrites while d1 has the combined form open.
-    await fileFeedback(env, "100", own("d2 rewrote."), "d2", TIMELINE, POLICY, new Date(OPEN.getTime() + 60_000));
-    const r = await saveCombined(env, "100", own("One voice."), "d1", POLICY, new Date(OPEN.getTime() + 120_000), opened);
-    expect(!r.ok && r.reason).toMatch(/changed while you were editing/);
-  });
-
-  it("saving your own again unchanged doesn't make the one-voice version out of date", async () => {
-    const { env } = envWith(Object.fromEntries([seed(decided(["pass", "pass"]))]));
-    await fileFeedback(env, "100", own("From d1."), "d1", TIMELINE, POLICY, OPEN);
-    await fileFeedback(env, "100", own("From d2."), "d2", TIMELINE, POLICY, OPEN);
-    await saveCombined(env, "100", own("One voice."), "d1", POLICY, new Date(OPEN.getTime() + 60_000));
-    await fileFeedback(env, "100", own("From d2."), "d2", TIMELINE, POLICY, new Date(OPEN.getTime() + 120_000));
-    expect(composeRoundZero((await getRecord(env, "100"))!)!.content).toBe("One voice.");
-  });
-
-  it("drops a one-voice version once someone rewrites their own after it", async () => {
-    const { env } = envWith(Object.fromEntries([seed(decided(["pass", "pass"]))]));
-    await fileFeedback(env, "100", own("From d1."), "d1", TIMELINE, POLICY, OPEN);
-    await fileFeedback(env, "100", own("From d2."), "d2", TIMELINE, POLICY, OPEN);
-    await saveCombined(env, "100", own("One voice."), "d1", POLICY, new Date(OPEN.getTime() + 60_000));
-    await fileFeedback(env, "100", own("d2 again."), "d2", TIMELINE, POLICY, new Date(OPEN.getTime() + 120_000));
-
-    await sendResult(env, "100", DIRECTORS, CTX, POLICY, new Date(OPEN.getTime() + 180_000));
-    const sent = sendDirectMessage.mock.calls[0]![2].content!;
-    expect(sent).not.toContain("One voice.");
-    expect(sent).toContain("d2 again.");
-  });
-
   it("refuses a final call when there's no split", async () => {
     const { env } = envWith(Object.fromEntries([seed(decided(["pass", "pass"]))]));
     const r = await setFinalCall(env, "100", "d1", "fail", POLICY, OPEN);
     expect(!r.ok && r.reason).toMatch(/no split/);
-  });
-});
-
-describe("Rounds 1 and 2, in one voice", () => {
-  const settledR1 = () =>
-    dancer({
-      rounds: {
-        0: zeroPassed(),
-        1: {
-          assignedPiece: "https://piece",
-          windowOpenedAt: "2026-11-18T00:00:00.000Z",
-          submittedAt: "2026-11-19T00:00:00.000Z",
-          submissionUrl: "https://after",
-          feedback: {
-            d1: { text: "Arms better.", at: "2026-11-19T00:00:00.000Z" },
-            d2: { text: "Timing better.", at: "2026-11-19T00:00:00.000Z" },
-          },
-          ballots: {
-            d1: { targetScore: 8, at: "2026-11-19T00:00:00.000Z" },
-            d2: { targetScore: 8, at: "2026-11-19T00:00:00.000Z" },
-          },
-        },
-      },
-      ...sealed,
-      document: feedbackSent(),
-    });
-
-  it("sends the one-voice version instead of the separate notes", async () => {
-    const { env } = envWith(Object.fromEntries([seed(settledR1())]));
-    const opened = notesFingerprint(roundOf((await getRecord(env, "100"))!, 1));
-    const later = new Date("2026-11-20T00:00:00Z");
-    expect((await saveCombinedNote(env, "100", "Arms and timing both better.", "d1", POLICY, later, opened)).ok).toBe(true);
-    await sendResult(env, "100", DIRECTORS, CTX, POLICY, later);
-    const sent = sendDirectMessage.mock.calls[0]![2].content!;
-    expect(sent).toContain("Arms and timing both better.");
-    expect(sent).not.toContain("Arms better.\n\nTiming better.");
-  });
-
-  it("refuses a save made from notes that changed while editing, and goes stale on a rewrite", async () => {
-    const { env } = envWith(Object.fromEntries([seed(settledR1())]));
-    const opened = notesFingerprint(roundOf((await getRecord(env, "100"))!, 1));
-    await noteRound(env, "100", "d2", "Timing much better.", POLICY, OPEN);
-    const r = await saveCombinedNote(env, "100", "One voice.", "d1", POLICY, OPEN, opened);
-    expect(!r.ok && r.reason).toMatch(/changed while you were editing/);
-
-    await saveCombinedNote(env, "100", "One voice.", "d1", POLICY, new Date("2026-11-20T00:00:00Z"));
-    await noteRound(env, "100", "d2", "Timing even better.", POLICY, new Date("2026-11-20T01:00:00Z"));
-    await sendResult(env, "100", DIRECTORS, CTX, POLICY, new Date("2026-11-20T02:00:00Z"));
-    expect(sendDirectMessage.mock.calls[0]![2].content!).toContain("Timing even better.");
   });
 });
