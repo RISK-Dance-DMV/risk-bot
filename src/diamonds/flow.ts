@@ -2551,6 +2551,14 @@ export async function scoreRound(
     };
   }
 
+  // Practice Round 0 has no call: it's feedback only.
+  if (round === 0 && isPractice(record, 0)) {
+    return {
+      ok: false,
+      reason: "This Round 0 is practice — no pass or fail, just feedback. Use *Your feedback* on the card.",
+    };
+  }
+
   const ballot: Ballot = {
     verdict: input.verdict,
     scores: input.scores,

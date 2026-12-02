@@ -43,6 +43,7 @@ import {
   settleRound,
   tally,
   roundZeroDocs,
+  isPractice,
   type Cohort,
   type Scores,
   type DiamondsTimeline,
@@ -858,7 +859,7 @@ export async function handleDiamondsComponent(
     const record = await getRecord(env, dancer);
     if (!record) return json(ephemeral(`<@${dancer}> isn't registered.`));
     const policy = await getDiamondsPolicy(env);
-    if (!tally(roundOf(record, 0), policy.minScores).complete) {
+    if (!tally(roundOf(record, 0), policy.minScores).complete && !isPractice(record, 0)) {
       return json(ephemeral("Sealed until both of you have made your call, so neither of you writes to match the other."));
     }
     const docs = Object.entries(roundZeroDocs(record));

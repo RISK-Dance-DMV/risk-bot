@@ -5264,6 +5264,22 @@ describe("small fixes from the wording review", () => {
     expect(text).not.toMatch(/waiting on your feedback/);
   });
 
+  it("runs a practice Round 0 like a normal one, with no pass or fail", async () => {
+    const practice = dancer({
+      practiceFrom: 0,
+      rounds: { 0: { submittedAt: "2026-11-16T00:00:00.000Z", submissionUrl: "https://c", reviewMessageId: "m", reviewChannelId: "c" } },
+      ...sealed,
+    });
+    const buttons = JSON.stringify(
+      reviewCard(practice, 0, tally(roundOf(practice, 0), 2), undefined, { minScores: 2, weights: DEFAULT_WEIGHTS, bar: 7.5, floor: 6, commandChannel: "diamonds-bot" }).components,
+    );
+    expect(buttons).not.toContain("dia|verdict");
+    expect(buttons).toContain("dia|doc|100");
+    const { env } = envWith(Object.fromEntries([seed(practice)]));
+    const vote = await scoreRound(env, "100", "d1", { verdict: "pass" }, POLICY, OPEN);
+    expect(!vote.ok && vote.reason).toMatch(/practice — no pass or fail/);
+  });
+
   it("shows when a window closes as a Discord date, not a raw timestamp", async () => {
     const { env } = envWith(
       Object.fromEntries([
