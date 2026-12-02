@@ -456,7 +456,7 @@ export const DIAMONDS_COMMAND = {
         {
           type: ApplicationCommandOptionType.INTEGER,
           name: "days",
-          description: "Days added to the window's close — counted from when it closed, not from today",
+          description: "Days to add: to a window, from when it closed; to 60 days already over, from today",
           required: true,
           min_value: 1,
           max_value: 21,

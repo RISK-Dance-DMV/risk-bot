@@ -1242,6 +1242,19 @@ function pastTheirRun(record: DiamondsRecord, next: Round, policy: DiamondsPolic
   return lateWarning(record, next, ends, policy);
 }
 
+/**
+ * When the daily sweep is next scheduled: 13:40 UTC, per
+ * .github/workflows/diamonds-daily.yml. GitHub often runs it later, so this is
+ * the earliest it can close anything, which is what a warning should name.
+ */
+export function nextSweepUnix(now: Date): number {
+  const next = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 13, 40),
+  );
+  if (next.getTime() <= now.getTime()) next.setUTCDate(next.getUTCDate() + 1);
+  return Math.floor(next.getTime() / 1000);
+}
+
 /** The words for that warning, shared with the read-back before sending. */
 export function lateWarning(
   record: DiamondsRecord,
@@ -1252,8 +1265,9 @@ export function lateWarning(
   return (
     `<@${record.discordId}>'s ${policy.runDays} days ended ` +
     `<t:${Math.floor(new Date(ends).getTime() / 1000)}:D>, so they can't start ` +
-    `Round ${next} yet. **Give them more time before tomorrow morning's sweep, or ` +
-    `their audition closes:** \`/diamonds extend dancer:@them days:7 ` +
+    `Round ${next} yet. **Give them more time before the next daily sweep ` +
+    `(<t:${nextSweepUnix(new Date())}:R> at the earliest), or their audition closes:** ` +
+    `\`/diamonds extend dancer:@them days:7 ` +
     `what:Their 60 days\` (days count from today). If it closes first, ` +
     `\`/diamonds add\` puts them back with a fresh ${policy.runDays} days.`
   );

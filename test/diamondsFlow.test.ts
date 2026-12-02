@@ -124,6 +124,7 @@ import {
   askForDays,
   extendRun,
   extendWindow,
+  nextSweepUnix,
   resendFeedback,
   fileFeedback,
   getRecord,
@@ -4571,7 +4572,7 @@ describe("corrections from the rules review", () => {
     const sentAt = new Date("2026-12-03T00:00:00Z");
     const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, sentAt);
     expect(sent.ok && sent.outcome).toBe("advanced");
-    expect(sent.ok && sent.warning).toMatch(/Give them more time before tomorrow morning's sweep/);
+    expect(sent.ok && sent.warning).toMatch(/Give them more time before the next daily sweep/);
     const stored = (await getRecord(env, "100"))!;
     expect(stored.runExtensions).toBeUndefined();
     expect(runExpired(stored, 60, new Date("2026-12-04T00:00:00Z"), POLICY.windowDays)).toBe(true);
@@ -4764,5 +4765,12 @@ describe("extending someone's 60 days after they ended", () => {
     expect(extended.ok).toBe(true);
     expect(new Date(extended.ok ? extended.ends! : "").getTime()).toBeGreaterThanOrEqual(now.getTime() + 14 * 86400000 - 86400000);
     expect(runExpired((await getRecord(env, "100"))!, 60, new Date("2026-03-26T12:00:00Z"), POLICY.windowDays)).toBe(false);
+  });
+});
+
+describe("the next sweep", () => {
+  it("is 13:40 UTC today if that's still ahead, otherwise tomorrow", () => {
+    expect(nextSweepUnix(new Date("2026-12-02T10:00:00Z"))).toBe(Date.UTC(2026, 11, 2, 13, 40) / 1000);
+    expect(nextSweepUnix(new Date("2026-12-02T15:00:00Z"))).toBe(Date.UTC(2026, 11, 3, 13, 40) / 1000);
   });
 });
