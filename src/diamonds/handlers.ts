@@ -87,6 +87,7 @@ import {
   lateWarning,
   readBackDigest,
   setPassAnyway,
+  outcomeRead,
   roundZeroDigest,
   roundZeroMessage,
   resendFeedback,
@@ -1418,7 +1419,7 @@ async function resultPreview(
             // if anything changed before it was pressed.
             custom_id: diamondsCustomId(
               "send",
-              `${dancer}:${round}:${readBackDigest(round, settled.outcome, notes)}`,
+              `${dancer}:${round}:${readBackDigest(round, outcomeRead(settled), notes)}`,
             ),
           },
         ],

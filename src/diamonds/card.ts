@@ -1028,7 +1028,9 @@ export function ballotReceipt(
       "",
       `**${record.target ?? "the target"}:** ${before.toFixed(2)} → ${after.toFixed(2)} ` +
         `(${steps.toFixed(1)} anchor steps)`,
-      settled.outcome === "advanced"
+      settled.passedAnyway
+        ? `🟡 **Passing anyway** — missed the standard; they'll be told it's still to meet.`
+        : settled.outcome === "advanced"
         ? because === "already-there"
           ? `🎉 **Advances** — already at the bar on this and didn't regress.`
           : `🎉 **Advances** — moved ${steps.toFixed(1)} steps, needed 1.`
@@ -1354,12 +1356,12 @@ function reviewRows(
 
   // Round 1 missed the standard: the directors can move them on regardless.
   // Shown only when the numbers fell short, and as an undo once it's set.
-  if (round === 1 && settled?.advancement && (!settled.advancement.advanced || settled.passedAnyway)) {
+  if (round === 1 && settled?.advancement && (!settled.advancement.advanced || roundOf(record, 1).passAnyway)) {
     buttons.push({
       type: ComponentType.BUTTON,
       style: ButtonStyle.SECONDARY,
-      label: settled.passedAnyway ? "Undo pass anyway" : "Pass anyway",
-      custom_id: diamondsCustomId("anyway", `${id}:${settled.passedAnyway ? "off" : "on"}`),
+      label: roundOf(record, 1).passAnyway ? "Undo pass anyway" : "Pass anyway",
+      custom_id: diamondsCustomId("anyway", `${id}:${roundOf(record, 1).passAnyway ? "off" : "on"}`),
     });
   }
 

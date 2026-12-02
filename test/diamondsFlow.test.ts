@@ -5013,6 +5013,38 @@ describe("passing Round 1 anyway", () => {
     expect(settleRound((await getRecord(env, "100"))!, 1, POLICY)?.outcome).toBe("failed");
   });
 
+  it("doesn't come back when a rescore lands on the same score", async () => {
+    const { env } = envWith(Object.fromEntries([seed(missed())]));
+    await setPassAnyway(env, "100", "d1", true, POLICY, OPEN);
+    await scoreRound(env, "100", "d2", { targetScore: 3 }, POLICY, OPEN);
+    await scoreRound(env, "100", "d2", { targetScore: 2 }, POLICY, OPEN);
+    const record = (await getRecord(env, "100"))!;
+    expect(roundOf(record, 1).passAnyway).toBeUndefined();
+    expect(settleRound(record, 1, POLICY)?.outcome).toBe("failed");
+  });
+
+  it("isn't stamped on a result that advanced on its own merits", async () => {
+    const { env } = envWith(Object.fromEntries([seed(missed({ passAnyway: { by: "d1", at: "x", after: 9 }, ballots: { d1: { targetScore: 9, at: "x" }, d2: { targetScore: 9, at: "x" } } }))]));
+    // Can still be undone even though the score now meets the standard.
+    expect((await setPassAnyway(env, "100", "d1", false, POLICY, OPEN)).ok).toBe(true);
+    await setPassAnyway(env, "100", "d1", true, POLICY, OPEN); // refused: met
+    await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
+    const record = (await getRecord(env, "100"))!;
+    expect(settleRound(record, 1, POLICY)?.passedAnyway).toBeUndefined();
+    expect(sendDirectMessage.mock.calls[0]![2].content!).not.toMatch(/didn't reach the standard/);
+  });
+
+  it("makes an earlier read-back stale when it's set or undone", async () => {
+    const { env } = envWith(Object.fromEntries([seed(missed())]));
+    const notes = "Arms still collapse.";
+    const read = readBackDigest(1, "failed", notes);
+    await setPassAnyway(env, "100", "d1", true, POLICY, OPEN);
+    const stale = await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN, { round: 1, digest: read });
+    expect(!stale.ok && stale.reason).toMatch(/Out of date/);
+    const fresh = readBackDigest(1, "advanced-anyway", notes);
+    expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN, { round: 1, digest: fresh })).ok).toBe(true);
+  });
+
   it("can be undone before sending", async () => {
     const { env } = envWith(Object.fromEntries([seed(missed())]));
     await setPassAnyway(env, "100", "d1", true, POLICY, OPEN);
