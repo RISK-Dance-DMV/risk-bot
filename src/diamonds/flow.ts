@@ -764,7 +764,7 @@ async function postReviewCard(
         await postMessage(
           env,
           thread!,
-          await mentionDirectors(
+          await mentionDiamondDirectors(
             env,
             `new Round ${round} submission from <@${record.discordId}> — the card above is now Round ${round}.`,
           ),
@@ -793,7 +793,7 @@ async function postReviewCard(
   // them to watch. Edits to the card later leave the line as it was.
   const card = {
     ...renderReview(env, record, round, policy),
-    ...(await mentionDirectors(
+    ...(await mentionDiamondDirectors(
       env,
       round === 0 && record.cohort === "returning"
         ? `<@${record.discordId}> is renewing — Round 0 to call.`
@@ -1966,6 +1966,35 @@ async function dmClosed(env: Env, discordId: string, what: string): Promise<void
  * exempt either — a notice someone can ignore is a smaller failure than a
  * membership that silently stops being enforced.
  */
+/**
+ * Mentions for a Diamonds card: only the directors who hold the Diamond
+ * Director role, because Diamonds is theirs to judge.
+ *
+ * The role lives in the dance server and the cards in the community one, and a
+ * role mention can't reach across servers, so it's the people who hold it,
+ * by name. With no role configured, or nobody holding it, every director is
+ * mentioned as before rather than nobody. Quiet pings still mean no pings.
+ */
+async function mentionDiamondDirectors(
+  env: Env,
+  text: string,
+): Promise<{ content: string; allowed_mentions: { parse: string[]; users: string[] } }> {
+  const everyone = await mentionDirectors(env, text);
+  if (everyone.allowed_mentions.users.length === 0) return everyone; // quiet, or no directors
+  const roleId = await getDiamondDirectorRoleId(env);
+  if (!roleId) return everyone;
+  const ids = await getDirectorIds(env);
+  const holds = await Promise.all(
+    ids.map((id) => judgesDiamonds(env, roleId, id).catch(() => false)),
+  );
+  const judges = ids.filter((_, i) => holds[i]);
+  if (judges.length === 0) return everyone;
+  return {
+    content: `${judges.map((id) => `<@${id}>`).join(" ")} — ${text}`,
+    allowed_mentions: { parse: [], users: judges },
+  };
+}
+
 async function judgesDiamonds(
   env: Env,
   roleId: string | null,

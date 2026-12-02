@@ -5353,3 +5353,26 @@ describe("one card per dancer", () => {
     expect(roundOf((await getRecord(env, "100"))!, 1).reviewMessageId).not.toBe("card0");
   });
 });
+
+describe("who a Diamonds card pings", () => {
+  it("mentions only the directors with the Diamond Director role", async () => {
+    postToChannelByName.mockClear();
+    memberRoles.mockImplementation(async (_env, _guild, userId) => (userId === "111" ? ["role-dd"] : []));
+    const { env } = envWith({ "config:director_ids": "111,222", "config:role.diamonds_director": "role-dd" });
+    await register(env, "100", "Ada", "new", COVER, TIMELINE, POLICY, OPEN);
+    const posted = postToChannelByName.mock.calls.at(-1)![3] as { content: string; allowed_mentions: { users: string[] } };
+    expect(posted.content).toContain("<@111>");
+    expect(posted.content).not.toContain("<@222>");
+    expect(posted.allowed_mentions.users).toEqual(["111"]);
+    memberRoles.mockImplementation(async () => []);
+  });
+
+  it("mentions every director when no Diamond Director role is set", async () => {
+    postToChannelByName.mockClear();
+    const { env } = envWith({ "config:director_ids": "111,222" });
+    await register(env, "100", "Ada", "new", COVER, TIMELINE, POLICY, OPEN);
+    const posted = postToChannelByName.mock.calls.at(-1)![3] as { content: string };
+    expect(posted.content).toContain("<@111>");
+    expect(posted.content).toContain("<@222>");
+  });
+});
