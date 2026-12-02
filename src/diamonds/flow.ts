@@ -2401,10 +2401,7 @@ function renewalNotice(
     return {
       content:
         `**Your Diamonds membership runs to ${date}** — about two months away.\n\n` +
-        `Membership is renewed by re-auditioning, and passing sets a new date. ` +
-        `**Auditioning in October or April gives you the longest next term** — ` +
-        `about fifteen months — because your date is set by the half of the year ` +
-        `you audition in. Leaving it to March or September gives you about nine.\n\n` +
+        `Membership is renewed by re-auditioning, and passing sets a new date.\n\n` +
         `Nothing to do today — just worth knowing the date. Any questions, ask ` +
         `a director.`,
     };
