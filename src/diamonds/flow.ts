@@ -2604,7 +2604,7 @@ export async function scoreRound(
  * "Talked it through" is checked rather than trusted: both directors who voted
  * have to have posted in the card's thread since the second ballot. Nothing
  * goes to the dancer from here — the result still goes out through Review &
- * & send — and changing a vote clears it.
+ * send — and changing a vote clears it.
  */
 export async function setFinalCall(
   env: Env,
