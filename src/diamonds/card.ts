@@ -81,6 +81,9 @@ export type DiamondsAction =
   /** Round 0: both directors' feedback edited into one voice. */
   | "combine"
   | "combine-save"
+  /** Rounds 1 and 2: the notes edited into one voice. */
+  | "unify"
+  | "unify-save"
   /** Round 1 didn't move: carry them into Round 2 as practice instead. */
   /** The dancer's own four, so `register` is the only thing anyone types. */
   | "submit"
@@ -112,6 +115,8 @@ const ACTIONS: DiamondsAction[] = [
   "final",
   "combine",
   "combine-save",
+  "unify",
+  "unify-save",
   "submit",
   "submit-save",
   "leave",
@@ -1279,6 +1284,16 @@ export function reviewCard(
 
   const ask = reviewAsk(record, round, counted, opts);
   const blocks: string[] = ask ? [ask] : [];
+  // Rounds 1 and 2: whether the one-voice version is the one that'll go.
+  const unified = round !== 0 && !sent ? entry.combinedNote : undefined;
+  if (unified) {
+    const stale = Object.values(entry.feedback ?? {}).some((one) => one.at > unified.at);
+    blocks.push(
+      stale
+        ? `⚠️ The one-voice version is out of date — a note was rewritten after it. *Edit combined* again, or the notes go as written.`
+        : `📝 Feedback combined into one voice by <@${unified.by}>.`,
+    );
+  }
   if (settled) blocks.push(reviewOutcome(record, round, counted, settled, opts));
   if (sent) blocks.push(`📨 Result sent ${day(sentAt(record, round)!)}.`);
   const now = nowLine(record, round, opts);
@@ -1381,6 +1396,16 @@ function reviewRows(
       style: ButtonStyle.SUCCESS,
       label: "Read back & send",
       custom_id: diamondsCustomId("preview", id),
+    });
+  }
+
+  // Rounds 1 and 2: once settled, the notes can be rewritten into one voice.
+  if (round !== 0 && settled && Object.keys(roundOf(record, round).feedback ?? {}).length > 0) {
+    buttons.push({
+      type: ComponentType.BUTTON,
+      style: ButtonStyle.SECONDARY,
+      label: "Edit combined",
+      custom_id: diamondsCustomId("unify", id),
     });
   }
 

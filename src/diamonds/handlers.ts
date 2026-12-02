@@ -44,6 +44,7 @@ import {
   roundZeroDocs,
   combineOpen,
   docsFingerprint,
+  notesFingerprint,
   combinedCurrent,
   composeRoundZero,
   type Cohort,
@@ -94,6 +95,7 @@ import {
   setPassAnyway,
   setFinalCall,
   saveCombined,
+  saveCombinedNote,
   feedbackMessage,
   outcomeRead,
   roundZeroDigest,
@@ -945,6 +947,90 @@ export async function handleDiamondsComponent(
                 content:
                   `📄 **One-voice version saved for <@${dancer}>. Nothing has been sent.**` +
                   (result.warning ? `\n${result.warning}` : ""),
+              }
+            : { content: `❌ ${result.reason}` };
+        } catch (err) {
+          payload = {
+            content: `That didn't go through: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
+        await answer(env, interaction, payload);
+      })(),
+    );
+    return json({
+      type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      data: { flags: MessageFlags.EPHEMERAL },
+    });
+  }
+
+  // Rounds 1 and 2: the notes in one box, to rewrite in one voice.
+  if (action === "unify") {
+    const dancer = arg;
+    if (!/^\d{15,}$/.test(dancer)) return json(ephemeral("That button has gone stale."));
+    const record = await getRecord(env, dancer);
+    if (!record) return json(ephemeral(`<@${dancer}> isn't registered.`));
+    const policy = await getDiamondsPolicy(env);
+    const round = roundToScore(record, policy.minScores);
+    if (round !== 1 && round !== 2) return json(ephemeral("Nothing of theirs is waiting on a Round 1 or 2 result."));
+    if (!settleRound(record, round, policy)) return json(ephemeral("Notes stay sealed until the round has settled."));
+    const entry = roundOf(record, round);
+    const text = composeFeedback(entry, await getDirectorIds(env));
+    if (text.length > MODAL_TEXT_LIMIT) {
+      return json(
+        ephemeral(
+          "Together your notes are longer than one Discord form can hold (4000 " +
+            "characters), so it can't be opened without cutting words off. Shorten " +
+            "your own note first, then try again.",
+        ),
+      );
+    }
+    return json({
+      type: InteractionResponseType.MODAL,
+      data: {
+        custom_id: diamondsCustomId("unify-save", `${dancer}:${notesFingerprint(entry)}`),
+        title: `Round ${round} feedback — one voice`,
+        components: [
+          {
+            type: ComponentType.ACTION_ROW,
+            components: [
+              {
+                type: ComponentType.TEXT_INPUT,
+                custom_id: NOTE_INPUT,
+                style: TextInputStyle.PARAGRAPH,
+                label: "They read this as written — edit freely",
+                max_length: MODAL_TEXT_LIMIT,
+                required: true,
+                value: text,
+              },
+            ],
+          },
+        ],
+      },
+    });
+  }
+
+  if (action === "unify-save") {
+    const [dancer, openedOn] = arg.split(":");
+    if (!dancer || !/^\d{15,}$/.test(dancer) || !openedOn) return json(ephemeral("That form has gone stale."));
+    ctx.waitUntil(
+      (async () => {
+        let payload: MessagePayload;
+        try {
+          const policy = await getDiamondsPolicy(env);
+          const result = await saveCombinedNote(
+            env,
+            dancer,
+            modalValue(interaction, NOTE_INPUT),
+            userId,
+            policy,
+            new Date(),
+            openedOn,
+          );
+          payload = result.ok
+            ? {
+                content:
+                  `📝 **One-voice version saved for <@${dancer}>. Nothing has been sent.** ` +
+                  `*Read back & send* on the card shows it as they'll get it.`,
               }
             : { content: `❌ ${result.reason}` };
         } catch (err) {

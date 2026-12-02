@@ -101,6 +101,7 @@ import {
   runExpired,
   settleRound,
   docsFingerprint,
+  notesFingerprint,
   composeRoundZero,
   tally,
   type Round,
@@ -150,6 +151,7 @@ import {
   sendResult,
   setFinalCall,
   saveCombined,
+  saveCombinedNote,
   setPassAnyway,
   roundZeroDigest,
   startWindow,
@@ -5270,5 +5272,54 @@ describe("Round 0, written by each director", () => {
     const { env } = envWith(Object.fromEntries([seed(decided(["pass", "pass"]))]));
     const r = await setFinalCall(env, "100", "d1", "fail", POLICY, OPEN);
     expect(!r.ok && r.reason).toMatch(/no split/);
+  });
+});
+
+describe("Rounds 1 and 2, in one voice", () => {
+  const settledR1 = () =>
+    dancer({
+      rounds: {
+        0: zeroPassed(),
+        1: {
+          assignedPiece: "https://piece",
+          windowOpenedAt: "2026-11-18T00:00:00.000Z",
+          submittedAt: "2026-11-19T00:00:00.000Z",
+          submissionUrl: "https://after",
+          feedback: {
+            d1: { text: "Arms better.", at: "2026-11-19T00:00:00.000Z" },
+            d2: { text: "Timing better.", at: "2026-11-19T00:00:00.000Z" },
+          },
+          ballots: {
+            d1: { targetScore: 8, at: "2026-11-19T00:00:00.000Z" },
+            d2: { targetScore: 8, at: "2026-11-19T00:00:00.000Z" },
+          },
+        },
+      },
+      ...sealed,
+      document: feedbackSent(),
+    });
+
+  it("sends the one-voice version instead of the separate notes", async () => {
+    const { env } = envWith(Object.fromEntries([seed(settledR1())]));
+    const opened = notesFingerprint(roundOf((await getRecord(env, "100"))!, 1));
+    const later = new Date("2026-11-20T00:00:00Z");
+    expect((await saveCombinedNote(env, "100", "Arms and timing both better.", "d1", POLICY, later, opened)).ok).toBe(true);
+    await sendResult(env, "100", DIRECTORS, CTX, POLICY, later);
+    const sent = sendDirectMessage.mock.calls[0]![2].content!;
+    expect(sent).toContain("Arms and timing both better.");
+    expect(sent).not.toContain("Arms better.\n\nTiming better.");
+  });
+
+  it("refuses a save made from notes that changed while editing, and goes stale on a rewrite", async () => {
+    const { env } = envWith(Object.fromEntries([seed(settledR1())]));
+    const opened = notesFingerprint(roundOf((await getRecord(env, "100"))!, 1));
+    await noteRound(env, "100", "d2", "Timing much better.", POLICY, OPEN);
+    const r = await saveCombinedNote(env, "100", "One voice.", "d1", POLICY, OPEN, opened);
+    expect(!r.ok && r.reason).toMatch(/changed while you were editing/);
+
+    await saveCombinedNote(env, "100", "One voice.", "d1", POLICY, new Date("2026-11-20T00:00:00Z"));
+    await noteRound(env, "100", "d2", "Timing even better.", POLICY, new Date("2026-11-20T01:00:00Z"));
+    await sendResult(env, "100", DIRECTORS, CTX, POLICY, new Date("2026-11-20T02:00:00Z"));
+    expect(sendDirectMessage.mock.calls[0]![2].content!).toContain("Timing even better.");
   });
 });

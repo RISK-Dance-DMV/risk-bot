@@ -71,6 +71,7 @@ import {
   reAudition,
   documentReady,
   combineOpen,
+  notesFingerprint,
   docsFingerprint,
   isLegacyDocument,
   feedbackOwed,
@@ -2653,6 +2654,49 @@ export async function saveCombined(
 }
 
 /**
+ * Rounds 1 and 2: the directors' notes rewritten into one voice.
+ *
+ * Open once the round has settled — before that the notes are sealed. Saved
+ * only; Read back & send shows it before it goes. Refused if anyone's note
+ * changed while the form was open, so nobody's rewrite is quietly replaced.
+ */
+export async function saveCombinedNote(
+  env: Env,
+  discordId: string,
+  text: string,
+  by: string,
+  policy: DiamondsPolicy,
+  now: Date,
+  openedOn?: string,
+): Promise<FlowResult> {
+  const record = await getRecord(env, discordId);
+  if (!record) return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
+  const round = roundToScore(record, policy.minScores);
+  if (round !== 1 && round !== 2) {
+    return { ok: false, reason: `<@${discordId}> has no Round 1 or 2 result waiting to be sent.` };
+  }
+  const entry = roundOf(record, round);
+  if (!settleRound(record, round, policy)) {
+    return { ok: false, reason: "Notes stay sealed until the round has settled." };
+  }
+  if (openedOn !== undefined && openedOn !== notesFingerprint(entry)) {
+    return {
+      ok: false,
+      reason:
+        "Someone's note changed while you were editing, so this wasn't saved — it " +
+        "would have replaced their new words. Press *Edit combined* again to start " +
+        "from the latest. (Copy what you wrote first if you want to keep it.)",
+    };
+  }
+  const note = text.trim();
+  if (!note) return { ok: false, reason: "Nothing written." };
+  const updated = withRound(record, round, { combinedNote: { text: note, by, at: now.toISOString() } });
+  const saved = await putMerged(env, record, updated, by);
+  await refreshReviewCard(env, saved, round, policy);
+  return { ok: true, record: saved };
+}
+
+/**
  * The call on a split Round 0, recorded by either director once they've talked
  * it through.
  *
@@ -2820,7 +2864,15 @@ export async function noteRound(
     env,
     record,
     withRound(record, round, {
-      feedback: { ...(entry.feedback ?? {}), [by]: { text: note, at: now.toISOString() } },
+      // Saved again unchanged keeps its time, so a one-voice edit isn't marked
+      // out of date for nothing.
+      feedback: {
+        ...(entry.feedback ?? {}),
+        [by]:
+          entry.feedback?.[by]?.text === note
+            ? entry.feedback[by]!
+            : { text: note, at: now.toISOString() },
+      },
     }),
     by,
   );
@@ -2897,7 +2949,14 @@ async function putMerged(
       : mine.passAnyway === was
         ? theirs.passAnyway
         : mine.passAnyway;
+    const combinedNote =
+      mine.combinedNote === roundOf(before, round).combinedNote
+        ? theirs.combinedNote
+        : theirs.combinedNote && mine.combinedNote && theirs.combinedNote.at > mine.combinedNote.at
+          ? theirs.combinedNote
+          : mine.combinedNote;
     if (
+      combinedNote !== mine.combinedNote ||
       ballots !== mine.ballots ||
       feedback !== mine.feedback ||
       docs !== mine.docs ||
@@ -2905,7 +2964,7 @@ async function putMerged(
       finalCall !== mine.finalCall ||
       combined !== mine.combined
     ) {
-      merged.rounds[round] = { ...mine, ballots, feedback, docs, passAnyway, finalCall, combined };
+      merged.rounds[round] = { ...mine, ballots, feedback, docs, passAnyway, finalCall, combined, combinedNote };
     }
   }
   if (ours.document === before.document && fresh.document !== before.document) {

@@ -242,6 +242,11 @@ export interface RoundRecord {
    */
   combined?: { content: string; strengths: string[]; growthAreas: string[]; by: string; at: string };
   /**
+   * Rounds 1 and 2: the directors' notes rewritten into one voice. Used while
+   * nobody has rewritten their own note since.
+   */
+  combinedNote?: { text: string; by: string; at: string };
+  /**
    * One director's note on this round, keyed by their id. Rounds 1 and 2.
    *
    * Written **before or after** their ballot, whenever suits — rank 12 works
@@ -1886,6 +1891,17 @@ export function composeRoundZero(
   };
 }
 
+/** A fingerprint of a round's notes, so a one-voice save from older notes is refused. */
+export function notesFingerprint(entry: RoundRecord): string {
+  const text = Object.entries(entry.feedback ?? {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([id, one]) => `${id}|${one.text}`)
+    .join("#");
+  let a = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) a = Math.imul(a ^ text.charCodeAt(i), 0x01000193) >>> 0;
+  return a.toString(16).padStart(8, "0");
+}
+
 /**
  * A short fingerprint of everyone's own Round 0 feedback. The one-voice form
  * carries it, so a save made from words that have since changed is refused
@@ -2106,11 +2122,23 @@ export function feedbackRevealed(
   return settleRound(record, round, policy) !== undefined;
 }
 
-/** The notes, in roster order, for the dancer's DM. */
+/**
+ * The notes for the dancer's DM: the one-voice version if someone wrote one
+ * and nobody's note changed since; otherwise every note, in roster order.
+ */
 export function composeFeedback(
   entry: RoundRecord,
   directorIds: readonly string[],
 ): string {
+  const edited = entry.combinedNote;
+  if (edited && !Object.values(entry.feedback ?? {}).some((one) => one.at > edited.at)) {
+    return edited.text;
+  }
+  return composeNotes(entry, directorIds);
+}
+
+/** Every director's note as written, in roster order — what the one-voice form opens with. */
+export function composeNotes(entry: RoundRecord, directorIds: readonly string[]): string {
   return directorIds
     .map((id) => entry.feedback?.[id]?.text.trim() ?? "")
     .filter(Boolean)
