@@ -138,6 +138,7 @@ import {
   readBackDigest,
   scoreRound,
   sendResult,
+  setPassAnyway,
   roundZeroDigest,
   startWindow,
   submit,
@@ -4960,5 +4961,115 @@ describe("sending Round 0", () => {
     expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(true);
     expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(false);
     expect(sendDirectMessage).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("passing Round 1 anyway", () => {
+  const missed = (extra: Record<string, unknown> = {}) =>
+    dancer({
+      rounds: {
+        0: zeroPassed(),
+        1: {
+          assignedPiece: "https://piece",
+          windowOpenedAt: "2026-11-18T00:00:00.000Z",
+          submittedAt: "2026-11-19T00:00:00.000Z",
+          submissionUrl: "https://after",
+          reviewMessageId: "msg1",
+          reviewChannelId: "chan1",
+          feedback: { d1: { text: "Arms still collapse.", at: "x" } },
+          ballots: {
+            d1: { targetScore: 2, at: "2026-11-19T00:00:00.000Z" },
+            d2: { targetScore: 2, at: "2026-11-19T00:00:00.000Z" },
+          },
+          ...extra,
+        },
+      },
+      ...sealed,
+      document: feedbackSent(),
+    });
+
+  it("moves a missed standard on to Round 2, and says so in the message", async () => {
+    const { env } = envWith(Object.fromEntries([seed(missed())]));
+    expect(settleRound((await getRecord(env, "100"))!, 1, POLICY)?.outcome).toBe("failed");
+
+    const set = await setPassAnyway(env, "100", "d1", true, POLICY, OPEN);
+    expect(set.ok).toBe(true);
+    expect(sendDirectMessage).not.toHaveBeenCalled();
+    const settled = settleRound((await getRecord(env, "100"))!, 1, POLICY)!;
+    expect(settled.outcome).toBe("advanced");
+    expect(settled.passedAnyway).toBe(true);
+
+    const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
+    expect(sent.ok && sent.outcome).toBe("advanced");
+    const said = sendDirectMessage.mock.calls[0]![2].content!;
+    expect(said).toMatch(/through to Round 2/);
+    expect(said).toMatch(/didn't reach the standard/);
+  });
+
+  it("stops applying if anyone rescores", async () => {
+    const { env } = envWith(Object.fromEntries([seed(missed())]));
+    await setPassAnyway(env, "100", "d1", true, POLICY, OPEN);
+    await scoreRound(env, "100", "d2", { targetScore: 3 }, POLICY, OPEN);
+    expect(settleRound((await getRecord(env, "100"))!, 1, POLICY)?.outcome).toBe("failed");
+  });
+
+  it("doesn't come back when a rescore lands on the same score", async () => {
+    const { env } = envWith(Object.fromEntries([seed(missed())]));
+    await setPassAnyway(env, "100", "d1", true, POLICY, OPEN);
+    await scoreRound(env, "100", "d2", { targetScore: 3 }, POLICY, OPEN);
+    await scoreRound(env, "100", "d2", { targetScore: 2 }, POLICY, OPEN);
+    const record = (await getRecord(env, "100"))!;
+    expect(roundOf(record, 1).passAnyway).toBeUndefined();
+    expect(settleRound(record, 1, POLICY)?.outcome).toBe("failed");
+  });
+
+  it("isn't stamped on a result that advanced on its own merits", async () => {
+    const { env } = envWith(Object.fromEntries([seed(missed({ passAnyway: { by: "d1", at: "x", after: 9 }, ballots: { d1: { targetScore: 9, at: "x" }, d2: { targetScore: 9, at: "x" } } }))]));
+    // Can still be undone even though the score now meets the standard.
+    expect((await setPassAnyway(env, "100", "d1", false, POLICY, OPEN)).ok).toBe(true);
+    await setPassAnyway(env, "100", "d1", true, POLICY, OPEN); // refused: met
+    await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
+    const record = (await getRecord(env, "100"))!;
+    expect(settleRound(record, 1, POLICY)?.passedAnyway).toBeUndefined();
+    expect(sendDirectMessage.mock.calls[0]![2].content!).not.toMatch(/didn't reach the standard/);
+  });
+
+  it("makes an earlier read-back stale when it's set or undone", async () => {
+    const { env } = envWith(Object.fromEntries([seed(missed())]));
+    const notes = "Arms still collapse.";
+    const read = readBackDigest(1, "failed", notes);
+    await setPassAnyway(env, "100", "d1", true, POLICY, OPEN);
+    const stale = await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN, { round: 1, digest: read });
+    expect(!stale.ok && stale.reason).toMatch(/Out of date/);
+    const fresh = readBackDigest(1, "advanced-anyway", notes);
+    expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN, { round: 1, digest: fresh })).ok).toBe(true);
+  });
+
+  it("can be undone before sending", async () => {
+    const { env } = envWith(Object.fromEntries([seed(missed())]));
+    await setPassAnyway(env, "100", "d1", true, POLICY, OPEN);
+    await setPassAnyway(env, "100", "d2", false, POLICY, OPEN);
+    expect(settleRound((await getRecord(env, "100"))!, 1, POLICY)?.outcome).toBe("failed");
+  });
+
+  it("refuses when the standard was met, or the result has gone", async () => {
+    const met = missed({ ballots: { d1: { targetScore: 9, at: "x" }, d2: { targetScore: 9, at: "x" } } });
+    const { env } = envWith(Object.fromEntries([seed(met)]));
+    const r = await setPassAnyway(env, "100", "d1", true, POLICY, OPEN);
+    expect(!r.ok && r.reason).toMatch(/met the standard/);
+
+    const { env: env2 } = envWith(Object.fromEntries([seed(missed())]));
+    await sendResult(env2, "100", DIRECTORS, CTX, POLICY, OPEN);
+    const late = await setPassAnyway(env2, "100", "d1", true, POLICY, OPEN);
+    expect(late.ok).toBe(false);
+  });
+
+  it("puts Pass anyway on the card only when the standard was missed", () => {
+    const opts = { minScores: 2, weights: DEFAULT_WEIGHTS, bar: 7.5, floor: 6, commandChannel: "diamonds-bot", windowDays: 3 };
+    const buttons = (record: DiamondsRecord) =>
+      JSON.stringify(reviewCard(record, 1, tally(roundOf(record, 1), 2), settleRound(record, 1, POLICY), opts).components);
+    expect(buttons(missed())).toContain("Pass anyway");
+    expect(buttons(missed({ passAnyway: { by: "d1", at: "x", after: 2 } }))).toContain("Undo pass anyway");
+    expect(buttons(missed({ ballots: { d1: { targetScore: 9, at: "x" }, d2: { targetScore: 9, at: "x" } } }))).not.toContain("Pass anyway");
   });
 });

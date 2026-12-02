@@ -217,6 +217,13 @@ export interface RoundRecord {
    */
   ballots?: Record<string, Ballot>;
   /**
+   * Round 1 only: the directors moving someone on to Round 2 although they
+   * missed the standard. Tied to the score it was decided on — if anyone
+   * rescores, it no longer applies and the round reads as missed again, so it
+   * can't quietly carry over to numbers nobody looked at.
+   */
+  passAnyway?: { by: string; at: string; after: number };
+  /**
    * One director's note on this round, keyed by their id. Rounds 1 and 2.
    *
    * Written **before or after** their ballot, whenever suits — rank 12 works
@@ -1818,6 +1825,13 @@ export interface Settled {
   advancement?: Advancement;
   /** Round 2 only: what the scores were judged against. */
   against?: { bar: number; floor: number; weights: Weights };
+  /** Round 1 only: advanced because the directors passed them anyway. */
+  passedAnyway?: boolean;
+}
+
+/** Whether a "pass anyway" still applies: set, and decided on today's score. */
+export function passAnywayHolds(entry: RoundRecord, targetScore: number | undefined): boolean {
+  return !!entry.passAnyway && targetScore !== undefined && entry.passAnyway.after === targetScore;
 }
 
 /**
@@ -1901,6 +1915,7 @@ export function settleRound(
       outcome: entry.outcome,
       against: entry.scoredAgainst,
       ...(advancement ? { advancement: { ...advancement, advanced: entry.outcome === "advanced" } } : {}),
+      ...(round === 1 && entry.outcome === "advanced" && entry.passAnyway ? { passedAnyway: true } : {}),
     };
   }
 
@@ -1935,6 +1950,9 @@ export function settleRound(
     // card can send it as a fail, or carry them into Round 2 as practice. Both
     // used to be the same thing called "practice", which meant the audition was
     // over and nobody could tell.
+    if (!advancement.advanced && passAnywayHolds(entry, counted.targetScore)) {
+      return { outcome: "advanced", advancement, passedAnyway: true };
+    }
     return {
       outcome: advancement.advanced ? "advanced" : "failed",
       advancement,

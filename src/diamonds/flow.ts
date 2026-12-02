@@ -69,6 +69,7 @@ import {
   noticeDue,
   reAudition,
   documentReady,
+  isPractice,
   feedbackRevealed,
   feedbackReady,
   feedbackSentOut,
@@ -2544,6 +2545,8 @@ export async function scoreRound(
 
   const withBallot: DiamondsRecord = withRound(record, round, {
     ballots: { ...(roundOf(record, round).ballots ?? {}), [by]: ballot },
+    // A new score means a new decision: "pass anyway" was about the old one.
+    ...(round === 1 && roundOf(record, 1).passAnyway ? { passAnyway: undefined } : {}),
   });
 
   const counted = tally(roundOf(withBallot, round), policy.minScores);
@@ -2566,6 +2569,57 @@ export async function scoreRound(
     settled: settleRound(updated, round, policy),
     warning,
   };
+}
+
+/**
+ * Moving someone on to Round 2 although Round 1 missed the standard — or
+ * taking that back. Either director, any time before the result is sent.
+ *
+ * Recorded against the score it was decided on, so a rescore undoes it rather
+ * than carrying it over to numbers nobody looked at. Nothing goes to the
+ * dancer from here: the result still goes out through Read back & send, which
+ * now reads as a pass that tells them the standard is still to meet.
+ */
+export async function setPassAnyway(
+  env: Env,
+  discordId: string,
+  by: string,
+  on: boolean,
+  policy: DiamondsPolicy,
+  now: Date,
+): Promise<FlowResult> {
+  const record = await getRecord(env, discordId);
+  if (!record) return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
+
+  if (roundToScore(record, policy.minScores) !== 1) {
+    return { ok: false, reason: `<@${discordId}> has no Round 1 waiting on a decision.` };
+  }
+  const entry = roundOf(record, 1);
+  if (isPractice(record, 1)) {
+    return { ok: false, reason: "This is a practice round — there's nothing to pass." };
+  }
+  const counted = tally(entry, policy.minScores);
+  if (!on) {
+    if (!entry.passAnyway) return { ok: false, reason: "There's no pass anyway to undo." };
+    const cleared = withRound(record, 1, { passAnyway: undefined });
+    const saved = await putMerged(env, record, cleared, by);
+    await refreshReviewCard(env, saved, 1, policy);
+    return { ok: true, record: saved };
+  }
+  const plain = settleRound({ ...record, rounds: { ...record.rounds, 1: { ...entry, passAnyway: undefined } } }, 1, policy);
+  if (!plain || counted.targetScore === undefined) {
+    return { ok: false, reason: "Both scores have to be in first." };
+  }
+  if (plain.outcome === "advanced") {
+    return { ok: false, reason: `<@${discordId}> met the standard, so they're through already.` };
+  }
+
+  const updated = withRound(record, 1, {
+    passAnyway: on ? { by, at: now.toISOString(), after: counted.targetScore } : undefined,
+  });
+  const saved = await putMerged(env, record, updated, by);
+  await refreshReviewCard(env, saved, 1, policy);
+  return { ok: true, record: saved };
 }
 
 /**
@@ -2655,10 +2709,29 @@ async function putMerged(
   for (const round of [0, 1, 2] as Round[]) {
     const mine = roundOf(ours, round);
     const theirs = roundOf(fresh, round);
+    // A result sent while we were working is final: never write back over it
+    // with a copy that doesn't know it went.
+    if (theirs.resultSentAt && !mine.resultSentAt) {
+      merged.rounds[round] = theirs;
+      // And what that send wrote beside the round: membership, the document.
+      for (const key of ["memberSince", "enforcedAt", "renewalNoticedAt", "lapsedAt", "document"] as const) {
+        (merged as unknown as Record<string, unknown>)[key] = fresh[key];
+      }
+      continue;
+    }
     const ballots = othersInto(mine.ballots, theirs.ballots, by);
     const feedback = othersInto(mine.feedback, theirs.feedback, by);
-    if (ballots !== mine.ballots || feedback !== mine.feedback) {
-      merged.rounds[round] = { ...mine, ballots, feedback };
+    // Pass anyway set or cleared by someone else, when we didn't touch it.
+    const was = roundOf(before, round).passAnyway;
+    // A ballot of ours that changed cancels it, whoever set it.
+    const rescored = round === 1 && mine.ballots?.[by] !== roundOf(before, round).ballots?.[by];
+    const passAnyway = rescored
+      ? undefined
+      : mine.passAnyway === was
+        ? theirs.passAnyway
+        : mine.passAnyway;
+    if (ballots !== mine.ballots || feedback !== mine.feedback || passAnyway !== mine.passAnyway) {
+      merged.rounds[round] = { ...mine, ballots, feedback, passAnyway };
     }
   }
   if (ours.document === before.document && fresh.document !== before.document) {
@@ -2723,6 +2796,16 @@ export interface ReadBack {
 }
 
 export { readBackDigest };
+
+/**
+ * The outcome as the read-back saw it. A pass anyway reads differently from an
+ * advance on merit — the message carries a paragraph the other doesn't — so it
+ * counts as a different outcome here. Other outcomes are unchanged, so read-backs
+ * already open still match.
+ */
+export function outcomeRead(settled: Settled): string {
+  return settled.passedAnyway ? "advanced-anyway" : settled.outcome;
+}
 
 async function sendResultUnlocked(
   env: Env,
@@ -2811,7 +2894,7 @@ async function sendResultUnlocked(
   // read. A preview from an earlier round would send whichever round was
   // current. Both now refuse and ask for a fresh read-back.
   if (expected) {
-    const digest = readBackDigest(round, settled.outcome, written);
+    const digest = readBackDigest(round, outcomeRead(settled), written);
     if (expected.round !== round || expected.digest !== digest) {
       return {
         ok: false,
@@ -2917,6 +3000,8 @@ async function sendResultUnlocked(
     outcomeAt: at,
     resultSentAt: at,
     scoredAgainst: settled.against,
+    // Kept only when it's what decided this result, so the sent card can say so.
+    ...(round === 1 && !settled.passedAnyway ? { passAnyway: undefined } : {}),
   });
   const updated: DiamondsRecord = resulted;
   await putRecord(env, updated);

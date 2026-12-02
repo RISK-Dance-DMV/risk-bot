@@ -68,6 +68,8 @@ export type DiamondsAction =
   /** The ephemeral read-back that the one irreversible button lives on. */
   | "preview"
   | "send"
+  /** Round 1 missed the standard: move them on regardless, or take that back. */
+  | "anyway"
   /** Round 1 didn't move: carry them into Round 2 as practice instead. */
   /** The dancer's own four, so `register` is the only thing anyone types. */
   | "submit"
@@ -94,6 +96,7 @@ const ACTIONS: DiamondsAction[] = [
   "note-save",
   "preview",
   "send",
+  "anyway",
   "submit",
   "submit-save",
   "leave",
@@ -1025,7 +1028,9 @@ export function ballotReceipt(
       "",
       `**${record.target ?? "the target"}:** ${before.toFixed(2)} → ${after.toFixed(2)} ` +
         `(${steps.toFixed(1)} anchor steps)`,
-      settled.outcome === "advanced"
+      settled.passedAnyway
+        ? `🟡 **Passing anyway** — missed the standard; they'll be told it's still to meet.`
+        : settled.outcome === "advanced"
         ? because === "already-there"
           ? `🎉 **Advances** — already at the bar on this and didn't regress.`
           : `🎉 **Advances** — moved ${steps.toFixed(1)} steps, needed 1.`
@@ -1349,6 +1354,17 @@ function reviewRows(
     });
   }
 
+  // Round 1 missed the standard: the directors can move them on regardless.
+  // Shown only when the numbers fell short, and as an undo once it's set.
+  if (round === 1 && settled?.advancement && (!settled.advancement.advanced || roundOf(record, 1).passAnyway)) {
+    buttons.push({
+      type: ComponentType.BUTTON,
+      style: ButtonStyle.SECONDARY,
+      label: roundOf(record, 1).passAnyway ? "Undo pass anyway" : "Pass anyway",
+      custom_id: diamondsCustomId("anyway", `${id}:${roundOf(record, 1).passAnyway ? "off" : "on"}`),
+    });
+  }
+
   // There was a "Carry on as practice" button here, for a director to offer
   // after a Round 1 fail. It's gone: the offer is on every failed result now,
   // as the dancer's own button. Whether to dance the rest of it is their call,
@@ -1445,9 +1461,15 @@ function reviewOutcome(
       `**${record.target ?? "the target"}:** ${before.toFixed(2)} → ` +
       `${after.toFixed(2)}
 ` +
-      (settled.outcome === "advanced"
-        ? `🎉 **${sent ? "Advanced" : "Advances"}.**`
-        : `🚫 **${sent ? "Didn't advance" : "Doesn't advance"}** — no real movement on the thing we named.`)
+      (settled.passedAnyway
+        ? sent
+          ? `🟡 **Advanced — passed anyway.** Missed the standard; told it's still to meet.`
+          : `🟡 **Passing anyway** — missed the standard, going on to Round 2. ` +
+            `They'll be told it's still to meet. *Undo pass anyway* below to send it as a fail.`
+        : settled.outcome === "advanced"
+          ? `🎉 **${sent ? "Advanced" : "Advances"}.**`
+          : `🚫 **${sent ? "Didn't advance" : "Doesn't advance"}** — no real movement on the thing we named.` +
+            (sent ? "" : ` *Pass anyway* below moves them on to Round 2 regardless.`))
     );
   }
 
@@ -1533,6 +1555,12 @@ export function resultMessage(
     return settled.outcome === "advanced"
       ? `**${name} — Round 1**\n\n` +
           `Thanks for sending this in. **You're through to Round 2** — well done.` +
+          (settled.passedAnyway
+            ? `\n\n**One thing to carry with you:** you didn't reach the standard ` +
+              `we set on ${record.target ? `*${record.target}*` : "what this round tested"} ` +
+              `this time. We're taking you through anyway — but it's still the ` +
+              `standard, and we'll be looking for it next time.`
+            : "") +
           notes +
           `\n\n**Round 2 is the group piece** — one piece, the same for ` +
           `everyone. It'll arrive here once it's assigned, and you'll have ` +

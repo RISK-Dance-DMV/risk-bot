@@ -86,6 +86,8 @@ import {
   extendWindow,
   lateWarning,
   readBackDigest,
+  setPassAnyway,
+  outcomeRead,
   roundZeroDigest,
   roundZeroMessage,
   resendFeedback,
@@ -836,6 +838,41 @@ export async function handleDiamondsComponent(
     });
   }
 
+  if (action === "anyway") {
+    const [dancer, how] = arg.split(":");
+    if (!dancer || !/^\d{15,}$/.test(dancer) || (how !== "on" && how !== "off")) {
+      return json(ephemeral("That button has gone stale."));
+    }
+    ctx.waitUntil(
+      (async () => {
+        let payload: MessagePayload;
+        try {
+          const policy = await getDiamondsPolicy(env);
+          const result = await setPassAnyway(env, dancer, userId, how === "on", policy, new Date());
+          payload = !result.ok
+            ? { content: `❌ ${result.reason}` }
+            : how === "on"
+              ? {
+                  content:
+                    `🟡 **Passing <@${dancer}> anyway.** Nothing has been sent. ` +
+                    `*Read back & send* on the card shows the message — it tells ` +
+                    `them they're through and that the standard is still to meet.`,
+                }
+              : { content: `↩️ **Undone.** <@${dancer}>'s Round 1 reads as a fail again. Nothing has been sent.` };
+        } catch (err) {
+          payload = {
+            content: `That didn't go through: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
+        await answer(env, interaction, payload);
+      })(),
+    );
+    return json({
+      type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      data: { flags: MessageFlags.EPHEMERAL },
+    });
+  }
+
   if (action === "preview") {
     const dancer = arg;
     if (!/^\d{15,}$/.test(dancer)) return json(ephemeral("That button has gone stale."));
@@ -1382,7 +1419,7 @@ async function resultPreview(
             // if anything changed before it was pressed.
             custom_id: diamondsCustomId(
               "send",
-              `${dancer}:${round}:${readBackDigest(round, settled.outcome, notes)}`,
+              `${dancer}:${round}:${readBackDigest(round, outcomeRead(settled), notes)}`,
             ),
           },
         ],
