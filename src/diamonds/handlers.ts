@@ -481,7 +481,7 @@ async function runSubcommand(
     return said(
       result,
       live.round === 0
-        ? "📼 **Submitted.** You can replace it any time before the Round 0 deadline."
+        ? "📼 **Submitted.** You can replace it until a director has called it."
         : "📼 **Submitted.** That's the round done — feedback either way, whether or not you advance.",
     );
   }

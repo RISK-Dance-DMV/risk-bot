@@ -1038,8 +1038,10 @@ export function needsStartHeadsUp(
   if (!feedbackReady(record, round).ok || !entry.assignedAt) return false;
   if (auditionFinished(record)) return false;
   // Counted from when they actually had it: a piece put up early only reaches
-  // them with the previous round's result, so the later of the two.
+  // them with the previous round's result, so the later of the two — and not at
+  // all before that result, or the reminder tells them they're through.
   const previous = roundOf(record, (round - 1) as Round);
+  if (!previous.resultSentAt && !(round === 1 && record.document?.deliveredAt)) return false;
   const reached = [
     entry.assignedAt,
     previous.resultSentAt,

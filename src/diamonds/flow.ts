@@ -547,8 +547,8 @@ export async function submit(
     return {
       ok: false,
       reason:
-        "Your cover is locked — the directors have started deciding on it. If " +
-        "you need to change it, ask a director.",
+        "Your cover is locked — the directors have started deciding on it, so " +
+        "it can't be replaced now.",
     };
   }
 
@@ -1096,6 +1096,8 @@ export async function grantExtension(
 
   const updated = withRound(record, round, {
     extension: { days: total, reason, by, at: now.toISOString() },
+    // A reopened window that closes empty again is worth telling them about.
+    lapseNotedAt: undefined,
     // The deadline reminder has to be able to fire again against the new close
     // time — otherwise an extension silently costs them their reminder.
     remindedAt: undefined,
@@ -1421,7 +1423,14 @@ export async function takePractice(
     };
   }
 
-  const practising: DiamondsRecord = { ...record, practiceFrom: (failed + 1) as Round };
+  // Room to dance the practice: a fail that reached them near the end of their
+  // run left them no time for it, same as a late pass.
+  const room = roomToFinish(record, policy.runDays, now);
+  const practising: DiamondsRecord = {
+    ...record,
+    practiceFrom: (failed + 1) as Round,
+    ...(room ? { runExtensions: [...(record.runExtensions ?? []), room] } : {}),
+  };
   await putRecord(env, practising);
   return { ok: true, record: practising };
 }
@@ -1940,7 +1949,10 @@ export async function runDiamondsSweep(
 
       // A piece they've had for a while and not started. Once, counted from
       // when the piece actually reached them.
-      if (needsStartHeadsUp(current, round, policy.headsUpDays, now)) {
+      if (
+        needsStartHeadsUp(current, round, policy.headsUpDays, now) &&
+        !runExpired(current, policy.runDays, now, policy.windowDays)
+      ) {
         const ends = runEndsAt(current, policy.runDays, now);
         const endsUnix = ends ? Math.floor(new Date(ends).getTime() / 1000) : undefined;
         await sendDirectMessage(env, current.discordId, {
@@ -1949,7 +1961,7 @@ export async function runDiamondsSweep(
             `${policy.headsUpDays} days and haven't started yet. Your ` +
             `${policy.windowDays}-day window opens when you press **Start** on your ` +
             `panel, or run \`/diamonds start\`.` +
-            (endsUnix ? `\nYour audition's 60 days run to <t:${endsUnix}:D>.` : ""),
+            (endsUnix ? `\nYour audition's ${policy.runDays} days run to <t:${endsUnix}:D>.` : ""),
         });
         current = withRound(current, round, { startHeadsUpAt: now.toISOString() });
         current = await putPatched(env, saved, current);
@@ -1962,7 +1974,14 @@ export async function runDiamondsSweep(
 
     // A window that closed with nothing in. The dancer can't reopen it; the
     // directors can, with \`/diamonds extend\`, but only if they know. Told once.
-    if (!quiet) {
+    // Only for an audition still running: an expired or finished one can't be
+    // reopened, so the note would point at a command that refuses — and on the
+    // first sweep it would have fired for every old closed audition at once.
+    if (
+      !quiet &&
+      !auditionFinished(current) &&
+      !runExpired(current, policy.runDays, now, policy.windowDays)
+    ) {
       for (const round of [1, 2] as Round[]) {
         const entry = roundOf(current, round);
         if (entry.lapseNotedAt || windowState(entry, policy.windowDays, now) !== "lapsed") continue;
@@ -2177,8 +2196,8 @@ export async function runDiamondsSweep(
       env,
       `⏰ **${overdue.length} waiting on a ballot longer than the ` +
         `${policy.reviewMaxDays} days we promise:**\n${lines.join("\n")}\n` +
-        `Their ${policy.runDays} days keep running while they wait, so this is the ` +
-        `thing most likely to cost somebody an audition they'd have finished. ` +
+        `Review time counts toward their ${policy.runDays} days, so a slow ` +
+        `decision leaves them less time for the next round. ` +
         `\`/diamonds roster\` has the rest.`,
     );
   }

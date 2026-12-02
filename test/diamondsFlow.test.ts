@@ -3632,7 +3632,7 @@ describe("whose time the clock is counting", () => {
     expect(alert).toContain("<@1>");
     expect(alert).not.toContain("<@2>");
     // Names the stake, because the dancer's clock is still running.
-    expect(alert).toMatch(/60 days keep running/);
+    expect(alert).toMatch(/counts toward their 60 days/);
   });
 
   it("says nothing on a morning when nothing is late", async () => {
@@ -4644,5 +4644,58 @@ describe("directors are mentioned on new submissions", () => {
     const payload = postToChannelByName.mock.calls.at(-1)?.[3] as { content?: string; allowed_mentions?: { users?: string[] } };
     expect(payload.content).not.toContain("<@900000000000000001>");
     expect(payload.allowed_mentions?.users).toEqual([]);
+  });
+});
+
+describe("batch A review fixes", () => {
+  it("doesn't remind about Round 2 before the Round 1 result", async () => {
+    const early = dancer({
+      registeredAt: "2026-11-01T00:00:00.000Z",
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-11-05T00:00:00.000Z" },
+        1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-06T00:00:00.000Z", submittedAt: "2026-11-07T00:00:00.000Z" },
+        2: { assignedPiece: "https://final", assignedAt: "2026-11-08T00:00:00.000Z" },
+      },
+      ...sealed,
+      document: feedbackSent(),
+    });
+    const { env } = envWith(Object.fromEntries([seed(early)]));
+    const run = await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2026-11-25T12:00:00Z"));
+    expect(run.headsUp).toBe(0);
+  });
+
+  it("doesn't note lapsed windows on auditions that have already closed", async () => {
+    const closed = dancer({
+      registeredAt: "2026-06-01T00:00:00.000Z",
+      expiredAt: "2026-08-01T00:00:00.000Z",
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-06-05T00:00:00.000Z" },
+        1: { assignedPiece: "https://p", windowOpenedAt: "2026-06-10T00:00:00.000Z" },
+      },
+      ...sealed,
+      document: feedbackSent(),
+    });
+    const { env } = envWith(Object.fromEntries([seed(closed)]));
+    alertDirectors.mockClear();
+    await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2026-11-25T12:00:00Z"));
+    expect(alertDirectors.mock.calls.filter((c) => /closed with nothing/.test(String(c[1])))).toHaveLength(0);
+  });
+
+  it("gives room to dance practice taken after a late fail", async () => {
+    const lateFail = dancer({
+      registeredAt: "2026-10-01T00:00:00.000Z",
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-10-05T00:00:00.000Z" },
+        1: { submittedAt: "2026-11-27T00:00:00.000Z", outcome: "failed", resultSentAt: "2026-11-29T00:00:00.000Z" },
+      },
+      ...sealed,
+      document: feedbackSent(),
+    });
+    const { env } = envWith(Object.fromEntries([seed(lateFail)]));
+    const at = new Date("2026-11-29T12:00:00Z");
+    const taken = await takePractice(env, "100", POLICY, at);
+    expect(taken.ok).toBe(true);
+    const stored = (await getRecord(env, "100"))!;
+    expect(new Date(runEndsAt(stored, 60, at)!).getTime() - at.getTime()).toBeGreaterThanOrEqual(7 * 86400000);
   });
 });
