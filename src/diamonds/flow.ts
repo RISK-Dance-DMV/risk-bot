@@ -69,6 +69,7 @@ import {
   noticeDue,
   reAudition,
   documentReady,
+  isPractice,
   feedbackRevealed,
   feedbackReady,
   feedbackSentOut,
@@ -2566,6 +2567,50 @@ export async function scoreRound(
     settled: settleRound(updated, round, policy),
     warning,
   };
+}
+
+/**
+ * Moving someone on to Round 2 although Round 1 missed the standard — or
+ * taking that back. Either director, any time before the result is sent.
+ *
+ * Recorded against the score it was decided on, so a rescore undoes it rather
+ * than carrying it over to numbers nobody looked at. Nothing goes to the
+ * dancer from here: the result still goes out through Read back & send, which
+ * now reads as a pass that tells them the standard is still to meet.
+ */
+export async function setPassAnyway(
+  env: Env,
+  discordId: string,
+  by: string,
+  on: boolean,
+  policy: DiamondsPolicy,
+  now: Date,
+): Promise<FlowResult> {
+  const record = await getRecord(env, discordId);
+  if (!record) return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
+
+  if (roundToScore(record, policy.minScores) !== 1) {
+    return { ok: false, reason: `<@${discordId}> has no Round 1 waiting on a decision.` };
+  }
+  const entry = roundOf(record, 1);
+  if (isPractice(record, 1)) {
+    return { ok: false, reason: "This is a practice round — there's nothing to pass." };
+  }
+  const counted = tally(entry, policy.minScores);
+  const plain = settleRound({ ...record, rounds: { ...record.rounds, 1: { ...entry, passAnyway: undefined } } }, 1, policy);
+  if (!plain || counted.targetScore === undefined) {
+    return { ok: false, reason: "Both scores have to be in first." };
+  }
+  if (plain.outcome === "advanced") {
+    return { ok: false, reason: `<@${discordId}> met the standard, so they're through already.` };
+  }
+
+  const updated = withRound(record, 1, {
+    passAnyway: on ? { by, at: now.toISOString(), after: counted.targetScore } : undefined,
+  });
+  const saved = await putMerged(env, record, updated, by);
+  await refreshReviewCard(env, saved, 1, policy);
+  return { ok: true, record: saved };
 }
 
 /**

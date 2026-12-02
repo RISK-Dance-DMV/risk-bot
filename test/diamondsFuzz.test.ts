@@ -86,6 +86,7 @@ import {
   runDiamondsSweep,
   scoreRound,
   sendResult,
+  setPassAnyway,
   roundZeroDigest,
   startWindow,
   submit,
@@ -231,6 +232,9 @@ function progressStep(env: Env, r: Rand, now: Date, dancer: string, record: Diam
     if (owed > 0 && !entry.feedback?.[director]) {
       return { name: "note", who: dancer, run: () => noteRound(env, dancer, director, "Clean lines.", POLICY, now) };
     }
+    if (owed === 1 && r.chance(0.3)) {
+      return { name: "pass anyway", who: dancer, run: () => setPassAnyway(env, dancer, director, true, POLICY, now) };
+    }
     if (owed > 0) return { name: "send", who: dancer, run: () => sendResult(env, dancer, DIRECTORS, CTX, POLICY, now) };
   }
 
@@ -301,6 +305,7 @@ function chooseStep(env: Env, r: Rand, now: Date): Step {
     [3, { name: "note", who: dancer, run: () => noteRound(env, dancer, director, "Clean lines.", POLICY, now) }],
     [3, { name: "feedback", who: dancer, run: () => fileFeedback(env, dancer, DOC, director, TIMELINE, POLICY, now) }],
     [4, { name: "send", who: dancer, run: () => sendResult(env, dancer, DIRECTORS, CTX, POLICY, now) }],
+    [2, { name: "pass anyway", who: dancer, run: () => setPassAnyway(env, dancer, director, r.chance(0.8), POLICY, now) }],
   ];
   const total = options.reduce((sum, [weight]) => sum + weight, 0);
   let roll = r.next() * total;
