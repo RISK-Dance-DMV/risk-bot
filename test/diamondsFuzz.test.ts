@@ -325,7 +325,7 @@ function chooseStep(env: Env, r: Rand, now: Date): Step {
     }],
     [3, { name: "note", who: dancer, run: () => noteRound(env, dancer, director, "Clean lines.", POLICY, now) }],
     [3, { name: "feedback", who: dancer, run: () => fileFeedback(env, dancer, DOC, director, TIMELINE, POLICY, now) }],
-    [4, { name: "send", who: dancer, run: () => sendResult(env, dancer, DIRECTORS, CTX, POLICY, now) }],
+    [4, { name: "send", who: dancer, run: () => sendResult(env, dancer, DIRECTORS, CTX, POLICY, now, undefined, r.chance(0.3) ? "Edited in Review & send." : undefined) }],
     [1, { name: "final call", who: dancer, run: () => setFinalCall(env, dancer, director, r.chance(0.5) ? "pass" : "fail", POLICY, now) }],
     [2, { name: "pass anyway", who: dancer, run: () => setPassAnyway(env, dancer, director, r.chance(0.8), POLICY, now) }],
   ];

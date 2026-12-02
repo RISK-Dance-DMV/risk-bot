@@ -27,6 +27,7 @@ import {
   type MessagePayload,
 } from "../discord/types";
 import { modalValue } from "../discord/respond";
+import { sendForm } from "../auditions/sendForm";
 import type { Env } from "../env";
 import {
   auditionCustomId,
@@ -312,7 +313,8 @@ export async function handleAuditionComponent(
     const body = resultMessage(audition.targetSubunit, placed, feedback);
     // What decides the result travels with the form, so confirming can refuse
     // if a vote or a note moved while it was open.
-    return json(sendPreviewModal(auditionId, body, placed, resultDigest(placed, feedback)));
+    const form = sendForm(auditionCustomId("send-confirm", auditionId, resultDigest(placed, feedback)), body);
+    return json(form.ok ? form.modal : ephemeral(form.reason));
   }
 
   if (action === "feedback") {
@@ -394,41 +396,6 @@ function rejectionModal(
               placeholder: copy.placeholder,
               max_length: MODAL_TEXT_LIMIT,
               required: true,
-            },
-          ],
-        },
-      ],
-    },
-  };
-}
-
-/**
- * The last look before it goes. Prefilled with the whole message rather than
- * just the feedback, so what a director reads is what the trainee reads.
- */
-function sendPreviewModal(
-  auditionId: string,
-  body: string,
-  placed: string[],
-  digest: string,
-): unknown {
-  return {
-    type: InteractionResponseType.MODAL,
-    data: {
-      custom_id: auditionCustomId("send-confirm", auditionId, digest),
-      title: placed.length > 0 ? "Review before sending" : "Review before sending",
-      components: [
-        {
-          type: ComponentType.ACTION_ROW,
-          components: [
-            {
-              type: ComponentType.TEXT_INPUT,
-              custom_id: NOTE_INPUT,
-              style: TextInputStyle.PARAGRAPH,
-              label: "Sent to them as a DM — edit freely",
-              max_length: MODAL_TEXT_LIMIT,
-              required: true,
-              value: body.slice(0, MODAL_TEXT_LIMIT),
             },
           ],
         },

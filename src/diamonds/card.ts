@@ -71,6 +71,8 @@ export type DiamondsAction =
   /** The ephemeral read-back that the one irreversible button lives on. */
   | "preview"
   | "send"
+  /** Review & send's form, submitted: what's in the box is what goes. */
+  | "send-form"
   /** Round 1 missed the standard: move them on regardless, or take that back. */
   | "anyway"
   /** Round 0: everyone's feedback, once both calls are in; the call on a split. */
@@ -102,6 +104,7 @@ const ACTIONS: DiamondsAction[] = [
   "note-save",
   "preview",
   "send",
+  "send-form",
   "anyway",
   "docs",
   "final",
@@ -1037,7 +1040,7 @@ export function ballotReceipt(
         record.document?.deliveredAt
           ? `Already sent.`
           : ready.ok
-            ? `✅ **Ready** — *Read back & send* on the card. Nothing has reached them yet.`
+            ? `✅ **Ready** — *Review & send* on the card. Nothing has reached them yet.`
             : `${ready.reason} Nothing has reached them yet.`,
       );
     }
@@ -1372,7 +1375,7 @@ function reviewRows(
     buttons.push({
       type: ComponentType.BUTTON,
       style: ButtonStyle.SUCCESS,
-      label: "Read back & send",
+      label: "Review & send",
       custom_id: diamondsCustomId("preview", id),
     });
   }
@@ -1446,7 +1449,7 @@ function reviewAsk(
     if (round === 0) {
       const ready = documentReady(record, opts.minScores);
       return ready.ok
-        ? `**Practice — nothing to decide.** Feedback written — *Read back & send* below.`
+        ? `**Practice — nothing to decide.** Feedback written — *Review & send* below.`
         : `**Practice — nothing to decide.** ${ready.reason}`;
     }
     const outstanding = Math.max(0, opts.minScores - counted.count);
@@ -1494,7 +1497,7 @@ function reviewAsk(
         `(\`/diamonds assign\`) — it goes out inside this result, so the send ` +
         `waits for it.`;
     } else {
-      sends = `✅ **Ready** — *Read back & send* below.`;
+      sends = `✅ **Ready** — *Review & send* below.`;
     }
     const decided = final
       ? `\n🗣️ Final call **${final.verdict}**, recorded by <@${final.by}> after discussion.`

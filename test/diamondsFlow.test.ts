@@ -88,6 +88,7 @@ vi.mock("../src/discord/rest", () => ({
   authorsSince,
 }));
 
+import { sendForm } from "../src/auditions/sendForm";
 import {
   activeRound,
   composeFeedback,
@@ -2021,7 +2022,7 @@ describe("starting a window", () => {
     const up = await assignPiece(env, "100", 1, "https://piece", TARGET, TIMELINE, POLICY, reviewed);
     expect(up.ok).toBe(true);
     expect(up.ok && up.record.document?.deliveredAt).toBeUndefined();
-    expect(up.ok && up.warning).toMatch(/Read back & send/);
+    expect(up.ok && up.warning).toMatch(/Review & send/);
     const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, reviewed);
     expect(sent.ok && sent.round).toBe(0);
     expect((await getRecord(env, "100"))?.document?.deliveredAt).toBe(reviewed.toISOString());
@@ -2811,7 +2812,7 @@ describe("feedback, for either cohort", () => {
     const second = await scoreRound(env, "100", "d2", { verdict: "pass" }, POLICY, OPEN);
     // Ready now, and still not sent: that's the directors' Send.
     expect(second.ok && second.record.document?.deliveredAt).toBeUndefined();
-    expect((second.ok ? ballotReceipt(second.record, second.round, second.tally, second.splits, second.settled, POLICY).content : "")).toMatch(/Read back & send/);
+    expect((second.ok ? ballotReceipt(second.record, second.round, second.tally, second.splits, second.settled, POLICY).content : "")).toMatch(/Review & send/);
     expect(sendDirectMessage).not.toHaveBeenCalled();
     await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
     expect((await getRecord(env, "100"))?.document?.deliveredAt).toBe(OPEN.toISOString());
@@ -4926,7 +4927,7 @@ describe("the review card", () => {
     expect(d).not.toMatch(/Not through/);
   });
 
-  it("puts Read back & send on Round 0 only once it's ready", () => {
+  it("puts Review & send on Round 0 only once it's ready", () => {
     const zero = (r0: Record<string, unknown>, r1: Record<string, unknown> = {}) =>
       dancer({
         cohort: "new",
@@ -4937,12 +4938,12 @@ describe("the review card", () => {
     const labels = (record: DiamondsRecord) =>
       JSON.stringify(reviewCard(record, 0, tally(roundOf(record, 0), 2), settleRound(record, 0, POLICY), { ...opts, now: new Date("2026-11-29T00:00:00Z") }).components);
     // A pass waits for the piece.
-    expect(labels(zero({}))).not.toContain("Read back & send");
-    expect(labels(zero({}, { assignedPiece: "https://p" }))).toContain("Read back & send");
+    expect(labels(zero({}))).not.toContain("Review & send");
+    expect(labels(zero({}, { assignedPiece: "https://p" }))).toContain("Review & send");
     // A fail doesn't.
-    expect(labels(zero({ ballots: { a: { verdict: "fail", at: "x" }, b: { verdict: "fail", at: "x" } } }))).toContain("Read back & send");
+    expect(labels(zero({ ballots: { a: { verdict: "fail", at: "x" }, b: { verdict: "fail", at: "x" } } }))).toContain("Review & send");
     // A split never.
-    expect(labels(zero({ ballots: { a: { verdict: "pass", at: "x" }, b: { verdict: "fail", at: "x" } } }, { assignedPiece: "https://p" }))).not.toContain("Read back & send");
+    expect(labels(zero({ ballots: { a: { verdict: "pass", at: "x" }, b: { verdict: "fail", at: "x" } } }, { assignedPiece: "https://p" }))).not.toContain("Review & send");
   });
 
   it("says when the audition closed for running out of time", () => {
@@ -5148,7 +5149,7 @@ describe("Round 0, written by each director", () => {
   it("is ready with one director's feedback, and sends both when both wrote", async () => {
     const { env } = envWith(Object.fromEntries([seed(decided(["pass", "pass"]))]));
     const first = await fileFeedback(env, "100", own("From d1."), "d1", TIMELINE, POLICY, OPEN);
-    expect(first.ok && first.warning).toMatch(/Read back & send/);
+    expect(first.ok && first.warning).toMatch(/Review & send/);
 
     await fileFeedback(env, "100", own("From d2."), "d2", TIMELINE, POLICY, OPEN);
     expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(true);
@@ -5221,5 +5222,31 @@ describe("Round 0, written by each director", () => {
     const { env } = envWith(Object.fromEntries([seed(decided(["pass", "pass"]))]));
     const r = await setFinalCall(env, "100", "d1", "fail", POLICY, OPEN);
     expect(!r.ok && r.reason).toMatch(/no split/);
+  });
+});
+
+describe("Review & send", () => {
+  it("sends what was in the box, and resends exactly that", async () => {
+    const { env } = envWith(
+      Object.fromEntries([
+        seed(dancer({ cohort: "returning", rounds: { 0: { ballots: { d1: { verdict: "fail", at: "x" }, d2: { verdict: "fail", at: "x" } } } }, ...sealed })),
+      ]),
+    );
+    await fileFeedback(env, "100", { content: "Mine.", strengths: ["a", "b", "c"], growthAreas: ["d"] }, "d1", TIMELINE, POLICY, OPEN);
+    const digest = roundZeroDigest((await getRecord(env, "100"))!, POLICY);
+    const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN, { round: 0, digest }, "Edited into one voice.");
+    expect(sent.ok).toBe(true);
+    expect(sendDirectMessage.mock.calls[0]![2].content).toBe("Edited into one voice.");
+    // Its practice button still comes with it.
+    expect(JSON.stringify(sendDirectMessage.mock.calls[0]![2].components)).toContain("dia|practice|me");
+
+    await resendFeedback(env, "100", 0, DIRECTORS);
+    expect(sendDirectMessage.mock.calls[1]![2].content).toContain("Edited into one voice.");
+  });
+
+  it("won't open the form on a message too long for it", () => {
+    const form = sendForm("dia|send-form|x", "x".repeat(4001));
+    expect(form.ok).toBe(false);
+    expect(sendForm("dia|send-form|x", "short").ok).toBe(true);
   });
 });

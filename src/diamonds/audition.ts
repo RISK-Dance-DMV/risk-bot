@@ -236,6 +236,11 @@ export interface RoundRecord {
    */
   finalCall?: { verdict: Verdict; by: string; at: string };
   /**
+   * The result exactly as it went, after any edit in Review & send — so
+   * `/diamonds resend` sends what they actually got.
+   */
+  sentText?: string;
+  /**
    * One director's note on this round, keyed by their id. Rounds 1 and 2.
    *
    * Written **before or after** their ballot, whenever suits — rank 12 works
@@ -2149,7 +2154,7 @@ export function documentReady(record: DiamondsRecord, minScores: number): Check 
       reason:
         "Written, and you've both called it a pass — held until their Round 1 " +
         "piece is up, so the two arrive together. Put it up with `/diamonds " +
-        "assign`, then read back & send.",
+        "assign`, then review & send.",
     };
   }
   return { ok: true };

@@ -926,7 +926,7 @@ export async function assignPiece(
               `out with it. `
             : `Piece saved. <@${discordId}> hasn't been told yet — it goes out ` +
               `inside their Round 0 result. `) +
-          `Round 0 is ready: *Read back & send* on their card.`,
+          `Round 0 is ready: *Review & send* on their card.`,
       };
     }
   }
@@ -1166,6 +1166,17 @@ export async function resendFeedback(
   const record = await getRecord(env, discordId);
   if (!record) return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
 
+  // What they actually got, edits included, where it was kept.
+  const sentText = roundOf(record, round).resultSentAt ? roundOf(record, round).sentText : undefined;
+  if (sentText) {
+    const reached = await sendDirectMessage(env, discordId, {
+      content: `**Round ${round} — your result, sent again**\n\n${sentText}`,
+    });
+    return reached
+      ? { ok: true, record }
+      : { ok: false, reason: `Couldn't DM <@${discordId}> — their DMs are closed.` };
+  }
+
   let body: string | undefined;
   if (round === 0) {
     const doc = record.document;
@@ -1360,7 +1371,7 @@ export async function extendWindow(
 /* -------------------------------------------------------------------------- */
 
 /**
- * Write someone's Round 0 feedback. Saved only: it goes out from the card's Read back & send.
+ * Write someone's Round 0 feedback. Saved only: it goes out from the card's Review & send.
  *
  * **Both cohorts.** A newcomer's is written against the cover they submitted, a
  * returning Diamond's against their season — one path, because delivering it is
@@ -1428,7 +1439,7 @@ export async function fileFeedback(
   return {
     ok: true,
     record: saved,
-    warning: ready.ok ? `Round 0 is ready to go: press **Read back & send** on their card to ` +
+    warning: ready.ok ? `Round 0 is ready to go: press **Review & send** on their card to ` +
           `read it as they will, then send it.` : ready.reason,
   };
 }
@@ -1489,11 +1500,14 @@ async function deliverDocument(
   record: DiamondsRecord,
   policy: DiamondsPolicy,
   at: string,
+  edited?: string,
 ): Promise<{ record: DiamondsRecord; reached: boolean; late?: string }> {
   // What was sent, kept as the record's document: `/diamonds resend` reads it.
   const doc = { ...record.document!, ...composeRoundZero(record)! };
   const settled = settleRound(record, 0, policy);
-  const reached = await sendDirectMessage(env, record.discordId, roundZeroMessage(record, policy));
+  const generated = roundZeroMessage(record, policy);
+  const message = edited?.trim() ? { ...generated, content: edited.trim() } : generated;
+  const reached = await sendDirectMessage(env, record.discordId, message);
   if (!reached) return { record, reached };
   const carriesOn = settled?.outcome === "passed" || settled?.outcome === "practice";
   return {
@@ -1503,7 +1517,7 @@ async function deliverDocument(
         document: { ...doc, deliveredAt: at },
       },
       0,
-      { resultSentAt: at, outcome: settled?.outcome, outcomeAt: at },
+      { resultSentAt: at, outcome: settled?.outcome, outcomeAt: at, sentText: message.content },
     ),
     reached: true,
     late: carriesOn ? pastTheirRun(record, 1, policy, new Date(at)) : undefined,
@@ -2650,7 +2664,7 @@ export async function setFinalCall(
   return {
     ok: true,
     record: saved,
-    warning: ready.ok ? "Round 0 is ready: *Read back & send* on the card." : ready.reason,
+    warning: ready.ok ? "Round 0 is ready: *Review & send* on the card." : ready.reason,
   };
 }
 
@@ -2660,7 +2674,7 @@ export async function setFinalCall(
  *
  * Recorded against the score it was decided on, so a rescore undoes it rather
  * than carrying it over to numbers nobody looked at. Nothing goes to the
- * dancer from here: the result still goes out through Read back & send, which
+ * dancer from here: the result still goes out through Review & send, which
  * now reads as a pass that tells them the standard is still to meet.
  */
 export async function setPassAnyway(
@@ -2871,6 +2885,8 @@ export async function sendResult(
   policy: DiamondsPolicy,
   now: Date,
   expected?: ReadBack,
+  /** The message as edited in Review & send; the generated one if absent. */
+  edited?: string,
 ): Promise<FlowResult & { round?: Round; outcome?: RoundOutcome }> {
   // One send at a time per dancer, and only what was read back — the shared
   // guards, in `auditions/send.ts`.
@@ -2883,7 +2899,7 @@ export async function sendResult(
         `<@${discordId}>'s result is being sent right now. Check ` +
         `\`/diamonds roster\` in a minute rather than pressing Send again.`,
     },
-    () => sendResultUnlocked(env, discordId, directorIds, ctx, policy, now, expected),
+    () => sendResultUnlocked(env, discordId, directorIds, ctx, policy, now, expected, edited),
   );
 }
 
@@ -2916,6 +2932,7 @@ async function sendResultUnlocked(
   policy: DiamondsPolicy,
   now: Date,
   expected: ReadBack | undefined,
+  edited: string | undefined,
 ): Promise<FlowResult & { round?: Round; outcome?: RoundOutcome }> {
   const record = await getRecord(env, discordId);
   if (!record) {
@@ -2935,10 +2952,10 @@ async function sendResultUnlocked(
     if (expected && (expected.round !== 0 || expected.digest !== roundZeroDigest(record, policy))) {
       return {
         ok: false,
-        reason: readBackStale(`<@${discordId}>'s Round 0 result`, "Read back & send"),
+        reason: readBackStale(`<@${discordId}>'s Round 0 result`, "Review & send"),
       };
     }
-    const delivered = await deliverDocument(env, record, policy, now.toISOString());
+    const delivered = await deliverDocument(env, record, policy, now.toISOString(), edited);
     if (!delivered.reached) {
       await dmClosed(env, discordId, "their Round 0 result");
       return {
@@ -2946,7 +2963,7 @@ async function sendResultUnlocked(
         reason:
           `Couldn't DM <@${discordId}>, so nothing has been recorded as sent and ` +
           `Round 1 hasn't opened. Details in #${env.CH_DIRECTORS_CONFIRMATION}; ` +
-          `press **Read back & send** again once their DMs are open.`,
+          `press **Review & send** again once their DMs are open.`,
       };
     }
     await putRecord(env, delivered.record);
@@ -2999,7 +3016,7 @@ async function sendResultUnlocked(
     if (expected.round !== round || expected.digest !== digest) {
       return {
         ok: false,
-        reason: readBackStale(`<@${discordId}>'s Round ${round} result`, "Read back & send"),
+        reason: readBackStale(`<@${discordId}>'s Round ${round} result`, "Review & send"),
       };
     }
   }
@@ -3064,8 +3081,9 @@ async function sendResultUnlocked(
         }
       : record;
 
+  const content = edited?.trim() || resultMessage(promoted, round, settled, written, ctx, now);
   const reached = await sendDirectMessage(env, discordId, {
-    content: resultMessage(promoted, round, settled, written, ctx, now),
+    content,
     components: resultComponents(promoted, round, settled),
   });
   if (!reached) {
@@ -3101,6 +3119,7 @@ async function sendResultUnlocked(
     outcomeAt: at,
     resultSentAt: at,
     scoredAgainst: settled.against,
+    sentText: content,
     // Kept only when it's what decided this result, so the sent card can say so.
     ...(round === 1 && !settled.passedAnyway ? { passAnyway: undefined } : {}),
   });
