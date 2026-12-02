@@ -4832,4 +4832,14 @@ describe("the review card", () => {
     expect(card(passedR0({ windowOpenedAt: "2026-11-29T00:00:00.000Z" }), "2026-11-30T00:00:00Z").description).toMatch(/Round 1\*\* window open/);
     expect(card(passedR0({ windowOpenedAt: "2026-11-20T00:00:00.000Z" }), "2026-11-30T00:00:00Z").description).toMatch(/window closed with nothing in/);
   });
+
+  it("leaves the Now line to the newest card only", () => {
+    const later = passedR0({ windowOpenedAt: "2026-11-29T00:00:00.000Z", reviewMessageId: "m1", reviewChannelId: "c" });
+    expect(card(later, "2026-11-30T00:00:00Z").description).not.toMatch(/\*\*Now:\*\*/);
+  });
+
+  it("says when the audition closed for running out of time", () => {
+    const gone = { ...passedR0({}), expiredAt: "2026-12-01T00:00:00.000Z" } as DiamondsRecord;
+    expect(card(gone, "2026-12-02T00:00:00Z").description).toMatch(/time ran out/);
+  });
 });

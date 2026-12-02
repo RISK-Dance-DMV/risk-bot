@@ -47,6 +47,7 @@ import {
   type Tally,
   type Weights,
   type WindowState,
+  carriedPast,
 } from "./audition";
 
 export type DiamondsAction =
@@ -1075,12 +1076,12 @@ export interface ReviewOptions {
 function nowLine(record: DiamondsRecord, round: Round, opts: ReviewOptions): string | undefined {
   const newest = ([2, 1, 0] as Round[]).find((one) => roundOf(record, one).reviewMessageId);
   if (newest !== undefined && newest !== round) return undefined;
-  if (!roundOf(record, round).resultSentAt) return undefined;
   if (record.withdrawnAt) return "**Now:** withdrawn.";
-  if (record.expiredAt) return "**Now:** their audition closed — the 60 days ran out.";
+  if (record.expiredAt) return "**Now:** their audition closed — their time ran out.";
+  if (!roundOf(record, round).resultSentAt) return undefined;
   if (round === 2) return undefined;
   const outcome = roundOf(record, round).outcome;
-  if (outcome === "failed" && record.practiceFrom === undefined) return "**Now:** audition finished.";
+  if (outcome === "failed" && !carriedPast(record, round)) return "**Now:** audition finished.";
 
   const next = (round + 1) as Round;
   const entry = roundOf(record, next);
@@ -1099,7 +1100,7 @@ function nowLine(record: DiamondsRecord, round: Round, opts: ReviewOptions): str
     );
   }
   if (state === "lapsed") {
-    return `**Now:** **Round ${next}** window closed with nothing in. \`/diamonds extend\` reopens it.`;
+    return `**Now:** **Round ${next}** window closed with nothing in. \`/diamonds extend\` can reopen it — the days count from when it closed.`;
   }
   return undefined;
 }

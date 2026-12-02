@@ -739,13 +739,18 @@ async function postReviewCard(
       },
       card,
     );
-    return {
+    const withCard = {
       ...withRound(record, round, {
         reviewMessageId: posted.id,
         reviewChannelId: posted.channelId,
       }),
       ...(posted.threadId ? { reviewThreadId: posted.threadId } : {}),
     };
+    // The card before this one carried the "Now" line until a moment ago;
+    // redrawn, it drops it, so only the newest card says where they are.
+    const before = ([1, 0] as Round[]).find((one) => one < round && roundOf(withCard, one).reviewMessageId);
+    if (before !== undefined) await refreshReviewCard(env, withCard, before, policy);
+    return withCard;
   } catch (err) {
     console.error("diamonds review card", err);
     await alertDirectors(
@@ -897,6 +902,8 @@ export async function assignPiece(
     assignedAt: now.toISOString(),
   });
   await putRecord(env, updated);
+  // The card's "Now" line moves from waiting on a piece to the piece being up.
+  if (!held) await refreshCurrentCard(env, updated, policy);
 
   // The held document, if this call is what unblocked it. One message rather
   // than two: the notice is the thing that tells them there's a piece, and a
@@ -906,7 +913,7 @@ export async function assignPiece(
     if (ready.ok) {
       const delivered = await deliverDocument(env, updated, policy, now.toISOString());
       await putRecord(env, delivered.record);
-      await refreshReviewCard(env, delivered.record, 0, policy);
+      await refreshCurrentCard(env, delivered.record, policy);
       return {
         ok: true,
         record: delivered.record,
@@ -2219,6 +2226,7 @@ export async function runDiamondsSweep(
           (told ? "" : ` ⚠️ Couldn't DM them, so they've not been told.`) +
           `\n\`/diamonds add\` puts them back on if you want to.`,
       );
+      await refreshCurrentCard(env, current, policy);
       continue;
     }
 
