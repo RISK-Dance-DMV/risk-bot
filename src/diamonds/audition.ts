@@ -1883,8 +1883,9 @@ export function settleRound(
 ): Settled | undefined {
   const entry = roundOf(record, round);
   if (entry.resultSentAt && entry.outcome) {
-    // Round 1 keeps its before → after on the card once sent, worked out the
-    // same way it was when it settled.
+    // Round 1 keeps its before → after on the card once sent. Only the numbers
+    // are worked out again: whether it advanced is what was sent, never
+    // recomputed, because the bar may have moved since.
     const scored = round === 1 ? tally(entry, policy.minScores).targetScore : undefined;
     const advancement =
       round === 1 && record.targetBefore !== undefined && scored !== undefined
@@ -1895,7 +1896,11 @@ export function settleRound(
             policy.requiredSteps,
           )
         : undefined;
-    return { outcome: entry.outcome, against: entry.scoredAgainst, ...(advancement ? { advancement } : {}) };
+    return {
+      outcome: entry.outcome,
+      against: entry.scoredAgainst,
+      ...(advancement ? { advancement: { ...advancement, advanced: entry.outcome === "advanced" } } : {}),
+    };
   }
 
   // Practice settles as practice: there is nothing to derive, because nothing

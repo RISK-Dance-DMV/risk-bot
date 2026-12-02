@@ -1360,6 +1360,15 @@ function reviewAsk(
   // but it's worth saying out loud that there's no decision at the end of them,
   // because the card otherwise looks exactly like one that needs deciding.
   if (isPractice(record, round)) {
+    // Round 0 practice has no calls to make: the feedback is the whole of it,
+    // and it goes out on its own as soon as it's saved.
+    if (round === 0) {
+      return record.document
+        ? `**Practice — nothing to decide.** Feedback written, so it goes out on ` +
+            `its own. If the footer still says *not sent*, the DM didn't reach them.`
+        : `**Practice — nothing to decide.** *Write feedback* below; it goes to ` +
+            `them as soon as it's saved.`;
+    }
     const outstanding = Math.max(0, opts.minScores - counted.count);
     return outstanding === 0
       ? `**Practice — nothing to decide.** Both reads in; write the feedback and send it.`
@@ -1397,7 +1406,7 @@ function reviewAsk(
       // Normally gone within a second. Still showing means the DM didn't land.
       sends =
         `Feedback written and the call made, so this goes out on its own. If the ` +
-        `card still says *not sent*, the DM didn't reach them.`;
+        `footer still says *not sent*, the DM didn't reach them.`;
     }
     return `**Pass or fail** — the buttons below.\n${ballots}\n${sends}`;
   }
@@ -1417,7 +1426,9 @@ function reviewOutcome(
   settled: Settled,
   opts: ReviewOptions,
 ): string {
-  if (settled.outcome === "practice") return `📝 **Practice** — feedback only, nothing decided.`;
+  const sent = !!roundOf(record, round).resultSentAt;
+  const practice = `📝 **Practice** — feedback only, nothing decided.`;
+  if (settled.outcome === "practice" && !(round === 2 && counted.scores)) return practice;
 
   if (round === 0) {
     return settled.outcome === "passed" ? `🎉 **Through to Round 1.**` : `🚫 **Not through.**`;
@@ -1430,8 +1441,8 @@ function reviewOutcome(
       `${after.toFixed(2)}
 ` +
       (settled.outcome === "advanced"
-        ? `🎉 **Advances.**`
-        : `🚫 **Doesn't advance** — no real movement on the thing we named.`)
+        ? `🎉 **${sent ? "Advanced" : "Advances"}.**`
+        : `🚫 **${sent ? "Didn't advance" : "Doesn't advance"}** — no real movement on the thing we named.`)
     );
   }
 
@@ -1440,9 +1451,11 @@ function reviewOutcome(
       `${scoreLine(counted.scores, opts.weights)}
 ${overallBand(counted.scores, opts.bar)}
 ` +
-      (settled.outcome === "passed"
-        ? `🎉 **Passes** — clears ${opts.bar} with nothing below ${opts.floor}.`
-        : `🚫 **Doesn't pass** against ${opts.bar} / floor ${opts.floor}.`)
+      (settled.outcome === "practice"
+        ? practice
+        : settled.outcome === "passed"
+          ? `🎉 **${sent ? "Passed" : "Passes"}** — clears ${opts.bar} with nothing below ${opts.floor}.`
+          : `🚫 **${sent ? "Didn't pass" : "Doesn't pass"}** against ${opts.bar} / floor ${opts.floor}.`)
     );
   }
 
