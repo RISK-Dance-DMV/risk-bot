@@ -461,6 +461,7 @@ export async function withdraw(
   }
   const updated = { ...record, withdrawnAt: now.toISOString() };
   await putRecord(env, updated);
+  await refreshCurrentCard(env, updated, await getDiamondsPolicy(env));
   return { ok: true, record: updated };
 }
 
@@ -503,6 +504,7 @@ export async function startWindow(
 
   const updated = withRound(record, round, { windowOpenedAt: now.toISOString() });
   await putRecord(env, updated);
+  await refreshCurrentCard(env, updated, policy);
   return { ok: true, record: updated };
 }
 
@@ -765,6 +767,22 @@ async function postReviewCard(
  * command as failed when the only thing that went wrong was the decoration.
  * The record is the truth and `/diamonds roster` reads it directly.
  */
+/**
+ * Brings the dancer's newest card up to date — the one a director is looking
+ * at. Each card shows where the dancer is now, so actions that never touched
+ * a card (starting a window, withdrawing, taking practice, an extension) left
+ * it describing the past: "not started" on someone halfway through their
+ * window.
+ */
+async function refreshCurrentCard(
+  env: Env,
+  record: DiamondsRecord,
+  policy: DiamondsPolicy,
+): Promise<void> {
+  const round = ([2, 1, 0] as Round[]).find((one) => roundOf(record, one).reviewMessageId);
+  if (round !== undefined) await refreshReviewCard(env, record, round, policy);
+}
+
 async function refreshReviewCard(
   env: Env,
   record: DiamondsRecord,
@@ -1102,6 +1120,7 @@ export async function grantExtension(
     remindedAt: undefined,
   });
   await putRecord(env, updated);
+  await refreshCurrentCard(env, updated, policy);
 
   const closes = windowClosesAt(roundOf(updated, round), policy.windowDays)!;
   const unix = Math.floor(new Date(closes).getTime() / 1000);
@@ -1543,6 +1562,7 @@ export async function takePractice(
 
   const practising: DiamondsRecord = { ...record, practiceFrom: (failed + 1) as Round };
   await putRecord(env, practising);
+  await refreshCurrentCard(env, practising, policy);
   return { ok: true, record: practising };
 }
 
@@ -2291,6 +2311,11 @@ export async function runDiamondsSweep(
         renewals += 1;
       }
     }
+
+    // Cards show where the dancer is now — how long a piece has waited, how
+    // much of a window is left — so a running audition's card is redrawn once
+    // a day, which also corrects any card an action left behind.
+    if (!auditionFinished(current)) await refreshCurrentCard(env, current, policy);
   }
 
   // One message to the two of them, every morning there is anything late.

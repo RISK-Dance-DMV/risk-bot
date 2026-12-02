@@ -4774,3 +4774,32 @@ describe("the next sweep", () => {
     expect(nextSweepUnix(new Date("2026-12-02T15:00:00Z"))).toBe(Date.UTC(2026, 11, 3, 13, 40) / 1000);
   });
 });
+
+describe("cards stay current", () => {
+  const started = () =>
+    dancer({
+      registeredAt: "2026-11-21T00:00:00.000Z",
+      cohort: "returning",
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-11-28T00:00:00.000Z", reviewMessageId: "m0", reviewChannelId: "t0" },
+        1: { assignedPiece: "https://p", assignedAt: "2026-11-28T00:00:00.000Z" },
+      },
+      ...sealed,
+      document: feedbackSent("2026-11-28T00:00:00.000Z"),
+    });
+
+  it("redraws the card when the dancer starts their window", async () => {
+    const { env } = envWith(Object.fromEntries([seed(started())]));
+    editMessage.mockClear();
+    const result = await startWindow(env, "100", 1, TIMELINE, POLICY, new Date("2026-11-28T10:24:00Z"));
+    expect(result.ok).toBe(true);
+    expect(editMessage).toHaveBeenCalledWith(env, "t0", "m0", expect.anything());
+  });
+
+  it("redraws running auditions' cards in the daily sweep", async () => {
+    const { env } = envWith(Object.fromEntries([seed(started())]));
+    editMessage.mockClear();
+    await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2026-11-30T12:00:00Z"));
+    expect(editMessage).toHaveBeenCalledWith(env, "t0", "m0", expect.anything());
+  });
+});
