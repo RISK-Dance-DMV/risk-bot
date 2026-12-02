@@ -4292,7 +4292,7 @@ describe("the wait after a fail, when practice follows it", () => {
 });
 
 describe("one thread per audition", () => {
-  it("starts a thread on the first card and posts later rounds into it", async () => {
+  it("starts a thread on the first card, and later rounds update that card and ping in its thread", async () => {
     createThreadOnMessage.mockClear();
     const { env } = envWith();
     await register(env, "100", "Ada", "new", COVER, TIMELINE, POLICY, OPEN);
@@ -4315,9 +4315,17 @@ describe("one thread per audition", () => {
       ]),
     );
     postMessage.mockClear();
+    editMessage.mockClear();
+    postToChannelByName.mockClear();
     await submit(later, "100", 1, "https://v", TIMELINE, POLICY, new Date("2026-11-20T00:00:00Z"));
-    expect(postMessage).toHaveBeenCalledWith(later, "thread1", expect.anything());
-    expect(roundOf((await getRecord(later, "100"))!, 1).reviewChannelId).toBe("thread1");
+    const after = (await getRecord(later, "100"))!;
+    // The same card, now showing Round 1 — no second card.
+    expect(roundOf(after, 1).reviewMessageId).toBe(roundOf(after, 0).reviewMessageId);
+    expect(postToChannelByName).not.toHaveBeenCalled();
+    expect(JSON.stringify(editMessage.mock.calls.at(-1))).toContain("Round 1");
+    expect(JSON.stringify(editMessage.mock.calls.at(-1))).toContain("Earlier rounds");
+    // And the directors hear about it in the thread.
+    expect(postMessage).toHaveBeenCalledWith(later, "thread1", expect.objectContaining({ content: expect.stringContaining("Round 1 submission") }));
   });
 });
 
@@ -5288,5 +5296,36 @@ describe("small fixes from the wording review", () => {
     );
     const r = await startWindow(env, "100", 1, TIMELINE, POLICY, OPEN);
     expect(!r.ok && r.reason).toMatch(/closes <t:\d+:F>/);
+  });
+});
+
+describe("one card per dancer", () => {
+  const atRound1 = (extra: Record<string, unknown> = {}) =>
+    dancer({
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-11-18T00:00:00.000Z", reviewMessageId: "card0", reviewChannelId: "review" },
+        1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-19T00:00:00.000Z" },
+      },
+      ...sealed,
+      document: feedbackSent(),
+      ...extra,
+    });
+
+  it("starts a thread on the card for a dancer from before threads were kept", async () => {
+    createThreadOnMessage.mockClear();
+    const { env } = envWith(Object.fromEntries([seed(atRound1())]));
+    await submit(env, "100", 1, "https://v", TIMELINE, POLICY, new Date("2026-11-20T00:00:00Z"));
+    expect(createThreadOnMessage).toHaveBeenCalledWith(env, "review", "card0", expect.any(String));
+    const after = (await getRecord(env, "100"))!;
+    expect(after.reviewThreadId).toBe("thread1");
+    expect(roundOf(after, 1).reviewMessageId).toBe("card0");
+  });
+
+  it("posts a fresh card if the old one has gone", async () => {
+    editMessage.mockRejectedValueOnce(new Error("Unknown Message"));
+    postToChannelByName.mockClear();
+    const { env } = envWith(Object.fromEntries([seed(atRound1({ reviewThreadId: "t0" }))]));
+    await submit(env, "100", 1, "https://v", TIMELINE, POLICY, new Date("2026-11-20T00:00:00Z"));
+    expect(roundOf((await getRecord(env, "100"))!, 1).reviewMessageId).not.toBe("card0");
   });
 });

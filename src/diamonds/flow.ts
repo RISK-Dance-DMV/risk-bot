@@ -38,6 +38,8 @@ import {
   addRole,
   alertDirectors,
   editMessage,
+  createThreadOnMessage,
+  postMessage,
   postToChannelByName,
   memberRoles,
   removeRole,
@@ -719,6 +721,56 @@ async function postReviewCard(
     return record;
   }
 
+  // **One card per dancer.** A later round redraws the card they already have,
+  // the way trainee and application cards move through their stages, so their
+  // whole audition is one card. Editing a message notifies nobody, so the
+  // directors are mentioned in the card's thread instead.
+  const earlier = ([1, 0] as Round[]).find(
+    (one) => one < round && roundOf(record, one).reviewMessageId && roundOf(record, one).reviewChannelId,
+  );
+  if (earlier !== undefined) {
+    const prev = roundOf(record, earlier);
+    let moved: DiamondsRecord = withRound(record, round, {
+      reviewMessageId: prev.reviewMessageId,
+      reviewChannelId: prev.reviewChannelId,
+    });
+    try {
+      await editMessage(env, prev.reviewChannelId!, prev.reviewMessageId!, renderReview(env, moved, round, policy));
+      // Their thread: the one on record, the one the card sits in, or a new one
+      // started on the card for a dancer from before threads were kept.
+      let thread = moved.reviewThreadId;
+      if (!thread) {
+        try {
+          thread = await createThreadOnMessage(
+            env,
+            prev.reviewChannelId!,
+            prev.reviewMessageId!,
+            `${record.displayName ?? record.discordId} · Diamonds`,
+          );
+          moved = { ...moved, reviewThreadId: thread };
+        } catch {
+          thread = prev.reviewChannelId; // already inside a thread, or no threads here
+        }
+      }
+      try {
+        await postMessage(
+          env,
+          thread!,
+          await mentionDirectors(
+            env,
+            `new Round ${round} submission from <@${record.discordId}> — the card above is now Round ${round}.`,
+          ),
+        );
+      } catch (err) {
+        console.error("diamonds card ping", err);
+      }
+      return moved;
+    } catch (err) {
+      // The card is gone (deleted, or its channel is): a fresh one below.
+      console.error("diamonds card update; posting a new one", err);
+    }
+  }
+
   // Mentions the directors on the new card — every submission is something for
   // them to watch. Edits to the card later leave the line as it was.
   const card = {
@@ -801,12 +853,14 @@ async function refreshReviewCard(
 ): Promise<void> {
   const entry = roundOf(record, round);
   if (!entry.reviewMessageId || !entry.reviewChannelId) return;
+  // One card can carry several rounds now; it always shows the latest of them.
+  const shown = ([2, 1, 0] as Round[]).find((one) => roundOf(record, one).reviewMessageId === entry.reviewMessageId) ?? round;
   try {
     await editMessage(
       env,
       entry.reviewChannelId,
       entry.reviewMessageId,
-      renderReview(env, record, round, policy),
+      renderReview(env, record, shown, policy),
     );
   } catch (err) {
     console.error("diamonds review card refresh", err);

@@ -1263,6 +1263,23 @@ export function reviewCard(
     },
   ];
 
+  // One card carries the whole audition now, so what came before stays on it.
+  const history = ([0, 1] as Round[])
+    .filter((one) => one < round && roundOf(record, one).resultSentAt)
+    .map((one) => {
+      const done = roundOf(record, one);
+      const label =
+        done.outcome === "practice"
+          ? "practice"
+          : done.outcome === "failed"
+            ? "not through"
+            : one === 1 && done.passAnyway
+              ? "through (passed anyway)"
+              : "through";
+      return `Round ${one} · ${label} · sent ${day(done.resultSentAt!)}`;
+    });
+  if (history.length) fields.unshift({ name: "Earlier rounds", value: history.join("\n"), inline: false });
+
   // Round 1's two fixed facts, on the card because the round is unreadable
   // without them: a video of someone dancing means nothing until you know which
   // one thing you are watching and what it looked like before.
