@@ -445,7 +445,7 @@ export const DIAMONDS_COMMAND = {
     {
       type: ApplicationCommandOptionType.SUB_COMMAND,
       name: "extend",
-      description: "Directors: give someone more days on their window — reopens one that just closed",
+      description: "Directors: more days on someone's window (reopens one that just closed) or their 60 days",
       options: [
         {
           type: ApplicationCommandOptionType.USER,
@@ -466,6 +466,16 @@ export const DIAMONDS_COMMAND = {
           name: "reason",
           description: "Why — kept on the record",
           required: true,
+        },
+        {
+          type: ApplicationCommandOptionType.STRING,
+          name: "what",
+          description: "Their current window (default), or their 60 days",
+          required: false,
+          choices: [
+            { name: "Their window", value: "window" },
+            { name: "Their 60 days", value: "run" },
+          ],
         },
       ],
     },

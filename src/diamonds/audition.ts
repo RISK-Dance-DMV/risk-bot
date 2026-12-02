@@ -503,35 +503,6 @@ export function runEndsAt(
 }
 
 /**
- * Days a dancer is left with, at least, when a "you're through" result reaches
- * them. Enough for a window and a little slack: a result the directors sent
- * late shouldn't land on someone with no time left to dance the next round.
- */
-export const ROOM_AFTER_RESULT_DAYS = 7;
-
-/**
- * The run extension that leaves `ROOM_AFTER_RESULT_DAYS` from now, if the run
- * would leave less — or nothing if there's room already.
- */
-export function roomToFinish(
-  record: DiamondsRecord,
-  runDays: number,
-  now: Date,
-): Extension | undefined {
-  const ends = runEndsAt(record, runDays, now);
-  if (!ends) return undefined;
-  const short =
-    now.getTime() + ROOM_AFTER_RESULT_DAYS * 24 * 60 * 60 * 1000 - new Date(ends).getTime();
-  if (short <= 0) return undefined;
-  return {
-    days: Math.ceil(short / (24 * 60 * 60 * 1000)),
-    reason: "Their result reached them close to the end of their 60 days",
-    by: "bot",
-    at: now.toISOString(),
-  };
-}
-
-/**
  * Whether the clock has run out on an audition that hasn't finished.
  *
  * Finished ones are excluded rather than ignored: a pass on day 59 is a pass,
@@ -555,8 +526,9 @@ export function runExpired(
 
   // Waiting on us. While a round is in and undecided, the only outstanding work
   // is the directors' — so the run doesn't close under them. Review time still
-  // counts toward the 60 days (it isn't added back); a result that then lands
-  // late tops the run up instead — see `roomToFinish`.
+  // counts toward the 60 days (it isn't added back). Carrying on past the end
+  // after a late result is the directors' call: `/diamonds extend` with
+  // their 60 days.
   if (roundToScore(record, 1) !== undefined) return false;
 
   // An open window finishes, granted days included. A dancer told "granted —

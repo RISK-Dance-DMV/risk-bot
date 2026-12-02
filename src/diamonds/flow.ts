@@ -74,8 +74,6 @@ import {
   feedbackSentOut,
   needsRound0Nudge,
   needsStartHeadsUp,
-  ROOM_AFTER_RESULT_DAYS,
-  roomToFinish,
   windowState,
   needsReminder,
   roundOf,
@@ -895,7 +893,7 @@ export async function assignPiece(
         ok: true,
         record: delivered.record,
         warning: delivered.reached
-          ? undefined
+          ? delivered.late
           : `Piece is up, but couldn't DM <@${discordId}> — so their feedback hasn't ` +
             `gone and Round 1 hasn't opened. Fix their DMs, then press their Round 0 ` +
             `verdict again to send it.`,
@@ -1167,6 +1165,84 @@ export async function resendFeedback(
 }
 
 /**
+ * A director giving a dancer more of their 60 days.
+ *
+ * The run doesn't close while a round waits on the directors, so a result can
+ * reach someone after their 60 days are up — and carrying on from there is
+ * the directors' explicit choice, made here. Days are added to the run's end
+ * as it stands. An audition already closed for running out is reopened with
+ * `/diamonds add` instead.
+ */
+export async function extendRun(
+  env: Env,
+  discordId: string,
+  days: number,
+  reason: string,
+  by: string,
+  policy: DiamondsPolicy,
+  now: Date,
+): Promise<FlowResult & { ends?: string }> {
+  const record = await getRecord(env, discordId);
+  if (!record) return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
+  if (record.expiredAt) {
+    return {
+      ok: false,
+      reason:
+        `<@${discordId}>'s audition already closed for running out of time. ` +
+        `\`/diamonds add\` puts them back on with a fresh ${policy.runDays} days.`,
+    };
+  }
+  if (auditionFinished(record)) {
+    return { ok: false, reason: `<@${discordId}>'s audition has finished, so there's no run to extend.` };
+  }
+  if (!Number.isInteger(days) || days < 1) return { ok: false, reason: "Give a whole number of days." };
+  if (!reason.trim()) return { ok: false, reason: "Give a reason — it's kept on the record." };
+  if (!record.registeredAt) {
+    return { ok: false, reason: `<@${discordId}> has no ${policy.runDays}-day clock to extend.` };
+  }
+
+  const updated: DiamondsRecord = {
+    ...record,
+    runExtensions: [
+      ...(record.runExtensions ?? []),
+      { days, reason: reason.trim(), by, at: now.toISOString() },
+    ],
+    // A new end means the ten-days-left warning can matter again.
+    runWarnedAt: undefined,
+  };
+  await putRecord(env, updated);
+
+  const ends = runEndsAt(updated, policy.runDays, now)!;
+  const unix = Math.floor(new Date(ends).getTime() / 1000);
+  const reached = await sendDirectMessage(env, discordId, {
+    content:
+      `⏳ **A director has given you more time** — your audition now runs to ` +
+      `<t:${unix}:D> (<t:${unix}:R>).`,
+  });
+  return {
+    ok: true,
+    record: updated,
+    ends,
+    warning: reached ? undefined : `Couldn't DM <@${discordId}>.`,
+  };
+}
+
+/**
+ * Said to the director when a "you're through" result reaches someone whose
+ * 60 days are already up: they can't start the next round until someone
+ * extends them.
+ */
+function pastTheirRun(record: DiamondsRecord, next: Round, policy: DiamondsPolicy, now: Date): string | undefined {
+  const ends = runEndsAt(record, policy.runDays, now);
+  if (!ends || new Date(ends).getTime() > now.getTime()) return undefined;
+  return (
+    `Their ${policy.runDays} days ended <t:${Math.floor(new Date(ends).getTime() / 1000)}:D>, ` +
+    `so they can't start Round ${next} until you give them more time: ` +
+    `\`/diamonds extend dancer:@them days:<n> what:Their 60 days\`.`
+  );
+}
+
+/**
  * A director giving a dancer more days on their window, open or just closed.
  *
  * Dancers ask while the window is open; this is the directors' own door, for
@@ -1307,7 +1383,7 @@ export async function fileFeedback(
     ok: true,
     record: delivered.record,
     warning: delivered.reached
-      ? undefined
+      ? delivered.late
       : `Written, but couldn't DM <@${discordId}> — saved as undelivered, so ` +
         `Round 1 has **not** opened for them. Details in ` +
         `#${env.CH_DIRECTORS_CONFIRMATION}; file it again once their DMs are open.`,
@@ -1331,7 +1407,7 @@ async function deliverDocument(
   record: DiamondsRecord,
   policy: DiamondsPolicy,
   at: string,
-): Promise<{ record: DiamondsRecord; reached: boolean }> {
+): Promise<{ record: DiamondsRecord; reached: boolean; late?: string }> {
   const doc = record.document!;
   const settled = settleRound(record, 0, policy);
   const passed = settled?.outcome === "passed";
@@ -1350,22 +1426,18 @@ async function deliverDocument(
         : feedbackRefused(written, policy.windowDays),
   );
   if (!reached) return { record, reached };
-  // Through (or practising on) to Round 1: make sure there's room to dance it.
-  const room =
-    settled?.outcome === "passed" || settled?.outcome === "practice"
-      ? roomToFinish(record, policy.runDays, new Date(at))
-      : undefined;
+  const carriesOn = settled?.outcome === "passed" || settled?.outcome === "practice";
   return {
     record: withRound(
       {
         ...record,
         document: { ...doc, deliveredAt: at },
-        ...(room ? { runExtensions: [...(record.runExtensions ?? []), room] } : {}),
       },
       0,
       { resultSentAt: at, outcome: settled?.outcome, outcomeAt: at },
     ),
     reached: true,
+    late: carriesOn ? pastTheirRun(record, 1, policy, new Date(at)) : undefined,
   };
 }
 
@@ -1402,9 +1474,6 @@ export async function takePractice(
     return { ok: false, reason: "You've withdrawn from this audition, so there's nothing to carry on." };
   }
   // Only an audition that has actually been closed for running out of time.
-  // Past the end of the run isn't enough: the run doesn't close while a round
-  // waits on the directors, so a fail decided late lands after the end — and
-  // the top-up below is what gives practice room in exactly that case.
   if (record.expiredAt) {
     return {
       ok: false,
@@ -1427,38 +1496,21 @@ export async function takePractice(
     };
   }
 
-  // Room to dance the practice: a fail that reached them near the end of their
-  // run left them no time for it, same as a late pass.
-  const room = roomToFinish(record, policy.runDays, now);
-  // Until the end of their run, or for a week after the fail reached them,
-  // whichever is later. The run doesn't close while a round waits on the
-  // directors, so a fail decided late lands after the end; the week is their
-  // time to choose, and the top-up below is room to dance it. Without the
-  // limit, a fail from months ago could be picked back up at any time.
+  // Only within their run. Past the end, carrying on is the directors' call:
+  // they extend the 60 days first. No run deadline at all (an old record with
+  // no registration date, or the run switched off) means no cutoff.
   const ends = runEndsAt(record, policy.runDays, now);
-  const failedAt = roundOf(record, failed).resultSentAt;
-  // No run deadline at all (an old record with no registration date, or the
-  // run switched off) means no cutoff either.
-  const choosingUntil = ends
-    ? Math.max(
-        new Date(ends).getTime(),
-        failedAt ? new Date(failedAt).getTime() + ROOM_AFTER_RESULT_DAYS * 24 * 60 * 60 * 1000 : 0,
-      )
-    : Infinity;
-  if (now.getTime() > choosingUntil) {
+  if (ends && now.getTime() > new Date(ends).getTime()) {
     return {
       ok: false,
       reason:
-        `The offer to dance the rest as practice has closed — your ${policy.runDays} ` +
-        `days for this audition are up.`,
+        `Your ${policy.runDays} days for this audition are up, so there's no time ` +
+        `left to dance the rest of it. If you'd like to, ask a director — they can ` +
+        `give you more time.`,
     };
   }
 
-  const practising: DiamondsRecord = {
-    ...record,
-    practiceFrom: (failed + 1) as Round,
-    ...(room ? { runExtensions: [...(record.runExtensions ?? []), room] } : {}),
-  };
+  const practising: DiamondsRecord = { ...record, practiceFrom: (failed + 1) as Round };
   await putRecord(env, practising);
   return { ok: true, record: practising };
 }
@@ -2446,6 +2498,7 @@ export async function scoreRound(
     if (ready.ok) {
       const delivered = await deliverDocument(env, updated, policy, now.toISOString());
       updated = delivered.record;
+      if (delivered.late) warning = delivered.late;
       if (!delivered.reached) {
         warning =
           `Round 0 is decided, but couldn't DM <@${discordId}> — so nothing has ` +
@@ -2796,12 +2849,7 @@ async function sendResultUnlocked(
     resultSentAt: at,
     scoredAgainst: settled.against,
   });
-  // Through (or practising on) to Round 2: make sure there's room to dance it.
-  const goesOn = round === 1 && (settled.outcome === "advanced" || settled.outcome === "practice");
-  const room = goesOn ? roomToFinish(resulted, policy.runDays, now) : undefined;
-  const updated: DiamondsRecord = room
-    ? { ...resulted, runExtensions: [...(resulted.runExtensions ?? []), room] }
-    : resulted;
+  const updated: DiamondsRecord = resulted;
   await putRecord(env, updated);
   await refreshReviewCard(env, updated, round, policy);
 
@@ -2818,9 +2866,16 @@ async function sendResultUnlocked(
     round,
     outcome: settled.outcome,
     warning:
-      passed && !roleAdded
-        ? `The result went out, but **the Diamonds role didn't go on** — usually ` +
-          `the bot's role sits below it in Server Settings → Roles. Add it by hand.`
-        : undefined,
+      [
+        passed && !roleAdded
+          ? `The result went out, but **the Diamonds role didn't go on** — usually ` +
+            `the bot's role sits below it in Server Settings → Roles. Add it by hand.`
+          : undefined,
+        round === 1 && (settled.outcome === "advanced" || settled.outcome === "practice")
+          ? pastTheirRun(updated, 2, policy, now)
+          : undefined,
+      ]
+        .filter(Boolean)
+        .join("\n") || undefined,
   };
 }

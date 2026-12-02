@@ -122,6 +122,7 @@ import {
   assignToAll,
   answerAsk,
   askForDays,
+  extendRun,
   extendWindow,
   resendFeedback,
   fileFeedback,
@@ -4550,7 +4551,7 @@ describe("feedback that went missing", () => {
 });
 
 describe("corrections from the rules review", () => {
-  it("tops the run up when a 'through' result lands late", async () => {
+  it("gives no time automatically when a 'through' result lands late, and says so", async () => {
     const late = dancer({
       registeredAt: "2026-10-01T00:00:00.000Z",
       rounds: {
@@ -4570,10 +4571,15 @@ describe("corrections from the rules review", () => {
     const sentAt = new Date("2026-12-03T00:00:00Z");
     const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, sentAt);
     expect(sent.ok && sent.outcome).toBe("advanced");
+    expect(sent.ok && sent.warning).toMatch(/can't start Round 2 until you give them more time/);
     const stored = (await getRecord(env, "100"))!;
-    const ends = new Date(runEndsAt(stored, 60, sentAt)!).getTime();
-    expect(ends - sentAt.getTime()).toBeGreaterThanOrEqual(7 * 24 * 60 * 60 * 1000);
-    expect(runExpired(stored, 60, new Date("2026-12-05T00:00:00Z"), POLICY.windowDays)).toBe(false);
+    expect(stored.runExtensions).toBeUndefined();
+    expect(runExpired(stored, 60, new Date("2026-12-04T00:00:00Z"), POLICY.windowDays)).toBe(true);
+
+    // A director extends their 60 days, and they can carry on.
+    const extended = await extendRun(env, "100", 10, "late result", "d1", POLICY, sentAt);
+    expect(extended.ok).toBe(true);
+    expect(runExpired((await getRecord(env, "100"))!, 60, new Date("2026-12-04T00:00:00Z"), POLICY.windowDays)).toBe(false);
   });
 
   it("locks the cover once a director has called it", async () => {
@@ -4681,7 +4687,7 @@ describe("batch A review fixes", () => {
     expect(alertDirectors.mock.calls.filter((c) => /closed with nothing/.test(String(c[1])))).toHaveLength(0);
   });
 
-  it("gives room to dance practice taken after a late fail", async () => {
+  it("lets practice be taken within the run, with no extra time", async () => {
     const lateFail = dancer({
       registeredAt: "2026-10-01T00:00:00.000Z",
       rounds: {
@@ -4693,15 +4699,13 @@ describe("batch A review fixes", () => {
     });
     const { env } = envWith(Object.fromEntries([seed(lateFail)]));
     const at = new Date("2026-11-29T12:00:00Z");
-    const taken = await takePractice(env, "100", POLICY, at);
-    expect(taken.ok).toBe(true);
-    const stored = (await getRecord(env, "100"))!;
-    expect(new Date(runEndsAt(stored, 60, at)!).getTime() - at.getTime()).toBeGreaterThanOrEqual(7 * 86400000);
+    expect((await takePractice(env, "100", POLICY, at)).ok).toBe(true);
+    expect((await getRecord(env, "100"))!.runExtensions).toBeUndefined();
   });
 });
 
 describe("practice after a fail that arrived after the run ended", () => {
-  it("can still be taken, with room to dance it", async () => {
+  it("is refused until a director gives them more time", async () => {
     const pastEnd = dancer({
       registeredAt: "2026-01-01T00:00:00.000Z",
       rounds: {
@@ -4711,10 +4715,7 @@ describe("practice after a fail that arrived after the run ended", () => {
     });
     const { env } = envWith(Object.fromEntries([seed(pastEnd)]));
     const at = new Date("2026-03-05T12:00:00Z");
-    const taken = await takePractice(env, "100", POLICY, at);
-    expect(taken.ok).toBe(true);
-    const stored = (await getRecord(env, "100"))!;
-    expect(new Date(runEndsAt(stored, 60, at)!).getTime() - at.getTime()).toBeGreaterThanOrEqual(7 * 86400000);
+    expect((await takePractice(env, "100", POLICY, at)).ok).toBe(false);
   });
 
   it("can't be taken once the audition was closed for running out", async () => {

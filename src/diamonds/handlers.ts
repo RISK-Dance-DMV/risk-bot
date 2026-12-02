@@ -80,6 +80,7 @@ import {
   noteRound,
   register,
   scoreRound,
+  extendRun,
   extendWindow,
   readBackDigest,
   resendFeedback,
@@ -500,6 +501,24 @@ async function runSubcommand(
     const dancer = userOption(interaction, "extend", "dancer");
     if (!dancer) return { content: "❌ Pick whose window." };
     const days = Number.parseInt(option(interaction, "extend", "days"), 10);
+    if (option(interaction, "extend", "what") === "run") {
+      const run = await extendRun(
+        env,
+        dancer,
+        days,
+        option(interaction, "extend", "reason"),
+        userId,
+        policy,
+        now,
+      );
+      if (!run.ok) return { content: `❌ ${run.reason}` };
+      const unix = Math.floor(new Date(run.ends!).getTime() / 1000);
+      return {
+        content:
+          `⏳ <@${dancer}>'s audition now runs to <t:${unix}:D> (<t:${unix}:R>), and ` +
+          `they've been told.` + (run.warning ? `\n⚠️ ${run.warning}` : ""),
+      };
+    }
     const result = await extendWindow(
       env,
       dancer,
