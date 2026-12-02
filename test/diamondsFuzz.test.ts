@@ -58,6 +58,11 @@ vi.mock("../src/discord/rest", () => ({
   memberRoles: discord.memberRoles,
   createThreadOnMessage: discord.createThreadOnMessage,
   postMessage: discord.postMessage,
+  DiscordError: class DiscordError extends Error {
+    constructor(readonly status: number, readonly body: string) {
+      super(`Discord ${status}: ${body}`);
+    }
+  },
   // The thread check for a final call: sometimes they've talked, sometimes not.
   // Deterministic, so a failing seed replays the same way.
   authorsSince: async () => (++talked % 3 === 0 ? new Set<string>() : new Set(["900000000000000001", "900000000000000002"])),

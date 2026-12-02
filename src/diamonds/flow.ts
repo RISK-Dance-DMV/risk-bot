@@ -39,6 +39,7 @@ import {
   alertDirectors,
   editMessage,
   createThreadOnMessage,
+  DiscordError,
   postMessage,
   postToChannelByName,
   memberRoles,
@@ -735,9 +736,15 @@ async function postReviewCard(
       reviewChannelId: prev.reviewChannelId,
     });
     try {
-      await editMessage(env, prev.reviewChannelId!, prev.reviewMessageId!, renderReview(env, moved, round, policy));
-      // Their thread: the one on record, the one the card sits in, or a new one
-      // started on the card for a dancer from before threads were kept.
+      // The text above the card was the first round's ping ("new Round 0
+      // submission…"); emptied, so it doesn't sit over a later round.
+      await editMessage(env, prev.reviewChannelId!, prev.reviewMessageId!, {
+        ...renderReview(env, moved, round, policy),
+        content: "",
+      });
+      // Their thread: the one on record, else one started on the card. If the
+      // card already has a thread we never recorded, Discord refuses a second —
+      // and a thread started on a message has that message's id, so that's it.
       let thread = moved.reviewThreadId;
       if (!thread) {
         try {
@@ -747,10 +754,11 @@ async function postReviewCard(
             prev.reviewMessageId!,
             `${record.displayName ?? record.discordId} · Diamonds`,
           );
-          moved = { ...moved, reviewThreadId: thread };
-        } catch {
-          thread = prev.reviewChannelId; // already inside a thread, or no threads here
+        } catch (err) {
+          console.error("diamonds card thread; using the card's own", err);
+          thread = prev.reviewMessageId!;
         }
+        moved = { ...moved, reviewThreadId: thread };
       }
       try {
         await postMessage(
@@ -766,8 +774,18 @@ async function postReviewCard(
       }
       return moved;
     } catch (err) {
-      // The card is gone (deleted, or its channel is): a fresh one below.
-      console.error("diamonds card update; posting a new one", err);
+      // Only a card that's gone (deleted, or its channel is) gets a fresh one.
+      // Anything else — a rate limit, a Discord hiccup — would leave the dancer
+      // with two cards, so the record stays pointed at the one they have and
+      // the next refresh redraws it.
+      if (!(err instanceof DiscordError && err.status === 404)) {
+        console.error("diamonds card update failed; will redraw later", err);
+        return withRound(record, round, {
+          reviewMessageId: prev.reviewMessageId,
+          reviewChannelId: prev.reviewChannelId,
+        });
+      }
+      console.error("diamonds card gone; posting a new one", err);
     }
   }
 

@@ -1265,7 +1265,8 @@ export function reviewCard(
 
   // One card carries the whole audition now, so what came before stays on it.
   const history = ([0, 1] as Round[])
-    .filter((one) => one < round && roundOf(record, one).resultSentAt)
+    // `sentAt`: older records mark a sent Round 0 on the document only.
+    .filter((one) => one < round && sentAt(record, one))
     .map((one) => {
       const done = roundOf(record, one);
       const label =
@@ -1276,7 +1277,7 @@ export function reviewCard(
             : one === 1 && done.passAnyway
               ? "through (passed anyway)"
               : "through";
-      return `Round ${one} · ${label} · sent ${day(done.resultSentAt!)}`;
+      return `Round ${one} · ${label} · sent ${day(sentAt(record, one)!)}`;
     });
   if (history.length) fields.unshift({ name: "Earlier rounds", value: history.join("\n"), inline: false });
 

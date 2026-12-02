@@ -86,6 +86,11 @@ vi.mock("../src/discord/rest", () => ({
   createThreadOnMessage,
   postMessage,
   authorsSince,
+  DiscordError: class DiscordError extends Error {
+    constructor(readonly status: number, readonly body: string) {
+      super(`Discord ${status}: ${body}`);
+    }
+  },
 }));
 
 import { sendForm } from "../src/auditions/sendForm";
@@ -5321,8 +5326,27 @@ describe("one card per dancer", () => {
     expect(roundOf(after, 1).reviewMessageId).toBe("card0");
   });
 
+  it("keeps the card it has when Discord just has a hiccup", async () => {
+    const { DiscordError } = await import("../src/discord/rest");
+    editMessage.mockRejectedValueOnce(new DiscordError(429, "rate limited"));
+    postToChannelByName.mockClear();
+    const { env } = envWith(Object.fromEntries([seed(atRound1({ reviewThreadId: "t0" }))]));
+    await submit(env, "100", 1, "https://v", TIMELINE, POLICY, new Date("2026-11-20T00:00:00Z"));
+    expect(postToChannelByName).not.toHaveBeenCalled();
+    expect(roundOf((await getRecord(env, "100"))!, 1).reviewMessageId).toBe("card0");
+  });
+
+  it("finds a thread it never recorded: the one on the card", async () => {
+    createThreadOnMessage.mockRejectedValueOnce(new Error("thread already exists"));
+    const { env } = envWith(Object.fromEntries([seed(atRound1())]));
+    await submit(env, "100", 1, "https://v", TIMELINE, POLICY, new Date("2026-11-20T00:00:00Z"));
+    expect((await getRecord(env, "100"))!.reviewThreadId).toBe("card0");
+    expect(postMessage).toHaveBeenCalledWith(env, "card0", expect.anything());
+  });
+
   it("posts a fresh card if the old one has gone", async () => {
-    editMessage.mockRejectedValueOnce(new Error("Unknown Message"));
+    const { DiscordError } = await import("../src/discord/rest");
+    editMessage.mockRejectedValueOnce(new DiscordError(404, "Unknown Message"));
     postToChannelByName.mockClear();
     const { env } = envWith(Object.fromEntries([seed(atRound1({ reviewThreadId: "t0" }))]));
     await submit(env, "100", 1, "https://v", TIMELINE, POLICY, new Date("2026-11-20T00:00:00Z"));
