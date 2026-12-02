@@ -4803,3 +4803,33 @@ describe("cards stay current", () => {
     expect(editMessage).toHaveBeenCalledWith(env, "t0", "m0", expect.anything());
   });
 });
+
+describe("the review card", () => {
+  const passedR0 = (r1: Record<string, unknown>) =>
+    dancer({
+      cohort: "returning",
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2026-11-28T00:00:00.000Z", reviewMessageId: "m", reviewChannelId: "c" },
+        1: { assignedPiece: "https://p", assignedAt: "2026-11-28T00:00:00.000Z", ...r1 },
+      },
+      ...sealed,
+      document: feedbackSent("2026-11-28T00:00:00.000Z"),
+    });
+  const opts = { minScores: 2, weights: DEFAULT_WEIGHTS, bar: 7.5, floor: 6, commandChannel: "diamonds-bot", windowDays: 3 };
+  const card = (record: DiamondsRecord, now: string) => {
+    const payload = reviewCard(record, 0, tally(roundOf(record, 0), 2), settleRound(record, 0, POLICY), { ...opts, now: new Date(now) });
+    return (payload.embeds as { title: string; description: string; footer: { text: string } }[])[0]!;
+  };
+
+  it("leads with the round", () => {
+    const e = card(passedR0({}), "2026-11-29T00:00:00Z");
+    expect(e.title).toMatch(/^💎 Round 0 · /);
+    expect(e.footer.text).toMatch(/^Round 0 · /);
+  });
+
+  it("says where the dancer is now on their newest card", () => {
+    expect(card(passedR0({}), "2026-11-29T00:00:00Z").description).toMatch(/Round 1\*\* piece is up.*not started/);
+    expect(card(passedR0({ windowOpenedAt: "2026-11-29T00:00:00.000Z" }), "2026-11-30T00:00:00Z").description).toMatch(/Round 1\*\* window open/);
+    expect(card(passedR0({ windowOpenedAt: "2026-11-20T00:00:00.000Z" }), "2026-11-30T00:00:00Z").description).toMatch(/window closed with nothing in/);
+  });
+});

@@ -1061,6 +1061,47 @@ export interface ReviewOptions {
   floor: number;
   /** Where the scoring commands work, since they don't work where this is posted. */
   commandChannel: string;
+  /** For the "Now" line: where the dancer is since this card's round. */
+  windowDays?: number;
+  now?: Date;
+}
+
+/**
+ * Where the dancer is now, said on their newest card once its round has gone
+ * out — the card a director looks at. Without it, the card stopped at the last
+ * submission: a dancer halfway through their next window looked exactly like
+ * one who hadn't started.
+ */
+function nowLine(record: DiamondsRecord, round: Round, opts: ReviewOptions): string | undefined {
+  const newest = ([2, 1, 0] as Round[]).find((one) => roundOf(record, one).reviewMessageId);
+  if (newest !== undefined && newest !== round) return undefined;
+  if (!roundOf(record, round).resultSentAt) return undefined;
+  if (record.withdrawnAt) return "**Now:** withdrawn.";
+  if (record.expiredAt) return "**Now:** their audition closed — the 60 days ran out.";
+  if (round === 2) return undefined;
+  const outcome = roundOf(record, round).outcome;
+  if (outcome === "failed" && record.practiceFrom === undefined) return "**Now:** audition finished.";
+
+  const next = (round + 1) as Round;
+  const entry = roundOf(record, next);
+  const now = opts.now ?? new Date();
+  const state = windowState(entry, opts.windowDays ?? 3, now);
+  if (state === "unavailable") return `**Now:** waiting on their **Round ${next}** piece to go up.`;
+  if (state === "not-started") {
+    const since = entry.assignedAt ? ` (up ${day(entry.assignedAt)})` : "";
+    return `**Now:** **Round ${next}** piece is up${since}, not started yet.`;
+  }
+  if (state === "open") {
+    const closes = windowClosesAt(entry, opts.windowDays ?? 3)!;
+    return (
+      `**Now:** **Round ${next}** window open — closes ${when(closes)}` +
+      `${entry.extension ? ` (includes ${entry.extension.days} extra days)` : ""}.`
+    );
+  }
+  if (state === "lapsed") {
+    return `**Now:** **Round ${next}** window closed with nothing in. \`/diamonds extend\` reopens it.`;
+  }
+  return undefined;
 }
 
 /**
@@ -1199,15 +1240,18 @@ export function reviewCard(
   const blocks: string[] = [reviewAsk(record, round, counted, opts)];
   if (settled) blocks.push(reviewOutcome(record, round, counted, settled, opts));
   if (sent) blocks.push(`📨 Result sent ${day(entry.resultSentAt!)}.`);
+  const now = nowLine(record, round, opts);
+  if (now) blocks.push(now);
 
   return {
     embeds: [
       {
-        title: `${record.displayName || `Dancer ${record.discordId}`} · Round ${round}`,
+        // The round first, so it's the first thing read on a busy channel.
+        title: `💎 Round ${round} · ${record.displayName || `Dancer ${record.discordId}`}`,
         description: blocks.join("\n\n").slice(0, 4000),
         fields,
         footer: {
-          text: `${counted.count} of ${opts.minScores} ballots · ${
+          text: `Round ${round} · ${counted.count} of ${opts.minScores} ballots · ${
             sent ? "result sent" : settled ? "settled, not sent" : "open"
           }`,
         },

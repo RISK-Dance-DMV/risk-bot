@@ -684,7 +684,7 @@ function renderReview(
     round,
     tally(roundOf(record, round), policy.minScores),
     settleRound(record, round, policy),
-    reviewOptions(env, policy),
+    { ...reviewOptions(env, policy), windowDays: policy.windowDays, now: new Date() },
   );
 }
 
