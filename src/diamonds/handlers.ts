@@ -29,11 +29,11 @@ import type { Env } from "../env";
 import {
   DIMENSIONS,
   DIMENSION_LABEL,
-  MAX_GROWTH_AREAS,
   MIN_STRENGTHS,
   activeRound,
   parseScore,
   roundOf,
+  runEndsAt,
   windowClosesAt,
   composeFeedback,
   MAX_ASK_DAYS,
@@ -81,7 +81,9 @@ import {
   noteRound,
   register,
   scoreRound,
+  extendRun,
   extendWindow,
+  lateWarning,
   readBackDigest,
   resendFeedback,
   sendResult,
@@ -482,7 +484,7 @@ async function runSubcommand(
     return said(
       result,
       live.round === 0
-        ? "📼 **Submitted.** You can replace it any time before the Round 0 deadline."
+        ? "📼 **Submitted.** You can replace it until a director has called it."
         : "📼 **Submitted.** That's the round done — feedback either way, whether or not you advance.",
     );
   }
@@ -501,6 +503,24 @@ async function runSubcommand(
     const dancer = userOption(interaction, "extend", "dancer");
     if (!dancer) return { content: "❌ Pick whose window." };
     const days = Number.parseInt(option(interaction, "extend", "days"), 10);
+    if (option(interaction, "extend", "what") === "run") {
+      const run = await extendRun(
+        env,
+        dancer,
+        days,
+        option(interaction, "extend", "reason"),
+        userId,
+        policy,
+        now,
+      );
+      if (!run.ok) return { content: `❌ ${run.reason}` };
+      const unix = Math.floor(new Date(run.ends!).getTime() / 1000);
+      return {
+        content:
+          `⏳ <@${dancer}>'s audition now runs to <t:${unix}:D> (<t:${unix}:R>), and ` +
+          `they've been told.` + (run.warning ? `\n⚠️ ${run.warning}` : ""),
+      };
+    }
     const result = await extendWindow(
       env,
       dancer,
@@ -1220,10 +1240,15 @@ export async function handleDiamondsComponent(
         // Not `said`: a held document must not be announced as sent, and the
         // held case is the normal one when you write before you've both
         // decided. So the two outcomes get two different sentences.
+        // Delivered is read off the record, not the warning: a document that
+        // went out can still carry one (their 60 days are up).
+        const delivered = result.ok && !!result.record.document?.deliveredAt;
         payload = !result.ok
           ? { content: `❌ ${result.reason}` }
-          : result.warning
-            ? { content: `📄 **Written for <@${dancer}>.**\n⚠️ ${result.warning}` }
+          : !delivered
+            ? { content: `📄 **Written for <@${dancer}>.**\n⚠️ ${result.warning ?? ""}` }
+            : result.warning
+              ? { content: `📄 **Sent to <@${dancer}>, verdict and all.**\n⚠️ ${result.warning}` }
             : {
                 content:
                   `📄 **Sent to <@${dancer}>, verdict and all.** That opens ` +
@@ -1300,6 +1325,13 @@ async function resultPreview(
 
   return {
     content:
+      // Said before sending, so the directors can extend first.
+      (round === 1 &&
+      (settled.outcome === "advanced" || settled.outcome === "practice") &&
+      runEndsAt(record, policy.runDays, new Date()) &&
+      new Date(runEndsAt(record, policy.runDays, new Date())!).getTime() <= Date.now()
+        ? `⚠️ ${lateWarning(record, 2, runEndsAt(record, policy.runDays, new Date())!, policy)}\n\n`
+        : "") +
       `**This is what <@${dancer}> will receive. Nothing has been sent yet.**` +
       `\n\n${resultMessage(record, round, settled, notes, ctx, new Date())}`,
     components: [
@@ -1688,7 +1720,7 @@ function feedbackModal(
               type: ComponentType.TEXT_INPUT,
               custom_id: DOC_GROWTH,
               style: TextInputStyle.PARAGRAPH,
-              label: `Opportunities to grow, one per line (max ${MAX_GROWTH_AREAS})`,
+              label: "Opportunities to grow, one per line (1 or more)",
               placeholder: "Keep it to what one piece in three days could show movement on.",
               max_length: MODAL_TEXT_LIMIT,
               required: true,

@@ -390,7 +390,8 @@ function violations(
   const outOfTime =
     !!before.expiredAt ||
     (!!ends && at.getTime() > new Date(ends).getTime() && !roundOf(before, 2).submittedAt);
-  if (outOfTime && auditionFinished(before) && !auditionFinished(after) && !["register", "add"].includes(step.name)) {
+  const allowed = ["register", "add"].includes(step.name);
+  if (outOfTime && auditionFinished(before) && !auditionFinished(after) && !allowed) {
     broke.push(`"${step.name}" reopened an audition whose ${POLICY.runDays} days were up`);
   }
 

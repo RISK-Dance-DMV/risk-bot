@@ -32,7 +32,7 @@ import {
   extendDeadline,
   voided,
 } from "../auditions/extensions";
-import { getDirectorIds } from "../config/directors";
+import { getDirectorIds, mentionDirectors } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import {
   addRole,
@@ -73,6 +73,8 @@ import {
   feedbackReady,
   feedbackSentOut,
   needsRound0Nudge,
+  needsStartHeadsUp,
+  windowState,
   needsReminder,
   roundOf,
   roundToScore,
@@ -537,6 +539,18 @@ export async function submit(
   const closed = closedFor(record, policy, now);
   if (closed) return closed;
 
+  // A cover is locked once the directors have started deciding on it, so their
+  // calls are about the video they actually watched. A director can still
+  // change it for them.
+  if (round === 0 && Object.keys(roundOf(record, 0).ballots ?? {}).length > 0) {
+    return {
+      ok: false,
+      reason:
+        "Your cover is locked — the directors have started deciding on it, so " +
+        "it can't be replaced now.",
+    };
+  }
+
   const entry = roundOf(record, round);
   // Round 0 has no window of its own — a cover is a thing you send when you
   // have one — so the only clock on it is the two months for the whole run.
@@ -698,7 +712,17 @@ async function postReviewCard(
     return record;
   }
 
-  const card = renderReview(env, record, round, policy);
+  // Mentions the directors on the new card — every submission is something for
+  // them to watch. Edits to the card later leave the line as it was.
+  const card = {
+    ...renderReview(env, record, round, policy),
+    ...(await mentionDirectors(
+      env,
+      round === 0 && record.cohort === "returning"
+        ? `<@${record.discordId}> is renewing — Round 0 to call.`
+        : `new Round ${round} submission from <@${record.discordId}>.`,
+    )),
+  };
 
   // Into their thread if this audition has one, otherwise a fresh card in the
   // channel with their thread started on it.
@@ -869,7 +893,7 @@ export async function assignPiece(
         ok: true,
         record: delivered.record,
         warning: delivered.reached
-          ? undefined
+          ? delivered.late
           : `Piece is up, but couldn't DM <@${discordId}> — so their feedback hasn't ` +
             `gone and Round 1 hasn't opened. Fix their DMs, then press their Round 0 ` +
             `verdict again to send it.`,
@@ -1071,6 +1095,8 @@ export async function grantExtension(
 
   const updated = withRound(record, round, {
     extension: { days: total, reason, by, at: now.toISOString() },
+    // A reopened window that closes empty again is worth telling them about.
+    lapseNotedAt: undefined,
     // The deadline reminder has to be able to fire again against the new close
     // time — otherwise an extension silently costs them their reminder.
     remindedAt: undefined,
@@ -1136,6 +1162,115 @@ export async function resendFeedback(
     return { ok: false, reason: `Couldn't DM <@${discordId}> — their DMs are closed.` };
   }
   return { ok: true, record };
+}
+
+/**
+ * A director giving a dancer more of their 60 days.
+ *
+ * The run doesn't close while a round waits on the directors, so a result can
+ * reach someone after their 60 days are up — and carrying on from there is
+ * the directors' explicit choice, made here. Days are added to the run's end
+ * as it stands, or counted from today if that end has already passed. An
+ * audition already closed for running out is reopened with `/diamonds add`.
+ */
+export async function extendRun(
+  env: Env,
+  discordId: string,
+  days: number,
+  reason: string,
+  by: string,
+  policy: DiamondsPolicy,
+  now: Date,
+): Promise<FlowResult & { ends?: string }> {
+  const record = await getRecord(env, discordId);
+  if (!record) return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
+  if (record.expiredAt) {
+    return {
+      ok: false,
+      reason:
+        `<@${discordId}>'s audition already closed for running out of time. ` +
+        `\`/diamonds add\` puts them back on with a fresh ${policy.runDays} days.`,
+    };
+  }
+  if (auditionFinished(record)) {
+    return { ok: false, reason: `<@${discordId}>'s audition has finished, so there's no run to extend.` };
+  }
+  if (!Number.isInteger(days) || days < 1) return { ok: false, reason: "Give a whole number of days." };
+  if (!reason.trim()) return { ok: false, reason: "Give a reason — it's kept on the record." };
+  if (!record.registeredAt) {
+    return { ok: false, reason: `<@${discordId}> has no ${policy.runDays}-day clock to extend.` };
+  }
+
+  // Counted from today when the run has already ended, so "7 days" always
+  // means seven days they can use — never an end date that's already gone.
+  const ended = runEndsAt(record, policy.runDays, now)!;
+  const behind = Math.max(0, Math.ceil((now.getTime() - new Date(ended).getTime()) / (24 * 60 * 60 * 1000)));
+  const updated: DiamondsRecord = {
+    ...record,
+    runExtensions: [
+      ...(record.runExtensions ?? []),
+      { days: days + behind, reason: reason.trim(), by, at: now.toISOString() },
+    ],
+    // A new end means the ten-days-left warning can matter again.
+    runWarnedAt: undefined,
+  };
+  await putRecord(env, updated);
+
+  const ends = runEndsAt(updated, policy.runDays, now)!;
+  const unix = Math.floor(new Date(ends).getTime() / 1000);
+  const reached = await sendDirectMessage(env, discordId, {
+    content:
+      `⏳ **A director has given you more time** — your audition now runs to ` +
+      `<t:${unix}:D> (<t:${unix}:R>).`,
+  });
+  return {
+    ok: true,
+    record: updated,
+    ends,
+    warning: reached ? undefined : `Couldn't DM <@${discordId}>.`,
+  };
+}
+
+/**
+ * Said to the director when a "you're through" result reaches someone whose
+ * 60 days are already up: they can't start the next round until someone
+ * extends them.
+ */
+function pastTheirRun(record: DiamondsRecord, next: Round, policy: DiamondsPolicy, now: Date): string | undefined {
+  const ends = runEndsAt(record, policy.runDays, now);
+  if (!ends || new Date(ends).getTime() > now.getTime()) return undefined;
+  return lateWarning(record, next, ends, policy);
+}
+
+/**
+ * When the daily sweep is next scheduled: 13:40 UTC, per
+ * .github/workflows/diamonds-daily.yml. GitHub often runs it later, so this is
+ * the earliest it can close anything, which is what a warning should name.
+ */
+export function nextSweepUnix(now: Date): number {
+  const next = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 13, 40),
+  );
+  if (next.getTime() <= now.getTime()) next.setUTCDate(next.getUTCDate() + 1);
+  return Math.floor(next.getTime() / 1000);
+}
+
+/** The words for that warning, shared with the read-back before sending. */
+export function lateWarning(
+  record: DiamondsRecord,
+  next: Round,
+  ends: string,
+  policy: DiamondsPolicy,
+): string {
+  return (
+    `<@${record.discordId}>'s ${policy.runDays} days ended ` +
+    `<t:${Math.floor(new Date(ends).getTime() / 1000)}:D>, so they can't start ` +
+    `Round ${next} yet. **Give them more time before the next daily sweep ` +
+    `(<t:${nextSweepUnix(new Date())}:R> at the earliest), or their audition closes:** ` +
+    `\`/diamonds extend dancer:@them days:7 ` +
+    `what:Their 60 days\` (days count from today). If it closes first, ` +
+    `\`/diamonds add\` puts them back with a fresh ${policy.runDays} days.`
+  );
 }
 
 /**
@@ -1279,7 +1414,7 @@ export async function fileFeedback(
     ok: true,
     record: delivered.record,
     warning: delivered.reached
-      ? undefined
+      ? delivered.late
       : `Written, but couldn't DM <@${discordId}> — saved as undelivered, so ` +
         `Round 1 has **not** opened for them. Details in ` +
         `#${env.CH_DIRECTORS_CONFIRMATION}; file it again once their DMs are open.`,
@@ -1303,7 +1438,7 @@ async function deliverDocument(
   record: DiamondsRecord,
   policy: DiamondsPolicy,
   at: string,
-): Promise<{ record: DiamondsRecord; reached: boolean }> {
+): Promise<{ record: DiamondsRecord; reached: boolean; late?: string }> {
   const doc = record.document!;
   const settled = settleRound(record, 0, policy);
   const passed = settled?.outcome === "passed";
@@ -1322,6 +1457,7 @@ async function deliverDocument(
         : feedbackRefused(written, policy.windowDays),
   );
   if (!reached) return { record, reached };
+  const carriesOn = settled?.outcome === "passed" || settled?.outcome === "practice";
   return {
     record: withRound(
       {
@@ -1332,6 +1468,7 @@ async function deliverDocument(
       { resultSentAt: at, outcome: settled?.outcome, outcomeAt: at },
     ),
     reached: true,
+    late: carriesOn ? pastTheirRun(record, 1, policy, new Date(at)) : undefined,
   };
 }
 
@@ -1367,13 +1504,13 @@ export async function takePractice(
   if (record.withdrawnAt) {
     return { ok: false, reason: "You've withdrawn from this audition, so there's nothing to carry on." };
   }
-  const ends = runEndsAt(record, policy.runDays, now);
-  if (record.expiredAt || (ends && now.getTime() > new Date(ends).getTime())) {
+  // Only an audition that has actually been closed for running out of time.
+  if (record.expiredAt) {
     return {
       ok: false,
       reason:
-        `Your ${policy.runDays} days for this audition are up, so there's no time ` +
-        `left to dance the rest of it — practice or otherwise.`,
+        `Your ${policy.runDays} days for this audition ran out, so there's no ` +
+        `time left to dance the rest of it — practice or otherwise.`,
     };
   }
 
@@ -1387,6 +1524,20 @@ export async function takePractice(
       reason:
         "That offer goes with a round we didn't take through, and you haven't " +
         "got one. Nothing to do here.",
+    };
+  }
+
+  // Only within their run. Past the end, carrying on is the directors' call:
+  // they extend the 60 days first. No run deadline at all (an old record with
+  // no registration date, or the run switched off) means no cutoff.
+  const ends = runEndsAt(record, policy.runDays, now);
+  if (ends && now.getTime() > new Date(ends).getTime()) {
+    return {
+      ok: false,
+      reason:
+        `Your ${policy.runDays} days for this audition are up, so there's no time ` +
+        `left to dance the rest of it. If you'd like to, ask a director — they can ` +
+        `give you more time.`,
     };
   }
 
@@ -1840,10 +1991,9 @@ export async function runDiamondsSweep(
     // final 24 hours, exactly when the closing reminder fires. Found in review.
     const record = (await getRecord(env, listed.discordId)) ?? listed;
 
-    // Withdrawing takes you off the audition, not out of Diamonds. So the round
-    // reminders stop and the renewal notice does not — a member who dropped a
-    // re-audition is the single person most likely to reach their enforcement
-    // date, and silence is what would take them there.
+    // Withdrawing takes you off the audition, not out of Diamonds: round
+    // reminders and renewal reminders both stop, and the membership still ends
+    // on its date.
     const quiet = !!record.withdrawnAt;
 
     // Carried forward rather than re-read: writing the second round from the
@@ -1908,11 +2058,53 @@ export async function runDiamondsSweep(
         continue;
       }
 
-      // Two messages used to sit here: "you said you'd start today", and "your
-      // piece has been waiting ten days". Both are gone. The 60-day clock
-      // reminds people on its own schedule and does it once; a bot that also
-      // chases you about a date you volunteered, and again about a piece you
-      // haven't got round to, is three messages for one fact.
+      // A piece they've had for a while and not started. Once, counted from
+      // when the piece actually reached them.
+      if (
+        needsStartHeadsUp(current, round, policy.headsUpDays, now) &&
+        !runExpired(current, policy.runDays, now, policy.windowDays)
+      ) {
+        const ends = runEndsAt(current, policy.runDays, now);
+        const endsUnix = ends ? Math.floor(new Date(ends).getTime() / 1000) : undefined;
+        await sendDirectMessage(env, current.discordId, {
+          content:
+            `**Round ${round} — your piece is waiting.** You've had it ` +
+            `${policy.headsUpDays} days and haven't started yet. Your ` +
+            `${policy.windowDays}-day window opens when you press **Start** on your ` +
+            `panel, or run \`/diamonds start\`.` +
+            (endsUnix ? `\nYour audition's ${policy.runDays} days run to <t:${endsUnix}:D>.` : ""),
+        });
+        current = withRound(current, round, { startHeadsUpAt: now.toISOString() });
+        current = await putPatched(env, saved, current);
+        saved = current;
+        headsUp += 1;
+        spoke = true;
+        continue;
+      }
+    }
+
+    // A window that closed with nothing in. The dancer can't reopen it; the
+    // directors can, with \`/diamonds extend\`, but only if they know. Told once.
+    // Only for an audition still running: an expired or finished one can't be
+    // reopened, so the note would point at a command that refuses — and on the
+    // first sweep it would have fired for every old closed audition at once.
+    if (
+      !quiet &&
+      !auditionFinished(current) &&
+      !runExpired(current, policy.runDays, now, policy.windowDays)
+    ) {
+      for (const round of [1, 2] as Round[]) {
+        const entry = roundOf(current, round);
+        if (entry.lapseNotedAt || windowState(entry, policy.windowDays, now) !== "lapsed") continue;
+        await alertDirectors(
+          env,
+          `⌛ <@${current.discordId}>'s **Round ${round}** window closed with nothing ` +
+            `submitted. \`/diamonds extend\` reopens it if you want to give them more time.`,
+        );
+        current = withRound(current, round, { lapseNotedAt: now.toISOString() });
+        current = await putPatched(env, saved, current);
+        saved = current;
+      }
     }
 
     // On the list with no cover in.
@@ -2069,7 +2261,10 @@ export async function runDiamondsSweep(
     // Last, and behind `spoke`, because everything above means they are already
     // mid-audition: a person who is being reminded to submit does not also need
     // telling that failing to re-audition will remove them.
-    if (!spoke) {
+    //
+    // Not after withdrawing, either: someone who dropped their renewal audition
+    // knows where they stand, and the role still comes off on their date.
+    if (!spoke && !current.withdrawnAt) {
       const due = noticeDue(current, policy.noticeDays, now);
       if (due && !(await judgesDiamonds(env, judgeRole, current.discordId))) {
         await sendDirectMessage(
@@ -2112,8 +2307,8 @@ export async function runDiamondsSweep(
       env,
       `⏰ **${overdue.length} waiting on a ballot longer than the ` +
         `${policy.reviewMaxDays} days we promise:**\n${lines.join("\n")}\n` +
-        `Their ${policy.runDays} days keep running while they wait, so this is the ` +
-        `thing most likely to cost somebody an audition they'd have finished. ` +
+        `Review time counts toward their ${policy.runDays} days, so a slow ` +
+        `decision leaves them less time for the next round. ` +
         `\`/diamonds roster\` has the rest.`,
     );
   }
@@ -2334,6 +2529,7 @@ export async function scoreRound(
     if (ready.ok) {
       const delivered = await deliverDocument(env, updated, policy, now.toISOString());
       updated = delivered.record;
+      if (delivered.late) warning = delivered.late;
       if (!delivered.reached) {
         warning =
           `Round 0 is decided, but couldn't DM <@${discordId}> — so nothing has ` +
@@ -2678,12 +2874,13 @@ async function sendResultUnlocked(
     };
   }
 
-  const updated = withRound(promoted, round, {
+  const resulted = withRound(promoted, round, {
     outcome: settled.outcome,
     outcomeAt: at,
     resultSentAt: at,
     scoredAgainst: settled.against,
   });
+  const updated: DiamondsRecord = resulted;
   await putRecord(env, updated);
   await refreshReviewCard(env, updated, round, policy);
 
@@ -2700,9 +2897,16 @@ async function sendResultUnlocked(
     round,
     outcome: settled.outcome,
     warning:
-      passed && !roleAdded
-        ? `The result went out, but **the Diamonds role didn't go on** — usually ` +
-          `the bot's role sits below it in Server Settings → Roles. Add it by hand.`
-        : undefined,
+      [
+        passed && !roleAdded
+          ? `The result went out, but **the Diamonds role didn't go on** — usually ` +
+            `the bot's role sits below it in Server Settings → Roles. Add it by hand.`
+          : undefined,
+        round === 1 && (settled.outcome === "advanced" || settled.outcome === "practice")
+          ? pastTheirRun(updated, 2, policy, now)
+          : undefined,
+      ]
+        .filter(Boolean)
+        .join("\n") || undefined,
   };
 }

@@ -421,8 +421,8 @@ describe("the returning-member document", () => {
     if (!check.ok) expect(check.reason).toContain("three evident strengths");
   });
 
-  it("refuses four growth areas and refuses none", () => {
-    expect(validateDocument({ ...good, growthAreas: ["a", "b", "c", "d"] }).ok).toBe(false);
+  it("needs at least one growth area, with no upper limit", () => {
+    expect(validateDocument({ ...good, growthAreas: ["a", "b", "c", "d"] }).ok).toBe(true);
     expect(validateDocument({ ...good, growthAreas: [] }).ok).toBe(false);
   });
 

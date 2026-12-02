@@ -385,9 +385,10 @@ function roundZeroPanel(
         `${head}\n✅ **Submitted** ${when(entry.submittedAt)}.\n${entry.submissionUrl ?? ""}\n\n` +
         `We'll come back to you within **${ctx.reviewMinDays}–${ctx.reviewMaxDays} days** with ` +
         `written feedback and whether you're through to Round 1 — one message, ` +
-        `both things. You can still replace this until we do: the last one in is ` +
-        `the one we watch.`,
-      components: row(BUTTON.cover(false)),
+        `both things. You can replace it until one of us has called it; after ` +
+        `that it's locked.`,
+      // Offered only while it can still be replaced.
+      components: Object.keys(entry.ballots ?? {}).length > 0 ? [] : row(BUTTON.cover(false)),
     };
   }
 
