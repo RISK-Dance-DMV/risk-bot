@@ -69,6 +69,7 @@ import {
   noticeDue,
   reAudition,
   documentReady,
+  isPractice,
   feedbackRevealed,
   feedbackReady,
   feedbackSentOut,
@@ -837,7 +838,7 @@ export async function assignPiece(
     return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
   }
 
-  // **The piece goes up before the feedback goes out, and sends it.**
+  // **The piece goes up before the feedback goes out, and goes out inside it.**
   //
   // The ordering used to be the other way round, and it put the dancer in a
   // state nobody wanted: reading the document opened Round 1, so a read that
@@ -905,23 +906,23 @@ export async function assignPiece(
   // The card's "Now" line moves from waiting on a piece to the piece being up.
   if (!held) await refreshCurrentCard(env, updated, policy);
 
-  // The held document, if this call is what unblocked it. One message rather
-  // than two: the notice is the thing that tells them there's a piece, and a
-  // separate "your piece is up" beside it would be the same news twice.
+  // The held document, if this call is what it was waiting for. It doesn't go
+  // from here: Round 0 is read back and sent from its card like every other
+  // round, and the piece goes out inside that one message.
   if (held) {
+    await refreshCurrentCard(env, updated, policy);
     const ready = documentReady(updated, policy.minScores);
     if (ready.ok) {
-      const delivered = await deliverDocument(env, updated, policy, now.toISOString());
-      await putRecord(env, delivered.record);
-      await refreshCurrentCard(env, delivered.record, policy);
       return {
         ok: true,
-        record: delivered.record,
-        warning: delivered.reached
-          ? delivered.late
-          : `Piece is up, but couldn't DM <@${discordId}> — so their feedback hasn't ` +
-            `gone and Round 1 hasn't opened. Fix their DMs, then press their Round 0 ` +
-            `verdict again to send it.`,
+        record: updated,
+        warning:
+          (settleRound(updated, 0, policy)?.outcome === "failed"
+            ? `Piece saved, but their Round 0 is a fail, so the piece doesn't go ` +
+              `out with it. `
+            : `Piece saved. <@${discordId}> hasn't been told yet — it goes out ` +
+              `inside their Round 0 result. `) +
+          `Round 0 is ready: *Read back & send* on their card.`,
       };
     }
   }
@@ -1355,7 +1356,7 @@ export async function extendWindow(
 /* -------------------------------------------------------------------------- */
 
 /**
- * Write someone's Round 0 feedback, and it goes out at once.
+ * Write someone's Round 0 feedback. Saved only: it goes out from the card's Read back & send.
  *
  * **Both cohorts.** A newcomer's is written against the cover they submitted, a
  * returning Diamond's against their season — one path, because delivering it is
@@ -1418,33 +1419,46 @@ export async function fileFeedback(
     },
   };
 
-  // Held rather than refused when Round 0 hasn't been decided. The useful
-  // moment to write this is while you're watching, which is not necessarily
-  // after you've both called it — so it waits, and `scoreRound` sends it the
-  // moment the second verdict lands.
+  // Saved, never sent from here. Round 0 is read back and sent from its card
+  // like Rounds 1 and 2, so a director sees exactly what goes before it goes.
   const ready = documentReady(written, policy.minScores);
-  if (!ready.ok) {
-    await putMerged(env, record, written, by);
-    // The card says whether the document exists, so it changes here too — a
-    // held document is the state a director most needs to see from across the
-    // channel.
-    await refreshReviewCard(env, written, 0, policy);
-    return { ok: true, record: written, warning: ready.reason };
-  }
-
-  const delivered = await deliverDocument(env, written, policy, at);
-  delivered.record = await putMerged(env, record, delivered.record, by);
-  await refreshReviewCard(env, delivered.record, 0, policy);
-  if (!delivered.reached) await dmClosed(env, discordId, "their Round 0 result");
+  const saved = await putMerged(env, record, written, by);
+  await refreshReviewCard(env, saved, 0, policy);
   return {
     ok: true,
-    record: delivered.record,
-    warning: delivered.reached
-      ? delivered.late
-      : `Written, but couldn't DM <@${discordId}> — saved as undelivered, so ` +
-        `Round 1 has **not** opened for them. Details in ` +
-        `#${env.CH_DIRECTORS_CONFIRMATION}; file it again once their DMs are open.`,
+    record: saved,
+    warning: ready.ok ? `Round 0 is ready to go: press **Read back & send** on their card to ` +
+          `read it as they will, then send it.` : ready.reason,
   };
+}
+
+/**
+ * Round 0's result exactly as the dancer gets it — the read-back shows this,
+ * and the send sends this, so the two can't drift apart.
+ *
+ * Both get the whole document. Nothing a dancer is owed sits behind a click,
+ * and the feedback is owed either way — what differs is what comes after it:
+ * a pass has a button to the next round, a fail has one to practice.
+ */
+export function roundZeroMessage(record: DiamondsRecord, policy: DiamondsPolicy): MessagePayload {
+  const doc = record.document!;
+  const outcome = settleRound(record, 0, policy)?.outcome;
+  const written = feedbackMessage(doc.content, doc.strengths, doc.growthAreas);
+  return outcome === "passed"
+    ? feedbackArrived(written, policy.windowDays)
+    : outcome === "practice"
+      ? feedbackPractice(written, policy.windowDays)
+      : feedbackRefused(written, policy.windowDays);
+}
+
+/** What a Round 0 read-back promised: the call, and every word of the feedback. */
+export function roundZeroDigest(record: DiamondsRecord, policy: DiamondsPolicy): string {
+  const doc = record.document;
+  return readBackDigest(
+    0,
+    settleRound(record, 0, policy)?.outcome ?? "",
+    doc ? [doc.content, ...doc.strengths, "/", ...doc.growthAreas].join("\n") : "",
+  );
 }
 
 /**
@@ -1467,21 +1481,7 @@ async function deliverDocument(
 ): Promise<{ record: DiamondsRecord; reached: boolean; late?: string }> {
   const doc = record.document!;
   const settled = settleRound(record, 0, policy);
-  const passed = settled?.outcome === "passed";
-
-  // Both get the whole document. Nothing a dancer is owed sits behind a click,
-  // and the feedback is owed either way — what differs is what comes after it:
-  // a pass has a button to the next round, a fail has one to practice.
-  const written = feedbackMessage(doc.content, doc.strengths, doc.growthAreas);
-  const reached = await sendDirectMessage(
-    env,
-    record.discordId,
-    passed
-      ? feedbackArrived(written, policy.windowDays)
-      : settled?.outcome === "practice"
-        ? feedbackPractice(written, policy.windowDays)
-        : feedbackRefused(written, policy.windowDays),
-  );
+  const reached = await sendDirectMessage(env, record.discordId, roundZeroMessage(record, policy));
   if (!reached) return { record, reached };
   const carriesOn = settled?.outcome === "passed" || settled?.outcome === "practice";
   return {
@@ -2545,34 +2545,18 @@ export async function scoreRound(
 
   const withBallot: DiamondsRecord = withRound(record, round, {
     ballots: { ...(roundOf(record, round).ballots ?? {}), [by]: ballot },
+    // A new score means a new decision: "pass anyway" was about the old one.
+    ...(round === 1 && roundOf(record, 1).passAnyway ? { passAnyway: undefined } : {}),
   });
 
   const counted = tally(roundOf(withBallot, round), policy.minScores);
   const splits = ballotSplits(roundOf(withBallot, round));
-
-  // Round 0's result is its feedback document — one message, verdict and
-  // reasons together — so settling it and sending it are the same event, and
-  // it goes the moment the second verdict lands. The other half of the pair:
-  // a document written before either of you had decided has been waiting for
-  // exactly this.
+  // Round 0 no longer sends itself when the second verdict lands: it's read
+  // back and sent from the card like the other rounds. This only says what's
+  // still holding it, or that it's ready.
   let updated = withBallot;
   let warning: string | undefined;
-  if (round === 0 && !updated.rounds[0]?.resultSentAt) {
-    const ready = documentReady(updated, policy.minScores);
-    if (ready.ok) {
-      const delivered = await deliverDocument(env, updated, policy, now.toISOString());
-      updated = delivered.record;
-      if (delivered.late) warning = delivered.late;
-      if (!delivered.reached) {
-        warning =
-          `Round 0 is decided, but couldn't DM <@${discordId}> — so nothing has ` +
-          `been said to them and Round 1 has **not** opened. Fix their DMs and ` +
-          `file the feedback again.`;
-      }
-    } else if (counted.complete) {
-      warning = ready.reason;
-    }
-  }
+  // (The ballot receipt says what's next for Round 0, so no warning here.)
 
   updated = await putMerged(env, record, updated, by);
   await refreshReviewCard(env, updated, round, policy);
@@ -2585,6 +2569,57 @@ export async function scoreRound(
     settled: settleRound(updated, round, policy),
     warning,
   };
+}
+
+/**
+ * Moving someone on to Round 2 although Round 1 missed the standard — or
+ * taking that back. Either director, any time before the result is sent.
+ *
+ * Recorded against the score it was decided on, so a rescore undoes it rather
+ * than carrying it over to numbers nobody looked at. Nothing goes to the
+ * dancer from here: the result still goes out through Read back & send, which
+ * now reads as a pass that tells them the standard is still to meet.
+ */
+export async function setPassAnyway(
+  env: Env,
+  discordId: string,
+  by: string,
+  on: boolean,
+  policy: DiamondsPolicy,
+  now: Date,
+): Promise<FlowResult> {
+  const record = await getRecord(env, discordId);
+  if (!record) return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
+
+  if (roundToScore(record, policy.minScores) !== 1) {
+    return { ok: false, reason: `<@${discordId}> has no Round 1 waiting on a decision.` };
+  }
+  const entry = roundOf(record, 1);
+  if (isPractice(record, 1)) {
+    return { ok: false, reason: "This is a practice round — there's nothing to pass." };
+  }
+  const counted = tally(entry, policy.minScores);
+  if (!on) {
+    if (!entry.passAnyway) return { ok: false, reason: "There's no pass anyway to undo." };
+    const cleared = withRound(record, 1, { passAnyway: undefined });
+    const saved = await putMerged(env, record, cleared, by);
+    await refreshReviewCard(env, saved, 1, policy);
+    return { ok: true, record: saved };
+  }
+  const plain = settleRound({ ...record, rounds: { ...record.rounds, 1: { ...entry, passAnyway: undefined } } }, 1, policy);
+  if (!plain || counted.targetScore === undefined) {
+    return { ok: false, reason: "Both scores have to be in first." };
+  }
+  if (plain.outcome === "advanced") {
+    return { ok: false, reason: `<@${discordId}> met the standard, so they're through already.` };
+  }
+
+  const updated = withRound(record, 1, {
+    passAnyway: on ? { by, at: now.toISOString(), after: counted.targetScore } : undefined,
+  });
+  const saved = await putMerged(env, record, updated, by);
+  await refreshReviewCard(env, saved, 1, policy);
+  return { ok: true, record: saved };
 }
 
 /**
@@ -2674,10 +2709,29 @@ async function putMerged(
   for (const round of [0, 1, 2] as Round[]) {
     const mine = roundOf(ours, round);
     const theirs = roundOf(fresh, round);
+    // A result sent while we were working is final: never write back over it
+    // with a copy that doesn't know it went.
+    if (theirs.resultSentAt && !mine.resultSentAt) {
+      merged.rounds[round] = theirs;
+      // And what that send wrote beside the round: membership, the document.
+      for (const key of ["memberSince", "enforcedAt", "renewalNoticedAt", "lapsedAt", "document"] as const) {
+        (merged as unknown as Record<string, unknown>)[key] = fresh[key];
+      }
+      continue;
+    }
     const ballots = othersInto(mine.ballots, theirs.ballots, by);
     const feedback = othersInto(mine.feedback, theirs.feedback, by);
-    if (ballots !== mine.ballots || feedback !== mine.feedback) {
-      merged.rounds[round] = { ...mine, ballots, feedback };
+    // Pass anyway set or cleared by someone else, when we didn't touch it.
+    const was = roundOf(before, round).passAnyway;
+    // A ballot of ours that changed cancels it, whoever set it.
+    const rescored = round === 1 && mine.ballots?.[by] !== roundOf(before, round).ballots?.[by];
+    const passAnyway = rescored
+      ? undefined
+      : mine.passAnyway === was
+        ? theirs.passAnyway
+        : mine.passAnyway;
+    if (ballots !== mine.ballots || feedback !== mine.feedback || passAnyway !== mine.passAnyway) {
+      merged.rounds[round] = { ...mine, ballots, feedback, passAnyway };
     }
   }
   if (ours.document === before.document && fresh.document !== before.document) {
@@ -2743,6 +2797,16 @@ export interface ReadBack {
 
 export { readBackDigest };
 
+/**
+ * The outcome as the read-back saw it. A pass anyway reads differently from an
+ * advance on merit — the message carries a paragraph the other doesn't — so it
+ * counts as a different outcome here. Other outcomes are unchanged, so read-backs
+ * already open still match.
+ */
+export function outcomeRead(settled: Settled): string {
+  return settled.passedAnyway ? "advanced-anyway" : settled.outcome;
+}
+
 async function sendResultUnlocked(
   env: Env,
   discordId: string,
@@ -2758,16 +2822,40 @@ async function sendResultUnlocked(
   }
 
   const round = roundToScore(record, policy.minScores);
-  if (round === undefined || round === 0) {
+  if (round === undefined) {
+    return { ok: false, reason: `Nothing of <@${discordId}>'s is waiting on a result.` };
+  }
+
+  // Round 0: its result is the feedback document, verdict and reasons in one
+  // message. Sent from here, after a read-back, like the other two rounds.
+  if (round === 0) {
+    const ready = documentReady(record, policy.minScores);
+    if (!ready.ok) return { ok: false, reason: ready.reason };
+    if (expected && (expected.round !== 0 || expected.digest !== roundZeroDigest(record, policy))) {
+      return {
+        ok: false,
+        reason: readBackStale(`<@${discordId}>'s Round 0 result`, "Read back & send"),
+      };
+    }
+    const delivered = await deliverDocument(env, record, policy, now.toISOString());
+    if (!delivered.reached) {
+      await dmClosed(env, discordId, "their Round 0 result");
+      return {
+        ok: false,
+        reason:
+          `Couldn't DM <@${discordId}>, so nothing has been recorded as sent and ` +
+          `Round 1 hasn't opened. Details in #${env.CH_DIRECTORS_CONFIRMATION}; ` +
+          `press **Read back & send** again once their DMs are open.`,
+      };
+    }
+    await putRecord(env, delivered.record);
+    await refreshCurrentCard(env, delivered.record, policy);
     return {
-      ok: false,
-      reason:
-        round === 0
-          ? `Round 0 sends itself. Its result **is** their feedback document — ` +
-            `one message, verdict and reasons together — so it goes the moment ` +
-            `it's written and you've both called it. Write it with ` +
-            `\`/diamonds feedback\`.`
-          : `Nothing of <@${discordId}>'s is waiting on a result.`,
+      ok: true,
+      record: delivered.record,
+      round: 0,
+      outcome: roundOf(delivered.record, 0).outcome,
+      warning: delivered.late,
     };
   }
 
@@ -2806,7 +2894,7 @@ async function sendResultUnlocked(
   // read. A preview from an earlier round would send whichever round was
   // current. Both now refuse and ask for a fresh read-back.
   if (expected) {
-    const digest = readBackDigest(round, settled.outcome, written);
+    const digest = readBackDigest(round, outcomeRead(settled), written);
     if (expected.round !== round || expected.digest !== digest) {
       return {
         ok: false,
@@ -2912,6 +3000,8 @@ async function sendResultUnlocked(
     outcomeAt: at,
     resultSentAt: at,
     scoredAgainst: settled.against,
+    // Kept only when it's what decided this result, so the sent card can say so.
+    ...(round === 1 && !settled.passedAnyway ? { passAnyway: undefined } : {}),
   });
   const updated: DiamondsRecord = resulted;
   await putRecord(env, updated);

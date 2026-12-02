@@ -86,6 +86,8 @@ import {
   runDiamondsSweep,
   scoreRound,
   sendResult,
+  setPassAnyway,
+  roundZeroDigest,
   startWindow,
   submit,
   takePractice,
@@ -221,8 +223,17 @@ function progressStep(env: Env, r: Rand, now: Date, dancer: string, record: Diam
         run: () => assignPiece(env, dancer, 1, "https://piece.example/1", { note: "elbows collapse", before: r.int(2, 6) }, TIMELINE, POLICY, now),
       };
     }
+    // Round 0 is read back and sent like the others once it's ready.
+    // Usually through a read-back, as the card does it, so the digest check runs.
+    if (owed === 0) {
+      const expected = r.chance(0.7) ? { round: 0 as Round, digest: roundZeroDigest(record, POLICY) } : undefined;
+      return { name: "send", who: dancer, run: () => sendResult(env, dancer, DIRECTORS, CTX, POLICY, now, expected) };
+    }
     if (owed > 0 && !entry.feedback?.[director]) {
       return { name: "note", who: dancer, run: () => noteRound(env, dancer, director, "Clean lines.", POLICY, now) };
+    }
+    if (owed === 1 && r.chance(0.3)) {
+      return { name: "pass anyway", who: dancer, run: () => setPassAnyway(env, dancer, director, true, POLICY, now) };
     }
     if (owed > 0) return { name: "send", who: dancer, run: () => sendResult(env, dancer, DIRECTORS, CTX, POLICY, now) };
   }
@@ -294,6 +305,7 @@ function chooseStep(env: Env, r: Rand, now: Date): Step {
     [3, { name: "note", who: dancer, run: () => noteRound(env, dancer, director, "Clean lines.", POLICY, now) }],
     [3, { name: "feedback", who: dancer, run: () => fileFeedback(env, dancer, DOC, director, TIMELINE, POLICY, now) }],
     [4, { name: "send", who: dancer, run: () => sendResult(env, dancer, DIRECTORS, CTX, POLICY, now) }],
+    [2, { name: "pass anyway", who: dancer, run: () => setPassAnyway(env, dancer, director, r.chance(0.8), POLICY, now) }],
   ];
   const total = options.reduce((sum, [weight]) => sum + weight, 0);
   let roll = r.next() * total;
@@ -471,6 +483,9 @@ async function play(seed: number): Promise<{ seed: number; trail: string[]; brok
       const key = `${dm.to}:${auditionNo(await getRecord(env, dm.to))}:${round}`;
       sent.set(key, (sent.get(key) ?? 0) + 1);
       if (sent.get(key)! > 1) broke.push(`dancer ${dm.to.slice(-1)}: Round ${round} result DMed twice`);
+      // 13. Results only ever go out from a director's Send — nothing else
+      // (feedback, a verdict, a piece) sends one.
+      if (step.name !== "send") broke.push(`"${step.name}" sent a Round ${round} result; only Send may`);
     }
 
     if (broke.length > 0) return { seed, trail, broke };

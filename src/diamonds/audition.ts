@@ -217,6 +217,13 @@ export interface RoundRecord {
    */
   ballots?: Record<string, Ballot>;
   /**
+   * Round 1 only: the directors moving someone on to Round 2 although they
+   * missed the standard. Tied to the score it was decided on — if anyone
+   * rescores, it no longer applies and the round reads as missed again, so it
+   * can't quietly carry over to numbers nobody looked at.
+   */
+  passAnyway?: { by: string; at: string; after: number };
+  /**
    * One director's note on this round, keyed by their id. Rounds 1 and 2.
    *
    * Written **before or after** their ballot, whenever suits — rank 12 works
@@ -1818,6 +1825,13 @@ export interface Settled {
   advancement?: Advancement;
   /** Round 2 only: what the scores were judged against. */
   against?: { bar: number; floor: number; weights: Weights };
+  /** Round 1 only: advanced because the directors passed them anyway. */
+  passedAnyway?: boolean;
+}
+
+/** Whether a "pass anyway" still applies: set, and decided on today's score. */
+export function passAnywayHolds(entry: RoundRecord, targetScore: number | undefined): boolean {
+  return !!entry.passAnyway && targetScore !== undefined && entry.passAnyway.after === targetScore;
 }
 
 /**
@@ -1845,7 +1859,8 @@ export function roundToScore(
   // result has gone out.
   const zero = roundOf(record, 0);
   const zeroReady = record.cohort === "returning" || !!zero.submittedAt;
-  if (zeroReady && !zero.resultSentAt) return 0;
+  // Either mark means it went out: older records carry only the document's.
+  if (zeroReady && !zero.resultSentAt && !record.document?.deliveredAt) return 0;
 
   for (const round of [1, 2] as Round[]) {
     const entry = roundOf(record, round);
@@ -1900,6 +1915,7 @@ export function settleRound(
       outcome: entry.outcome,
       against: entry.scoredAgainst,
       ...(advancement ? { advancement: { ...advancement, advanced: entry.outcome === "advanced" } } : {}),
+      ...(round === 1 && entry.outcome === "advanced" && entry.passAnyway ? { passedAnyway: true } : {}),
     };
   }
 
@@ -1934,6 +1950,9 @@ export function settleRound(
     // card can send it as a fail, or carry them into Round 2 as practice. Both
     // used to be the same thing called "practice", which meant the audition was
     // over and nobody could tell.
+    if (!advancement.advanced && passAnywayHolds(entry, counted.targetScore)) {
+      return { outcome: "advanced", advancement, passedAnyway: true };
+    }
     return {
       outcome: advancement.advanced ? "advanced" : "failed",
       advancement,
@@ -2002,6 +2021,13 @@ export function documentReady(record: DiamondsRecord, minScores: number): Check 
   if (!record.document) {
     return { ok: false, reason: "Nothing written yet." };
   }
+  // Already out — older records mark it on the document only.
+  if (record.document.deliveredAt || roundOf(record, 0).resultSentAt) {
+    return { ok: false, reason: "Round 0's result has already been sent." };
+  }
+  if (record.withdrawnAt || record.expiredAt) {
+    return { ok: false, reason: "Their audition has finished, so there's nothing to send." };
+  }
   // Practice has no verdict to wait for, so the document *is* the whole of
   // Round 0 for them and goes as soon as it's written.
   if (isPractice(record, 0)) return { ok: true };
@@ -2011,16 +2037,17 @@ export function documentReady(record: DiamondsRecord, minScores: number): Check 
     return {
       ok: false,
       reason:
-        "Written, but held: it goes out with the verdict, and Round 0 isn't " +
-        "decided yet. It sends itself the moment both of you have called it.",
+        "Written, and waiting on the verdict: it goes out with it, so it can be " +
+        "sent once both of you have called it.",
     };
   }
   if (counted.verdict === "split") {
     return {
       ok: false,
       reason:
-        "Written, but held: one of you has this as a pass and the other as a " +
-        "fail. Nothing settles on a split — talk it through and rescore.",
+        "Written, but split: one of you has this as a pass and the other as a " +
+        "fail. Nothing goes out on a split — talk it through, and one of you " +
+        "changes your call.",
     };
   }
 
@@ -2038,7 +2065,8 @@ export function documentReady(record: DiamondsRecord, minScores: number): Check 
       ok: false,
       reason:
         "Written, and you've both called it a pass — held until their Round 1 " +
-        "piece is up, so the two arrive together. `/diamonds assign` sends it.",
+        "piece is up, so the two arrive together. Put it up with `/diamonds " +
+        "assign`, then read back & send.",
     };
   }
   return { ok: true };

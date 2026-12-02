@@ -138,6 +138,8 @@ import {
   readBackDigest,
   scoreRound,
   sendResult,
+  setPassAnyway,
+  roundZeroDigest,
   startWindow,
   submit,
   takePractice,
@@ -1991,7 +1993,7 @@ describe("starting a window", () => {
     // because the verdict travels out inside it.
     const held = await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, joined);
     expect(held.ok).toBe(true);
-    expect(held.ok && held.warning).toMatch(/held/);
+    expect(held.ok && held.warning).toMatch(/waiting on the verdict/);
     expect((await getRecord(env, "100"))?.document?.deliveredAt).toBeUndefined();
 
     const reviewed = new Date("2026-11-18T10:00:00Z");
@@ -2002,12 +2004,16 @@ describe("starting a window", () => {
     // Two verdicts are no longer enough to release a pass: it waits for the
     // piece as well, so the one message they get has everything behind it.
     expect(second.ok && second.record.document?.deliveredAt).toBeUndefined();
-    expect(second.ok && second.warning).toMatch(/piece is up/);
+    expect((second.ok ? ballotReceipt(second.record, second.round, second.tally, second.splits, second.settled, POLICY).content : "")).toMatch(/Round 1 piece up next/);
 
-    // The piece is what sends it.
+    // The piece makes it ready, and nothing goes until a director sends it.
     const up = await assignPiece(env, "100", 1, "https://piece", TARGET, TIMELINE, POLICY, reviewed);
     expect(up.ok).toBe(true);
-    expect(up.ok && up.record.document?.deliveredAt).toBe(reviewed.toISOString());
+    expect(up.ok && up.record.document?.deliveredAt).toBeUndefined();
+    expect(up.ok && up.warning).toMatch(/Read back & send/);
+    const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, reviewed);
+    expect(sent.ok && sent.round).toBe(0);
+    expect((await getRecord(env, "100"))?.document?.deliveredAt).toBe(reviewed.toISOString());
 
     // And the start button on that message works the moment it lands — there is
     // no step between the pass and the piece any more.
@@ -2428,8 +2434,9 @@ describe("the Round 1 target", () => {
         ),
       ]),
     );
-    const result = await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, OPEN);
-    expect(result.ok && result.warning).toMatch(/undelivered/);
+    await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, OPEN);
+    const result = await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
+    expect(!result.ok && result.reason).toMatch(/Couldn't DM/);
     expect((await getRecord(env, "100"))?.document?.deliveredAt).toBeUndefined();
     // And Round 0 stays open, because its result is that same message.
     expect(roundOf((await getRecord(env, "100"))!, 0).resultSentAt).toBeUndefined();
@@ -2652,8 +2659,9 @@ describe("feedback, for either cohort", () => {
   it("leaves them in Round 0 when the DM fails, and says so", async () => {
     sendDirectMessage.mockResolvedValueOnce(false);
     const { env } = envWith(Object.fromEntries([seed(ready())]));
-    const result = await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, OPEN);
-    expect(result.ok && result.warning).toMatch(/has \*\*not\*\* opened/);
+    await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, OPEN);
+    const result = await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
+    expect(!result.ok && result.reason).toMatch(/hasn't opened/);
     const record = (await getRecord(env, "100"))!;
     expect(record.document?.deliveredAt).toBeUndefined();
     expect(activeRound(record, OPEN)).toEqual({ ok: true, round: 0 });
@@ -2671,6 +2679,9 @@ describe("feedback, for either cohort", () => {
   it("sends the pass, the document and the start button as one message", async () => {
     const { env } = envWith(Object.fromEntries([seed(ready())]));
     await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, OPEN);
+    // Saving sends nothing; the directors' Send does.
+    expect(sendDirectMessage).not.toHaveBeenCalled();
+    await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
 
     const sent = sendDirectMessage.mock.calls[0]![2];
     expect(sent.content!).toMatch(/you're through to Round 1/i);
@@ -2711,6 +2722,7 @@ describe("feedback, for either cohort", () => {
       ]),
     );
     await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, OPEN);
+    await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
     const sent = sendDirectMessage.mock.calls[0]![2];
     expect(sent.content!).toMatch(/not to take it through/);
 
@@ -2776,12 +2788,17 @@ describe("feedback, for either cohort", () => {
       ]),
     );
     const held = await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, OPEN);
-    expect(held.ok && held.warning).toMatch(/held/);
+    expect(held.ok && held.warning).toMatch(/waiting on the verdict/);
     expect(sendDirectMessage).not.toHaveBeenCalled();
 
     await scoreRound(env, "100", "d1", { verdict: "pass" }, POLICY, OPEN);
     const second = await scoreRound(env, "100", "d2", { verdict: "pass" }, POLICY, OPEN);
-    expect(second.ok && second.record.document?.deliveredAt).toBe(OPEN.toISOString());
+    // Ready now, and still not sent: that's the directors' Send.
+    expect(second.ok && second.record.document?.deliveredAt).toBeUndefined();
+    expect((second.ok ? ballotReceipt(second.record, second.round, second.tally, second.splits, second.settled, POLICY).content : "")).toMatch(/Read back & send/);
+    expect(sendDirectMessage).not.toHaveBeenCalled();
+    await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
+    expect((await getRecord(env, "100"))?.document?.deliveredAt).toBe(OPEN.toISOString());
   });
 
   /** And holds a pass whose piece isn't up yet, which is the new wait. */
@@ -2794,7 +2811,10 @@ describe("feedback, for either cohort", () => {
     expect(sendDirectMessage).not.toHaveBeenCalled();
 
     const up = await assignPiece(env, "100", 1, "https://piece", TARGET, TIMELINE, POLICY, REVIEWED);
-    expect(up.ok && up.record.document?.deliveredAt).toBe(REVIEWED.toISOString());
+    expect(up.ok && up.record.document?.deliveredAt).toBeUndefined();
+    expect(sendDirectMessage).not.toHaveBeenCalled();
+    await sendResult(env, "100", DIRECTORS, CTX, POLICY, REVIEWED);
+    expect((await getRecord(env, "100"))?.document?.deliveredAt).toBe(REVIEWED.toISOString());
     // One message, not two — the notice is what tells them the piece exists.
     expect(sendDirectMessage).toHaveBeenCalledTimes(1);
     expect(sendDirectMessage.mock.calls[0]![2].content!).toMatch(/a piece we.ve picked for you/);
@@ -2806,7 +2826,7 @@ describe("feedback, for either cohort", () => {
     await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, OPEN);
     await scoreRound(env, "100", "d1", { verdict: "pass" }, POLICY, OPEN);
     const second = await scoreRound(env, "100", "d2", { verdict: "fail" }, POLICY, OPEN);
-    expect(second.ok && second.warning).toMatch(/one of you/);
+    expect((second.ok ? ballotReceipt(second.record, second.round, second.tally, second.splits, second.settled, POLICY).content : "")).toMatch(/One pass, one fail/);
     expect(sendDirectMessage).not.toHaveBeenCalled();
   });
 
@@ -2985,11 +3005,11 @@ describe("scoring, end to end", () => {
     expect(result.ok === false && result.reason).toMatch(/1 of 2/);
   });
 
-  it("has no result to send for Round 0, and says what goes out instead", async () => {
+  it("won't send Round 0 before its feedback is written", async () => {
     const { env } = envWith(Object.fromEntries([seed(waiting())]));
     const result = await sendResult(env, "100", DIRECTORS, CTX, POLICY, now);
     expect(result.ok).toBe(false);
-    expect(result.ok === false && result.reason).toMatch(/diamonds feedback/);
+    expect(result.ok === false && result.reason).toMatch(/Nothing written/);
   });
 
   it("refuses to score someone with nothing waiting", async () => {
@@ -3182,9 +3202,10 @@ describe("practice, asked for at the door", () => {
     await submit(env, "100", 0, "https://cover", TIMELINE, POLICY, joined);
 
     // Round 0 has no verdict to wait for, so the document *is* the round and
-    // goes the moment it's written. Nobody has called anything.
+    // is ready the moment it's written. Nobody has called anything.
     const filed = await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, joined);
-    expect(filed.ok && filed.warning).toBeUndefined();
+    expect(filed.ok && filed.warning).toMatch(/Read back & send/);
+    expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, joined)).ok).toBe(true);
     const zero = (await getRecord(env, "100"))!;
     expect(roundOf(zero, 0).outcome).toBe("practice");
     expect(roundOf(zero, 0).ballots).toBeUndefined();
@@ -3871,6 +3892,7 @@ describe("what a dancer's messages never contain", () => {
         ]),
       );
       await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, now);
+      await sendResult(env, "100", DIRECTORS, CTX, POLICY, now);
       const sent = sendDirectMessage.mock.calls.at(-1)![2].content!;
       expect(sent.match(phrase)).toHaveLength(1);
       // And the document underneath carries no verdict of its own.
@@ -4857,7 +4879,7 @@ describe("the review card", () => {
       ...sealed,
       document: { content: "x", strengths: ["a", "b", "c"], growthAreas: [], writtenBy: "a", submittedAt: "x" },
     });
-    expect(card(held, "2026-11-29T00:00:00Z").description).toMatch(/Held until their Round 1 piece is up/);
+    expect(card(held, "2026-11-29T00:00:00Z").description).toMatch(/Put their Round 1 piece up next/);
   });
 
   it("doesn't call a returning Diamond's Round 0 video missing", () => {
@@ -4881,8 +4903,173 @@ describe("the review card", () => {
     expect(d).not.toMatch(/Not through/);
   });
 
+  it("puts Read back & send on Round 0 only once it's ready", () => {
+    const zero = (r0: Record<string, unknown>, r1: Record<string, unknown> = {}) =>
+      dancer({
+        cohort: "new",
+        rounds: { 0: { submissionUrl: "https://c", submittedAt: "2026-11-20T00:00:00.000Z", ballots: { a: { verdict: "pass", at: "x" }, b: { verdict: "pass", at: "x" } }, ...card0, ...r0 }, 1: r1 },
+        ...sealed,
+        document: { content: "x", strengths: ["a", "b", "c"], growthAreas: [], writtenBy: "a", submittedAt: "x" },
+      });
+    const labels = (record: DiamondsRecord) =>
+      JSON.stringify(reviewCard(record, 0, tally(roundOf(record, 0), 2), settleRound(record, 0, POLICY), { ...opts, now: new Date("2026-11-29T00:00:00Z") }).components);
+    // A pass waits for the piece.
+    expect(labels(zero({}))).not.toContain("Read back & send");
+    expect(labels(zero({}, { assignedPiece: "https://p" }))).toContain("Read back & send");
+    // A fail doesn't.
+    expect(labels(zero({ ballots: { a: { verdict: "fail", at: "x" }, b: { verdict: "fail", at: "x" } } }))).toContain("Read back & send");
+    // A split never.
+    expect(labels(zero({ ballots: { a: { verdict: "pass", at: "x" }, b: { verdict: "fail", at: "x" } } }, { assignedPiece: "https://p" }))).not.toContain("Read back & send");
+  });
+
   it("says when the audition closed for running out of time", () => {
     const gone = { ...passedR0({}), expiredAt: "2026-12-01T00:00:00.000Z" } as DiamondsRecord;
     expect(card(gone, "2026-12-02T00:00:00Z").description).toMatch(/time ran out/);
+  });
+});
+
+describe("sending Round 0", () => {
+  it("only sends what was read back", async () => {
+    const { env } = envWith(
+      Object.fromEntries([
+        seed(dancer({ cohort: "returning", rounds: { 0: { ballots: { d1: { verdict: "fail", at: "x" }, d2: { verdict: "fail", at: "x" } } } }, ...sealed })),
+      ]),
+    );
+    const doc = { content: "Good season.", strengths: ["a", "b", "c"], growthAreas: ["d"] };
+    await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, OPEN);
+    const read = roundZeroDigest((await getRecord(env, "100"))!, POLICY);
+
+    // The feedback is rewritten after the read-back.
+    await fileFeedback(env, "100", { ...doc, content: "Rewritten." }, "d2", TIMELINE, POLICY, OPEN);
+    const stale = await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN, { round: 0, digest: read });
+    expect(!stale.ok && stale.reason).toMatch(/Out of date/);
+    expect(sendDirectMessage).not.toHaveBeenCalled();
+
+    const fresh = roundZeroDigest((await getRecord(env, "100"))!, POLICY);
+    const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN, { round: 0, digest: fresh });
+    expect(sent.ok && sent.outcome).toBe("failed");
+    expect(sendDirectMessage.mock.calls[0]![2].content!).toContain("Rewritten.");
+  });
+
+  it("can't be sent twice", async () => {
+    const { env } = envWith(
+      Object.fromEntries([
+        seed(dancer({ cohort: "returning", rounds: { 0: { ballots: { d1: { verdict: "fail", at: "x" }, d2: { verdict: "fail", at: "x" } } } }, ...sealed })),
+      ]),
+    );
+    await fileFeedback(env, "100", { content: "x", strengths: ["a", "b", "c"], growthAreas: ["d"] }, "d1", TIMELINE, POLICY, OPEN);
+    expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(true);
+    expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(false);
+    expect(sendDirectMessage).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("passing Round 1 anyway", () => {
+  const missed = (extra: Record<string, unknown> = {}) =>
+    dancer({
+      rounds: {
+        0: zeroPassed(),
+        1: {
+          assignedPiece: "https://piece",
+          windowOpenedAt: "2026-11-18T00:00:00.000Z",
+          submittedAt: "2026-11-19T00:00:00.000Z",
+          submissionUrl: "https://after",
+          reviewMessageId: "msg1",
+          reviewChannelId: "chan1",
+          feedback: { d1: { text: "Arms still collapse.", at: "x" } },
+          ballots: {
+            d1: { targetScore: 2, at: "2026-11-19T00:00:00.000Z" },
+            d2: { targetScore: 2, at: "2026-11-19T00:00:00.000Z" },
+          },
+          ...extra,
+        },
+      },
+      ...sealed,
+      document: feedbackSent(),
+    });
+
+  it("moves a missed standard on to Round 2, and says so in the message", async () => {
+    const { env } = envWith(Object.fromEntries([seed(missed())]));
+    expect(settleRound((await getRecord(env, "100"))!, 1, POLICY)?.outcome).toBe("failed");
+
+    const set = await setPassAnyway(env, "100", "d1", true, POLICY, OPEN);
+    expect(set.ok).toBe(true);
+    expect(sendDirectMessage).not.toHaveBeenCalled();
+    const settled = settleRound((await getRecord(env, "100"))!, 1, POLICY)!;
+    expect(settled.outcome).toBe("advanced");
+    expect(settled.passedAnyway).toBe(true);
+
+    const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
+    expect(sent.ok && sent.outcome).toBe("advanced");
+    const said = sendDirectMessage.mock.calls[0]![2].content!;
+    expect(said).toMatch(/through to Round 2/);
+    expect(said).toMatch(/didn't reach the standard/);
+  });
+
+  it("stops applying if anyone rescores", async () => {
+    const { env } = envWith(Object.fromEntries([seed(missed())]));
+    await setPassAnyway(env, "100", "d1", true, POLICY, OPEN);
+    await scoreRound(env, "100", "d2", { targetScore: 3 }, POLICY, OPEN);
+    expect(settleRound((await getRecord(env, "100"))!, 1, POLICY)?.outcome).toBe("failed");
+  });
+
+  it("doesn't come back when a rescore lands on the same score", async () => {
+    const { env } = envWith(Object.fromEntries([seed(missed())]));
+    await setPassAnyway(env, "100", "d1", true, POLICY, OPEN);
+    await scoreRound(env, "100", "d2", { targetScore: 3 }, POLICY, OPEN);
+    await scoreRound(env, "100", "d2", { targetScore: 2 }, POLICY, OPEN);
+    const record = (await getRecord(env, "100"))!;
+    expect(roundOf(record, 1).passAnyway).toBeUndefined();
+    expect(settleRound(record, 1, POLICY)?.outcome).toBe("failed");
+  });
+
+  it("isn't stamped on a result that advanced on its own merits", async () => {
+    const { env } = envWith(Object.fromEntries([seed(missed({ passAnyway: { by: "d1", at: "x", after: 9 }, ballots: { d1: { targetScore: 9, at: "x" }, d2: { targetScore: 9, at: "x" } } }))]));
+    // Can still be undone even though the score now meets the standard.
+    expect((await setPassAnyway(env, "100", "d1", false, POLICY, OPEN)).ok).toBe(true);
+    await setPassAnyway(env, "100", "d1", true, POLICY, OPEN); // refused: met
+    await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
+    const record = (await getRecord(env, "100"))!;
+    expect(settleRound(record, 1, POLICY)?.passedAnyway).toBeUndefined();
+    expect(sendDirectMessage.mock.calls[0]![2].content!).not.toMatch(/didn't reach the standard/);
+  });
+
+  it("makes an earlier read-back stale when it's set or undone", async () => {
+    const { env } = envWith(Object.fromEntries([seed(missed())]));
+    const notes = "Arms still collapse.";
+    const read = readBackDigest(1, "failed", notes);
+    await setPassAnyway(env, "100", "d1", true, POLICY, OPEN);
+    const stale = await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN, { round: 1, digest: read });
+    expect(!stale.ok && stale.reason).toMatch(/Out of date/);
+    const fresh = readBackDigest(1, "advanced-anyway", notes);
+    expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN, { round: 1, digest: fresh })).ok).toBe(true);
+  });
+
+  it("can be undone before sending", async () => {
+    const { env } = envWith(Object.fromEntries([seed(missed())]));
+    await setPassAnyway(env, "100", "d1", true, POLICY, OPEN);
+    await setPassAnyway(env, "100", "d2", false, POLICY, OPEN);
+    expect(settleRound((await getRecord(env, "100"))!, 1, POLICY)?.outcome).toBe("failed");
+  });
+
+  it("refuses when the standard was met, or the result has gone", async () => {
+    const met = missed({ ballots: { d1: { targetScore: 9, at: "x" }, d2: { targetScore: 9, at: "x" } } });
+    const { env } = envWith(Object.fromEntries([seed(met)]));
+    const r = await setPassAnyway(env, "100", "d1", true, POLICY, OPEN);
+    expect(!r.ok && r.reason).toMatch(/met the standard/);
+
+    const { env: env2 } = envWith(Object.fromEntries([seed(missed())]));
+    await sendResult(env2, "100", DIRECTORS, CTX, POLICY, OPEN);
+    const late = await setPassAnyway(env2, "100", "d1", true, POLICY, OPEN);
+    expect(late.ok).toBe(false);
+  });
+
+  it("puts Pass anyway on the card only when the standard was missed", () => {
+    const opts = { minScores: 2, weights: DEFAULT_WEIGHTS, bar: 7.5, floor: 6, commandChannel: "diamonds-bot", windowDays: 3 };
+    const buttons = (record: DiamondsRecord) =>
+      JSON.stringify(reviewCard(record, 1, tally(roundOf(record, 1), 2), settleRound(record, 1, POLICY), opts).components);
+    expect(buttons(missed())).toContain("Pass anyway");
+    expect(buttons(missed({ passAnyway: { by: "d1", at: "x", after: 2 } }))).toContain("Undo pass anyway");
+    expect(buttons(missed({ ballots: { d1: { targetScore: 9, at: "x" }, d2: { targetScore: 9, at: "x" } } }))).not.toContain("Pass anyway");
   });
 });
