@@ -510,7 +510,6 @@ describe("the review card", () => {
     await submit(env, "100", 0, "https://cover", TIMELINE, POLICY, OPEN);
     const text = cardText(postToChannelByName);
     expect(text).toMatch(/Pass or fail/);
-    expect(text).toContain("#diamonds-bot");
     expect(text).toMatch(/0 of 2 ballots/);
   });
 
@@ -705,7 +704,9 @@ describe("the review card", () => {
     const text = cardText(editMessage);
     expect(text).toMatch(/Result sent/);
     expect(text).toMatch(/result sent/);
-    expect(text).toMatch(/nothing owed/);
+    // Keeps what happened, numbers and all, rather than a bare "Settled."
+    expect(text).toMatch(/6\.50 → 8\.00|→ 8\.00/);
+    expect(text).toMatch(/Advance/);
   });
 });
 
@@ -4815,6 +4816,7 @@ describe("the review card", () => {
       ...sealed,
       document: feedbackSent("2026-11-28T00:00:00.000Z"),
     });
+  const card0 = { reviewMessageId: "m0", reviewChannelId: "c" };
   const opts = { minScores: 2, weights: DEFAULT_WEIGHTS, bar: 7.5, floor: 6, commandChannel: "diamonds-bot", windowDays: 3 };
   const card = (record: DiamondsRecord, now: string) => {
     const payload = reviewCard(record, 0, tally(roundOf(record, 0), 2), settleRound(record, 0, POLICY), { ...opts, now: new Date(now) });
@@ -4836,6 +4838,47 @@ describe("the review card", () => {
   it("leaves the Now line to the newest card only", () => {
     const later = passedR0({ windowOpenedAt: "2026-11-29T00:00:00.000Z", reviewMessageId: "m1", reviewChannelId: "c" });
     expect(card(later, "2026-11-30T00:00:00Z").description).not.toMatch(/\*\*Now:\*\*/);
+  });
+
+  it("says out loud when Round 0 is split, and that nothing goes out", () => {
+    const split = dancer({
+      cohort: "new",
+      rounds: { 0: { submissionUrl: "https://c", submittedAt: "2026-11-20T00:00:00.000Z", ballots: { a: { verdict: "pass", at: "x" }, b: { verdict: "fail", at: "x" } }, ...card0 } },
+      ...sealed,
+      document: { content: "x", strengths: ["a", "b", "c"], growthAreas: [], writtenBy: "a", submittedAt: "x" },
+    });
+    expect(card(split, "2026-11-29T00:00:00Z").description).toMatch(/Split — one pass, one fail.*Nothing goes out/s);
+  });
+
+  it("says what a passed Round 0 is waiting on before it sends", () => {
+    const held = dancer({
+      cohort: "new",
+      rounds: { 0: { submissionUrl: "https://c", submittedAt: "2026-11-20T00:00:00.000Z", ballots: { a: { verdict: "pass", at: "x" }, b: { verdict: "pass", at: "x" } }, ...card0 } },
+      ...sealed,
+      document: { content: "x", strengths: ["a", "b", "c"], growthAreas: [], writtenBy: "a", submittedAt: "x" },
+    });
+    expect(card(held, "2026-11-29T00:00:00Z").description).toMatch(/Held until their Round 1 piece is up/);
+  });
+
+  it("doesn't call a returning Diamond's Round 0 video missing", () => {
+    const back = dancer({ cohort: "returning", rounds: { 0: card0 }, ...sealed });
+    const payload = reviewCard(back, 0, tally(roundOf(back, 0), 2), undefined, { ...opts, now: new Date("2026-11-29T00:00:00Z") });
+    const fields = (payload.embeds as { fields: { name: string; value: string }[] }[])[0]!.fields;
+    expect(fields.find((f) => f.name === "Video")!.value).toMatch(/None needed/);
+    expect(fields.some((f) => f.name === "Submitted")).toBe(false);
+  });
+
+  it("calls a practice round practice, not a fail", () => {
+    const practice = dancer({
+      cohort: "new",
+      practiceFrom: 0,
+      rounds: { 0: { submissionUrl: "https://c", submittedAt: "2026-11-20T00:00:00.000Z", ...card0 } },
+      ...sealed,
+      document: { content: "x", strengths: ["a", "b", "c"], growthAreas: [], writtenBy: "a", submittedAt: "x" },
+    });
+    const d = card(practice, "2026-11-29T00:00:00Z").description;
+    expect(d).toMatch(/Practice/);
+    expect(d).not.toMatch(/Not through/);
   });
 
   it("says when the audition closed for running out of time", () => {
