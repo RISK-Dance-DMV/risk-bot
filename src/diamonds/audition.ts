@@ -2011,16 +2011,17 @@ export function documentReady(record: DiamondsRecord, minScores: number): Check 
     return {
       ok: false,
       reason:
-        "Written, but held: it goes out with the verdict, and Round 0 isn't " +
-        "decided yet. It sends itself the moment both of you have called it.",
+        "Written, and waiting on the verdict: it goes out with it, so it can be " +
+        "sent once both of you have called it.",
     };
   }
   if (counted.verdict === "split") {
     return {
       ok: false,
       reason:
-        "Written, but held: one of you has this as a pass and the other as a " +
-        "fail. Nothing settles on a split — talk it through and rescore.",
+        "Written, but split: one of you has this as a pass and the other as a " +
+        "fail. Nothing goes out on a split — talk it through, and one of you " +
+        "changes your call.",
     };
   }
 
@@ -2038,7 +2039,8 @@ export function documentReady(record: DiamondsRecord, minScores: number): Check 
       ok: false,
       reason:
         "Written, and you've both called it a pass — held until their Round 1 " +
-        "piece is up, so the two arrive together. `/diamonds assign` sends it.",
+        "piece is up, so the two arrive together. Put it up with `/diamonds " +
+        "assign`, then read back & send.",
     };
   }
   return { ok: true };

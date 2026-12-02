@@ -221,6 +221,8 @@ function progressStep(env: Env, r: Rand, now: Date, dancer: string, record: Diam
         run: () => assignPiece(env, dancer, 1, "https://piece.example/1", { note: "elbows collapse", before: r.int(2, 6) }, TIMELINE, POLICY, now),
       };
     }
+    // Round 0 is read back and sent like the others once it's ready.
+    if (owed === 0) return { name: "send", who: dancer, run: () => sendResult(env, dancer, DIRECTORS, CTX, POLICY, now) };
     if (owed > 0 && !entry.feedback?.[director]) {
       return { name: "note", who: dancer, run: () => noteRound(env, dancer, director, "Clean lines.", POLICY, now) };
     }

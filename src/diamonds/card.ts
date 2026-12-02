@@ -48,6 +48,7 @@ import {
   type Weights,
   type WindowState,
   carriedPast,
+  documentReady,
 } from "./audition";
 
 export type DiamondsAction =
@@ -1263,7 +1264,7 @@ export function reviewCard(
     // embed, SUPPRESS_EMBEDS hides the card, and an edit only clears a flag if
     // the edit says so.
     flags: 0,
-    components: reviewRows(record, round, settled, sent),
+    components: reviewRows(record, round, settled, sent, opts.minScores),
   };
 }
 
@@ -1284,6 +1285,7 @@ function reviewRows(
   round: Round,
   settled: Settled | undefined,
   sent: boolean,
+  minScores: number,
 ): unknown[] {
   if (sent) return [];
   const id = record.discordId;
@@ -1331,7 +1333,9 @@ function reviewRows(
   // process that can't be undone, so the button that does it belongs on an
   // ephemeral preview of the exact words — never one click away on a card
   // sitting in a channel.
-  if (round !== 0 && settled) {
+  // Round 0 is ready when its feedback can go — both calls and the document in,
+  // and for a pass, their Round 1 piece up so it can go out with it.
+  if (round === 0 ? documentReady(record, minScores).ok : !!settled) {
     buttons.push({
       type: ComponentType.BUTTON,
       style: ButtonStyle.SUCCESS,
@@ -1364,10 +1368,8 @@ function reviewAsk(
     // and it goes out on its own as soon as it's saved.
     if (round === 0) {
       return record.document
-        ? `**Practice — nothing to decide.** Feedback written, so it goes out on ` +
-            `its own. If the footer still says *not sent*, the DM didn't reach them.`
-        : `**Practice — nothing to decide.** *Write feedback* below; it goes to ` +
-            `them as soon as it's saved.`;
+        ? `**Practice — nothing to decide.** Feedback written — *Read back & send* below.`
+        : `**Practice — nothing to decide.** *Write feedback* below, then read it back and send it.`;
     }
     const outstanding = Math.max(0, opts.minScores - counted.count);
     return outstanding === 0
@@ -1384,8 +1386,8 @@ function reviewAsk(
         `else's until they're all in.`;
 
   if (round === 0) {
-    // There's no Send button on Round 0: the feedback goes out on its own once
-    // nothing is holding it. So the card says what's holding it, every time.
+    // What's still holding Round 0's result, every time, so nobody has to work
+    // out why there's no Send button yet.
     const piece = !!roundOf(record, 1).assignedPiece;
     let sends: string;
     if (counted.complete && counted.verdict === "split") {
@@ -1395,18 +1397,16 @@ function reviewAsk(
     } else if (!record.document) {
       sends =
         `**Feedback not written yet** — *Write feedback* below. The result goes ` +
-        `out with it, on its own, once it's written and you've both called it.`;
+        `out with it, once you've both called it.`;
     } else if (!counted.complete) {
-      sends = `Feedback written. It goes out on its own once you've both called it.`;
+      sends = `Feedback written. Ready to send once you've both called it.`;
     } else if (counted.verdict === "pass" && !piece) {
       sends =
-        `Feedback written. **Held until their Round 1 piece is up**, so the two ` +
-        `arrive together — \`/diamonds assign\` sends both.`;
+        `Feedback written. **Put their Round 1 piece up next** ` +
+        `(\`/diamonds assign\`) — it goes out inside this result, so the send ` +
+        `waits for it.`;
     } else {
-      // Normally gone within a second. Still showing means the DM didn't land.
-      sends =
-        `Feedback written and the call made, so this goes out on its own. If the ` +
-        `footer still says *not sent*, the DM didn't reach them.`;
+      sends = `✅ **Ready** — *Read back & send* below.`;
     }
     return `**Pass or fail** — the buttons below.\n${ballots}\n${sends}`;
   }

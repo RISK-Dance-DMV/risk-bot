@@ -38,6 +38,7 @@ import {
   composeFeedback,
   MAX_ASK_DAYS,
   roundToScore,
+  documentReady,
   settleRound,
   tally,
   type Cohort,
@@ -85,6 +86,8 @@ import {
   extendWindow,
   lateWarning,
   readBackDigest,
+  roundZeroDigest,
+  roundZeroMessage,
   resendFeedback,
   sendResult,
   startWindow,
@@ -1144,12 +1147,23 @@ export async function handleDiamondsComponent(
             now,
             { round, digest },
           );
+          const said: Record<string, string> = {
+            passed: result.round === 2 ? "passed" : "through",
+            advanced: "advanced",
+            failed: "not through",
+            practice: "practice",
+          };
           payload = result.ok
             ? {
                 content:
                   `📨 **Sent to <@${dancer}>** — Round ${result.round}, ` +
-                  `**${result.outcome}**. Recorded against the bar it was judged ` +
-                  `by, so a later change to the bar won't rewrite it.` +
+                  `**${said[result.outcome ?? ""] ?? result.outcome}**.` +
+                  (result.round === 0
+                    ? result.outcome === "passed"
+                      ? ` Round 1 is theirs to start.`
+                      : ""
+                    : ` Recorded against the bar it was judged by, so a later ` +
+                      `change to the bar won't rewrite it.`) +
                   (result.outcome === "advanced"
                     ? `\nTheir final piece is the next thing they're waiting on.`
                     : "") +
@@ -1242,20 +1256,17 @@ export async function handleDiamondsComponent(
         // decided. So the two outcomes get two different sentences.
         // Delivered is read off the record, not the warning: a document that
         // went out can still carry one (their 60 days are up).
-        const delivered = result.ok && !!result.record.document?.deliveredAt;
+        
+        // Never sent from here any more: saving is all this does, and the
+        // card's Read back & send is the one way it goes out.
+
         payload = !result.ok
           ? { content: `❌ ${result.reason}` }
-          : !delivered
-            ? { content: `📄 **Written for <@${dancer}>.**\n⚠️ ${result.warning ?? ""}` }
-            : result.warning
-              ? { content: `📄 **Sent to <@${dancer}>, verdict and all.**\n⚠️ ${result.warning}` }
-            : {
-                content:
-                  `📄 **Sent to <@${dancer}>, verdict and all.** That opens ` +
-                  `Round 1 for them — put their piece up with ` +
-                  `\`/diamonds assign\`, and say with it what the piece is ` +
-                  `testing and where you have that today.`,
-              };
+          : {
+              content:
+                `📄 **Feedback saved for <@${dancer}>. Nothing has been sent.**` +
+                (result.warning ? `\n${result.warning}` : ""),
+            };
       } catch (err) {
         payload = {
           content: `That didn't go through: ${err instanceof Error ? err.message : String(err)}`,
@@ -1289,14 +1300,39 @@ async function resultPreview(
   if (!record) return { content: `❌ <@${dancer}> isn't registered.` };
 
   const round = roundToScore(record, policy.minScores);
-  if (round === undefined || round === 0) {
+  if (round === undefined) {
+    return { content: `❌ Nothing of <@${dancer}>'s is waiting on a result.` };
+  }
+
+  // Round 0's result is the feedback document. Read back from the same
+  // function the send uses, with the same digest check behind the button.
+  if (round === 0) {
+    const ready = documentReady(record, policy.minScores);
+    if (!ready.ok) return { content: `❌ ${ready.reason}` };
+    const message = roundZeroMessage(record, policy);
+    const outcome = settleRound(record, 0, policy)?.outcome;
+    const ends = runEndsAt(record, policy.runDays, new Date());
     return {
-      content:
-        round === 0
-          ? `❌ Round 0 sends itself — its result **is** their feedback document, ` +
-            `so write it with *Write feedback* and it goes the moment you've both ` +
-            `called it.`
-          : `❌ Nothing of <@${dancer}>'s is waiting on a result.`,
+      content: (
+        (outcome === "passed" && ends && new Date(ends).getTime() <= Date.now()
+          ? `⚠️ ${lateWarning(record, 1, ends, policy)}\n\n`
+          : "") +
+        `**This is what <@${dancer}> will receive. Nothing has been sent yet.**` +
+        `\n\n${message.content ?? ""}`
+      ).slice(0, 2000),
+      components: [
+        {
+          type: ComponentType.ACTION_ROW,
+          components: [
+            {
+              type: ComponentType.BUTTON,
+              style: ButtonStyle.DANGER,
+              label: "Send this result",
+              custom_id: diamondsCustomId("send", `${dancer}:0:${roundZeroDigest(record, policy)}`),
+            },
+          ],
+        },
+      ],
     };
   }
 
