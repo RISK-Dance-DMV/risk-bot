@@ -56,7 +56,7 @@ the process works.
 ## Hard constraints
 
 - **Never put a secret in a file, a shell command, or a commit.** If a step
-  needs one, stop and tell the maintainer to do it herself.
+  needs one, stop and tell the maintainer to do it themselves.
 - **Every feature flag defaults to OFF.** New features ship behind one, so they
   can be tried and switched off without a deploy.
 - **Nothing reaches a dancer without a director reading it first.** Results go
