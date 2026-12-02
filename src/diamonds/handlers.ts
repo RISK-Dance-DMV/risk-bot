@@ -981,7 +981,9 @@ export async function handleDiamondsComponent(
     const policy = await getDiamondsPolicy(env);
     return json({
       type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
-      data: withdrawWarning(policy.retryMonths),
+      // Private: a dancer's withdrawal is nobody else's business, and from a
+      // channel this would otherwise post where everyone can see it.
+      data: { ...withdrawWarning(policy.retryMonths), flags: MessageFlags.EPHEMERAL },
     });
   }
 
@@ -1026,7 +1028,11 @@ export async function handleDiamondsComponent(
         await answer(env, interaction, payload);
       })(),
     );
-    return json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    // Private, for the same reason: their ask and their deadline are theirs.
+    return json({
+      type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      data: { flags: MessageFlags.EPHEMERAL },
+    });
   }
 
   if (action === "ask-grant" || action === "ask-deny-save") {
