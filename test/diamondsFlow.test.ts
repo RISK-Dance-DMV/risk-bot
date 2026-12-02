@@ -5250,3 +5250,43 @@ describe("Review & send", () => {
     expect(sendForm("dia|send-form|x", "short").ok).toBe(true);
   });
 });
+
+describe("small fixes from the wording review", () => {
+  it("tells a practice dancer their Round 0 feedback has been sent", () => {
+    const practice = dancer({
+      practiceFrom: 0,
+      rounds: { 0: { submittedAt: "2026-11-16T00:00:00.000Z", outcome: "practice", resultSentAt: "2026-11-18T00:00:00.000Z" } },
+      ...sealed,
+      document: feedbackSent(),
+    });
+    const text = statusPanel(practice, 1, CTX, OPEN).content!;
+    expect(text).toMatch(/Round 0 · practice — feedback sent/);
+    expect(text).not.toMatch(/waiting on your feedback/);
+  });
+
+  it("runs a practice Round 0 like a normal one, with no pass or fail", async () => {
+    const practice = dancer({
+      practiceFrom: 0,
+      rounds: { 0: { submittedAt: "2026-11-16T00:00:00.000Z", submissionUrl: "https://c", reviewMessageId: "m", reviewChannelId: "c" } },
+      ...sealed,
+    });
+    const buttons = JSON.stringify(
+      reviewCard(practice, 0, tally(roundOf(practice, 0), 2), undefined, { minScores: 2, weights: DEFAULT_WEIGHTS, bar: 7.5, floor: 6, commandChannel: "diamonds-bot" }).components,
+    );
+    expect(buttons).not.toContain("dia|verdict");
+    expect(buttons).toContain("dia|doc|100");
+    const { env } = envWith(Object.fromEntries([seed(practice)]));
+    const vote = await scoreRound(env, "100", "d1", { verdict: "pass" }, POLICY, OPEN);
+    expect(!vote.ok && vote.reason).toMatch(/practice — no pass or fail/);
+  });
+
+  it("shows when a window closes as a Discord date, not a raw timestamp", async () => {
+    const { env } = envWith(
+      Object.fromEntries([
+        seed(dancer({ rounds: { 0: zeroPassed(), 1: { assignedPiece: "https://p", windowOpenedAt: OPEN.toISOString() } }, ...sealed, document: feedbackSent() })),
+      ]),
+    );
+    const r = await startWindow(env, "100", 1, TIMELINE, POLICY, OPEN);
+    expect(!r.ok && r.reason).toMatch(/closes <t:\d+:F>/);
+  });
+});

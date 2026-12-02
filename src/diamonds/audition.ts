@@ -945,7 +945,8 @@ export function canStartWindow(
     const closes = windowClosesAt(entry, windowDays);
     return {
       ok: false,
-      reason: `Your window is already open — it closes ${closes}. Submit before then.`,
+      // A Discord timestamp, shown in their own time zone — not the raw value.
+      reason: `Your window is already open — it closes <t:${Math.floor(new Date(closes!).getTime() / 1000)}:F>. Submit before then.`,
     };
   }
   if (state === "lapsed") {
@@ -2279,7 +2280,7 @@ export function fixTarget(
     return {
       ok: false,
       reason:
-        `Round 1's target was fixed ${record.targetFixedAt} — **${record.target}**, ` +
+        `Round 1's target was fixed <t:${Math.floor(new Date(record.targetFixedAt).getTime() / 1000)}:D> — **${record.target}**, ` +
         `at ${record.targetBefore?.toFixed(1)}/10 — and can't be changed. The ` +
         `before-number is the whole round; moving it now would be moving the ` +
         `goalposts, whichever way it went.`,

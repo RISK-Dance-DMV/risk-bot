@@ -681,6 +681,14 @@ export function statusPanel(
       ? "passed"
       : zero.outcome === "failed"
         ? "not through"
+        : zero.outcome === "practice"
+          ? "practice — feedback sent"
+          : isPractice(record, 0)
+            ? record.cohort === "returning"
+              ? "practice — waiting on your feedback"
+              : zero.submittedAt
+                ? "practice — submitted, waiting on your feedback"
+                : "practice — not submitted"
         : record.cohort === "returning"
           ? "waiting on your feedback and the call"
           : zero.submittedAt
@@ -1327,21 +1335,27 @@ function reviewRows(
 
   // Round 0 is a decision with two values, which is what a pair of buttons is.
   // No modal, no ladder, nothing to type.
+  // Practice is the same round with no call to make: feedback only.
+  const practising = round === 0 && isPractice(record, 0);
   const buttons: unknown[] =
     round === 0
       ? [
-          {
-            type: ComponentType.BUTTON,
-            style: ButtonStyle.SUCCESS,
-            label: "Pass",
-            custom_id: diamondsCustomId("verdict", `${id}:pass`),
-          },
-          {
-            type: ComponentType.BUTTON,
-            style: ButtonStyle.DANGER,
-            label: "Fail",
-            custom_id: diamondsCustomId("verdict", `${id}:fail`),
-          },
+          ...(practising
+            ? []
+            : [
+                {
+                  type: ComponentType.BUTTON,
+                  style: ButtonStyle.SUCCESS,
+                  label: "Pass",
+                  custom_id: diamondsCustomId("verdict", `${id}:pass`),
+                },
+                {
+                  type: ComponentType.BUTTON,
+                  style: ButtonStyle.DANGER,
+                  label: "Fail",
+                  custom_id: diamondsCustomId("verdict", `${id}:fail`),
+                },
+              ]),
           {
             type: ComponentType.BUTTON,
             style: ButtonStyle.SECONDARY,
@@ -1400,7 +1414,7 @@ function reviewRows(
   const second: unknown[] = [];
   if (round === 0) {
     const counted = tally(roundOf(record, 0), minScores);
-    if (counted.complete && Object.keys(roundZeroDocs(record)).length > 0) {
+    if ((counted.complete || isPractice(record, 0)) && Object.keys(roundZeroDocs(record)).length > 0) {
       second.push({
         type: ComponentType.BUTTON,
         style: ButtonStyle.SECONDARY,
