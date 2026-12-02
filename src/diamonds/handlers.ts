@@ -372,7 +372,7 @@ export async function handleDiamondsCommand(
     // note per director, like rank 12.
     return json(
       round === 0
-        ? feedbackModal(dancer, record.cohort, record.document)
+        ? feedbackModal(dancer, record.cohort, record.document, policy.windowDays)
         : noteModal(dancer, round, roundOf(record, round).feedback?.[userId]?.text),
     );
   }
@@ -522,8 +522,10 @@ async function runSubcommand(
       const unix = Math.floor(new Date(run.ends!).getTime() / 1000);
       return {
         content:
-          `⏳ <@${dancer}>'s audition now runs to <t:${unix}:D> (<t:${unix}:R>), and ` +
-          `they've been told.` + (run.warning ? `\n⚠️ ${run.warning}` : ""),
+          `⏳ <@${dancer}>'s audition now runs to <t:${unix}:D> (<t:${unix}:R>). ` +
+          (run.warning?.startsWith("Couldn't DM")
+            ? `⚠️ Couldn't DM them, so they haven't been told.`
+            : `They've been told.` + (run.warning ? `\n⚠️ ${run.warning}` : "")),
       };
     }
     const result = await extendWindow(
@@ -541,8 +543,10 @@ async function runSubcommand(
     return {
       content:
         `⏳ <@${dancer}>'s Round ${result.round} window now closes <t:${unix}:F> ` +
-        `(<t:${unix}:R>), and they've been told.` +
-        (result.warning ? `\n⚠️ ${result.warning}` : ""),
+        `(<t:${unix}:R>). ` +
+        (result.warning?.startsWith("Couldn't DM")
+          ? `⚠️ Couldn't DM them, so they haven't been told.`
+          : `They've been told.` + (result.warning ? `\n⚠️ ${result.warning}` : "")),
     };
   }
 
@@ -649,11 +653,14 @@ async function runSubcommand(
       policy,
       now,
     );
-    return said(
-      result,
-      `✅ <@${dancer}> is on the list as **${cohort}**, and has been DM'd where ` +
-        `things stand.`,
-    );
+    if (!result.ok) return { content: `❌ ${result.reason}` };
+    return {
+      content:
+        `✅ <@${dancer}> is on the list as **${cohort}**. ` +
+        (result.warning?.startsWith("Added, but couldn't DM")
+          ? `⚠️ Couldn't DM them, so they haven't been told.`
+          : `They've been DM'd where things stand.` + (result.warning ? `\n⚠️ ${result.warning}` : "")),
+    };
   }
 
   if (sub === "config") {
@@ -778,7 +785,7 @@ export async function handleDiamondsComponent(
       );
     }
 
-    if (action === "doc") return json(feedbackModal(dancer, record.cohort, record.document));
+    if (action === "doc") return json(feedbackModal(dancer, record.cohort, record.document, policy.windowDays));
     if (action === "note") {
       return round === 0
         ? json(
@@ -1751,6 +1758,7 @@ function feedbackModal(
   dancer: string,
   cohort: "new" | "returning",
   current?: { content: string; strengths: string[]; growthAreas: string[] },
+  windowDays = 3,
 ): unknown {
   const against =
     cohort === "returning" ? "this season" : "the cover they sent";
@@ -1800,7 +1808,7 @@ function feedbackModal(
               custom_id: DOC_GROWTH,
               style: TextInputStyle.PARAGRAPH,
               label: "Opportunities to grow, one per line (1 or more)",
-              placeholder: "Keep it to what one piece in three days could show movement on.",
+              placeholder: `Keep it to what one piece in ${windowDays} days could show movement on.`,
               max_length: MODAL_TEXT_LIMIT,
               required: true,
               ...filled(current?.growthAreas.join("\n")),

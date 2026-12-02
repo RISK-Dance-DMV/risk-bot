@@ -338,7 +338,7 @@ export const DIAMONDS_COMMAND = {
         {
           type: ApplicationCommandOptionType.STRING,
           name: "cover",
-          description: "Link to your Round 0 cover — your own piece, and an old one is fine",
+          description: "Link to your Round 0 cover — your own piece; one from the last six months is fine",
           required: false,
         },
         {
@@ -398,7 +398,7 @@ export const DIAMONDS_COMMAND = {
     {
       type: ApplicationCommandOptionType.SUB_COMMAND,
       name: "add",
-      description: "Directors: put someone on the list after auditions have closed",
+      description: "Directors: put someone on the list without them registering",
       options: [
         {
           type: ApplicationCommandOptionType.USER,
@@ -529,7 +529,7 @@ export const DIAMONDS_COMMAND = {
           min_value: 0,
           max_value: 10,
         },
-        ROUND_OPTION,
+        { ...ROUND_OPTION, description: "Which round (defaults to Round 1)" },
       ],
     },
     {
@@ -543,7 +543,7 @@ export const DIAMONDS_COMMAND = {
           description: "A link to the piece, or the song",
           required: true,
         },
-        ROUND_OPTION,
+        { ...ROUND_OPTION, description: "Which round (defaults to Round 2)" },
       ],
     },
     {
