@@ -103,7 +103,7 @@ describe("the twice-yearly group piece review", () => {
     await runPieceReview(envWith(ON), new Date("2027-01-01T09:00:00Z"));
     expect(said()).toMatch(/\/diamonds assign-all round:2/);
     expect(said()).toMatch(/hasn't started Round 2/);
-    expect(said()).toMatch(/doesn't stick/);
+    expect(said()).toMatch(/It sticks/);
     expect(said()).toMatch(/\/diamonds assign\b/);
   });
 

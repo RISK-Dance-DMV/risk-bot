@@ -152,6 +152,7 @@ import {
   readBackDigest,
   scoreRound,
   sendResult,
+  resultDigest,
   setFinalCall,
   setPassAnyway,
   roundZeroDigest,
@@ -5374,5 +5375,58 @@ describe("who a Diamonds card pings", () => {
     const posted = postToChannelByName.mock.calls.at(-1)![3] as { content: string };
     expect(posted.content).toContain("<@111>");
     expect(posted.content).toContain("<@222>");
+  });
+});
+
+describe("the Round 2 group piece goes with a Round 1 pass", () => {
+  const passedR1 = () =>
+    dancer({
+      rounds: {
+        0: zeroPassed(),
+        1: {
+          assignedPiece: "https://piece",
+          windowOpenedAt: "2026-11-18T00:00:00.000Z",
+          submittedAt: "2026-11-19T00:00:00.000Z",
+          submissionUrl: "https://after",
+          feedback: { d1: { text: "Arms much better.", at: "x" } },
+          ballots: {
+            d1: { targetScore: 8, at: "2026-11-19T00:00:00.000Z" },
+            d2: { targetScore: 8, at: "2026-11-19T00:00:00.000Z" },
+          },
+        },
+      },
+      ...sealed,
+      document: feedbackSent(),
+    });
+
+  it("carries the piece and its Start button when the group piece is up", async () => {
+    const { env } = envWith(Object.fromEntries([seed(passedR1())]));
+    await assignToAll(env, 2, "https://group-piece", TIMELINE, POLICY, OPEN);
+    sendDirectMessage.mockClear();
+    const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
+    expect(sent.ok).toBe(true);
+    // One message, not two.
+    expect(sendDirectMessage).toHaveBeenCalledTimes(1);
+    const dm = sendDirectMessage.mock.calls[0]![2];
+    expect(dm.content).toMatch(/it's ready for you/);
+    expect(JSON.stringify(dm.components)).toContain("dia|start|2");
+    expect(roundOf((await getRecord(env, "100"))!, 2).assignedPiece).toBe("https://group-piece");
+  });
+
+  it("says when it goes up when there isn't one yet", async () => {
+    const { env } = envWith(Object.fromEntries([seed(passedR1())]));
+    await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
+    const dm = sendDirectMessage.mock.calls[0]![2];
+    expect(dm.content).toMatch(/each January and July/);
+    expect(JSON.stringify(dm.components ?? [])).not.toContain("dia|start|2");
+  });
+
+  it("refuses a read-back from before the group piece went up", async () => {
+    const { env } = envWith(Object.fromEntries([seed(passedR1())]));
+    const settled = settleRound((await getRecord(env, "100"))!, 1, POLICY)!;
+    const before = resultDigest((await getRecord(env, "100"))!, 1, settled, "Arms much better.", null);
+    await assignToAll(env, 2, "https://group-piece", TIMELINE, POLICY, OPEN);
+    const r = await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN, { round: 1, digest: before });
+    expect(!r.ok && r.reason).toMatch(/Out of date/);
   });
 });

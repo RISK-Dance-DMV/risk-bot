@@ -1651,8 +1651,7 @@ export function resultMessage(
         ? `\n\nThat's the end of the run, and we're glad you did it. When you'd ` +
           `like to audition for real, \`/diamonds status\` shows when you can.\n\n` +
           `Any questions, just ask.`
-        : `\n\nYour next piece will arrive here the same way.\n\nAny questions, ` +
-          `just ask.`)
+        : round2Next(record, ctx.windowDays) + `\n\nAny questions, just ask.`)
     );
   }
 
@@ -1667,10 +1666,8 @@ export function resultMessage(
               `standard, and we'll be looking for it next time.`
             : "") +
           notes +
-          `\n\n**Round 2 is the group piece** — one piece, the same for ` +
-          `everyone. It'll arrive here once it's assigned, and you'll have ` +
-          `${ctx.windowDays} days with it from the moment you start.\n\n` +
-          `Any questions, just ask.`
+          round2Next(record, ctx.windowDays) +
+          `\n\nAny questions, just ask.`
       : `**${name} — Round 1**\n\n` +
           `Thanks for the work you put into this. We've decided not to take it ` +
           `through to Round 2 — the reasons are below.` +
@@ -1723,11 +1720,41 @@ export function resultMessage(
  *
  * Nothing under Round 2 — there is no round after it to practise.
  */
+/**
+ * What a Round 1 result says about Round 2: the piece is ready and here's the
+ * button, or when it goes up.
+ */
+function round2Next(record: DiamondsRecord, windowDays: number): string {
+  const two = roundOf(record, 2);
+  if (two.assignedPiece && !two.windowOpenedAt) {
+    return (
+      `\n\n**Round 2 is the group piece** — one piece, the same for everyone, ` +
+      `and it's ready for you.\n${startWarning(ROUND_REVEAL[2], windowDays)}\n\n` +
+      `Press it when you've got ${windowDays} days to give it.`
+    );
+  }
+  return (
+    `\n\n**Round 2 is the group piece** — one piece, the same for everyone, put ` +
+    `up each January and July. It'll arrive here when it's up, and you'll have ` +
+    `${windowDays} days with it from the moment you start.`
+  );
+}
+
 export function resultComponents(
   record: DiamondsRecord,
   round: Round,
   settled: Settled,
 ): unknown[] {
+  // Through Round 1 with the group piece already up: its Start button comes
+  // with the result, as Round 1's comes with Round 0's.
+  if (
+    round === 1 &&
+    (settled.outcome === "advanced" || settled.outcome === "practice") &&
+    roundOf(record, 2).assignedPiece &&
+    !roundOf(record, 2).windowOpenedAt
+  ) {
+    return row(BUTTON.start(2));
+  }
   const failed = settled.outcome === "failed";
   if (!failed || round === 2 || anyPractice(record)) return [];
   return row({

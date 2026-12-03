@@ -66,6 +66,7 @@ import {
 import {
   getDiamondsTimeline,
   getDiamondsPolicy,
+  getGroupPiece,
   inspectDiamondsConfig,
   setDiamondsTimeline,
   type DiamondsPolicy,
@@ -90,6 +91,8 @@ import {
   lateWarning,
   readBackDigest,
   setPassAnyway,
+  withGroupPiece,
+  resultDigest,
   setFinalCall,
   feedbackMessage,
   outcomeRead,
@@ -1450,11 +1453,15 @@ async function resultBody(
         `you has written something. Use the **Note** button on the card.`,
     };
   }
+  // The group piece goes with a Round 1 pass if it's up, so the read-back has
+  // it too — and its digest says so.
+  const group = round === 1 ? await getGroupPiece(env) : null;
+  const shown = withGroupPiece(record, round, settled, group, new Date().toISOString());
   return {
     ok: true,
     round,
-    body: resultMessage(record, round, settled, notes, ctx, new Date()),
-    digest: readBackDigest(round, outcomeRead(settled), notes),
+    body: resultMessage(shown, round, settled, notes, ctx, new Date()),
+    digest: resultDigest(record, round, settled, notes, group),
     late:
       round === 1 && (settled.outcome === "advanced" || settled.outcome === "practice") && pastEnd
         ? lateWarning(record, 2, ends!, policy)
