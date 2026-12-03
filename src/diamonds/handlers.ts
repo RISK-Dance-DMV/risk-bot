@@ -634,8 +634,9 @@ async function runSubcommand(
     const lines = [
       `🎬 **Round ${round} piece out to ${assigned.length}.** Each of them has it ` +
         `privately and starts their own clock.`,
-      `**Section to learn:** ${option(interaction, "assign-all", "section").trim()}`,
     ];
+    const sectionGiven = option(interaction, "assign-all", "section").trim();
+    if (sectionGiven) lines.push(`**Section to learn:** ${sectionGiven}`);
     if (skipped.length > 0) {
       lines.push(
         `Left alone (${skipped.length}): already started, already submitted, or not in this round.`,
