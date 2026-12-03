@@ -53,9 +53,8 @@ const STAGES: readonly YearlyStage[] = [
       `Anyone mid-window or already submitted keeps the piece they're working ` +
       `on, which is deliberate: their record stores the link they were given, ` +
       `so a swap can't lose track of who danced what.\n\n` +
-      `**It doesn't stick for later.** Nothing stores "the current group ` +
-      `piece", so anyone who passes Round 1 after today needs ` +
-      `\`/diamonds assign\` for their Round 2 the same as before.`,
+      `**It sticks.** Anyone who passes Round 1 after today gets this piece ` +
+      `with their result, until the next one goes up.`,
   },
 ];
 

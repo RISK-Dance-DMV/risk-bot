@@ -124,6 +124,9 @@ import {
   getDiamondsTimeline,
   getDiamondsPolicy,
   type DiamondsPolicy,
+  getGroupPiece,
+  setGroupPiece,
+  type GroupPiece,
 } from "./config";
 
 const RECORD_PREFIX = "dia:rec:";
@@ -163,6 +166,26 @@ export async function putRecord(env: Env, record: DiamondsRecord): Promise<void>
  * A listing rather than a maintained index: the index is the thing that goes
  * stale, and a Diamonds cohort is tens of people, not thousands.
  */
+/**
+ * The group piece that's up now. The bot only started remembering it at
+ * `assign-all`; for a piece put up before that, it's the newest Round 2 piece
+ * any dancer was given — found once, then remembered, so nobody has to run
+ * `assign-all` again (which would DM everyone waiting a second time).
+ */
+export async function currentGroupPiece(env: Env): Promise<GroupPiece | null> {
+  const stored = await getGroupPiece(env);
+  if (stored) return stored;
+  let newest: GroupPiece | null = null;
+  for (const record of await allRecords(env)) {
+    const two = roundOf(record, 2);
+    if (two.assignedPiece && two.assignedAt && (!newest || two.assignedAt > newest.at)) {
+      newest = { link: two.assignedPiece, at: two.assignedAt };
+    }
+  }
+  if (newest) await setGroupPiece(env, newest);
+  return newest;
+}
+
 export async function allRecords(env: Env): Promise<DiamondsRecord[]> {
   const records: DiamondsRecord[] = [];
   let cursor: string | undefined;
@@ -1119,6 +1142,9 @@ export async function assignToAll(
     };
   }
 
+  // Remembered, so anyone who passes Round 1 later gets it with their result.
+  await setGroupPiece(env, { link, at: now.toISOString() });
+
   for (const record of await allRecords(env)) {
     if (record.withdrawnAt) continue;
     // Over is over: out of time, or already resulted.
@@ -1667,7 +1693,12 @@ export async function takePractice(
     };
   }
 
-  const practising: DiamondsRecord = { ...record, practiceFrom: (failed + 1) as Round };
+  let practising: DiamondsRecord = { ...record, practiceFrom: (failed + 1) as Round };
+  // Practising Round 2: the group piece, if it's up, so their panel has it.
+  if (failed === 1 && !roundOf(practising, 2).assignedPiece) {
+    const group = await currentGroupPiece(env);
+    if (group) practising = withRound(practising, 2, { assignedPiece: group.link, assignedAt: now.toISOString() });
+  }
   await putRecord(env, practising);
   await refreshCurrentCard(env, practising, policy);
   return { ok: true, record: practising };
@@ -3025,6 +3056,42 @@ export interface ReadBack {
 
 export { readBackDigest };
 
+/** Whether this Round 1 result carries them on to Round 2 (for real or as practice). */
+function carriesToRound2(round: Round, settled: Settled): boolean {
+  return round === 1 && (settled.outcome === "advanced" || settled.outcome === "practice");
+}
+
+/**
+ * The record with the current group piece put up for them, if they're going on
+ * to Round 2 and don't have a piece yet — so it goes out with their result.
+ */
+export function withGroupPiece(
+  record: DiamondsRecord,
+  round: Round,
+  settled: Settled,
+  group: GroupPiece | null,
+  at: string,
+): DiamondsRecord {
+  if (!group || !carriesToRound2(round, settled) || roundOf(record, 2).assignedPiece) return record;
+  return withRound(record, 2, { assignedPiece: group.link, assignedAt: at });
+}
+
+/**
+ * What a Round 1/2 read-back promised. Includes whether the Round 2 piece goes
+ * with it, because that changes the message and adds a button.
+ */
+export function resultDigest(
+  record: DiamondsRecord,
+  round: Round,
+  settled: Settled,
+  notes: string,
+  group: GroupPiece | null,
+): string {
+  const two = roundOf(record, 2);
+  const ready = carriesToRound2(round, settled) && !two.windowOpenedAt && (!!two.assignedPiece || !!group);
+  return readBackDigest(round, outcomeRead(settled), notes + (ready ? "\n[round 2 piece ready]" : ""));
+}
+
 /**
  * The outcome as the read-back saw it. A pass anyway reads differently from an
  * advance on merit — the message carries a paragraph the other doesn't — so it
@@ -3122,8 +3189,11 @@ async function sendResultUnlocked(
   // sent the new version, possibly with the opposite outcome, that nobody had
   // read. A preview from an earlier round would send whichever round was
   // current. Both now refuse and ask for a fresh read-back.
+  // The group piece that's up now, if they're going on to Round 2 without one.
+  const group = round === 1 ? await currentGroupPiece(env) : null;
+
   if (expected) {
-    const digest = readBackDigest(round, outcomeRead(settled), written);
+    const digest = resultDigest(record, round, settled, written, group);
     if (expected.round !== round || expected.digest !== digest) {
       return {
         ok: false,
@@ -3177,7 +3247,7 @@ async function sendResultUnlocked(
   }
 
   const exempt = passed && (await judgesDiamonds(env, await getDiamondDirectorRoleId(env), discordId));
-  const promoted: DiamondsRecord =
+  const promotedBase: DiamondsRecord =
     passed && !exempt
       ? {
           ...record,
@@ -3191,6 +3261,8 @@ async function sendResultUnlocked(
           lapsedAt: undefined,
         }
       : record;
+  // Their Round 2 piece, if the group piece is up: it goes with this result.
+  const promoted = withGroupPiece(promotedBase, round, settled, group, at);
 
   const content = edited?.trim() || resultMessage(promoted, round, settled, written, ctx, now);
   const reached = await sendDirectMessage(env, discordId, {
@@ -3238,12 +3310,8 @@ async function sendResultUnlocked(
   await putRecord(env, updated);
   await refreshReviewCard(env, updated, round, policy);
 
-  // A Round 2 piece put up early waited for this. Now they're through (or
-  // practising on), it's theirs.
-  const carriesOn = settled.outcome === "advanced" || settled.outcome === "practice";
-  if (round === 1 && carriesOn && roundOf(updated, 2).assignedPiece && !roundOf(updated, 2).windowOpenedAt) {
-    await tell(env, updated, 2, ctx.timeline, policy, now);
-  }
+  // A Round 2 piece (put up early, or the group piece) used to follow in a
+  // second message. It's in this one now, with its Start button.
 
   return {
     ok: true,

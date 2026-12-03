@@ -239,6 +239,31 @@ export async function getDiamondsRoleId(env: Env): Promise<string | null> {
  * a membership that silently never gets enforced, and a notice the two of them
  * can ignore costs nothing.
  */
+/**
+ * The Round 2 group piece that's up now, set by `/diamonds assign-all`. Kept so
+ * someone who passes Round 1 later gets it with their result, rather than
+ * waiting on a director to assign it to them by hand.
+ */
+export interface GroupPiece {
+  link: string;
+  at: string;
+}
+
+export async function getGroupPiece(env: Env): Promise<GroupPiece | null> {
+  const raw = await env.KV.get("diamonds:group_piece");
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as GroupPiece;
+    return parsed.link ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setGroupPiece(env: Env, piece: GroupPiece): Promise<void> {
+  await env.KV.put("diamonds:group_piece", JSON.stringify(piece));
+}
+
 export async function getDiamondDirectorRoleId(env: Env): Promise<string | null> {
   const raw = await env.KV.get("config:role.diamonds_director");
   return raw?.trim() ? raw.trim() : null;
