@@ -66,7 +66,6 @@ import {
 import {
   getDiamondsTimeline,
   getDiamondsPolicy,
-  getGroupPiece,
   inspectDiamondsConfig,
   setDiamondsTimeline,
   type DiamondsPolicy,
@@ -92,6 +91,7 @@ import {
   readBackDigest,
   setPassAnyway,
   withGroupPiece,
+  currentGroupPiece,
   resultDigest,
   setFinalCall,
   feedbackMessage,
@@ -1455,7 +1455,7 @@ async function resultBody(
   }
   // The group piece goes with a Round 1 pass if it's up, so the read-back has
   // it too — and its digest says so.
-  const group = round === 1 ? await getGroupPiece(env) : null;
+  const group = round === 1 ? await currentGroupPiece(env) : null;
   const shown = withGroupPiece(record, round, settled, group, new Date().toISOString());
   return {
     ok: true,

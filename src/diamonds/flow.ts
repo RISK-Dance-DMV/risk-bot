@@ -166,6 +166,26 @@ export async function putRecord(env: Env, record: DiamondsRecord): Promise<void>
  * A listing rather than a maintained index: the index is the thing that goes
  * stale, and a Diamonds cohort is tens of people, not thousands.
  */
+/**
+ * The group piece that's up now. The bot only started remembering it at
+ * `assign-all`; for a piece put up before that, it's the newest Round 2 piece
+ * any dancer was given — found once, then remembered, so nobody has to run
+ * `assign-all` again (which would DM everyone waiting a second time).
+ */
+export async function currentGroupPiece(env: Env): Promise<GroupPiece | null> {
+  const stored = await getGroupPiece(env);
+  if (stored) return stored;
+  let newest: GroupPiece | null = null;
+  for (const record of await allRecords(env)) {
+    const two = roundOf(record, 2);
+    if (two.assignedPiece && two.assignedAt && (!newest || two.assignedAt > newest.at)) {
+      newest = { link: two.assignedPiece, at: two.assignedAt };
+    }
+  }
+  if (newest) await setGroupPiece(env, newest);
+  return newest;
+}
+
 export async function allRecords(env: Env): Promise<DiamondsRecord[]> {
   const records: DiamondsRecord[] = [];
   let cursor: string | undefined;
@@ -1676,7 +1696,7 @@ export async function takePractice(
   let practising: DiamondsRecord = { ...record, practiceFrom: (failed + 1) as Round };
   // Practising Round 2: the group piece, if it's up, so their panel has it.
   if (failed === 1 && !roundOf(practising, 2).assignedPiece) {
-    const group = await getGroupPiece(env);
+    const group = await currentGroupPiece(env);
     if (group) practising = withRound(practising, 2, { assignedPiece: group.link, assignedAt: now.toISOString() });
   }
   await putRecord(env, practising);
@@ -3170,7 +3190,7 @@ async function sendResultUnlocked(
   // read. A preview from an earlier round would send whichever round was
   // current. Both now refuse and ask for a fresh read-back.
   // The group piece that's up now, if they're going on to Round 2 without one.
-  const group = round === 1 ? await getGroupPiece(env) : null;
+  const group = round === 1 ? await currentGroupPiece(env) : null;
 
   if (expected) {
     const digest = resultDigest(record, round, settled, written, group);

@@ -134,6 +134,7 @@ import {
   allRecords,
   assignPiece,
   assignToAll,
+  currentGroupPiece,
   answerAsk,
   askForDays,
   extendRun,
@@ -5428,5 +5429,22 @@ describe("the Round 2 group piece goes with a Round 1 pass", () => {
     await assignToAll(env, 2, "https://group-piece", TIMELINE, POLICY, OPEN);
     const r = await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN, { round: 1, digest: before });
     expect(!r.ok && r.reason).toMatch(/Out of date/);
+  });
+});
+
+describe("a group piece put up before the bot remembered it", () => {
+  it("is found from the dancers who already have it", async () => {
+    const waiting = dancer({
+      discordId: "200",
+      rounds: {
+        0: zeroPassed(),
+        1: { assignedPiece: "x", submittedAt: "2026-11-10T00:00:00.000Z", outcome: "advanced", resultSentAt: "2026-11-12T00:00:00.000Z" },
+        2: { assignedPiece: "https://january-piece", assignedAt: "2026-11-12T00:00:00.000Z" },
+      },
+      ...sealed,
+      document: feedbackSent(),
+    });
+    const { env } = envWith(Object.fromEntries([seed(waiting)]));
+    expect((await currentGroupPiece(env))?.link).toBe("https://january-piece");
   });
 });
