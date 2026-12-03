@@ -2827,6 +2827,77 @@ export async function setFinalCall(
 }
 
 /**
+ * Whether someone practising from the start can be switched to a real
+ * audition: only until their Round 0 feedback has gone, because nothing has
+ * been judged before that (practice Round 0 has no votes).
+ */
+export function practiceSwitchRefusal(record: DiamondsRecord | null): string | undefined {
+  if (!record) return "They aren't registered for this audition.";
+  if (record.practiceFrom !== 0) return "They aren't practising from the start, so there's nothing to switch.";
+  if (record.withdrawnAt || record.expiredAt) return "Their audition has finished.";
+  if (roundOf(record, 0).resultSentAt || record.document?.deliveredAt) {
+    return (
+      "Their practice Round 0 feedback has already been sent, so the switch would " +
+      "need Round 0 reset first — that isn't built yet. Tell me and I'll prioritise it."
+    );
+  }
+  return undefined;
+}
+
+/**
+ * Switches a dancer who registered as practice by mistake to a real audition.
+ *
+ * Their cover and any feedback already written stay; Round 0 becomes a normal
+ * one with Pass and Fail. They're told in the words the director wrote, and the
+ * change is kept on the record and posted in their thread.
+ */
+export async function switchToReal(
+  env: Env,
+  discordId: string,
+  by: string,
+  reason: string,
+  message: string,
+  policy: DiamondsPolicy,
+  now: Date,
+): Promise<FlowResult> {
+  const record = await getRecord(env, discordId);
+  const refused = practiceSwitchRefusal(record);
+  if (refused) return { ok: false, reason: refused };
+  if (!reason.trim()) return { ok: false, reason: "Give a reason — it's kept on the record." };
+  if (!message.trim()) return { ok: false, reason: "The message to them is empty." };
+
+  const updated: DiamondsRecord = {
+    ...record!,
+    practiceFrom: undefined,
+    changes: [
+      ...(record!.changes ?? []),
+      { by, at: now.toISOString(), action: "practice → real audition", reason: reason.trim() },
+    ],
+  };
+  await putRecord(env, updated);
+  await refreshCurrentCard(env, updated, policy);
+
+  const told = await sendDirectMessage(env, discordId, { content: message.trim() });
+  if (updated.reviewThreadId) {
+    try {
+      await postMessage(env, updated.reviewThreadId, {
+        content:
+          `🔁 <@${by}> switched <@${discordId}> from practice to a real audition. ` +
+          `Round 0 is now a normal call.\n> ${reason.trim()}`,
+        allowed_mentions: { parse: [] },
+      });
+    } catch (err) {
+      console.error("diamonds switch: thread note", err);
+    }
+  }
+  return {
+    ok: true,
+    record: updated,
+    warning: told ? undefined : `Switched, but couldn't DM <@${discordId}> — tell them yourself.`,
+  };
+}
+
+/**
  * Moving someone on to Round 2 although Round 1 missed the standard — or
  * taking that back. Either director, any time before the result is sent.
  *

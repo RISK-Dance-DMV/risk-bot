@@ -153,6 +153,7 @@ import {
   readBackDigest,
   scoreRound,
   sendResult,
+  switchToReal,
   resultDigest,
   setFinalCall,
   setPassAnyway,
@@ -5493,5 +5494,39 @@ describe("assign-all remembers when", () => {
     const second = await assignToAll(env, 2, "https://july", TIMELINE, POLICY, new Date("2027-07-01T12:00:00Z"));
     expect(second.previous).toEqual({ link: "https://january", at: "2027-01-01T12:00:00.000Z" });
     expect(await currentGroupPiece(env)).toEqual({ link: "https://july", at: "2027-07-01T12:00:00.000Z" });
+  });
+});
+
+describe("switching practice to a real audition", () => {
+  const practising = (r0: Record<string, unknown> = {}) =>
+    dancer({
+      practiceFrom: 0,
+      reviewThreadId: "thread1",
+      rounds: { 0: { submittedAt: "2026-11-30T00:00:00.000Z", submissionUrl: "https://cover", reviewMessageId: "m", reviewChannelId: "c", ...r0 } },
+      ...sealed,
+    });
+
+  it("makes Round 0 a normal call, keeps the cover, tells them, and records it", async () => {
+    const { env } = envWith(Object.fromEntries([seed(practising())]));
+    postMessage.mockClear();
+    const r = await switchToReal(env, "100", "d1", "Registered as practice by mistake", "You're on a real audition now.", POLICY, OPEN);
+    expect(r.ok).toBe(true);
+    const after = (await getRecord(env, "100"))!;
+    expect(after.practiceFrom).toBeUndefined();
+    expect(roundOf(after, 0).submissionUrl).toBe("https://cover");
+    expect(after.changes?.[0]).toMatchObject({ by: "d1", action: "practice → real audition" });
+    expect(sendDirectMessage.mock.calls.at(-1)![2].content).toBe("You're on a real audition now.");
+    expect(postMessage).toHaveBeenCalledWith(env, "thread1", expect.anything());
+    // Now it can be voted on.
+    expect((await scoreRound(env, "100", "d1", { verdict: "pass" }, POLICY, OPEN)).ok).toBe(true);
+  });
+
+  it("refuses once their practice feedback has gone, or if they aren't practising", async () => {
+    const { env } = envWith(Object.fromEntries([seed(practising({ resultSentAt: "2026-12-01T00:00:00.000Z", outcome: "practice" }))]));
+    const sent = await switchToReal(env, "100", "d1", "why", "msg", POLICY, OPEN);
+    expect(!sent.ok && sent.reason).toMatch(/already been sent/);
+    const { env: env2 } = envWith(Object.fromEntries([seed(dancer({ ...sealed }))]));
+    const not = await switchToReal(env2, "100", "d1", "why", "msg", POLICY, OPEN);
+    expect(!not.ok && not.reason).toMatch(/aren't practising/);
   });
 });
