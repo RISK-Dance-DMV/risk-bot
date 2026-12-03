@@ -577,7 +577,10 @@ export function roundPanel(
       content:
         `${head}\n⏱️ **Your window is open** — it closes ${when(closes)}.` +
         `${entry.extension ? ` (Includes the ${entry.extension.days}-day extension.)` : ""}\n\n` +
-        `**Your piece:**\n${piece}\n\n` +
+        `**Your piece:**\n${piece}\n` +
+        (entry.section ? `**Learn:** ${entry.section}\n` : "") +
+        (round === 2 ? `\n${ROUND2_RUBRIC}\n` : "") +
+        `\n` +
         `Submit before your window closes — the button, or ` +
         `\`/diamonds submit link:<url>\`.` +
         targetLine(record, round) +
@@ -629,6 +632,7 @@ export function roundPanel(
       `needs to be around for it. Your ${ctx.runDays} days are running, though, ` +
       `so don't leave it too long.\n\n` +
       `${startWarning(ROUND_REVEAL[round], ctx.windowDays)}` +
+      (round === 2 ? `\n\n${ROUND2_RUBRIC}` : "") +
       targetLine(record, round) +
       runLine(record, ctx, now),
     components: row(BUTTON.start(round)),
@@ -1281,6 +1285,10 @@ export function reviewCard(
     });
   if (history.length) fields.unshift({ name: "Earlier rounds", value: history.join("\n"), inline: false });
 
+  if (round !== 0 && entry.section) {
+    fields.push({ name: "Section to learn", value: entry.section.slice(0, 1024), inline: false });
+  }
+
   // Round 1's two fixed facts, on the card because the round is unreadable
   // without them: a video of someone dancing means nothing until you know which
   // one thing you are watching and what it looked like before.
@@ -1724,19 +1732,30 @@ export function resultMessage(
  * What a Round 1 result says about Round 2: the piece is ready and here's the
  * button, or when it goes up.
  */
+/**
+ * What Round 2 is scored on, for the dancer: the four areas by name, without
+ * their weightings, so they know what to aim for.
+ */
+export const ROUND2_RUBRIC =
+  `**What Round 2 is scored on**\n` +
+  `· Technicality\n` +
+  `· Execution\n` +
+  `· Performance\n` +
+  `· Musicality & Timing`;
+
 function round2Next(record: DiamondsRecord, windowDays: number): string {
   const two = roundOf(record, 2);
   if (two.assignedPiece && !two.windowOpenedAt) {
     return (
       `\n\n**Round 2 is the group piece** — one piece, the same for everyone, ` +
       `and it's ready for you.\n${startWarning(ROUND_REVEAL[2], windowDays)}\n\n` +
-      `Press it when you've got ${windowDays} days to give it.`
+      `Press it when you've got ${windowDays} days to give it.\n\n${ROUND2_RUBRIC}`
     );
   }
   return (
     `\n\n**Round 2 is the group piece** — one piece, the same for everyone, put ` +
     `up each January and July. It'll arrive here when it's up, and you'll have ` +
-    `${windowDays} days with it from the moment you start.`
+    `${windowDays} days with it from the moment you start.\n\n${ROUND2_RUBRIC}`
   );
 }
 

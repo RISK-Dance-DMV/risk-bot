@@ -605,6 +605,7 @@ async function runSubcommand(
       timeline,
       policy,
       now,
+      option(interaction, "assign", "section"),
     );
     return said(
       result,
@@ -626,6 +627,7 @@ async function runSubcommand(
       timeline,
       policy,
       now,
+      option(interaction, "assign-all", "section"),
     );
     if (refused) return { content: `❌ ${refused}` };
 
@@ -633,6 +635,8 @@ async function runSubcommand(
       `🎬 **Round ${round} piece out to ${assigned.length}.** Each of them has it ` +
         `privately and starts their own clock.`,
     ];
+    const sectionGiven = option(interaction, "assign-all", "section").trim();
+    if (sectionGiven) lines.push(`**Section to learn:** ${sectionGiven}`);
     if (skipped.length > 0) {
       lines.push(
         `Left alone (${skipped.length}): already started, already submitted, or not in this round.`,

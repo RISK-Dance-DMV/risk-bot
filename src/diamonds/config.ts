@@ -247,6 +247,8 @@ export async function getDiamondsRoleId(env: Env): Promise<string | null> {
 export interface GroupPiece {
   link: string;
   at: string;
+  /** Which part to learn. */
+  section?: string;
 }
 
 export async function getGroupPiece(env: Env): Promise<GroupPiece | null> {
