@@ -2837,6 +2837,134 @@ export async function setFinalCall(
   };
 }
 
+/** Why a sent result can't be undone, or nothing if it can. */
+export function undoRefusal(
+  record: DiamondsRecord | null,
+  round: Round,
+  runDays: number,
+  now: Date,
+): string | undefined {
+  if (!record) return "They aren't registered for this audition.";
+  if (record.withdrawnAt) return "They've withdrawn from this audition.";
+  // Undoing would quietly reopen it; reopening is its own, deliberate step.
+  if (record.expiredAt) {
+    return (
+      "Their audition closed when their 60 days ran out. Reopen it first " +
+      "(that's coming with *status-change*), then undo."
+    );
+  }
+  // Undoing the result that ended their audition, after their 60 days: that
+  // would hand back an audition with no time left. Time is given by hand.
+  const ends = runEndsAt(record, runDays, now);
+  if (auditionFinished(record) && ends && now.getTime() > new Date(ends).getTime()) {
+    return (
+      `Their ${runDays} days are up, so undoing this would reopen an audition with ` +
+      `no time left. Give them more first (\`/diamonds extend what:Their 60 days\`), then undo.`
+    );
+  }
+  const entry = roundOf(record, round);
+  const sent = entry.resultSentAt ?? (round === 0 ? record.document?.deliveredAt : undefined);
+  if (!sent) return `Their Round ${round} result hasn't been sent, so there's nothing to undo.`;
+  if (round < 2) {
+    const next = roundOf(record, (round + 1) as Round);
+    if (next.windowOpenedAt || next.submittedAt) {
+      return (
+        `They've already started Round ${round + 1}, so this can't be undone from ` +
+        `here — that needs *Reset a round*, which isn't built yet.`
+      );
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Undoes a result sent by mistake: the round goes back to decided-but-not-sent,
+ * with its votes, scores and feedback kept, so it can be fixed and sent again.
+ *
+ * What the result set in motion is taken back with it: a Round 2 pass's role
+ * and membership date (a renewing member's old date is put back), practice
+ * taken after a fail, and the 6-month wait (which comes from the fail itself).
+ * They're told in the words the director wrote; the change is kept on the
+ * record and posted in their thread.
+ */
+export async function undoResult(
+  env: Env,
+  discordId: string,
+  round: Round,
+  by: string,
+  reason: string,
+  message: string,
+  policy: DiamondsPolicy,
+  now: Date,
+): Promise<FlowResult> {
+  const record = await getRecord(env, discordId);
+  const refused = undoRefusal(record, round, policy.runDays, now);
+  if (refused) return { ok: false, reason: refused };
+  if (!reason.trim()) return { ok: false, reason: "Give a reason — it's kept on the record." };
+  if (!message.trim()) return { ok: false, reason: "The message to them is empty." };
+
+  const entry = roundOf(record!, round);
+  const warnings: string[] = [];
+  let updated: DiamondsRecord = withRound(record!, round, {
+    resultSentAt: undefined,
+    outcome: undefined,
+    outcomeAt: undefined,
+    scoredAgainst: undefined,
+    sentText: undefined,
+  });
+  if (round === 0 && updated.document?.deliveredAt) {
+    updated = { ...updated, document: { ...updated.document, deliveredAt: undefined } };
+  }
+  // Practice taken on the strength of this fail.
+  if (entry.outcome === "failed" && updated.practiceFrom === round + 1) {
+    updated = { ...updated, practiceFrom: undefined };
+  }
+  // A Round 2 pass: the membership it started, and the role.
+  if (round === 2 && entry.outcome === "passed") {
+    const previous = record!.previousMembership;
+    updated = {
+      ...updated,
+      memberSince: previous?.memberSince,
+      enforcedAt: previous?.enforcedAt,
+      previousMembership: undefined,
+    };
+    if (!previous) {
+      const roleId = await getDiamondsRoleId(env);
+      if (roleId) {
+        try {
+          await removeRole(env, env.GUILD_DANCE_ID, discordId, roleId);
+        } catch (err) {
+          console.error("diamonds undo: role", err);
+          warnings.push("The Diamonds role didn't come off — remove it by hand.");
+        }
+      }
+    }
+  }
+  updated = {
+    ...updated,
+    changes: [
+      ...(updated.changes ?? []),
+      { by, at: now.toISOString(), action: `undid the Round ${round} result`, reason: reason.trim() },
+    ],
+  };
+
+  const saved = await putPatched(env, record!, updated);
+  await refreshCurrentCard(env, saved, policy);
+  const told = await sendDirectMessage(env, discordId, { content: message.trim() });
+  if (!told) warnings.push(`Couldn't DM <@${discordId}> — tell them yourself.`);
+  if (saved.reviewThreadId) {
+    try {
+      await postMessage(env, saved.reviewThreadId, {
+        content: `↩️ <@${by}> undid <@${discordId}>'s Round ${round} result.\n> ${reason.trim()}`,
+        allowed_mentions: { parse: [] },
+      });
+    } catch (err) {
+      console.error("diamonds undo: thread note", err);
+    }
+  }
+  return { ok: true, record: saved, warning: warnings.join("\n") || undefined };
+}
+
 /**
  * Whether someone practising from the start can be switched to a real
  * audition: only until their Round 0 feedback has gone, because nothing has
@@ -3355,6 +3483,11 @@ async function sendResultUnlocked(
     passed && !exempt
       ? {
           ...record,
+          // Kept so an undo can put a renewing member's old date back.
+          previousMembership:
+            record.memberSince || record.enforcedAt
+              ? { memberSince: record.memberSince, enforcedAt: record.enforcedAt }
+              : undefined,
           memberSince: at,
           enforcedAt: enforcementFor(at),
           renewalNoticedAt: undefined,

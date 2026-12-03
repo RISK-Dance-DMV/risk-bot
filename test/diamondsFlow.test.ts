@@ -106,6 +106,7 @@ import {
   renewalUnderway,
   runExpired,
   settleRound,
+  roundToScore,
   tally,
   type Round,
   type DiamondsRecord,
@@ -153,6 +154,7 @@ import {
   readBackDigest,
   scoreRound,
   sendResult,
+  undoResult,
   switchToReal,
   resultDigest,
   setFinalCall,
@@ -5536,5 +5538,86 @@ describe("switching practice to a real audition", () => {
     const { env: env2 } = envWith(Object.fromEntries([seed(dancer({ ...sealed }))]));
     const not = await switchToReal(env2, "100", "d1", "why", "msg", POLICY, OPEN);
     expect(!not.ok && not.reason).toMatch(/aren't practising/);
+  });
+});
+
+describe("undoing a sent result", () => {
+  const sentR1 = (outcome: "advanced" | "failed", extra: Record<string, unknown> = {}) =>
+    dancer({
+      reviewThreadId: "thread1",
+      rounds: {
+        0: zeroPassed(),
+        1: {
+          assignedPiece: "https://piece",
+          windowOpenedAt: "2026-11-18T00:00:00.000Z",
+          submittedAt: "2026-11-19T00:00:00.000Z",
+          feedback: { d1: { text: "Notes.", at: "x" } },
+          ballots: { d1: { targetScore: 8, at: "x" }, d2: { targetScore: 8, at: "x" } },
+          outcome,
+          resultSentAt: "2026-11-20T00:00:00.000Z",
+          sentText: "the old message",
+        },
+      },
+      ...sealed,
+      document: feedbackSent(),
+      ...extra,
+    });
+
+  it("puts the round back to decided-not-sent, keeping votes and feedback, and cancels practice taken after a fail", async () => {
+    const { env } = envWith(Object.fromEntries([seed(sentR1("failed", { practiceFrom: 2 }))]));
+    postMessage.mockClear();
+    const r = await undoResult(env, "100", 1, "d1", "wrong call", "Please disregard that.", POLICY, OPEN);
+    expect(r.ok).toBe(true);
+    const after = (await getRecord(env, "100"))!;
+    const one = roundOf(after, 1);
+    expect(one.resultSentAt).toBeUndefined();
+    expect(one.outcome).toBeUndefined();
+    expect(one.ballots?.d1).toBeDefined();
+    expect(one.feedback?.d1?.text).toBe("Notes.");
+    expect(after.practiceFrom).toBeUndefined();
+    expect(after.changes?.at(-1)?.action).toBe("undid the Round 1 result");
+    expect(sendDirectMessage.mock.calls.at(-1)![2].content).toBe("Please disregard that.");
+    expect(postMessage).toHaveBeenCalledWith(env, "thread1", expect.anything());
+    // It can be sent again.
+    expect(roundToScore(after, POLICY.minScores)).toBe(1);
+  });
+
+  it("refuses once they've started the next round", async () => {
+    const started = sentR1("advanced");
+    started.rounds[2] = { assignedPiece: "https://g", windowOpenedAt: "2026-11-21T00:00:00.000Z" };
+    const { env } = envWith(Object.fromEntries([seed(started)]));
+    const r = await undoResult(env, "100", 1, "d1", "why", "msg", POLICY, OPEN);
+    expect(!r.ok && r.reason).toMatch(/already started Round 2/);
+  });
+
+  it("undoing a first Round 2 pass takes the role and the date off; a renewal gets its old date back", async () => {
+    const passedR2 = (extra: Record<string, unknown>) =>
+      dancer({
+        rounds: {
+          0: zeroPassed(),
+          1: { outcome: "advanced", resultSentAt: "2026-11-20T00:00:00.000Z", submittedAt: "x" },
+          2: { submittedAt: "x", outcome: "passed", resultSentAt: "2026-11-25T00:00:00.000Z" },
+        },
+        ...sealed,
+        document: feedbackSent(),
+        memberSince: "2026-11-25T00:00:00.000Z",
+        enforcedAt: "2028-01-01T00:00:00.000Z",
+        ...extra,
+      });
+    removeRole.mockClear();
+    const { env } = envWith({ ...Object.fromEntries([seed(passedR2({}))]), "config:role.diamonds": "role-d" });
+    await undoResult(env, "100", 2, "d1", "why", "msg", POLICY, OPEN);
+    const first = (await getRecord(env, "100"))!;
+    expect(first.memberSince).toBeUndefined();
+    expect(first.enforcedAt).toBeUndefined();
+    expect(removeRole).toHaveBeenCalled();
+
+    removeRole.mockClear();
+    const renewing = passedR2({ previousMembership: { memberSince: "2025-06-01T00:00:00.000Z", enforcedAt: "2027-01-01T00:00:00.000Z" } });
+    const { env: env2 } = envWith({ ...Object.fromEntries([seed(renewing)]), "config:role.diamonds": "role-d" });
+    await undoResult(env2, "100", 2, "d1", "why", "msg", POLICY, OPEN);
+    const back = (await getRecord(env2, "100"))!;
+    expect(back.enforcedAt).toBe("2027-01-01T00:00:00.000Z");
+    expect(removeRole).not.toHaveBeenCalled();
   });
 });

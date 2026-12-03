@@ -405,6 +405,11 @@ export interface DiamondsRecord {
   /** When they last passed Round 2, which is when membership started. */
   memberSince?: string;
   /**
+   * The membership a Round 2 pass replaced, so undoing that pass can put it
+   * back. Absent when the pass was their first membership.
+   */
+  previousMembership?: { memberSince?: string; enforcedAt?: string };
+  /**
    * The Jan 1 or Jul 1 they must have re-auditioned by — see `enforcementFor`.
    *
    * Stored rather than derived, which is the one place this module breaks its

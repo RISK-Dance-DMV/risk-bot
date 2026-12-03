@@ -91,6 +91,8 @@ import {
   readBackDigest,
   setPassAnyway,
   switchToReal,
+  undoResult,
+  undoRefusal,
   practiceSwitchRefusal,
   withGroupPiece,
   currentGroupPiece,
@@ -201,6 +203,7 @@ const DIRECTOR_ONLY = [
   "result",
   "roster",
   "status-change",
+  "undo-result",
   "add",
   "config",
   "schedule",
@@ -357,6 +360,57 @@ export async function handleDiamondsCommand(
     if (!isDirector(directorIds, userId)) {
       return json(ephemeral(`\`/diamonds ${sub}\` is directors only.`));
     }
+  }
+
+  // Taking back a sent result: a form with the reason and the message they'll
+  // get, and the list of what it changes, before anything is done.
+  if (sub === "undo-result") {
+    const dancer = userOption(interaction, "undo-result", "dancer");
+    if (!dancer) return json(ephemeral("Pick whose result."));
+    const round = parseRound(option(interaction, "undo-result", "round"));
+    if (round === null) return json(ephemeral("Round has to be 0, 1 or 2."));
+    const record = await getRecord(env, dancer);
+    const refused = undoRefusal(record, round, (await getDiamondsPolicy(env)).runDays, new Date());
+    if (refused) return json(ephemeral(`❌ ${refused}`));
+    return json({
+      type: InteractionResponseType.MODAL,
+      data: {
+        custom_id: diamondsCustomId("undo-save", `${dancer}:${round}`),
+        title: `Undo their Round ${round} result`,
+        components: [
+          {
+            type: ComponentType.ACTION_ROW,
+            components: [
+              {
+                type: ComponentType.TEXT_INPUT,
+                custom_id: STATUS_REASON,
+                style: TextInputStyle.SHORT,
+                label: "Why — kept on the record",
+                placeholder: "e.g. Sent before the feedback was finished",
+                max_length: 200,
+                required: true,
+              },
+            ],
+          },
+          {
+            type: ComponentType.ACTION_ROW,
+            components: [
+              {
+                type: ComponentType.TEXT_INPUT,
+                custom_id: STATUS_MESSAGE,
+                style: TextInputStyle.PARAGRAPH,
+                label: "Sent to them as a DM — edit freely",
+                max_length: 2000,
+                required: true,
+                value:
+                  `The Round ${round} result you got was sent by mistake — please ` +
+                  `disregard it. You'll hear from us again soon.`,
+              },
+            ],
+          },
+        ],
+      },
+    });
   }
 
   // Changing an audition by hand: a form showing exactly what will happen and
@@ -958,6 +1012,49 @@ export async function handleDiamondsComponent(
     // Each director's can run to 4000 characters, so this can be several
     // messages: deferred, then answered in parts rather than cut off.
     ctx.waitUntil(answer(env, interaction, { content: text }));
+    return json({
+      type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      data: { flags: MessageFlags.EPHEMERAL },
+    });
+  }
+
+  if (action === "undo-save") {
+    const [dancer, roundText] = arg.split(":");
+    const round = parseRound(roundText ?? "");
+    if (!dancer || !/^\d{15,}$/.test(dancer) || round === null) {
+      return json(ephemeral("That form has gone stale."));
+    }
+    ctx.waitUntil(
+      (async () => {
+        let payload: MessagePayload;
+        try {
+          const policy = await getDiamondsPolicy(env);
+          const result = await undoResult(
+            env,
+            dancer,
+            round,
+            userId,
+            modalValue(interaction, STATUS_REASON),
+            modalValue(interaction, STATUS_MESSAGE),
+            policy,
+            new Date(),
+          );
+          payload = result.ok
+            ? {
+                content:
+                  `↩️ **<@${dancer}>'s Round ${round} result is undone.** Their card is ` +
+                  `back to decided-not-sent: fix what was wrong, then *Review & send* again.` +
+                  (result.warning ? `\n⚠️ ${result.warning}` : ""),
+              }
+            : { content: `❌ ${result.reason}` };
+        } catch (err) {
+          payload = {
+            content: `That didn't go through: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
+        await answer(env, interaction, payload);
+      })(),
+    );
     return json({
       type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
       data: { flags: MessageFlags.EPHEMERAL },
