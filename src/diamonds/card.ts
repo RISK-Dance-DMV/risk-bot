@@ -1733,15 +1733,15 @@ export function resultMessage(
  * button, or when it goes up.
  */
 /**
- * What Round 2 is scored on, for the dancer: the four areas, without their
- * weightings, so they know what to aim for. In the rubric's own words.
+ * What Round 2 is scored on, for the dancer: the four areas by name, without
+ * their weightings, so they know what to aim for.
  */
 export const ROUND2_RUBRIC =
   `**What Round 2 is scored on**\n` +
-  `· **Technicality** — body control, clean lines, refined isolations\n` +
-  `· **Execution** — sharpness and fluidity\n` +
-  `· **Performance** — confident and quietly commanding\n` +
-  `· **Musicality & Timing** — rhythmic awareness and nuance`;
+  `· Technicality\n` +
+  `· Execution\n` +
+  `· Performance\n` +
+  `· Musicality & Timing`;
 
 function round2Next(record: DiamondsRecord, windowDays: number): string {
   const two = roundOf(record, 2);
