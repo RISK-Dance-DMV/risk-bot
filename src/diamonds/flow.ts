@@ -329,6 +329,17 @@ export async function register(
   // on part-way through, it turned the rest of a real audition into practice:
   // a pass would no longer count, and withdrawing or running out of time would
   // no longer carry the wait.
+  // A director switched them off practice: that's theirs to undo, not a box
+  // ticked again on the register command.
+  if (practice && base.changes?.some((one) => one.action === "practice → real audition")) {
+    return {
+      ok: false,
+      reason:
+        "A director moved you onto a full audition, so this can't be switched back " +
+        "to practice from here — ask a director. Nothing has changed: you're still " +
+        "on the list as you were.",
+    };
+  }
   if (practice && base.practiceFrom !== 0) {
     const judged = ([0, 1, 2] as Round[]).some(
       (round) =>
@@ -2827,6 +2838,79 @@ export async function setFinalCall(
 }
 
 /**
+ * Whether someone practising from the start can be switched to a real
+ * audition: only until their Round 0 feedback has gone, because nothing has
+ * been judged before that (practice Round 0 has no votes).
+ */
+export function practiceSwitchRefusal(record: DiamondsRecord | null): string | undefined {
+  if (!record) return "They aren't registered for this audition.";
+  if (record.practiceFrom !== 0) return "They aren't practising from the start, so there's nothing to switch.";
+  if (record.withdrawnAt || record.expiredAt) return "Their audition has finished.";
+  if (roundOf(record, 0).resultSentAt || record.document?.deliveredAt) {
+    return (
+      "Their practice Round 0 feedback has already been sent, so the switch would " +
+      "need Round 0 reset first — that isn't built yet. Tell me and I'll prioritise it."
+    );
+  }
+  return undefined;
+}
+
+/**
+ * Switches a dancer who registered as practice by mistake to a real audition.
+ *
+ * Their cover and any feedback already written stay; Round 0 becomes a normal
+ * one with Pass and Fail. They're told in the words the director wrote, and the
+ * change is kept on the record and posted in their thread.
+ */
+export async function switchToReal(
+  env: Env,
+  discordId: string,
+  by: string,
+  reason: string,
+  message: string,
+  policy: DiamondsPolicy,
+  now: Date,
+): Promise<FlowResult> {
+  const record = await getRecord(env, discordId);
+  const refused = practiceSwitchRefusal(record);
+  if (refused) return { ok: false, reason: refused };
+  if (!reason.trim()) return { ok: false, reason: "Give a reason — it's kept on the record." };
+  if (!message.trim()) return { ok: false, reason: "The message to them is empty." };
+
+  const updated: DiamondsRecord = {
+    ...record!,
+    practiceFrom: undefined,
+    changes: [
+      ...(record!.changes ?? []),
+      { by, at: now.toISOString(), action: "practice → real audition", reason: reason.trim() },
+    ],
+  };
+  // Only its own fields, onto whatever is stored now: a director's ballot or
+  // feedback saved a moment ago isn't overwritten.
+  const saved = await putPatched(env, record!, updated);
+  await refreshCurrentCard(env, saved, policy);
+
+  const told = await sendDirectMessage(env, discordId, { content: message.trim() });
+  if (updated.reviewThreadId) {
+    try {
+      await postMessage(env, updated.reviewThreadId, {
+        content:
+          `🔁 <@${by}> switched <@${discordId}> from practice to a real audition. ` +
+          `Round 0 is now a normal call.\n> ${reason.trim()}`,
+        allowed_mentions: { parse: [] },
+      });
+    } catch (err) {
+      console.error("diamonds switch: thread note", err);
+    }
+  }
+  return {
+    ok: true,
+    record: saved,
+    warning: told ? undefined : `Switched, but couldn't DM <@${discordId}> — tell them yourself.`,
+  };
+}
+
+/**
  * Moving someone on to Round 2 although Round 1 missed the standard — or
  * taking that back. Either director, any time before the result is sent.
  *
@@ -2961,6 +3045,10 @@ async function putMerged(
     return ours;
   }
   const merged: DiamondsRecord = { ...ours, rounds: { ...ours.rounds } };
+  // Fields this save didn't change come from what's stored now, so a director
+  // switching someone off practice at the same moment isn't undone.
+  if (ours.practiceFrom === before.practiceFrom) merged.practiceFrom = fresh.practiceFrom;
+  if (ours.changes === before.changes) merged.changes = fresh.changes;
   for (const round of [0, 1, 2] as Round[]) {
     const mine = roundOf(ours, round);
     const theirs = roundOf(fresh, round);

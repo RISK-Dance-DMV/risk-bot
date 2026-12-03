@@ -90,6 +90,8 @@ import {
   lateWarning,
   readBackDigest,
   setPassAnyway,
+  switchToReal,
+  practiceSwitchRefusal,
   withGroupPiece,
   currentGroupPiece,
   resultDigest,
@@ -185,6 +187,9 @@ async function replyBeside(
   }
 }
 
+const STATUS_REASON = "status-reason";
+const STATUS_MESSAGE = "status-message";
+
 const DIRECTOR_ONLY = [
   "resend",
   "extend",
@@ -195,6 +200,7 @@ const DIRECTOR_ONLY = [
   "score",
   "result",
   "roster",
+  "status-change",
   "add",
   "config",
   "schedule",
@@ -351,6 +357,59 @@ export async function handleDiamondsCommand(
     if (!isDirector(directorIds, userId)) {
       return json(ephemeral(`\`/diamonds ${sub}\` is directors only.`));
     }
+  }
+
+  // Changing an audition by hand: a form showing exactly what will happen and
+  // the message they'll get, editable, and nothing done until it's submitted.
+  if (sub === "status-change") {
+    const dancer = userOption(interaction, "status-change", "dancer");
+    if (!dancer) return json(ephemeral("Pick whose audition."));
+    const action = option(interaction, "status-change", "action");
+    if (action !== "practice-to-real") return json(ephemeral("That change isn't built yet."));
+    const target = await getRecord(env, dancer);
+    const refused = practiceSwitchRefusal(target);
+    if (refused) return json(ephemeral(`❌ ${refused}`));
+    const judgedOn = target!.cohort === "returning" ? "your season" : "your cover";
+    return json({
+      type: InteractionResponseType.MODAL,
+      data: {
+        custom_id: diamondsCustomId("status-save", `${dancer}:practice-to-real`),
+        title: "Switch to a real audition",
+        components: [
+          {
+            type: ComponentType.ACTION_ROW,
+            components: [
+              {
+                type: ComponentType.TEXT_INPUT,
+                custom_id: STATUS_REASON,
+                style: TextInputStyle.SHORT,
+                label: "Why — kept on the record",
+                placeholder: "e.g. Registered as practice by mistake",
+                max_length: 200,
+                required: true,
+              },
+            ],
+          },
+          {
+            type: ComponentType.ACTION_ROW,
+            components: [
+              {
+                type: ComponentType.TEXT_INPUT,
+                custom_id: STATUS_MESSAGE,
+                style: TextInputStyle.PARAGRAPH,
+                label: "Sent to them as a DM — edit freely",
+                max_length: 2000,
+                required: true,
+                value:
+                  "You're now down for a full Diamonds audition rather than practice — " +
+                  `we'll judge ${judgedOn} as your real Round 0, and you'll hear from us ` +
+                  "with your result. Any questions, just ask.",
+              },
+            ],
+          },
+        ],
+      },
+    });
   }
 
   // The document modal has to be the immediate response — there is no deferring
@@ -899,6 +958,47 @@ export async function handleDiamondsComponent(
     // Each director's can run to 4000 characters, so this can be several
     // messages: deferred, then answered in parts rather than cut off.
     ctx.waitUntil(answer(env, interaction, { content: text }));
+    return json({
+      type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      data: { flags: MessageFlags.EPHEMERAL },
+    });
+  }
+
+  if (action === "status-save") {
+    const [dancer, what] = arg.split(":");
+    if (!dancer || !/^\d{15,}$/.test(dancer) || what !== "practice-to-real") {
+      return json(ephemeral("That form has gone stale."));
+    }
+    ctx.waitUntil(
+      (async () => {
+        let payload: MessagePayload;
+        try {
+          const policy = await getDiamondsPolicy(env);
+          const result = await switchToReal(
+            env,
+            dancer,
+            userId,
+            modalValue(interaction, STATUS_REASON),
+            modalValue(interaction, STATUS_MESSAGE),
+            policy,
+            new Date(),
+          );
+          payload = result.ok
+            ? {
+                content:
+                  `🔁 **<@${dancer}> is now on a real audition.** Round 0 is a normal ` +
+                  `Pass/Fail call on their card; anything already submitted or written stays.` +
+                  (result.warning ? `\n⚠️ ${result.warning}` : ""),
+              }
+            : { content: `❌ ${result.reason}` };
+        } catch (err) {
+          payload = {
+            content: `That didn't go through: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
+        await answer(env, interaction, payload);
+      })(),
+    );
     return json({
       type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
       data: { flags: MessageFlags.EPHEMERAL },

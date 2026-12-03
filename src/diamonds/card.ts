@@ -75,6 +75,8 @@ export type DiamondsAction =
   | "send-form"
   /** Round 1 missed the standard: move them on regardless, or take that back. */
   | "anyway"
+  /** A director's change to an audition, from its confirm form. */
+  | "status-save"
   /** Round 0: everyone's feedback, once both calls are in; the call on a split. */
   | "docs"
   | "final"
@@ -106,6 +108,7 @@ const ACTIONS: DiamondsAction[] = [
   "send",
   "send-form",
   "anyway",
+  "status-save",
   "docs",
   "final",
   "submit",

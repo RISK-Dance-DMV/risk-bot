@@ -459,6 +459,8 @@ export interface DiamondsRecord {
    * them on after a Round 1 fail. Undefined is the normal case.
    */
   practiceFrom?: Round;
+  /** Directors' changes to the audition by hand, newest last: who, when, what, why. */
+  changes?: { by: string; at: string; action: string; reason: string }[];
   /**
    * Days a director has added to the two-month run, one entry per grant.
    *

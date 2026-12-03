@@ -649,6 +649,26 @@ export const DIAMONDS_COMMAND = {
     },
     {
       type: ApplicationCommandOptionType.SUB_COMMAND,
+      name: "status-change",
+      description: "Directors: change someone's audition by hand",
+      options: [
+        {
+          type: ApplicationCommandOptionType.USER,
+          name: "dancer",
+          description: "Whose audition",
+          required: true,
+        },
+        {
+          type: ApplicationCommandOptionType.STRING,
+          name: "action",
+          description: "What to change",
+          required: true,
+          choices: [{ name: "Switch practice to a real audition", value: "practice-to-real" }],
+        },
+      ],
+    },
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND,
       name: "roster",
       description: "Directors: who's where, who's waiting on you, what's still owed",
     },
