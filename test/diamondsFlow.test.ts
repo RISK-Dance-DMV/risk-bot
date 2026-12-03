@@ -5484,3 +5484,14 @@ describe("the section to learn, and Round 2's rubric", () => {
     expect(roundOf((await getRecord(env, "100"))!, 2).section).toBe("the second chorus");
   });
 });
+
+describe("assign-all remembers when", () => {
+  it("records when the group piece went up, and which one it replaced", async () => {
+    const { env } = envWith();
+    const first = await assignToAll(env, 2, "https://january", TIMELINE, POLICY, new Date("2027-01-01T12:00:00Z"));
+    expect(first.previous).toBeNull();
+    const second = await assignToAll(env, 2, "https://july", TIMELINE, POLICY, new Date("2027-07-01T12:00:00Z"));
+    expect(second.previous).toEqual({ link: "https://january", at: "2027-01-01T12:00:00.000Z" });
+    expect(await currentGroupPiece(env)).toEqual({ link: "https://july", at: "2027-07-01T12:00:00.000Z" });
+  });
+});
