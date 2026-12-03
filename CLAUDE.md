@@ -1,22 +1,83 @@
 # RISK Bot — working rules
 
-Read DESIGN.md before writing code. It is the spec. Where you
-disagree with it on a Discord or Google API detail, the doc is
-probably right — those were verified.
+The RISK dance group's Discord bot: applications, trainee auditions, training
+cycles and the Diamonds audition. Its maintainer works on it often from a
+phone and is not a programmer — explain in plain words, show what a dancer or
+director will actually see, and ask before deciding anything that changes how
+the process works.
+
+## Where the truth is
+
+- **The code and its tests are the truth.** The docs below lag behind it.
+- `README.md` — the applications side (intake, decisions, interviews, email)
+  and what each file does.
+- `DIAMONDS.md` — the Diamonds spec and the reasons behind it. `DIAMONDS-FLOW.md`,
+  `DIAMONDS-RUBRIC.md` and `DIAMONDS-TEST.md` walk through it. `DIAMONDS-MESSAGES.md`
+  is out of date: the wording review lives in a Claude Doc ("Diamonds: Every
+  Message the Bot Sends") and was applied in PR #16.
+- The original design doc (v11, "ranks") is outside the repo. README section
+  numbers (§25, §27…) refer to it.
+
+## How it runs
+
+- **A Cloudflare Worker, not Node.** Nothing Node-only (`googleapis` included)
+  in `src/`. Code must run on fetch + WebCrypto.
+- **Storage is Cloudflare KV.** No compare-and-set, about one write per second
+  per key, and reads can be up to ~60s stale. Anything two directors can do at
+  once must merge, not overwrite: see `putMerged` / `putPatched` in
+  `src/diamonds/flow.ts`. Moving Diamonds to D1 is planned.
+- **Google Sheets are read through Apps Script** (`src/appsScript.ts` ↔
+  `apps-script/Code.gs`), never a service account. All sheet access goes
+  through that bridge.
+- **Deploys are automatic.** Every push to `main` runs typecheck, tests and
+  `wrangler deploy` (`.github/workflows/deploy.yml`). Daily jobs: applications
+  and trainees 13:20 UTC, Diamonds and drafts 13:40 UTC (GitHub often runs
+  them late).
+- **Slash commands are GUILD commands, never global.** After changing a
+  definition in `src/commands/definitions.ts`, re-register by dispatching the
+  deploy workflow with `register=true`:
+  `gh api -X POST repos/RISK-Dance-DMV/risk-bot/actions/workflows/deploy.yml/dispatches -f ref=main -f 'inputs[register]=true'`
+  `test/definitions.test.ts` checks every handled subcommand is registered.
+
+## Map
+
+| Area | Where |
+| --- | --- |
+| Worker routes, Discord verify | `src/index.ts`, `src/discord/` |
+| Applications | `src/applications/`, `src/drafts/`, `src/email/` |
+| Trainee auditions | `src/trainees/` |
+| Training cycles | `src/cycles/` |
+| Diamonds: rules (pure) · flow (does things) · cards/messages · buttons and commands | `src/diamonds/audition.ts` · `flow.ts` · `card.ts` · `handlers.ts` |
+| Shared by trainees and Diamonds: asking for time, read-back digest and one-send-at-a-time, the Review & send form | `src/auditions/extensions.ts`, `send.ts`, `sendForm.ts` |
+| A card with a thread under it | `src/discord/cards.ts` |
+| Long messages split for Discord | `src/discord/split.ts` |
+| Feature flags, directors, settings | `src/config/` |
 
 ## Hard constraints
-- The Worker runs on Cloudflare, NOT Node. Never import `googleapis`
-  or any Node-only library into src/worker or src/lib. Write the
-  Sheets/Calendar client on fetch + WebCrypto (RS256 JWT -> token
-  exchange), so the same code runs in the Actions jobs too.
-- All Sheets access goes through src/lib/sheets.ts. No scattered
-  API calls anywhere else.
-- Register GUILD commands, never global ones.
-- Every feature flag defaults to OFF.
-- Never put a secret in a file, a shell command, or a commit.
-  If a step needs one, stop and tell me to do it myself.
 
-## Scope
-Build one rank at a time. Do not build ahead. If a task seems to
-need a feature from a later rank, stop and say so instead of
-building it.
+- **Never put a secret in a file, a shell command, or a commit.** If a step
+  needs one, stop and tell the maintainer to do it themselves.
+- **Every feature flag defaults to OFF.** New features ship behind one, so they
+  can be tried and switched off without a deploy.
+- **Nothing reaches a dancer without a director reading it first.** Results go
+  out only through Review & send: the whole message in an editable box, a
+  digest of what was read carried with it, refused if anything moved.
+- **Dancers are mid-audition.** Every change must work for records written by
+  older code (e.g. Round 0's single shared `document`). Say what happens to
+  people already in progress before merging.
+- Build one rank at a time. If a task seems to need a later rank's feature,
+  stop and say so.
+
+## How we work
+
+- **Short spec first** for anything that changes behaviour: a few lines of how
+  it should work, which the maintainer marks right or wrong before code is written.
+- **One feature per pull request, opened straight against `main`.** Never stack
+  PRs on each other's branches — merging those lands in the wrong branch.
+- **An independent review before every merge** (a fresh agent given the diff,
+  not your conclusions), findings fixed, then a plain risk summary for the maintainer:
+  what changes for dancers and directors, and what to check once it's live.
+- **Tests:** `npm test` (includes random-sequence tests). For more runs:
+  `FUZZ_SEEDS=2000 npx vitest run test/diamondsFuzz.test.ts`; add
+  `FUZZ_STATS=1` to see which steps ran. New behaviour gets a test, and a step
+  in the fuzz test when it's something directors or dancers do.
