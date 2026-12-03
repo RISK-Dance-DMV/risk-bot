@@ -71,7 +71,9 @@ const DEFAULTS: Record<Flag, boolean> = {
 };
 
 export async function isEnabled(env: Env, flag: Flag): Promise<boolean> {
-  const raw = await env.KV.get(`config:features.${flag}`);
+  // Cached at the edge for a minute, for the same reason as the director list:
+  // it's read before every reply. Flipping a flag takes up to a minute.
+  const raw = await env.KV.get(`config:features.${flag}`, { cacheTtl: 60 });
   if (raw === null) return DEFAULTS[flag];
   return raw === "true" || raw === "1";
 }

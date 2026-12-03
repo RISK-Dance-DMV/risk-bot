@@ -820,11 +820,14 @@ export async function handleDiamondsComponent(
   action: DiamondsAction,
   arg: string,
 ): Promise<Response> {
-  if (!(await isEnabled(env, "diamonds"))) {
-    return json(ephemeral("Diamonds auditions are switched off."));
-  }
   const userId = callerId(interaction);
   if (!userId) return json(ephemeral("Couldn't tell who pressed that."));
+  // Both reads at once: everything before the first reply has to fit in
+  // Discord's 3 seconds, and these used to run one after the other.
+  const [enabled, directorIds] = await Promise.all([isEnabled(env, "diamonds"), getDirectorIds(env)]);
+  if (!enabled) {
+    return json(ephemeral("Diamonds auditions are switched off."));
+  }
 
   // Every button except the dancer's own is a director's, and those hang on a
   // card in a channel rather than arriving in an ephemeral reply only a director
@@ -845,7 +848,7 @@ export async function handleDiamondsComponent(
     "ask-save",
   ];
   if (!DANCER_ACTIONS.includes(action)) {
-    if (!isDirector(await getDirectorIds(env), userId)) {
+    if (!isDirector(directorIds, userId)) {
       return json(ephemeral("That one's for the directors."));
     }
   }
