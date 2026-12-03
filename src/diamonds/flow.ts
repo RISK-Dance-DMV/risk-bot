@@ -1117,6 +1117,8 @@ export async function assignToAll(
   skipped: string[];
   unreachable: string[];
   refused?: string;
+  /** The group piece this replaced, if there was one. */
+  previous?: GroupPiece | null;
 }> {
   const link = piece.trim();
   const assigned: string[] = [];
@@ -1143,6 +1145,7 @@ export async function assignToAll(
   }
 
   // Remembered, so anyone who passes Round 1 later gets it with their result.
+  const previous = await currentGroupPiece(env);
   await setGroupPiece(env, { link, at: now.toISOString() });
 
   for (const record of await allRecords(env)) {
@@ -1181,7 +1184,7 @@ export async function assignToAll(
       unreachable.push(record.discordId);
     }
   }
-  return { assigned, skipped, unreachable };
+  return { assigned, skipped, unreachable, previous };
 }
 
 export async function grantExtension(
