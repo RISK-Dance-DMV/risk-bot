@@ -2865,6 +2865,15 @@ export function undoRefusal(
   const entry = roundOf(record, round);
   const sent = entry.resultSentAt ?? (round === 0 ? record.document?.deliveredAt : undefined);
   if (!sent) return `Their Round ${round} result hasn't been sent, so there's nothing to undo.`;
+  // A Round 2 pass sent before undo kept track of what it changed: undoing it
+  // could take away a membership or role they already had. Refused, not guessed.
+  if (round === 2 && entry.outcome === "passed" && !entry.membershipChange) {
+    return (
+      "This pass was sent before the bot kept track of what a pass changes, so " +
+      "undoing it here could take away a membership they already had. Fix this " +
+      "one by hand (`/diamonds grant` sets their date)."
+    );
+  }
   if (round < 2) {
     const next = roundOf(record, (round + 1) as Round);
     if (next.windowOpenedAt || next.submittedAt) {
@@ -2919,16 +2928,19 @@ export async function undoResult(
   if (entry.outcome === "failed" && updated.practiceFrom === round + 1) {
     updated = { ...updated, practiceFrom: undefined };
   }
-  // A Round 2 pass: the membership it started, and the role.
-  if (round === 2 && entry.outcome === "passed") {
-    const previous = record!.previousMembership;
-    updated = {
-      ...updated,
-      memberSince: previous?.memberSince,
-      enforcedAt: previous?.enforcedAt,
-      previousMembership: undefined,
-    };
-    if (!previous) {
+  // A Round 2 pass: exactly what it changed, put back.
+  const change = entry.membershipChange;
+  if (round === 2 && entry.outcome === "passed" && change) {
+    if (change.setDate) {
+      updated = {
+        ...updated,
+        memberSince: change.before.memberSince,
+        enforcedAt: change.before.enforcedAt,
+        renewalNoticedAt: change.before.renewalNoticedAt as DiamondsRecord["renewalNoticedAt"],
+        lapsedAt: change.before.lapsedAt,
+      };
+    }
+    if (change.roleAdded) {
       const roleId = await getDiamondsRoleId(env);
       if (roleId) {
         try {
@@ -2939,6 +2951,7 @@ export async function undoResult(
         }
       }
     }
+    updated = withRound(updated, 2, { membershipChange: undefined });
   }
   updated = {
     ...updated,
@@ -3182,6 +3195,16 @@ async function putMerged(
     const theirs = roundOf(fresh, round);
     // A result sent while we were working is final: never write back over it
     // with a copy that doesn't know it went.
+    // A result undone while we were working stays undone: our copy still has
+    // it as sent only because we read it before the undo.
+    if (mine.resultSentAt && !theirs.resultSentAt && roundOf(before, round).resultSentAt === mine.resultSentAt) {
+      merged.rounds[round] = { ...theirs };
+      // And what the undo put back beside it.
+      for (const key of ["memberSince", "enforcedAt", "renewalNoticedAt", "lapsedAt", "document", "practiceFrom", "changes"] as const) {
+        (merged as unknown as Record<string, unknown>)[key] = fresh[key];
+      }
+      continue;
+    }
     if (theirs.resultSentAt && !mine.resultSentAt) {
       merged.rounds[round] = theirs;
       // And what that send wrote beside the round: membership, the document.
@@ -3483,11 +3506,6 @@ async function sendResultUnlocked(
     passed && !exempt
       ? {
           ...record,
-          // Kept so an undo can put a renewing member's old date back.
-          previousMembership:
-            record.memberSince || record.enforcedAt
-              ? { memberSince: record.memberSince, enforcedAt: record.enforcedAt }
-              : undefined,
           memberSince: at,
           enforcedAt: enforcementFor(at),
           renewalNoticedAt: undefined,
@@ -3540,6 +3558,21 @@ async function sendResultUnlocked(
     resultSentAt: at,
     scoredAgainst: settled.against,
     sentText: content,
+    // What a pass changed, so an undo reverses exactly that.
+    ...(passed
+      ? {
+          membershipChange: {
+            setDate: !exempt,
+            roleAdded: !!roleToUndo,
+            before: {
+              memberSince: record.memberSince,
+              enforcedAt: record.enforcedAt,
+              renewalNoticedAt: record.renewalNoticedAt,
+              lapsedAt: record.lapsedAt,
+            },
+          },
+        }
+      : {}),
     // Kept only when it's what decided this result, so the sent card can say so.
     ...(round === 1 && !settled.passedAnyway ? { passAnyway: undefined } : {}),
   });

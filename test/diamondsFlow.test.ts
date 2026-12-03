@@ -5590,34 +5590,80 @@ describe("undoing a sent result", () => {
     expect(!r.ok && r.reason).toMatch(/already started Round 2/);
   });
 
-  it("undoing a first Round 2 pass takes the role and the date off; a renewal gets its old date back", async () => {
-    const passedR2 = (extra: Record<string, unknown>) =>
-      dancer({
-        rounds: {
-          0: zeroPassed(),
-          1: { outcome: "advanced", resultSentAt: "2026-11-20T00:00:00.000Z", submittedAt: "x" },
-          2: { submittedAt: "x", outcome: "passed", resultSentAt: "2026-11-25T00:00:00.000Z" },
-        },
-        ...sealed,
-        document: feedbackSent(),
-        memberSince: "2026-11-25T00:00:00.000Z",
-        enforcedAt: "2028-01-01T00:00:00.000Z",
-        ...extra,
-      });
-    removeRole.mockClear();
-    const { env } = envWith({ ...Object.fromEntries([seed(passedR2({}))]), "config:role.diamonds": "role-d" });
-    await undoResult(env, "100", 2, "d1", "why", "msg", POLICY, OPEN);
-    const first = (await getRecord(env, "100"))!;
-    expect(first.memberSince).toBeUndefined();
-    expect(first.enforcedAt).toBeUndefined();
-    expect(removeRole).toHaveBeenCalled();
+  const passedR2 = (two: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+    dancer({
+      rounds: {
+        0: zeroPassed(),
+        1: { outcome: "advanced", resultSentAt: "2026-11-20T00:00:00.000Z", submittedAt: "x" },
+        2: { submittedAt: "x", outcome: "passed", resultSentAt: "2026-11-25T00:00:00.000Z", ...two },
+      },
+      ...sealed,
+      document: feedbackSent(),
+      memberSince: "2026-11-25T00:00:00.000Z",
+      enforcedAt: "2028-01-01T00:00:00.000Z",
+      ...extra,
+    });
 
+  it("undoing a first Round 2 pass takes off the role it added and the date it set", async () => {
     removeRole.mockClear();
-    const renewing = passedR2({ previousMembership: { memberSince: "2025-06-01T00:00:00.000Z", enforcedAt: "2027-01-01T00:00:00.000Z" } });
-    const { env: env2 } = envWith({ ...Object.fromEntries([seed(renewing)]), "config:role.diamonds": "role-d" });
-    await undoResult(env2, "100", 2, "d1", "why", "msg", POLICY, OPEN);
-    const back = (await getRecord(env2, "100"))!;
-    expect(back.enforcedAt).toBe("2027-01-01T00:00:00.000Z");
+    const first = passedR2({ membershipChange: { setDate: true, roleAdded: true, before: {} } });
+    const { env } = envWith({ ...Object.fromEntries([seed(first)]), "config:role.diamonds": "role-d" });
+    expect((await undoResult(env, "100", 2, "d1", "why", "msg", POLICY, OPEN)).ok).toBe(true);
+    const after = (await getRecord(env, "100"))!;
+    expect(after.memberSince).toBeUndefined();
+    expect(after.enforcedAt).toBeUndefined();
+    expect(removeRole).toHaveBeenCalled();
+  });
+
+  it("undoing a renewal puts the old date back and leaves the role they already had", async () => {
+    removeRole.mockClear();
+    const renewal = passedR2({
+      membershipChange: { setDate: true, roleAdded: false, before: { memberSince: "2025-06-01T00:00:00.000Z", enforcedAt: "2027-01-01T00:00:00.000Z" } },
+    });
+    const { env } = envWith({ ...Object.fromEntries([seed(renewal)]), "config:role.diamonds": "role-d" });
+    await undoResult(env, "100", 2, "d1", "why", "msg", POLICY, OPEN);
+    expect((await getRecord(env, "100"))!.enforcedAt).toBe("2027-01-01T00:00:00.000Z");
     expect(removeRole).not.toHaveBeenCalled();
+  });
+
+  it("leaves a director's membership alone", async () => {
+    removeRole.mockClear();
+    const director = passedR2({ membershipChange: { setDate: false, roleAdded: false, before: {} } }, { memberSince: "2024-01-01T00:00:00.000Z", enforcedAt: undefined });
+    const { env } = envWith(Object.fromEntries([seed(director)]));
+    await undoResult(env, "100", 2, "d1", "why", "msg", POLICY, OPEN);
+    expect((await getRecord(env, "100"))!.memberSince).toBe("2024-01-01T00:00:00.000Z");
+    expect(removeRole).not.toHaveBeenCalled();
+  });
+
+  it("refuses a pass sent before it kept track, rather than guess", async () => {
+    const { env } = envWith(Object.fromEntries([seed(passedR2({}))]));
+    const r = await undoResult(env, "100", 2, "d1", "why", "msg", POLICY, OPEN);
+    expect(!r.ok && r.reason).toMatch(/before the bot kept track/);
+  });
+
+  it("a Round 2 pass records what it changed", async () => {
+    const ready = dancer({
+      rounds: {
+        0: zeroPassed(),
+        1: { outcome: "advanced", resultSentAt: "2026-11-20T00:00:00.000Z", submittedAt: "x" },
+        2: {
+          submittedAt: "2026-11-24T00:00:00.000Z",
+          feedback: { d1: { text: "Lovely.", at: "x" } },
+          ballots: {
+            d1: { scores: { technicality: 9, execution: 9, performance: 9, musicality: 9 }, at: "x" },
+            d2: { scores: { technicality: 9, execution: 9, performance: 9, musicality: 9 }, at: "x" },
+          },
+        },
+      },
+      ...sealed,
+      document: feedbackSent(),
+      memberSince: "2025-06-01T00:00:00.000Z",
+      enforcedAt: "2027-01-01T00:00:00.000Z",
+    });
+    const { env } = envWith(Object.fromEntries([seed(ready)]));
+    expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(true);
+    const change = roundOf((await getRecord(env, "100"))!, 2).membershipChange!;
+    expect(change.setDate).toBe(true);
+    expect(change.before.enforcedAt).toBe("2027-01-01T00:00:00.000Z");
   });
 });

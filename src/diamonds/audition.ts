@@ -246,6 +246,19 @@ export interface RoundRecord {
    */
   sentText?: string;
   /**
+   * Round 2 only: exactly what this pass changed about their membership, so an
+   * undo reverses that and nothing else. Kept on the round, so it's archived
+   * with it. Absent on passes sent before undo existed — those can't be undone.
+   */
+  membershipChange?: {
+    /** Did this pass set a membership date at all (directors get none)? */
+    setDate: boolean;
+    /** Did this send put the Diamonds role on (they didn't hold it)? */
+    roleAdded: boolean;
+    /** What the record said before, to put back. */
+    before: { memberSince?: string; enforcedAt?: string; renewalNoticedAt?: unknown; lapsedAt?: string };
+  };
+  /**
    * One director's note on this round, keyed by their id. Rounds 1 and 2.
    *
    * Written **before or after** their ballot, whenever suits — rank 12 works
@@ -404,11 +417,7 @@ export interface DiamondsRecord {
   document?: FeedbackDocument;
   /** When they last passed Round 2, which is when membership started. */
   memberSince?: string;
-  /**
-   * The membership a Round 2 pass replaced, so undoing that pass can put it
-   * back. Absent when the pass was their first membership.
-   */
-  previousMembership?: { memberSince?: string; enforcedAt?: string };
+
   /**
    * The Jan 1 or Jul 1 they must have re-auditioned by — see `enforcementFor`.
    *
