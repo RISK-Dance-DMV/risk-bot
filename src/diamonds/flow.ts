@@ -191,10 +191,10 @@ export async function allRecords(env: Env): Promise<DiamondsRecord[]> {
   let cursor: string | undefined;
   do {
     const page = await env.KV.list({ prefix: RECORD_PREFIX, cursor });
-    for (const key of page.keys) {
-      const record = await env.KV.get<DiamondsRecord>(key.name, "json");
-      if (record) records.push(record);
-    }
+    // All at once rather than one after another: this can run inside a
+    // button's 3 seconds (Review & send looks for the group piece).
+    const read = await Promise.all(page.keys.map((key) => env.KV.get<DiamondsRecord>(key.name, "json")));
+    for (const record of read) if (record) records.push(record);
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
   return records.sort((a, b) =>

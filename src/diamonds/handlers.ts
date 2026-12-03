@@ -820,6 +820,23 @@ export async function handleDiamondsComponent(
   action: DiamondsAction,
   arg: string,
 ): Promise<Response> {
+  // Anything that throws before the first reply used to leave Discord with
+  // nothing, which it shows as a generic failure. Now the reason is shown.
+  try {
+    return await handleDiamondsComponentInner(env, interaction, ctx, action, arg);
+  } catch (err) {
+    console.error("diamonds button", action, err);
+    return json(ephemeral(`❌ That didn't go through: ${err instanceof Error ? err.message : String(err)}`));
+  }
+}
+
+async function handleDiamondsComponentInner(
+  env: Env,
+  interaction: Interaction,
+  ctx: ExecutionContext,
+  action: DiamondsAction,
+  arg: string,
+): Promise<Response> {
   const userId = callerId(interaction);
   if (!userId) return json(ephemeral("Couldn't tell who pressed that."));
   // Both reads at once: everything before the first reply has to fit in
