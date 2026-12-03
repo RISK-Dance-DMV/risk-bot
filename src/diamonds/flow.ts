@@ -329,6 +329,17 @@ export async function register(
   // on part-way through, it turned the rest of a real audition into practice:
   // a pass would no longer count, and withdrawing or running out of time would
   // no longer carry the wait.
+  // A director switched them off practice: that's theirs to undo, not a box
+  // ticked again on the register command.
+  if (practice && base.changes?.some((one) => one.action === "practice → real audition")) {
+    return {
+      ok: false,
+      reason:
+        "A director moved you onto a full audition, so this can't be switched back " +
+        "to practice from here — ask a director. Nothing has changed: you're still " +
+        "on the list as you were.",
+    };
+  }
   if (practice && base.practiceFrom !== 0) {
     const judged = ([0, 1, 2] as Round[]).some(
       (round) =>
@@ -2874,8 +2885,10 @@ export async function switchToReal(
       { by, at: now.toISOString(), action: "practice → real audition", reason: reason.trim() },
     ],
   };
-  await putRecord(env, updated);
-  await refreshCurrentCard(env, updated, policy);
+  // Only its own fields, onto whatever is stored now: a director's ballot or
+  // feedback saved a moment ago isn't overwritten.
+  const saved = await putPatched(env, record!, updated);
+  await refreshCurrentCard(env, saved, policy);
 
   const told = await sendDirectMessage(env, discordId, { content: message.trim() });
   if (updated.reviewThreadId) {
@@ -2892,7 +2905,7 @@ export async function switchToReal(
   }
   return {
     ok: true,
-    record: updated,
+    record: saved,
     warning: told ? undefined : `Switched, but couldn't DM <@${discordId}> — tell them yourself.`,
   };
 }
@@ -3032,6 +3045,10 @@ async function putMerged(
     return ours;
   }
   const merged: DiamondsRecord = { ...ours, rounds: { ...ours.rounds } };
+  // Fields this save didn't change come from what's stored now, so a director
+  // switching someone off practice at the same moment isn't undone.
+  if (ours.practiceFrom === before.practiceFrom) merged.practiceFrom = fresh.practiceFrom;
+  if (ours.changes === before.changes) merged.changes = fresh.changes;
   for (const round of [0, 1, 2] as Round[]) {
     const mine = roundOf(ours, round);
     const theirs = roundOf(fresh, round);

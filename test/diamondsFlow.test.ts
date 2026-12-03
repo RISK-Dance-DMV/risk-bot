@@ -5521,6 +5521,14 @@ describe("switching practice to a real audition", () => {
     expect((await scoreRound(env, "100", "d1", { verdict: "pass" }, POLICY, OPEN)).ok).toBe(true);
   });
 
+  it("can't be undone by the dancer re-registering with practice ticked", async () => {
+    const { env } = envWith(Object.fromEntries([seed(practising())]));
+    await switchToReal(env, "100", "d1", "by mistake", "msg", POLICY, OPEN);
+    const r = await register(env, "100", "Ada", "new", COVER, TIMELINE, POLICY, OPEN, true);
+    expect(!r.ok && r.reason).toMatch(/ask a director/);
+    expect((await getRecord(env, "100"))!.practiceFrom).toBeUndefined();
+  });
+
   it("refuses once their practice feedback has gone, or if they aren't practising", async () => {
     const { env } = envWith(Object.fromEntries([seed(practising({ resultSentAt: "2026-12-01T00:00:00.000Z", outcome: "practice" }))]));
     const sent = await switchToReal(env, "100", "d1", "why", "msg", POLICY, OPEN);

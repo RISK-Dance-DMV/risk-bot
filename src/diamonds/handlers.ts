@@ -366,8 +366,10 @@ export async function handleDiamondsCommand(
     if (!dancer) return json(ephemeral("Pick whose audition."));
     const action = option(interaction, "status-change", "action");
     if (action !== "practice-to-real") return json(ephemeral("That change isn't built yet."));
-    const refused = practiceSwitchRefusal(await getRecord(env, dancer));
+    const target = await getRecord(env, dancer);
+    const refused = practiceSwitchRefusal(target);
     if (refused) return json(ephemeral(`❌ ${refused}`));
+    const judgedOn = target!.cohort === "returning" ? "your season" : "your cover";
     return json({
       type: InteractionResponseType.MODAL,
       data: {
@@ -400,7 +402,7 @@ export async function handleDiamondsCommand(
                 required: true,
                 value:
                   "You're now down for a full Diamonds audition rather than practice — " +
-                  "we'll judge your cover as your real Round 0, and you'll hear from us " +
+                  `we'll judge ${judgedOn} as your real Round 0, and you'll hear from us ` +
                   "with your result. Any questions, just ask.",
               },
             ],
@@ -984,8 +986,8 @@ export async function handleDiamondsComponent(
           payload = result.ok
             ? {
                 content:
-                  `🔁 **<@${dancer}> is now on a real audition.** Their cover stays; ` +
-                  `Round 0 is a normal Pass/Fail call on their card.` +
+                  `🔁 **<@${dancer}> is now on a real audition.** Round 0 is a normal ` +
+                  `Pass/Fail call on their card; anything already submitted or written stays.` +
                   (result.warning ? `\n⚠️ ${result.warning}` : ""),
               }
             : { content: `❌ ${result.reason}` };
