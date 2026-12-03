@@ -179,7 +179,7 @@ export async function currentGroupPiece(env: Env): Promise<GroupPiece | null> {
   for (const record of await allRecords(env)) {
     const two = roundOf(record, 2);
     if (two.assignedPiece && two.assignedAt && (!newest || two.assignedAt > newest.at)) {
-      newest = { link: two.assignedPiece, at: two.assignedAt };
+      newest = { link: two.assignedPiece, at: two.assignedAt, ...(two.section ? { section: two.section } : {}) };
     }
   }
   if (newest) await setGroupPiece(env, newest);
@@ -928,6 +928,8 @@ export async function assignPiece(
   timeline: DiamondsTimeline,
   policy: DiamondsPolicy,
   now: Date,
+  /** Which part of it to learn. */
+  section?: string,
 ): Promise<FlowResult> {
   const link = piece.trim();
   if (!link) return { ok: false, reason: "Give me the piece — a link, or the song." };
@@ -1000,6 +1002,7 @@ export async function assignPiece(
   const updated = withRound(withTarget, round, {
     assignedPiece: link,
     assignedAt: now.toISOString(),
+    section: section?.trim() || undefined,
   });
   await putRecord(env, updated);
   // The card's "Now" line moves from waiting on a piece to the piece being up.
@@ -1112,6 +1115,8 @@ export async function assignToAll(
   timeline: DiamondsTimeline,
   policy: DiamondsPolicy,
   now: Date,
+  /** Which part of it to learn. */
+  section?: string,
 ): Promise<{
   assigned: string[];
   skipped: string[];
@@ -1143,7 +1148,8 @@ export async function assignToAll(
   }
 
   // Remembered, so anyone who passes Round 1 later gets it with their result.
-  await setGroupPiece(env, { link, at: now.toISOString() });
+  const part = section?.trim() || undefined;
+  await setGroupPiece(env, { link, at: now.toISOString(), ...(part ? { section: part } : {}) });
 
   for (const record of await allRecords(env)) {
     if (record.withdrawnAt) continue;
@@ -1174,6 +1180,7 @@ export async function assignToAll(
     const updated = withRound(record, round, {
       assignedPiece: link,
       assignedAt: now.toISOString(),
+      section: part,
     });
     await putRecord(env, updated);
     assigned.push(record.discordId);
@@ -1697,7 +1704,13 @@ export async function takePractice(
   // Practising Round 2: the group piece, if it's up, so their panel has it.
   if (failed === 1 && !roundOf(practising, 2).assignedPiece) {
     const group = await currentGroupPiece(env);
-    if (group) practising = withRound(practising, 2, { assignedPiece: group.link, assignedAt: now.toISOString() });
+    if (group) {
+      practising = withRound(practising, 2, {
+        assignedPiece: group.link,
+        assignedAt: now.toISOString(),
+        section: group.section,
+      });
+    }
   }
   await putRecord(env, practising);
   await refreshCurrentCard(env, practising, policy);
@@ -3073,7 +3086,7 @@ export function withGroupPiece(
   at: string,
 ): DiamondsRecord {
   if (!group || !carriesToRound2(round, settled) || roundOf(record, 2).assignedPiece) return record;
-  return withRound(record, 2, { assignedPiece: group.link, assignedAt: at });
+  return withRound(record, 2, { assignedPiece: group.link, assignedAt: at, section: group.section });
 }
 
 /**

@@ -5448,3 +5448,39 @@ describe("a group piece put up before the bot remembered it", () => {
     expect((await currentGroupPiece(env))?.link).toBe("https://january-piece");
   });
 });
+
+describe("the section to learn, and Round 2's rubric", () => {
+  const throughR1 = () =>
+    dancer({
+      rounds: {
+        0: zeroPassed(),
+        1: { assignedPiece: "x", windowOpenedAt: "2026-11-09T00:00:00.000Z", submittedAt: "2026-11-10T00:00:00.000Z", outcome: "advanced", resultSentAt: "2026-11-12T00:00:00.000Z" },
+      },
+      ...sealed,
+      document: feedbackSent(),
+    });
+
+  it("shows the section with the piece once they start, and the rubric for Round 2", async () => {
+    const { env } = envWith(Object.fromEntries([seed(throughR1())]));
+    await assignToAll(env, 2, "https://group", TIMELINE, POLICY, OPEN, "0:45–1:30");
+    const record = (await getRecord(env, "100"))!;
+    expect(roundOf(record, 2).section).toBe("0:45–1:30");
+    expect((await currentGroupPiece(env))?.section).toBe("0:45–1:30");
+
+    const ready = roundPanel(record, 2, CTX, OPEN).content!;
+    expect(ready).toMatch(/What Round 2 is scored on/);
+    expect(ready).toMatch(/Musicality & Timing/);
+    expect(ready).not.toMatch(/%|weight/i);
+
+    await startWindow(env, "100", 2, TIMELINE, POLICY, OPEN);
+    const open = roundPanel((await getRecord(env, "100"))!, 2, CTX, OPEN).content!;
+    expect(open).toMatch(/\*\*Learn:\*\* 0:45–1:30/);
+  });
+
+  it("puts the section on a per-person piece too", async () => {
+    const { env } = envWith(Object.fromEntries([seed(throughR1())]));
+    const r = await assignPiece(env, "100", 2, "https://piece", { note: undefined, before: undefined }, TIMELINE, POLICY, OPEN, "the second chorus");
+    expect(r.ok ? "ok" : r.reason).toBe("ok");
+    expect(roundOf((await getRecord(env, "100"))!, 2).section).toBe("the second chorus");
+  });
+});

@@ -517,6 +517,12 @@ export const DIAMONDS_COMMAND = {
         },
         {
           type: ApplicationCommandOptionType.STRING,
+          name: "section",
+          description: "Which part to learn — a timestamp range like 0:45–1:30, or words",
+          required: true,
+        },
+        {
+          type: ApplicationCommandOptionType.STRING,
           name: "target",
           description: "Round 1: the one specific thing this tests — \"elbows collapse\", not \"execution\"",
           required: false,
@@ -541,6 +547,12 @@ export const DIAMONDS_COMMAND = {
           type: ApplicationCommandOptionType.STRING,
           name: "piece",
           description: "A link to the piece, or the song",
+          required: true,
+        },
+        {
+          type: ApplicationCommandOptionType.STRING,
+          name: "section",
+          description: "Which part to learn — a timestamp range like 0:45–1:30, or words",
           required: true,
         },
         { ...ROUND_OPTION, description: "Which round (defaults to Round 2)" },

@@ -155,6 +155,11 @@ export interface RoundRecord {
    */
   assignedPiece?: string;
   /**
+   * Which part of the piece to learn — a timestamp range like "0:45–1:30", or
+   * words. Shown with the piece once they start.
+   */
+  section?: string;
+  /**
    * When it was put up. Round 1's `startableAt` counts the working gap from
    * here, so it is the piece's timestamp rather than a nicety for the card.
    */
