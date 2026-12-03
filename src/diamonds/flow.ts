@@ -2940,7 +2940,12 @@ export async function undoResult(
         lapsedAt: change.before.lapsedAt,
       };
     }
-    if (change.roleAdded) {
+    if (change.roleAdded === "unknown") {
+      warnings.push(
+        "When this pass went out, Discord couldn't say whether they already had the " +
+        "Diamonds role, so it's been left on. Check it by hand.",
+      );
+    } else if (change.roleAdded) {
       const roleId = await getDiamondsRoleId(env);
       if (roleId) {
         try {
@@ -3197,9 +3202,13 @@ async function putMerged(
     // with a copy that doesn't know it went.
     // A result undone while we were working stays undone: our copy still has
     // it as sent only because we read it before the undo.
-    if (mine.resultSentAt && !theirs.resultSentAt && roundOf(before, round).resultSentAt === mine.resultSentAt) {
+    if (
+      mine.resultSentAt &&
+      theirs.resultSentAt !== mine.resultSentAt &&
+      roundOf(before, round).resultSentAt === mine.resultSentAt
+    ) {
       merged.rounds[round] = { ...theirs };
-      // And what the undo put back beside it.
+      // And what the undo (or the re-send) changed beside it.
       for (const key of ["memberSince", "enforcedAt", "renewalNoticedAt", "lapsedAt", "document", "practiceFrom", "changes"] as const) {
         (merged as unknown as Record<string, unknown>)[key] = fresh[key];
       }
@@ -3485,12 +3494,15 @@ async function sendResultUnlocked(
   // Whether this send is what put the role on, so a DM that then fails can take
   // it back off. A renewing member already had it, and keeps it.
   let roleToUndo: string | undefined;
+  // Whether they held the role before, when that could be read at all.
+  let roleBefore: boolean | undefined;
   if (passed) {
     const roleId = await getDiamondsRoleId(env);
     if (!roleId) {
       roleAdded = false;
     } else {
       const heldBefore = (await memberRoles(env, env.GUILD_DANCE_ID, discordId))?.includes(roleId);
+      roleBefore = heldBefore;
       try {
         await addRole(env, env.GUILD_DANCE_ID, discordId, roleId);
         if (heldBefore === false) roleToUndo = roleId;
@@ -3563,7 +3575,7 @@ async function sendResultUnlocked(
       ? {
           membershipChange: {
             setDate: !exempt,
-            roleAdded: !!roleToUndo,
+            roleAdded: roleToUndo ? true : roleBefore === undefined ? "unknown" : false,
             before: {
               memberSince: record.memberSince,
               enforcedAt: record.enforcedAt,

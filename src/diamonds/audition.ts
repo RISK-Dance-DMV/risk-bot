@@ -253,8 +253,8 @@ export interface RoundRecord {
   membershipChange?: {
     /** Did this pass set a membership date at all (directors get none)? */
     setDate: boolean;
-    /** Did this send put the Diamonds role on (they didn't hold it)? */
-    roleAdded: boolean;
+    /** Did this send put the Diamonds role on? "unknown" if their roles couldn't be read. */
+    roleAdded: boolean | "unknown";
     /** What the record said before, to put back. */
     before: { memberSince?: string; enforcedAt?: string; renewalNoticedAt?: unknown; lapsedAt?: string };
   };
