@@ -619,7 +619,7 @@ async function runSubcommand(
     const piece = option(interaction, "assign-all", "piece").trim();
     if (!piece) return { content: "❌ Give me the piece — a link, or the song." };
 
-    const { assigned, skipped, unreachable, refused } = await assignToAll(
+    const { assigned, skipped, unreachable, refused, previous } = await assignToAll(
       env,
       round,
       piece,
@@ -640,6 +640,17 @@ async function runSubcommand(
     }
     if (unreachable.length > 0) {
       lines.push(`⚠️ Couldn't DM: ${unreachable.map((one) => `<@${one}>`).join(", ")}`);
+    }
+    // When it went up, and what it replaced — the only record of either.
+    const unix = Math.floor(now.getTime() / 1000);
+    lines.push(
+      `📌 **This is now the group piece**, up since <t:${unix}:F>. Anyone who passes ` +
+        `Round 1 from now gets it with their result.`,
+    );
+    if (previous && previous.link !== piece) {
+      lines.push(
+        `It replaces ${previous.link}, up since <t:${Math.floor(new Date(previous.at).getTime() / 1000)}:D>.`,
+      );
     }
     return { content: lines.join("\n") };
   }
@@ -722,7 +733,15 @@ async function runSubcommand(
     return resultPreview(env, dancer, ctx, policy);
   }
 
-  if (sub === "roster") return rosterReadout(await allRecords(env), ctx, now);
+  if (sub === "roster") {
+    const readout = rosterReadout(await allRecords(env), ctx, now);
+    // Whether the Round 2 group piece is up, and since when.
+    const group = await currentGroupPiece(env);
+    const line = group
+      ? `📌 **Round 2 group piece:** ${group.link} · up since <t:${Math.floor(new Date(group.at).getTime() / 1000)}:D>`
+      : `📌 **Round 2 group piece:** none up yet — \`/diamonds assign-all round:2\` puts one up.`;
+    return { ...readout, content: `${line}\n\n${readout.content ?? ""}` };
+  }
 
   return { content: "Unhandled subcommand." };
 }
