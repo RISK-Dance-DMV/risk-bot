@@ -5044,7 +5044,7 @@ describe("passing Round 1 anyway", () => {
     expect(sent.ok && sent.outcome).toBe("advanced");
     const said = sendDirectMessage.mock.calls[0]![2].content!;
     expect(said).toMatch(/through to Round 2/);
-    expect(said).toMatch(/didn't reach the standard/);
+    expect(said).toMatch(/didn't quite meet the standard/);
   });
 
   it("stops applying if anyone rescores", async () => {
@@ -5072,7 +5072,7 @@ describe("passing Round 1 anyway", () => {
     await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
     const record = (await getRecord(env, "100"))!;
     expect(settleRound(record, 1, POLICY)?.passedAnyway).toBeUndefined();
-    expect(sendDirectMessage.mock.calls[0]![2].content!).not.toMatch(/didn't reach the standard/);
+    expect(sendDirectMessage.mock.calls[0]![2].content!).not.toMatch(/didn't quite meet the standard/);
   });
 
   it("makes an earlier read-back stale when it's set or undone", async () => {
