@@ -1668,10 +1668,11 @@ export function resultMessage(
       ? `**${name} — Round 1**\n\n` +
           `Thanks for sending this in. **You're through to Round 2** — well done.` +
           (settled.passedAnyway
-            ? `\n\n**One thing to carry with you:** you didn't reach the standard ` +
-              `we set on ${record.target ? `*${record.target}*` : "what this round tested"} ` +
-              `this time. We're taking you through anyway — but it's still the ` +
-              `standard, and we'll be looking for it next time.`
+            ? `\n\n**Something to be clear about:** this round didn't quite meet the ` +
+              `standard on ${record.target ? `*${record.target}*` : "what this round tested"}. ` +
+              `We've decided to take you through anyway, because we'd rather give you a ` +
+              `longer runway to build it than stop you here. It's still the standard, ` +
+              `and it's what we'll be looking for next time.`
             : "") +
           notes +
           round2Next(record, ctx.windowDays) +
