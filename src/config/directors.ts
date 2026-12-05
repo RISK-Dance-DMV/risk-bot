@@ -13,7 +13,10 @@ import { isEnabled } from "./flags";
  *   wrangler kv:key put --binding=KV config:director_ids "111,222,333" --preview false
  */
 export async function getDirectorIds(env: Env): Promise<string[]> {
-  const raw = await env.KV.get("config:director_ids");
+  // Read on every button press, inside Discord's 3-second window, so it's
+  // cached at the edge for a minute rather than fetched cold each time. A
+  // change to the director list takes up to a minute to apply.
+  const raw = await env.KV.get("config:director_ids", { cacheTtl: 60 });
   if (!raw) return [];
   return raw
     .split(",")
