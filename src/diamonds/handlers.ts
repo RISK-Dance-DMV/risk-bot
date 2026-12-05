@@ -2128,7 +2128,7 @@ function feedbackModal(
               type: ComponentType.TEXT_INPUT,
               custom_id: DOC_GROWTH,
               style: TextInputStyle.PARAGRAPH,
-              label: "Opportunities to grow, one per line (1 or more)",
+              label: "Opportunities to grow, one per line",
               placeholder: `Keep it to what one piece in ${windowDays} days could show movement on.`,
               max_length: MODAL_TEXT_LIMIT,
               required: true,
