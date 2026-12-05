@@ -2839,7 +2839,12 @@ export async function setFinalCall(
 }
 
 /** Why a round can't be reset, or nothing if it can. */
-export function resetRefusal(record: DiamondsRecord | null, round: Round): string | undefined {
+export function resetRefusal(
+  record: DiamondsRecord | null,
+  round: Round,
+  policy: { runDays: number; windowDays: number },
+  now: Date,
+): string | undefined {
   if (!record) return "They aren't registered for this audition.";
   if (record.withdrawnAt) return "They've withdrawn from this audition.";
   if (record.expiredAt) return "Their audition closed when their 60 days ran out.";
@@ -2860,6 +2865,17 @@ export function resetRefusal(record: DiamondsRecord | null, round: Round): strin
   if (!started) return `Their Round ${round} hasn't started, so there's nothing to reset.`;
   if (round > 0 && !entry.assignedPiece) {
     return `They have no Round ${round} piece to start again — put one up with \`/diamonds assign\`.`;
+  }
+  // A reset takes away what pauses their 60 days (a round with you, a window
+  // open), so with too little left the daily check would close the audition
+  // before they could do it. Time is given by hand, first.
+  const ends = runEndsAt(record, policy.runDays, now);
+  if (ends && new Date(ends).getTime() - now.getTime() < policy.windowDays * 24 * 60 * 60 * 1000) {
+    return (
+      `Less than ${policy.windowDays} days are left of their ${policy.runDays}, so a reset would ` +
+      `let their audition close before they could do the round. Give them more time ` +
+      `first (\`/diamonds extend what:Their 60 days\`), then reset.`
+    );
   }
   return undefined;
 }
@@ -2883,7 +2899,7 @@ export async function resetRound(
   newPiece?: { link: string; section?: string },
 ): Promise<FlowResult> {
   const record = await getRecord(env, discordId);
-  const refused = resetRefusal(record, round);
+  const refused = resetRefusal(record, round, policy, now);
   if (refused) return { ok: false, reason: refused };
   if (!reason.trim()) return { ok: false, reason: "Give a reason — it's kept on the record." };
   if (!message.trim()) return { ok: false, reason: "The message to them is empty." };
@@ -2897,6 +2913,9 @@ export async function resetRound(
     section: newPiece ? newPiece.section?.trim() || undefined : entry.section,
     reviewMessageId: entry.reviewMessageId,
     reviewChannelId: entry.reviewChannelId,
+    // Handed back today: the "you haven't started yet" reminders count from
+    // now, not from when the piece first went up (or when they registered).
+    ...(round === 0 ? { startNudgedAt: now.toISOString() } : { startHeadsUpAt: now.toISOString() }),
   };
   let updated: DiamondsRecord = { ...record!, rounds: { ...record!.rounds, [round]: kept } };
   if (round === 0) {

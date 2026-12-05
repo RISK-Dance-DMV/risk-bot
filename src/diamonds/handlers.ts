@@ -396,8 +396,13 @@ export async function handleDiamondsCommand(
     const section = option(interaction, "reset", "section").trim();
     if (piece && round === 0) return json(ephemeral("Round 0 is their own cover — there's no piece to swap."));
     if (piece && !section) return json(ephemeral("A new piece needs its `section` too — which part to learn."));
+    // Round 1's piece goes with a target and a starting score read against
+    // it, so swapping it belongs with changing those — not here.
+    if (piece && round === 1) {
+      return json(ephemeral("A new Round 1 piece comes with a new target and starting score — that's *Change the Round 1 piece*, coming next. Reset without a piece for now."));
+    }
     const record = await getRecord(env, dancer);
-    const refused = resetRefusal(record, round);
+    const refused = resetRefusal(record, round, await getDiamondsPolicy(env), new Date());
     if (refused) return json(ephemeral(`❌ ${refused}`));
     // The new piece rides in the form's id, so what's confirmed is what's done.
     const pending = piece ? await stashPendingPiece(env, dancer, { link: piece, section }) : "";

@@ -5708,6 +5708,8 @@ describe("resetting a round", () => {
       section: "0:30–1:00",
       reviewMessageId: "card",
       reviewChannelId: "c",
+      // Handed back today, so the "haven't started yet" reminders count from now.
+      startHeadsUpAt: OPEN.toISOString(),
     });
     expect(after.request).toBeUndefined();
     expect(after.registeredAt).toBe(midRound1().registeredAt);
@@ -5735,6 +5737,25 @@ describe("resetting a round", () => {
     expect(zero.submittedAt).toBeUndefined();
     expect(zero.ballots).toBeUndefined();
     expect(JSON.stringify(sendDirectMessage.mock.calls.at(-1)![2].components ?? [])).not.toContain("dia|start");
+  });
+
+  it("counts a reset Round 0 as handed back today, so no reminder fires the next morning", async () => {
+    const r0 = dancer({ registeredAt: "2026-11-01T00:00:00.000Z", rounds: { 0: { submittedAt: "2026-11-15T00:00:00.000Z", submissionUrl: "https://broken" } }, ...sealed });
+    const { env } = envWith(Object.fromEntries([seed(r0)]));
+    expect((await resetRound(env, "100", 0, "d1", "broken", "Send a new cover.", POLICY, OPEN)).ok).toBe(true);
+    expect(roundOf((await getRecord(env, "100"))!, 0).startNudgedAt).toBe(OPEN.toISOString());
+  });
+
+  it("refuses near the end of their 60 days, until they're given more time", async () => {
+    // Registered 58 days before OPEN: 2 days left, less than a 3-day window.
+    const late = midRound1({ registeredAt: "2026-09-21T00:00:00.000Z" });
+    const { env } = envWith(Object.fromEntries([seed(late)]));
+    const r = await resetRound(env, "100", 1, "d1", "why", "msg", POLICY, OPEN);
+    expect(!r.ok && r.reason).toMatch(/Give them more time first/);
+    expect(roundOf((await getRecord(env, "100"))!, 1).submittedAt).toBeDefined();
+    const extended = midRound1({ registeredAt: "2026-09-21T00:00:00.000Z", runExtensions: [{ days: 10, reason: "r", by: "d1", at: "x" }] });
+    const { env: env2 } = envWith(Object.fromEntries([seed(extended)]));
+    expect((await resetRound(env2, "100", 1, "d1", "why", "msg", POLICY, OPEN)).ok).toBe(true);
   });
 
   it("refuses after the result is sent, and when there's nothing to reset", async () => {
