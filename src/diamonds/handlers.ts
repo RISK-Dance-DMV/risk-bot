@@ -92,6 +92,8 @@ import {
   setPassAnyway,
   switchToReal,
   undoResult,
+  resetRound,
+  resetRefusal,
   undoRefusal,
   practiceSwitchRefusal,
   withGroupPiece,
@@ -189,6 +191,26 @@ async function replyBeside(
   }
 }
 
+/**
+ * A form's custom id can't carry a URL, so a new piece given to `/diamonds
+ * reset` waits here for the form to be submitted — an hour at most.
+ */
+async function stashPendingPiece(env: Env, dancer: string, piece: { link: string; section: string }): Promise<string> {
+  const id = Math.random().toString(36).slice(2, 10);
+  await env.KV.put(`dia:pending-piece:${dancer}:${id}`, JSON.stringify(piece), { expirationTtl: 3600 });
+  return id;
+}
+
+async function takePendingPiece(
+  env: Env,
+  dancer: string,
+  id: string,
+): Promise<{ link: string; section?: string } | undefined> {
+  if (!/^[a-z0-9]{1,12}$/.test(id)) return undefined;
+  const raw = await env.KV.get(`dia:pending-piece:${dancer}:${id}`);
+  return raw ? (JSON.parse(raw) as { link: string; section?: string }) : undefined;
+}
+
 const STATUS_REASON = "status-reason";
 const STATUS_MESSAGE = "status-message";
 
@@ -204,6 +226,7 @@ const DIRECTOR_ONLY = [
   "roster",
   "status-change",
   "undo-result",
+  "reset",
   "add",
   "config",
   "schedule",
@@ -360,6 +383,75 @@ export async function handleDiamondsCommand(
     if (!isDirector(directorIds, userId)) {
       return json(ephemeral(`\`/diamonds ${sub}\` is directors only.`));
     }
+  }
+
+  // Resetting a round: a form with the reason and the message they'll get
+  // (with a fresh Start button for Rounds 1 and 2), before anything is done.
+  if (sub === "reset") {
+    const dancer = userOption(interaction, "reset", "dancer");
+    if (!dancer) return json(ephemeral("Pick whose round."));
+    const round = parseRound(option(interaction, "reset", "round"));
+    if (round === null) return json(ephemeral("Round has to be 0, 1 or 2."));
+    const piece = option(interaction, "reset", "piece").trim();
+    const section = option(interaction, "reset", "section").trim();
+    if (piece && round === 0) return json(ephemeral("Round 0 is their own cover — there's no piece to swap."));
+    if (piece && !section) return json(ephemeral("A new piece needs its `section` too — which part to learn."));
+    // Round 1's piece goes with a target and a starting score read against
+    // it, so swapping it belongs with changing those — not here.
+    if (piece && round === 1) {
+      return json(ephemeral("A new Round 1 piece comes with a new target and starting score — that's *Change the Round 1 piece*, coming next. Reset without a piece for now."));
+    }
+    const record = await getRecord(env, dancer);
+    const refused = resetRefusal(record, round, await getDiamondsPolicy(env), new Date());
+    if (refused) return json(ephemeral(`❌ ${refused}`));
+    // The new piece rides in the form's id, so what's confirmed is what's done.
+    const pending = piece ? await stashPendingPiece(env, dancer, { link: piece, section }) : "";
+    const text =
+      round === 0
+        ? record!.cohort === "new"
+          ? "We've reset your Round 0, so we can look at a new cover. Send it with " +
+            "`/diamonds submit link:<url>` whenever you're ready."
+          : "We've reset your Round 0 so we can look at it again — nothing for you to do."
+        : `We've reset your Round ${round} so you can do it again` +
+          (piece ? ", with a new piece" : "") +
+          ` — press Start when you're ready. Your clock starts when you do.`;
+    return json({
+      type: InteractionResponseType.MODAL,
+      data: {
+        custom_id: diamondsCustomId("reset-save", `${dancer}:${round}${pending ? `:${pending}` : ""}`),
+        title: `Reset their Round ${round}`,
+        components: [
+          {
+            type: ComponentType.ACTION_ROW,
+            components: [
+              {
+                type: ComponentType.TEXT_INPUT,
+                custom_id: STATUS_REASON,
+                style: TextInputStyle.SHORT,
+                label: "Why — kept on the record",
+                placeholder: "e.g. Their video link was broken",
+                max_length: 200,
+                required: true,
+              },
+            ],
+          },
+          {
+            type: ComponentType.ACTION_ROW,
+            components: [
+              {
+                type: ComponentType.TEXT_INPUT,
+                custom_id: STATUS_MESSAGE,
+                style: TextInputStyle.PARAGRAPH,
+                label: "Sent to them as a DM — edit freely",
+                max_length: 2000,
+                required: true,
+                value: text,
+              },
+            ],
+          },
+        ],
+      },
+    });
   }
 
   // Taking back a sent result: a form with the reason and the message they'll
@@ -1032,6 +1124,56 @@ async function handleDiamondsComponentInner(
     // Each director's can run to 4000 characters, so this can be several
     // messages: deferred, then answered in parts rather than cut off.
     ctx.waitUntil(answer(env, interaction, { content: text }));
+    return json({
+      type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      data: { flags: MessageFlags.EPHEMERAL },
+    });
+  }
+
+  if (action === "reset-save") {
+    const [dancer, roundText, pending] = arg.split(":");
+    const round = parseRound(roundText ?? "");
+    if (!dancer || !/^\d{15,}$/.test(dancer) || round === null) {
+      return json(ephemeral("That form has gone stale."));
+    }
+    ctx.waitUntil(
+      (async () => {
+        let payload: MessagePayload;
+        try {
+          const policy = await getDiamondsPolicy(env);
+          const newPiece = pending ? await takePendingPiece(env, dancer, pending) : undefined;
+          if (pending && !newPiece) {
+            payload = { content: "❌ That form is too old to trust the piece it carried. Run `/diamonds reset` again." };
+          } else {
+            const result = await resetRound(
+              env,
+              dancer,
+              round,
+              userId,
+              modalValue(interaction, STATUS_REASON),
+              modalValue(interaction, STATUS_MESSAGE),
+              policy,
+              new Date(),
+              newPiece,
+            );
+            payload = result.ok
+              ? {
+                  content:
+                    `🔄 **<@${dancer}>'s Round ${round} is reset.** ` +
+                    (round === 0 ? "" : "They have a fresh Start button. ") +
+                    `Their 60 days are unchanged.` +
+                    (result.warning ? `\n⚠️ ${result.warning}` : ""),
+                }
+              : { content: `❌ ${result.reason}` };
+          }
+        } catch (err) {
+          payload = {
+            content: `That didn't go through: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
+        await answer(env, interaction, payload);
+      })(),
+    );
     return json({
       type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
       data: { flags: MessageFlags.EPHEMERAL },

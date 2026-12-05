@@ -154,6 +154,7 @@ import {
   readBackDigest,
   scoreRound,
   sendResult,
+  resetRound,
   undoResult,
   switchToReal,
   resultDigest,
@@ -5665,5 +5666,106 @@ describe("undoing a sent result", () => {
     const change = roundOf((await getRecord(env, "100"))!, 2).membershipChange!;
     expect(change.setDate).toBe(true);
     expect(change.before.enforcedAt).toBe("2027-01-01T00:00:00.000Z");
+  });
+});
+
+describe("resetting a round", () => {
+  const midRound1 = (extra: Record<string, unknown> = {}) =>
+    dancer({
+      reviewThreadId: "thread1",
+      rounds: {
+        0: zeroPassed(),
+        1: {
+          assignedPiece: "https://piece",
+          assignedAt: "2026-11-15T00:00:00.000Z",
+          section: "0:30–1:00",
+          windowOpenedAt: "2026-11-18T00:00:00.000Z",
+          extension: { days: 2, reason: "r", by: "d1", at: "x" },
+          submittedAt: "2026-11-19T00:00:00.000Z",
+          submissionUrl: "https://broken",
+          ballots: { d1: { targetScore: 7, at: "x" } },
+          feedback: { d1: { text: "Couldn't open it.", at: "x" } },
+          reviewMessageId: "card",
+          reviewChannelId: "c",
+        },
+      },
+      request: { days: 2, reason: "ill", at: "x", round: 1 },
+      ...sealed,
+      document: feedbackSent(),
+      ...extra,
+    });
+
+  it("clears the attempt, keeps the piece and card, and hands back a Start button", async () => {
+    const { env } = envWith(Object.fromEntries([seed(midRound1())]));
+    postMessage.mockClear();
+    const r = await resetRound(env, "100", 1, "d1", "broken link", "Do it again.", POLICY, OPEN);
+    expect(r.ok).toBe(true);
+    const after = (await getRecord(env, "100"))!;
+    const one = roundOf(after, 1);
+    expect(one).toEqual({
+      assignedPiece: "https://piece",
+      assignedAt: "2026-11-15T00:00:00.000Z",
+      section: "0:30–1:00",
+      reviewMessageId: "card",
+      reviewChannelId: "c",
+      // Handed back today, so the "haven't started yet" reminders count from now.
+      startHeadsUpAt: OPEN.toISOString(),
+    });
+    expect(after.request).toBeUndefined();
+    expect(after.registeredAt).toBe(midRound1().registeredAt);
+    const dm = sendDirectMessage.mock.calls.at(-1)![2];
+    expect(dm.content).toBe("Do it again.");
+    expect(JSON.stringify(dm.components)).toContain("dia|start|1");
+    expect(postMessage).toHaveBeenCalledWith(env, "thread1", expect.anything());
+    // They can start again.
+    expect((await startWindow(env, "100", 1, TIMELINE, POLICY, OPEN)).ok).toBe(true);
+  });
+
+  it("swaps the piece in the same step when given one", async () => {
+    const { env } = envWith(Object.fromEntries([seed(midRound1())]));
+    await resetRound(env, "100", 1, "d1", "wrong piece", "New piece.", POLICY, OPEN, { link: "https://new", section: "1:00–1:30" });
+    const one = roundOf((await getRecord(env, "100"))!, 1);
+    expect(one.assignedPiece).toBe("https://new");
+    expect(one.section).toBe("1:00–1:30");
+  });
+
+  it("asks a newcomer for a new cover when Round 0 is reset", async () => {
+    const r0 = dancer({ rounds: { 0: { submittedAt: "2026-11-15T00:00:00.000Z", submissionUrl: "https://broken", ballots: { d1: { verdict: "pass", at: "x" } } } }, ...sealed });
+    const { env } = envWith(Object.fromEntries([seed(r0)]));
+    expect((await resetRound(env, "100", 0, "d1", "broken", "Send a new cover.", POLICY, OPEN)).ok).toBe(true);
+    const zero = roundOf((await getRecord(env, "100"))!, 0);
+    expect(zero.submittedAt).toBeUndefined();
+    expect(zero.ballots).toBeUndefined();
+    expect(JSON.stringify(sendDirectMessage.mock.calls.at(-1)![2].components ?? [])).not.toContain("dia|start");
+  });
+
+  it("counts a reset Round 0 as handed back today, so no reminder fires the next morning", async () => {
+    const r0 = dancer({ registeredAt: "2026-11-01T00:00:00.000Z", rounds: { 0: { submittedAt: "2026-11-15T00:00:00.000Z", submissionUrl: "https://broken" } }, ...sealed });
+    const { env } = envWith(Object.fromEntries([seed(r0)]));
+    expect((await resetRound(env, "100", 0, "d1", "broken", "Send a new cover.", POLICY, OPEN)).ok).toBe(true);
+    expect(roundOf((await getRecord(env, "100"))!, 0).startNudgedAt).toBe(OPEN.toISOString());
+  });
+
+  it("refuses near the end of their 60 days, until they're given more time", async () => {
+    // Registered 58 days before OPEN: 2 days left, less than a 3-day window.
+    const late = midRound1({ registeredAt: "2026-09-21T00:00:00.000Z" });
+    const { env } = envWith(Object.fromEntries([seed(late)]));
+    const r = await resetRound(env, "100", 1, "d1", "why", "msg", POLICY, OPEN);
+    expect(!r.ok && r.reason).toMatch(/Give them more time first/);
+    expect(roundOf((await getRecord(env, "100"))!, 1).submittedAt).toBeDefined();
+    const extended = midRound1({ registeredAt: "2026-09-21T00:00:00.000Z", runExtensions: [{ days: 10, reason: "r", by: "d1", at: "x" }] });
+    const { env: env2 } = envWith(Object.fromEntries([seed(extended)]));
+    expect((await resetRound(env2, "100", 1, "d1", "why", "msg", POLICY, OPEN)).ok).toBe(true);
+  });
+
+  it("refuses after the result is sent, and when there's nothing to reset", async () => {
+    const sent = midRound1();
+    sent.rounds[1] = { ...sent.rounds[1]!, outcome: "advanced", resultSentAt: "2026-11-20T00:00:00.000Z" };
+    const { env } = envWith(Object.fromEntries([seed(sent)]));
+    const r = await resetRound(env, "100", 1, "d1", "why", "msg", POLICY, OPEN);
+    expect(!r.ok && r.reason).toMatch(/Undo it first/);
+    const { env: env2 } = envWith(Object.fromEntries([seed(dancer({ rounds: { 0: zeroPassed(), 1: { assignedPiece: "x" } }, ...sealed, document: feedbackSent() }))]));
+    const n = await resetRound(env2, "100", 1, "d1", "why", "msg", POLICY, OPEN);
+    expect(!n.ok && n.reason).toMatch(/nothing to reset/);
   });
 });
