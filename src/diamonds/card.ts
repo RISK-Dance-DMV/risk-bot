@@ -79,6 +79,8 @@ export type DiamondsAction =
   | "status-save"
   /** Undoing a sent result, from its confirm form. */
   | "undo-save"
+  /** Resetting a round, from its confirm form. */
+  | "reset-save"
   /** Round 0: everyone's feedback, once both calls are in; the call on a split. */
   | "docs"
   | "final"
@@ -112,6 +114,7 @@ const ACTIONS: DiamondsAction[] = [
   "anyway",
   "status-save",
   "undo-save",
+  "reset-save",
   "docs",
   "final",
   "submit",
@@ -339,6 +342,11 @@ function practiceTag(record: DiamondsRecord, round: Round): string {
  * Never the irreversible one. Withdrawing costs six months, so its button only
  * opens the warning — the confirm lives there, where the words are.
  */
+/** A row with one round's Start button, for a DM that hands a round back. */
+export function startRow(round: Round): unknown[] {
+  return row(BUTTON.start(round));
+}
+
 const BUTTON = {
   start: (round: Round) => ({
     type: ComponentType.BUTTON,

@@ -100,6 +100,7 @@ import {
   sendResult,
   switchToReal,
   undoResult,
+  resetRound,
   setFinalCall,
   setPassAnyway,
   roundZeroDigest,
@@ -334,6 +335,7 @@ function chooseStep(env: Env, r: Rand, now: Date): Step {
     [3, { name: "feedback", who: dancer, run: () => fileFeedback(env, dancer, DOC, director, TIMELINE, POLICY, now) }],
     [4, { name: "send", who: dancer, run: () => sendResult(env, dancer, DIRECTORS, CTX, POLICY, now, undefined, r.chance(0.3) ? "Edited in Review & send." : undefined) }],
     [1, { name: "final call", who: dancer, run: () => setFinalCall(env, dancer, director, r.chance(0.5) ? "pass" : "fail", POLICY, now) }],
+    [1, { name: `reset ${round}`, who: dancer, run: () => resetRound(env, dancer, round, director, "try again", "Do it again.", POLICY, now) }],
     [1, { name: `undo result ${round}`, who: dancer, run: () => undoResult(env, dancer, round, director, "by mistake", "Please disregard that.", POLICY, now) }],
     [1, { name: "practice to real", who: dancer, run: () => switchToReal(env, dancer, director, "by mistake", "You're on a real audition now.", POLICY, now) }],
     [2, { name: "pass anyway", who: dancer, run: () => setPassAnyway(env, dancer, director, r.chance(0.8), POLICY, now) }],
@@ -394,8 +396,10 @@ function violations(
       broke.push(`Round ${round}'s sent result changed`);
     }
 
-    // 3. Ballots don't disappear.
-    for (const director of Object.keys(was.ballots ?? {})) {
+    // 3. Ballots don't disappear — except when a director resets that very
+    //    round, which clears its attempt on purpose (and only if it wasn't sent).
+    const resetting = step.name === `reset ${round}` && isActor && !was.resultSentAt;
+    for (const director of resetting ? [] : Object.keys(was.ballots ?? {})) {
       if (!now.ballots?.[director]) broke.push(`Round ${round} lost ${director}'s ballot`);
     }
 

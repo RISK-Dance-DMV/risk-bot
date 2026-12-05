@@ -117,6 +117,7 @@ import {
   roundPanel,
   type PanelContext,
   type ReviewOptions,
+  startRow,
 } from "./card";
 import {
   getDiamondDirectorRoleId,
@@ -2834,6 +2835,105 @@ export async function setFinalCall(
     ok: true,
     record: saved,
     warning: ready.ok ? "Round 0 is ready: *Review & send* on the card." : ready.reason,
+  };
+}
+
+/** Why a round can't be reset, or nothing if it can. */
+export function resetRefusal(record: DiamondsRecord | null, round: Round): string | undefined {
+  if (!record) return "They aren't registered for this audition.";
+  if (record.withdrawnAt) return "They've withdrawn from this audition.";
+  if (record.expiredAt) return "Their audition closed when their 60 days ran out.";
+  const entry = roundOf(record, round);
+  const sent = entry.resultSentAt ?? (round === 0 ? record.document?.deliveredAt : undefined);
+  if (sent) {
+    return (
+      `Their Round ${round} result has been sent. Undo it first ` +
+      `(\`/diamonds undo-result\`), then reset — two separate decisions.`
+    );
+  }
+  const started =
+    !!entry.windowOpenedAt ||
+    !!entry.submittedAt ||
+    Object.keys(entry.ballots ?? {}).length > 0 ||
+    Object.keys(entry.feedback ?? {}).length > 0 ||
+    Object.keys(entry.docs ?? {}).length > 0;
+  if (!started) return `Their Round ${round} hasn't started, so there's nothing to reset.`;
+  if (round > 0 && !entry.assignedPiece) {
+    return `They have no Round ${round} piece to start again — put one up with \`/diamonds assign\`.`;
+  }
+  return undefined;
+}
+
+/**
+ * Puts a round back to not-started so the dancer can do it again: their
+ * window, video, votes, scores and feedback for that round, and any request
+ * for more time on it, are cleared. Their 60 days are unchanged. Round 1/2 get
+ * a fresh Start button in the DM; a newcomer's Round 0 asks for a new cover.
+ * Optionally swaps the piece in the same step.
+ */
+export async function resetRound(
+  env: Env,
+  discordId: string,
+  round: Round,
+  by: string,
+  reason: string,
+  message: string,
+  policy: DiamondsPolicy,
+  now: Date,
+  newPiece?: { link: string; section?: string },
+): Promise<FlowResult> {
+  const record = await getRecord(env, discordId);
+  const refused = resetRefusal(record, round);
+  if (refused) return { ok: false, reason: refused };
+  if (!reason.trim()) return { ok: false, reason: "Give a reason — it's kept on the record." };
+  if (!message.trim()) return { ok: false, reason: "The message to them is empty." };
+
+  const entry = roundOf(record!, round);
+  // Everything about the attempt goes; the piece (and what it tests) stays,
+  // unless a new one is given, and so does the card.
+  const kept: RoundRecord = {
+    assignedPiece: newPiece?.link.trim() || entry.assignedPiece,
+    assignedAt: newPiece ? now.toISOString() : entry.assignedAt,
+    section: newPiece ? newPiece.section?.trim() || undefined : entry.section,
+    reviewMessageId: entry.reviewMessageId,
+    reviewChannelId: entry.reviewChannelId,
+  };
+  let updated: DiamondsRecord = { ...record!, rounds: { ...record!.rounds, [round]: kept } };
+  if (round === 0) {
+    // Round 0's feedback lives on the record as well as the round.
+    updated = { ...updated, document: undefined };
+  }
+  if (updated.request?.round === round) updated = { ...updated, request: undefined };
+  updated = {
+    ...updated,
+    changes: [
+      ...(updated.changes ?? []),
+      { by, at: now.toISOString(), action: `reset Round ${round}`, reason: reason.trim() },
+    ],
+  };
+
+  const saved = await putPatched(env, record!, updated);
+  await refreshCurrentCard(env, saved, policy);
+  const told = await sendDirectMessage(env, discordId, {
+    content: message.trim(),
+    // Round 1 and 2 are started by them; Round 0 for a newcomer is a new
+    // cover, which has no button, and a returning Diamond has nothing to do.
+    ...(round > 0 ? { components: startRow(round) } : {}),
+  });
+  if (saved.reviewThreadId) {
+    try {
+      await postMessage(env, saved.reviewThreadId, {
+        content: `🔄 <@${by}> reset <@${discordId}>'s Round ${round}.\n> ${reason.trim()}`,
+        allowed_mentions: { parse: [] },
+      });
+    } catch (err) {
+      console.error("diamonds reset: thread note", err);
+    }
+  }
+  return {
+    ok: true,
+    record: saved,
+    warning: told ? undefined : `Reset, but couldn't DM <@${discordId}> — tell them yourself.`,
   };
 }
 
