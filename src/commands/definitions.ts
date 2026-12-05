@@ -649,6 +649,30 @@ export const DIAMONDS_COMMAND = {
     },
     {
       type: ApplicationCommandOptionType.SUB_COMMAND,
+      name: "undo-result",
+      description: "Directors: take back a result sent by mistake, to fix and send again",
+      options: [
+        {
+          type: ApplicationCommandOptionType.USER,
+          name: "dancer",
+          description: "Whose result",
+          required: true,
+        },
+        {
+          type: ApplicationCommandOptionType.STRING,
+          name: "round",
+          description: "Which round's result",
+          required: true,
+          choices: [
+            { name: "Round 0", value: "0" },
+            { name: "Round 1", value: "1" },
+            { name: "Round 2", value: "2" },
+          ],
+        },
+      ],
+    },
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND,
       name: "status-change",
       description: "Directors: change someone's audition by hand",
       options: [

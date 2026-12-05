@@ -99,6 +99,7 @@ import {
   scoreRound,
   sendResult,
   switchToReal,
+  undoResult,
   setFinalCall,
   setPassAnyway,
   roundZeroDigest,
@@ -333,6 +334,7 @@ function chooseStep(env: Env, r: Rand, now: Date): Step {
     [3, { name: "feedback", who: dancer, run: () => fileFeedback(env, dancer, DOC, director, TIMELINE, POLICY, now) }],
     [4, { name: "send", who: dancer, run: () => sendResult(env, dancer, DIRECTORS, CTX, POLICY, now, undefined, r.chance(0.3) ? "Edited in Review & send." : undefined) }],
     [1, { name: "final call", who: dancer, run: () => setFinalCall(env, dancer, director, r.chance(0.5) ? "pass" : "fail", POLICY, now) }],
+    [1, { name: `undo result ${round}`, who: dancer, run: () => undoResult(env, dancer, round, director, "by mistake", "Please disregard that.", POLICY, now) }],
     [1, { name: "practice to real", who: dancer, run: () => switchToReal(env, dancer, director, "by mistake", "You're on a real audition now.", POLICY, now) }],
     [2, { name: "pass anyway", who: dancer, run: () => setPassAnyway(env, dancer, director, r.chance(0.8), POLICY, now) }],
   ];
@@ -385,7 +387,10 @@ function violations(
     const now = roundOf(after, round);
 
     // 2. A sent result is final: never unsent, never re-dated, never changed.
-    if (was.resultSentAt && (now.resultSentAt !== was.resultSentAt || now.outcome !== was.outcome)) {
+    //    Except by "undo result", whose whole point is to take one back — and
+    //    then only by clearing it, never by changing it to something else.
+    const undoing = step.name === `undo result ${round}` && isActor && !now.resultSentAt && !now.outcome;
+    if (was.resultSentAt && !undoing && (now.resultSentAt !== was.resultSentAt || now.outcome !== was.outcome)) {
       broke.push(`Round ${round}'s sent result changed`);
     }
 
@@ -409,7 +414,8 @@ function violations(
   }
 
   // 6. A finished audition only reopens through the doors meant for it.
-  if (auditionFinished(before) && !auditionFinished(after) && !(isActor && step.restart)) {
+  //    Undoing the result that finished it is one of those doors.
+  if (auditionFinished(before) && !auditionFinished(after) && !(isActor && (step.restart || step.name.startsWith("undo result")))) {
     broke.push(`a finished audition reopened via "${step.name}"`);
   }
 
@@ -505,7 +511,17 @@ async function play(seed: number): Promise<{ seed: number; trail: string[]; brok
       }
     }
 
-    // 7. Each result goes to each dancer at most once per audition.
+    // 7. Each result goes to each dancer at most once per audition — counted
+    //    afresh for a round whose result a director has just undone.
+    if (step.name.startsWith("undo result") && step.who) {
+      const was = before.get(step.who);
+      const now = await getRecord(env, step.who);
+      for (const round of ROUNDS) {
+        if (was && now && roundOf(was, round).resultSentAt && !roundOf(now, round).resultSentAt) {
+          sent.delete(`${step.who}:${auditionNo(now)}:${round}`);
+        }
+      }
+    }
     for (const dm of discord.dms.slice(dmsBefore)) {
       const round = resultRound(dm.content);
       if (round === undefined) continue;
