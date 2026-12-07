@@ -649,6 +649,42 @@ export const DIAMONDS_COMMAND = {
     },
     {
       type: ApplicationCommandOptionType.SUB_COMMAND,
+      name: "reset",
+      description: "Directors: let someone do a round again, with a fresh start",
+      options: [
+        {
+          type: ApplicationCommandOptionType.USER,
+          name: "dancer",
+          description: "Whose round",
+          required: true,
+        },
+        {
+          type: ApplicationCommandOptionType.STRING,
+          name: "round",
+          description: "Which round",
+          required: true,
+          choices: [
+            { name: "Round 0", value: "0" },
+            { name: "Round 1", value: "1" },
+            { name: "Round 2", value: "2" },
+          ],
+        },
+        {
+          type: ApplicationCommandOptionType.STRING,
+          name: "piece",
+          description: "A new piece to swap in at the same time (leave blank to keep theirs)",
+          required: false,
+        },
+        {
+          type: ApplicationCommandOptionType.STRING,
+          name: "section",
+          description: "With a new piece: which part to learn",
+          required: false,
+        },
+      ],
+    },
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND,
       name: "undo-result",
       description: "Directors: take back a result sent by mistake, to fix and send again",
       options: [
