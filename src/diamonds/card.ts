@@ -96,7 +96,10 @@ export type DiamondsAction =
   | "ask-save"
   | "ask-grant"
   | "ask-deny"
-  | "ask-deny-save";
+  | "ask-deny-save"
+  /** Round 0 passed: putting their Round 1 piece up from the card. */
+  | "piece"
+  | "piece-save";
 
 const ACTIONS: DiamondsAction[] = [
   "start",
@@ -126,6 +129,8 @@ const ACTIONS: DiamondsAction[] = [
   "ask-grant",
   "ask-deny",
   "ask-deny-save",
+  "piece",
+  "piece-save",
 ];
 const PREFIX = "dia";
 const ARG = /^[0-9a-zA-Z:_-]{1,64}$/;
@@ -1462,6 +1467,17 @@ function reviewRows(
         custom_id: diamondsCustomId("docs", id),
       });
     }
+    // A pass with no Round 1 piece yet: the piece is what the result waits
+    // for, so the button for it sits on the card. It only saves the piece —
+    // nothing goes to them until someone presses Review & send.
+    if (!isPractice(record, 0) && roundZeroVerdict(record, minScores) === "pass" && !roundOf(record, 1).assignedPiece) {
+      second.push({
+        type: ComponentType.BUTTON,
+        style: ButtonStyle.PRIMARY,
+        label: "Put Round 1 piece up",
+        custom_id: diamondsCustomId("piece", id),
+      });
+    }
     if (counted.complete && counted.verdict === "split") {
       second.push(
         {
@@ -1547,16 +1563,22 @@ function reviewAsk(
       sends = `Ready to send once you've both called it.`;
     } else if (verdict === "pass" && !piece) {
       sends =
-        `Feedback written. **Put their Round 1 piece up next** ` +
-        `(\`/diamonds assign\`) — it goes out inside this result, so the send ` +
-        `waits for it.`;
+        `Feedback written. **Put their Round 1 piece up next** — *Put Round 1 ` +
+        `piece up* below. It goes out inside this result, so Review & send ` +
+        `waits for it. Putting it up doesn't send anything.`;
     } else {
       sends = `✅ **Ready** — *Review & send* below.`;
     }
     const decided = final
       ? `\n🗣️ Final call **${final.verdict}**, recorded by <@${final.by}> after discussion.`
       : "";
-    return `**Pass or fail** — the buttons below.\n${ballots}${decided}\n${written}${sends ? `\n${sends}` : ""}`;
+    // Once you agree, say what you agreed rather than asking again. The
+    // buttons stay, so either of you can still change your vote.
+    const agreed = counted.complete && !final && (verdict === "pass" || verdict === "fail");
+    const head = agreed
+      ? `${opts.minScores === 2 ? "Both" : "All"} voted **${verdict === "pass" ? "Pass" : "Fail"}**.`
+      : `**Pass or fail** — the buttons below.\n${ballots}`;
+    return `${head}${decided}\n${written}${sends ? `\n${sends}` : ""}`;
   }
 
   if (round === 1) {

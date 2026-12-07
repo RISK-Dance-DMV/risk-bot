@@ -1011,12 +1011,17 @@ export async function assignPiece(
     withTarget = fixed.record;
   }
 
-  const updated = withRound(withTarget, round, {
-    assignedPiece: link,
-    assignedAt: now.toISOString(),
-    section: section?.trim() || undefined,
-  });
-  await putRecord(env, updated);
+  // Patched, not overwritten: the button sits on a card both directors are
+  // using, so a vote or feedback saved a moment ago must survive this write.
+  const updated = await putPatched(
+    env,
+    record,
+    withRound(withTarget, round, {
+      assignedPiece: link,
+      assignedAt: now.toISOString(),
+      section: section?.trim() || undefined,
+    }),
+  );
   // The card's "Now" line moves from waiting on a piece to the piece being up.
   if (!held) await refreshCurrentCard(env, updated, policy);
 
@@ -1066,9 +1071,13 @@ export async function assignPiece(
       ok: true,
       record: updated,
       warning:
-        `Piece saved, and <@${discordId}> hasn't been told — Round 0 isn't decided ` +
-        `yet. It goes out with their Round 0 result once both verdicts and the ` +
-        `feedback are in.`,
+        `Piece saved, and <@${discordId}> hasn't been told — Round 0 isn't ready ` +
+        `to send yet` +
+        (round === 1 && Object.keys(roundZeroDocs(updated)).length === 0
+          ? ` (no feedback written yet — *Your feedback* on their card)`
+          : ``) +
+        `. The piece goes out inside their Round 0 result, when one of you ` +
+        `presses *Review & send* on their card.`,
     };
   }
 
