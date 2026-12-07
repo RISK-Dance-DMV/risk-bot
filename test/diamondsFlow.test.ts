@@ -2029,9 +2029,12 @@ describe("starting a window", () => {
     expect((second.ok ? ballotReceipt(second.record, second.round, second.tally, second.splits, second.settled, POLICY).content : "")).toMatch(/held until their Round 1 piece is up/);
 
     // The piece makes it ready, and nothing goes until a director sends it.
+    sendDirectMessage.mockClear();
     const up = await assignPiece(env, "100", 1, "https://piece", TARGET, TIMELINE, POLICY, reviewed);
     expect(up.ok).toBe(true);
     expect(up.ok && up.record.document?.deliveredAt).toBeUndefined();
+    // Putting the piece up tells the dancer nothing; the result is still to come.
+    expect(sendDirectMessage).not.toHaveBeenCalled();
     expect(up.ok && up.warning).toMatch(/Review & send/);
     const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, reviewed);
     expect(sent.ok && sent.round).toBe(0);
@@ -4962,6 +4965,32 @@ describe("the review card", () => {
     expect(labels(zero({ ballots: { a: { verdict: "fail", at: "x" }, b: { verdict: "fail", at: "x" } } }))).toContain("Review & send");
     // A split never.
     expect(labels(zero({ ballots: { a: { verdict: "pass", at: "x" }, b: { verdict: "fail", at: "x" } } }, { assignedPiece: "https://p" }))).not.toContain("Review & send");
+  });
+
+  it("offers a Put Round 1 piece up button on a pass with no piece, and says what you agreed", () => {
+    const zero = (r0: Record<string, unknown>, r1: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) =>
+      dancer({
+        cohort: "new",
+        rounds: { 0: { submissionUrl: "https://c", submittedAt: "2026-11-20T00:00:00.000Z", ballots: { a: { verdict: "pass", at: "x" }, b: { verdict: "pass", at: "x" } }, ...card0, ...r0 }, 1: r1 },
+        ...extra,
+      });
+    const render = (record: DiamondsRecord) =>
+      reviewCard(record, 0, tally(roundOf(record, 0), 2), settleRound(record, 0, POLICY), { ...opts, now: new Date("2026-11-29T00:00:00Z") });
+    const pass = render(zero({}));
+    expect(JSON.stringify(pass.components)).toContain("dia|piece|100");
+    expect(JSON.stringify(pass.embeds)).toMatch(/Both voted \*\*Pass\*\*/);
+    expect(JSON.stringify(pass.embeds)).not.toMatch(/Pass or fail/);
+    expect(JSON.stringify(pass.embeds)).toMatch(/Putting it up doesn't send anything/);
+    // Not once it's up, not on a fail, not before both calls, not on an open split.
+    expect(JSON.stringify(render(zero({}, { assignedPiece: "https://p" })).components)).not.toContain("dia|piece|");
+    expect(JSON.stringify(render(zero({ ballots: { a: { verdict: "fail", at: "x" }, b: { verdict: "fail", at: "x" } } })).components)).not.toContain("dia|piece|");
+    expect(JSON.stringify(render(zero({ ballots: { a: { verdict: "pass", at: "x" } } })).components)).not.toContain("dia|piece|");
+    const split = zero({ ballots: { a: { verdict: "pass", at: "x" }, b: { verdict: "fail", at: "x" } } });
+    expect(JSON.stringify(render(split).components)).not.toContain("dia|piece|");
+    expect(JSON.stringify(render(split).embeds)).toMatch(/Pass or fail/);
+    // A split settled as a pass gets it too.
+    const settled = zero({ ballots: { a: { verdict: "pass", at: "x" }, b: { verdict: "fail", at: "x" } }, finalCall: { verdict: "pass", by: "a", at: "x" } });
+    expect(JSON.stringify(render(settled).components)).toContain("dia|piece|100");
   });
 
   it("says when the audition closed for running out of time", () => {

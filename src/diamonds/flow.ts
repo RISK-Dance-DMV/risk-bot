@@ -1065,9 +1065,9 @@ export async function assignPiece(
       ok: true,
       record: updated,
       warning:
-        `Piece saved, and <@${discordId}> hasn't been told — Round 0 isn't decided ` +
-        `yet. It goes out with their Round 0 result once both verdicts and the ` +
-        `feedback are in.`,
+        `Piece saved, and <@${discordId}> hasn't been told — Round 0 isn't ready ` +
+        `to send yet. The piece goes out inside their Round 0 result, when one ` +
+        `of you presses *Review & send* on their card.`,
     };
   }
 

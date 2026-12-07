@@ -240,6 +240,21 @@ function displayNameOf(interaction: Interaction): string {
   return interaction.member?.nick ?? user?.global_name ?? user?.username ?? "";
 }
 
+/**
+ * What putting a piece up says back. When the piece is held for a result that
+ * hasn't gone out, that's the whole message: "they've been DM'd" followed by
+ * "they haven't been told" said both.
+ */
+function pieceReply(result: FlowResult, dancer: string, round: Round): MessagePayload {
+  if (!result.ok) return { content: `❌ ${result.reason}` };
+  if (result.warning?.startsWith("Piece saved")) return { content: `🎬 ${result.warning}` };
+  return said(
+    result,
+    `🎬 Round ${round} piece is up for <@${dancer}> — they've been DM'd, and can ` +
+      `start it themselves whenever they're ready.`,
+  );
+}
+
 const said = (result: FlowResult, done: string): MessagePayload => ({
   content: result.ok
     ? result.warning
@@ -720,11 +735,7 @@ async function runSubcommand(
       now,
       option(interaction, "assign", "section"),
     );
-    return said(
-      result,
-      `🎬 Round ${round} piece is up for <@${dancer}> — they've been DM'd, and can ` +
-        `start it themselves whenever they're ready.`,
-    );
+    return pieceReply(result, dancer, round);
   }
 
   if (sub === "assign-all") {
@@ -969,6 +980,19 @@ async function handleDiamondsComponentInner(
           ),
         )
       : json(scoreModal(dancer, round, record.target));
+  }
+
+  // Round 0 passed: the form for their Round 1 piece. The same four things as
+  // `/diamonds assign`, and the same call behind it.
+  if (action === "piece") {
+    const dancer = arg;
+    if (!/^\d{15,}$/.test(dancer)) return json(ephemeral("That button has gone stale."));
+    const record = await getRecord(env, dancer);
+    if (!record) return json(ephemeral(`<@${dancer}> isn't registered.`));
+    if (roundOf(record, 1).assignedPiece) {
+      return json(ephemeral(`<@${dancer}>'s Round 1 piece is already up. The card above is out of date.`));
+    }
+    return json(pieceModal(dancer));
   }
 
   // Round 0's ballot: the whole thing is in the button that was pressed.
@@ -1543,6 +1567,51 @@ async function handleDiamondsComponentInner(
     );
   }
 
+  // Saving the piece only. Nothing goes to the dancer from here: it waits
+  // inside their Round 0 result until someone presses Review & send.
+  if (action === "piece-save") {
+    const dancer = arg;
+    if (!/^\d{15,}$/.test(dancer)) return json(ephemeral("That form has gone stale."));
+    const before = parseScore(modalValue(interaction, PIECE_BEFORE));
+    if (before === undefined) {
+      return json(
+        ephemeral(
+          "The starting score has to be a plain number from 0 to 10 — `4` or `4.5`. " +
+            "Nothing was saved; press *Put Round 1 piece up* again.",
+        ),
+      );
+    }
+    ctx.waitUntil(
+      (async () => {
+        let payload: MessagePayload;
+        try {
+          const { timeline, policy } = await context(env);
+          const result = await assignPiece(
+            env,
+            dancer,
+            1,
+            modalValue(interaction, PIECE_LINK),
+            { note: modalValue(interaction, PIECE_TARGET), before },
+            timeline,
+            policy,
+            new Date(),
+            modalValue(interaction, PIECE_SECTION),
+          );
+          payload = pieceReply(result, dancer, 1);
+        } catch (err) {
+          payload = {
+            content: `That didn't go through: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
+        await answer(env, interaction, payload);
+      })(),
+    );
+    return json({
+      type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      data: { flags: MessageFlags.EPHEMERAL },
+    });
+  }
+
   if (action === "note-save") {
     const dancer = arg;
     if (!/^\d{15,}$/.test(dancer)) return json(ephemeral("That form has gone stale."));
@@ -2015,6 +2084,42 @@ function scoreModal(dancer: string, round: Round, target: string | undefined): u
 }
 
 const NOTE_INPUT = "note-text";
+const PIECE_LINK = "piece-link";
+const PIECE_SECTION = "piece-section";
+const PIECE_TARGET = "piece-target";
+const PIECE_BEFORE = "piece-before";
+
+/** Round 1's piece, from the card: the same four things `/diamonds assign` asks. */
+function pieceModal(dancer: string): unknown {
+  const box = (custom_id: string, label: string, placeholder: string, max_length: number) => ({
+    type: ComponentType.ACTION_ROW,
+    components: [
+      {
+        type: ComponentType.TEXT_INPUT,
+        custom_id,
+        style: TextInputStyle.SHORT,
+        label,
+        placeholder,
+        max_length,
+        required: true,
+      },
+    ],
+  });
+  return {
+    type: InteractionResponseType.MODAL,
+    data: {
+      custom_id: diamondsCustomId("piece-save", dancer),
+      title: "Put their Round 1 piece up",
+      components: [
+        box(PIECE_LINK, "Piece — a link, or the song", "https://…", 400),
+        box(PIECE_SECTION, "Section to learn", "e.g. 0:30–1:15", 100),
+        box(PIECE_TARGET, "Target — the one thing it tests", "e.g. elbows collapse on extensions", 200),
+        box(PIECE_BEFORE, "Starting score, 0–10 (where it is today)", "e.g. 4", 4),
+      ],
+    },
+  };
+}
+
 const DOC_CONTENT = "doc-content";
 const DOC_STRENGTHS = "doc-strengths";
 const DOC_GROWTH = "doc-growth";
