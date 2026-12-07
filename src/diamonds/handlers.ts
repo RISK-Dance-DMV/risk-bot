@@ -43,6 +43,8 @@ import {
   settleRound,
   tally,
   roundZeroDocs,
+  roundZeroVerdict,
+  auditionFinished,
   isPractice,
   type Cohort,
   type Scores,
@@ -248,6 +250,9 @@ function displayNameOf(interaction: Interaction): string {
 function pieceReply(result: FlowResult, dancer: string, round: Round): MessagePayload {
   if (!result.ok) return { content: `❌ ${result.reason}` };
   if (result.warning?.startsWith("Piece saved")) return { content: `🎬 ${result.warning}` };
+  if (result.warning?.startsWith("Couldn't DM")) {
+    return { content: `🎬 Round ${round} piece is up for <@${dancer}>, but ⚠️ ${result.warning} Tell them yourself.` };
+  }
   return said(
     result,
     `🎬 Round ${round} piece is up for <@${dancer}> — they've been DM'd, and can ` +
@@ -991,6 +996,13 @@ async function handleDiamondsComponentInner(
     if (!record) return json(ephemeral(`<@${dancer}> isn't registered.`));
     if (roundOf(record, 1).assignedPiece) {
       return json(ephemeral(`<@${dancer}>'s Round 1 piece is already up. The card above is out of date.`));
+    }
+    if (auditionFinished(record)) {
+      return json(ephemeral(`<@${dancer}>'s audition has finished, so there's no Round 1 to put a piece up for.`));
+    }
+    const policy = await getDiamondsPolicy(env);
+    if (roundZeroVerdict(record, policy.minScores) !== "pass") {
+      return json(ephemeral(`<@${dancer}>'s Round 0 isn't a pass any more. The card above is out of date.`));
     }
     return json(pieceModal(dancer));
   }
@@ -2113,8 +2125,8 @@ function pieceModal(dancer: string): unknown {
       components: [
         box(PIECE_LINK, "Piece — a link, or the song", "https://…", 400),
         box(PIECE_SECTION, "Section to learn", "e.g. 0:30–1:15", 100),
-        box(PIECE_TARGET, "Target — the one thing it tests", "e.g. elbows collapse on extensions", 200),
-        box(PIECE_BEFORE, "Starting score, 0–10 (where it is today)", "e.g. 4", 4),
+        box(PIECE_TARGET, "Target — can't be changed later", "The one thing it tests, e.g. elbows collapse on extensions", 200),
+        box(PIECE_BEFORE, "Starting score 0–10 — can't change later", "Where that one thing is today, e.g. 4", 4),
       ],
     },
   };

@@ -25,6 +25,12 @@ describe("form limits", () => {
         if (label && label[1]!.length > 45) tooLong.push(`${file}: "${label[1]}" (${label[1]!.length})`);
       }
     }
+    // Labels passed through a small helper, like the piece form's `box(...)`.
+    for (const file of sources(new URL("../src", import.meta.url).pathname)) {
+      for (const m of readFileSync(file, "utf8").matchAll(/box\(\w+,\s*"([^"]*)"/g)) {
+        if (m[1]!.length > 45) tooLong.push(`${file}: "${m[1]}" (${m[1]!.length})`);
+      }
+    }
     expect(tooLong).toEqual([]);
   });
 });

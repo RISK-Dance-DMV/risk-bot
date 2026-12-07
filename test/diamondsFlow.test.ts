@@ -2049,6 +2049,16 @@ describe("starting a window", () => {
 });
 
 describe("putting a piece up", () => {
+  it("on a Round 0 pass with no feedback yet, says so and sends nothing", async () => {
+    const passed = dancer({ rounds: { 0: { submittedAt: "2026-11-16T00:00:00.000Z", ballots: { d1: { verdict: "pass", at: "x" }, d2: { verdict: "pass", at: "x" } } } } });
+    const { env } = envWith(Object.fromEntries([seed(passed)]));
+    sendDirectMessage.mockClear();
+    const r = await assignPiece(env, "100", 1, "https://piece", TARGET, TIMELINE, POLICY, new Date("2026-11-24T12:00:00Z"), "0:30–1:00");
+    expect(r.ok && r.warning).toMatch(/no feedback written yet/);
+    expect(sendDirectMessage).not.toHaveBeenCalled();
+    expect(roundOf((await getRecord(env, "100"))!, 0).ballots).toBeDefined();
+  });
+
   const now = new Date("2026-11-24T12:00:00Z");
   /** Feedback already out, which is what Round 1's piece depends on. */
   const briefed = (over: Partial<DiamondsRecord> = {}) =>
