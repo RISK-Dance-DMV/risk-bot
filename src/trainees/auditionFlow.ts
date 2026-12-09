@@ -1,9 +1,9 @@
 /**
  * The audition loop (design doc rank 12).
  *
- *   trainee  /audition propose      -> proposal card to #coaches-bot-confirmation
+ *   trainee  /clubs propose      -> proposal card to #coaches-bot-confirmation
  *   coach    [Approve] / [Ask for another song] / [Decline this cycle]  -> DM
- *   trainee  /audition submit       -> audition card to #audition-review
+ *   trainee  /clubs submit       -> audition card to #audition-review
  *   coach    [Pass] / [Did not pass] -> DM, then a subunit pick on a pass
  *
  * Records live in KV, the same place application cards live. The doc's system
@@ -310,7 +310,7 @@ export async function proposeAudition(
         state === "proposed"
           ? "You already have a proposal waiting on a coach. They'll get back to you."
           : state === "approved"
-            ? "Your audition is approved and still open — use `/audition submit` when you're ready."
+            ? "Your audition is approved and still open — use `/clubs submit` when you're ready."
             : "Your audition is submitted and waiting on a result.",
     };
   }
@@ -376,8 +376,8 @@ export async function decideProposal(
     const unix = Math.floor(new Date(dueOn).getTime() / 1000);
     body =
       `✅ **Your audition song is approved** — *${audition.song}*.\n` +
-      `Submit by <t:${unix}:D> (<t:${unix}:R>) with \`/audition submit\` in #${env.CH_TRAINEE_BOT}.\n` +
-      "Need longer? `/audition extend` and say why.";
+      `Submit by <t:${unix}:D> (<t:${unix}:R>) with \`/clubs submit\` in #${env.CH_TRAINEE_BOT}.\n` +
+      "Need longer? `/clubs extend` and say why.";
   } else if (decision === "another-song") {
     updated = {
       ...audition,
@@ -388,7 +388,7 @@ export async function decideProposal(
     body =
       `🔁 **A coach would like a different song** — *${audition.song}* isn't the one.\n` +
       (note.trim() ? `\n> ${note.trim().split("\n").join("\n> ")}\n\n` : "") +
-      "Nothing's been auditioned yet, so there's nothing to redo — just propose another whenever you're ready with `/audition propose`.";
+      "Nothing's been auditioned yet, so there's nothing to redo — just propose another whenever you're ready with `/clubs propose`.";
   } else {
     updated = {
       ...audition,
@@ -422,7 +422,7 @@ export async function submitAudition(
   url: string,
 ): Promise<FlowResult> {
   const audition = await currentAudition(env, discordId);
-  if (!audition) return { ok: false, reason: "You don't have an audition open. Start with `/audition propose`." };
+  if (!audition) return { ok: false, reason: "You don't have an audition open. Start with `/clubs propose`." };
 
   const state = auditionState(audition);
   if (state === "proposed") {
@@ -897,7 +897,7 @@ export async function runAuditionDeadlines(env: Env): Promise<DeadlineResult> {
         await tell(
           env,
           updated,
-          `⏰ **Your audition is due <t:${unix}:R>.** Submit with \`/audition submit\` in #${env.CH_TRAINEE_BOT}.`,
+          `⏰ **Your audition is due <t:${unix}:R>.** Submit with \`/clubs submit\` in #${env.CH_TRAINEE_BOT}.`,
         );
         reminded++;
       }

@@ -82,16 +82,18 @@ export const WAITLIST_COMMAND = {
 } as const;
 
 /**
- * Rank 12. Registered in the **dance** guild, and deliberately visible to
- * everyone: three of its four subcommands are what a trainee uses, so hiding it
- * behind default_member_permissions "0" would hide it from the people it's for.
+ * Rank 12, the trainee's side. Registered in the **dance** guild, and
+ * deliberately visible to everyone: every subcommand is something a trainee
+ * does, so hiding it behind default_member_permissions "0" would hide it from
+ * the people it's for. The channel, #trainee-bot, is checked in the handler.
  *
- * The coach-only subcommand is gated in the handler, which §2 calls the real
- * layer anyway — and so is the channel, which must be #trainee-bot.
+ * Named after the trainee unit, the way /diamonds is. It was /audition until
+ * Diamonds became an audition too; the coach-only `reopen` moved to /coach so
+ * that a trainee typing /clubs sees only what they can use.
  */
-export const AUDITION_COMMAND = {
-  name: "audition",
-  description: "Propose and submit your trainee audition",
+export const CLUBS_COMMAND = {
+  name: "clubs",
+  description: "Propose and submit your Clubs audition",
   dm_permission: false,
   options: [
     {
@@ -163,10 +165,24 @@ export const AUDITION_COMMAND = {
         },
       ],
     },
+  ],
+} as const;
+
+/**
+ * What coaches do for trainees, outside running a cycle (that's /cycle).
+ * Hidden like /cycle: visible only to roles granted it by hand in Server
+ * Settings -> Integrations, and gated again in the handler.
+ */
+export const COACH_COMMAND = {
+  name: "coach",
+  description: "Coaches: look after trainees",
+  default_member_permissions: "0",
+  dm_permission: false,
+  options: [
     {
       type: ApplicationCommandOptionType.SUB_COMMAND,
       name: "reopen",
-      description: "Coaches: undo a lapsed audition",
+      description: "Reopen a trainee's audition that closed as missed",
       options: [
         {
           type: ApplicationCommandOptionType.USER,
@@ -178,6 +194,14 @@ export const AUDITION_COMMAND = {
     },
   ],
 } as const;
+
+/**
+ * Commands that were registered once and have since been renamed. The
+ * register script deletes them from the guild, so nobody sees both names.
+ * Their handlers keep answering the old name for a while, for anyone whose
+ * Discord still shows it.
+ */
+export const RETIRED_DANCE_GUILD_COMMANDS = ["audition"] as const;
 
 /**
  * Rank 7's bootstrap. Hidden from everyone by default_member_permissions — it
@@ -316,7 +340,7 @@ const ROUND_OPTION = {
 /**
  * The Diamonds comp audition (DIAMONDS.md).
  *
- * No default_member_permissions, same reasoning as /audition: five of these
+ * No default_member_permissions, same reasoning as /clubs: five of these
  * subcommands are for the people auditioning, and hiding the command would
  * hide it from them. The director-only ones are gated in the handler, which is
  * the real layer — along with the channel, which must be #diamonds-bot.
@@ -736,7 +760,7 @@ export const DIAMONDS_COMMAND = {
 } as const;
 
 /** The dance guild: rank 12's auditions, rank 7's cycles, and Diamonds. */
-export const DANCE_GUILD_COMMANDS = [AUDITION_COMMAND, CYCLE_COMMAND, DIAMONDS_COMMAND];
+export const DANCE_GUILD_COMMANDS = [CLUBS_COMMAND, COACH_COMMAND, CYCLE_COMMAND, DIAMONDS_COMMAND];
 
 /**
  * Registered in the community guild. Everything built so far — applications,
