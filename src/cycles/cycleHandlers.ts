@@ -257,13 +257,15 @@ async function saveNextPlan(
 ): Promise<MessagePayload> {
   const result = await setNextPlan(env, userId, startsOn, endsOn);
   if (!result.ok) return { content: `❌ ${result.reason}` };
-  // Posted where every coach sees it, not just the one who typed it.
-  await postToChannelByName(
-    env,
-    env.GUILD_DANCE_ID,
-    env.CH_COACHES_CONFIRMATION,
-    nextPlanCard(result.plan, await getNumber(env, "cycle_prompt_days")),
-  );
+  const card = nextPlanCard(result.plan, await getNumber(env, "cycle_prompt_days"));
+  // Posted where every coach sees it, not just the one who typed it. The dates
+  // are saved either way, so a failed post mustn't read as a failed save.
+  try {
+    await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_COACHES_CONFIRMATION, card);
+  } catch (err) {
+    console.error("couldn't post the next cycle's dates", err);
+    return { ...card, content: `${card.content}\n\n_Saved, but I couldn't post this in the channel._` };
+  }
   return { content: "Saved — posted below." };
 }
 

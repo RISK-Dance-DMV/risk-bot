@@ -33,8 +33,9 @@ import {
   setCurrentCycle,
   setCycleFocus,
   setNextPlan,
+  setSchedule,
 } from "../src/cycles/cycleFlow";
-import { CYCLE_FOCUSES, type CycleRecord } from "../src/cycles/cycle";
+import { CYCLE_FOCUSES, isOverdueToClose, type CycleRecord } from "../src/cycles/cycle";
 import type { Env } from "../src/env";
 
 const COACH = "200000000000000002";
@@ -196,6 +197,98 @@ describe("the next cycle, after one has run", () => {
   });
 });
 
+describe("found in review", () => {
+  /** The usual path: the next cycle started from its reminder before this one ended. */
+  it("doesn't ask for dates on close when the next cycle is being set up", async () => {
+    await ranCycle(env, { endsOn: "2026-12-31" });
+    await setNextPlan(env, COACH, "2027-01-09", "2027-03-06", at("2026-12-09"));
+    await beginNextCycle(env, undefined, COACH);
+    const closed = await closeCycle(env, "2026-sep-oct");
+    if (!closed.ok) throw new Error(closed.reason);
+    expect(await askAfterClose(env, closed.cycle)).toContain("**JAN–MAR 2027**, being set up");
+    expect(rest.posts).toHaveLength(0);
+  });
+
+  it("a bare /cycle poll finds the draft already made", async () => {
+    await setNextPlan(env, COACH, "2027-01-09", "2027-03-06", at("2026-12-09"));
+    await beginNextCycle(env, undefined, COACH);
+    expect(await beginNextCycle(env, undefined, COACH)).toMatchObject({
+      ok: true,
+      cycle: { cycleId: "2027-01-09", status: "draft" },
+    });
+  });
+
+  it("a bare /cycle poll finds a draft older code made under a grid id", async () => {
+    await ranCycle(env, { status: "closed" });
+    await putCycle(env, {
+      cycleId: "2027-jan-feb",
+      name: "JAN–FEB 2027",
+      startsOn: "2027-01-01",
+      endsOn: "2027-02-28",
+      status: "draft",
+    });
+    expect(await beginNextCycle(env, undefined, COACH)).toMatchObject({
+      ok: true,
+      cycle: { cycleId: "2027-jan-feb" },
+    });
+  });
+
+  it("[Start] clicked again once the poll is up says the poll is open", async () => {
+    await setNextPlan(env, COACH, "2027-01-09", "2027-03-06", at("2026-12-09"));
+    const begun = await beginNextCycle(env, undefined, COACH);
+    if (!begun.ok) throw new Error(begun.reason);
+    await putCycle(env, { ...begun.cycle, status: "polling" });
+    const again = await beginNextCycle(env, "2027-01-09", COACH);
+    expect(again).toMatchObject({ ok: false });
+    if (!again.ok) expect(again.reason).toContain("poll is still open");
+  });
+
+  /** A cycle left running by older code, never closed, mustn't go quiet for good. */
+  it("asks weekly once a running cycle's end has passed unclosed", async () => {
+    await ranCycle(env, { endsOn: "2026-10-31" });
+    expect(await runCyclePrompt(env, at("2026-10-20"))).toMatchObject({ prompted: false });
+    expect(rest.posts).toHaveLength(0);
+    expect(await runCyclePrompt(env, at("2026-12-09"))).toMatchObject({ asked: true });
+    expect(rest.posts[0]?.content).toContain("Nothing is planned after **SEP–OCT 2026**");
+  });
+
+  it("a failed post doesn't turn a close into an error", async () => {
+    await ranCycle(env);
+    const closed = await closeCycle(env);
+    if (!closed.ok) throw new Error(closed.reason);
+    rest.postToChannelByName.mockRejectedValueOnce(new Error("Discord 500"));
+    expect(await askAfterClose(env, closed.cycle)).toContain("/cycle next");
+    // Nothing stamped, so the morning job asks instead.
+    expect(await runCyclePrompt(env, new Date(Date.now() + 86_400_000))).toMatchObject({ asked: true });
+  });
+
+  it("renames a cycle in setup when the schedule moves its months", async () => {
+    await setNextPlan(env, COACH, "2027-01-09", "2027-03-06", at("2026-12-09"));
+    await beginNextCycle(env, undefined, COACH);
+    const done = await setSchedule(env, "2027-01-09", "2027-01-09\n2027-02-20", undefined, {
+      startsOn: "2027-01-09",
+      endsOn: "2027-02-27",
+    });
+    expect(done).toMatchObject({ ok: true, cycle: { name: "JAN–FEB 2027" } });
+  });
+
+  /** Set inside the window, the confirming card has the button; no second reminder. */
+  it("doesn't remind twice for dates set late", async () => {
+    await setNextPlan(env, COACH, "2026-12-19", "2027-02-20", at("2026-12-09"));
+    expect(await runCyclePrompt(env, at("2026-12-10"))).toMatchObject({ prompted: false });
+    expect(rest.posts).toHaveLength(0);
+  });
+
+  it("says cancelled, not closed, for a setup that never ran", async () => {
+    await setNextPlan(env, COACH, "2027-01-09", "2027-03-06", at("2026-12-09"));
+    await beginNextCycle(env, undefined, COACH);
+    const closed = await closeCycle(env, "2027-01-09");
+    if (!closed.ok) throw new Error(closed.reason);
+    await askAfterClose(env, closed.cycle);
+    expect(rest.posts.at(-1)?.content).toContain("**JAN–MAR 2027** cancelled.");
+  });
+});
+
 describe("what /cycle next refuses", () => {
   it("dates overlapping the cycle that's running", async () => {
     await ranCycle(env, { endsOn: "2027-01-15" });
@@ -304,7 +397,16 @@ describe("random sequences through the cycle calendar", () => {
           const closed = await closeCycle(env);
           if (closed.ok) {
             await askAfterClose(env, closed.cycle);
-            if (rest.posts.length > before) askedOn.push(today.getTime());
+            if (rest.posts.length > before) {
+              // Asked only when nothing is planned and nothing is being set up.
+              expect(planBefore).toBeNull();
+              const keys = (await env.KV.list({ prefix: "cycle:rec:" })).keys;
+              for (const { name } of keys) {
+                const c = JSON.parse(env.store.get(name) as string) as CycleRecord;
+                expect(["active", "closed"]).toContain(c.status);
+              }
+              askedOn.push(today.getTime());
+            }
           }
         } else if (action === "focus") {
           const open = (await env.KV.list({ prefix: "cycle:rec:" })).keys;
@@ -326,12 +428,14 @@ describe("random sequences through the cycle calendar", () => {
             remindedFor.set(key, today.getTime());
           }
           if (result.asked) {
-            // Never while something is planned or in setup.
+            // Never while something is planned or in setup, nor while a cycle
+            // is still inside its dates.
             expect(planBefore).toBeNull();
             const keys = (await env.KV.list({ prefix: "cycle:rec:" })).keys;
             for (const { name } of keys) {
               const c = JSON.parse(env.store.get(name) as string) as CycleRecord;
-              expect(c.status).toBe("closed");
+              if (c.status === "active") expect(isOverdueToClose(c, today)).toBe(true);
+              else expect(c.status).toBe("closed");
             }
             // And never more than once a week.
             const last = askedOn.at(-1);

@@ -34,6 +34,7 @@ import {
   CYCLE_FOCUSES,
   formatCycleDate,
   isCycleFocus,
+  isOverdueToClose,
   needsAskAgain,
   needsPlanReminder,
   planReminderOn,
@@ -180,11 +181,16 @@ export async function setNextPlan(
   const valid = validateNextDates(startsOn, endsOn, now, running);
   if (!valid.ok) return valid;
 
+  // Already inside the reminder window: the card that confirms the dates
+  // carries the button, so the morning reminder would only say it twice.
+  const promptDays = await getNumber(env, "cycle_prompt_days");
+  const remindOn = planReminderOn(valid, promptDays);
   const plan: NextCyclePlan = {
     startsOn: valid.startsOn,
     endsOn: valid.endsOn,
     setBy: userId,
     setAt: now.toISOString(),
+    ...(remindOn && remindOn <= now.toISOString().slice(0, 10) ? { remindedAt: now.toISOString() } : {}),
   };
   await putNextPlan(env, plan);
   return { ok: true, plan };
@@ -200,7 +206,7 @@ export function nextPlanCard(plan: NextCyclePlan, promptDays: number, now = new 
       `📅 Next cycle: **${name}**, ${formatCycleDate(plan.startsOn)} – ${formatCycleDate(plan.endsOn)}.` +
         ` _Set by <@${plan.setBy}>._`,
       due
-        ? "That's less than three weeks away, so you can start planning it now."
+        ? `That's less than ${promptDays} days away, so you can start planning it now.`
         : `I'll remind coaches to plan it on **${formatCycleDate(remindOn)}** (${promptDays} days before).`,
       "",
       "_`/cycle next` changes the dates._",
@@ -231,7 +237,9 @@ export const PLAN_ID = "plan";
  */
 export function askForNextCard(closed: CycleRecord | null, again = false): MessagePayload {
   const head = closed && !again
-    ? `✅ **${closed.name}** closed.`
+    ? (closed.sessions ?? []).length === 0
+      ? `✅ **${closed.name}** cancelled.`
+      : `✅ **${closed.name}** closed.`
     : closed
       ? `📅 Nothing is planned after **${closed.name}** yet.`
       : "📅 No cycle is planned yet.";
@@ -282,7 +290,27 @@ export async function askAfterClose(env: Env, closed: CycleRecord): Promise<stri
       `${formatCycleDate(plan.startsOn)}.`
     );
   }
-  await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_COACHES_CONFIRMATION, askForNextCard(closed));
+
+  // The usual case: the next cycle was started from its reminder while this
+  // one was still running, so its dates already live on its own record.
+  const setup = await cycleInSetup(env);
+  if (setup) return `Next up: **${setup.name}**, being set up.`;
+  const current = await currentCycle(env);
+  if (current && current.status === "active" && current.cycleId !== closed.cycleId) {
+    return `Next up: **${current.name}**, already running.`;
+  }
+
+  // The close has already been saved, so a failed post mustn't read as a
+  // failed close. The weekly ask tries again, since nothing was stamped.
+  try {
+    await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_COACHES_CONFIRMATION, askForNextCard(closed));
+  } catch (err) {
+    console.error("couldn't ask for the next cycle's dates", err);
+    return (
+      `I couldn't post the question in #${env.CH_COACHES_CONFIRMATION}. ` +
+      "Set the next cycle's dates with `/cycle next`."
+    );
+  }
   await env.KV.put(ASKED_KEY, new Date().toISOString(), { expirationTtl: CYCLE_TTL });
   return "I've asked in the channel when the next one runs.";
 }
@@ -330,9 +358,13 @@ export async function runCyclePrompt(env: Env, now = new Date()): Promise<CycleP
   const last = await currentCycle(env);
   if (!last) return { skipped: "no_cycle", prompted: false };
 
-  // Something running or being set up is the next cycle, or will ask at close.
-  const open = await openCycle(env);
-  if (open && open.status !== "closed") return { prompted: false, cycle: open.cycleId };
+  // Something being set up is the next cycle. One running will ask at close —
+  // unless its end has passed and nobody closed it, which is how a cycle left
+  // running by older code would otherwise go quiet for good.
+  if (await cycleInSetup(env)) return { prompted: false, cycle: last.cycleId };
+  if (last.status === "active" && !isOverdueToClose(last, now)) {
+    return { prompted: false, cycle: last.cycleId };
+  }
 
   if (!needsAskAgain(await env.KV.get(ASKED_KEY), now)) {
     return { prompted: false, cycle: last.cycleId };
@@ -482,10 +514,11 @@ export async function beginNextCycle(
   userId: string,
   declared?: DeclaredDates,
 ): Promise<CycleResult> {
-  // A button on a draft already made goes back to that draft.
+  // A button on a cycle already made goes back to it, or says where it's at.
   if (cycleId && !declared) {
     const asked = await getCycle(env, cycleId);
     if (asked?.status === "draft") return { ok: true, cycle: asked };
+    if (asked && asked.status !== "closed") return { ok: false, reason: notADraft(asked) };
   }
 
   const plan = await getNextPlan(env);
@@ -497,6 +530,11 @@ export async function beginNextCycle(
   } else if (plan) {
     dates = plan;
   } else {
+    // No dates waiting: a bare `/cycle poll` means the one already being set
+    // up, including a draft older code made under a grid id.
+    const setup = await cycleInSetup(env);
+    if (setup?.status === "draft") return { ok: true, cycle: setup };
+    if (setup) return { ok: false, reason: notADraft(setup) };
     return {
       ok: false,
       reason: "The next cycle has no dates yet. Set them with `/cycle next`, then start it.",
@@ -513,14 +551,7 @@ export async function beginNextCycle(
     existing?.status === "closed" && (existing.sessions ?? []).length === 0;
 
   if (existing && existing.status !== "draft" && !abandoned) {
-    return {
-      ok: false,
-      reason:
-        `**${existing.name}** is \`${existing.status}\`, not a draft.` +
-        (existing.status === "polling"
-          ? " Its poll is still open — close it from the card, or `/cycle close` to cancel it."
-          : " `/cycle schedule` edits it; `/cycle close` finishes it."),
-    };
+    return { ok: false, reason: notADraft(existing) };
   }
   if (existing && !abandoned) return { ok: true, cycle: existing };
 
@@ -547,8 +578,21 @@ export async function beginNextCycle(
 
   await putCycle(env, draft);
   // The plan has become a cycle; from here its record is where the dates live.
-  if (plan) await env.KV.delete(NEXT_KEY);
+  // Re-read first, so dates another coach changed a moment ago aren't wiped.
+  if (plan) {
+    const still = await getNextPlan(env);
+    if (still && still.setAt === plan.setAt) await env.KV.delete(NEXT_KEY);
+  }
   return { ok: true, cycle: draft };
+}
+
+function notADraft(cycle: CycleRecord): string {
+  return (
+    `**${cycle.name}** is \`${cycle.status}\`, not a draft.` +
+    (cycle.status === "polling"
+      ? " Its poll is still open — close it from the card, or `/cycle close` to cancel it."
+      : " `/cycle schedule` edits it; `/cycle close` finishes it.")
+  );
 }
 
 export function pollDraftCard(cycle: CycleRecord): MessagePayload {
@@ -823,6 +867,9 @@ export async function setSchedule(
     ...(stated || existing.datesDeclared ? { datesDeclared: true } : {}),
     startsOn: range.startsOn,
     endsOn: range.endsOn,
+    // Named for the months it covers, while it's still being set up. A cycle
+    // already running keeps the name coaches and trainees have seen.
+    ...(starting ? { name: cycleName(range.startsOn, range.endsOn) } : {}),
   };
 
   await putCycle(env, updated);

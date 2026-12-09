@@ -333,7 +333,7 @@ export const CYCLE_COMMAND = {
     {
       type: ApplicationCommandOptionType.SUB_COMMAND,
       name: "next",
-      description: "Set the next cycle's dates — I'll remind coaches to plan it 3 weeks before",
+      description: "Set the next cycle's dates — I'll remind coaches to plan it before it starts",
       options: [
         {
           type: ApplicationCommandOptionType.STRING,
