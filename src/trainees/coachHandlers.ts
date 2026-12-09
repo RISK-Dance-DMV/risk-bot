@@ -7,11 +7,17 @@
  * which arrive in the interaction, so no member list is needed.
  *
  * Also answers `/audition reopen`, the retired name for the same thing.
+ *
+ *   reopen   a trainee's audition that closed as missed      (auditions)
+ *   list     the trainee list                                (trainee_list)
+ *   add      someone with the Club role, straight away       (trainee_list)
+ *   edit     a trainee's counts, start date or status        (trainee_list)
  */
 import { getCoachRoleId, getDirectorIds, isCoach } from "../config/directors";
 import { isEnabled, type Flag } from "../config/flags";
 import { ephemeral, json } from "../discord/respond";
-import { editOriginalResponse, resolveChannelId } from "../discord/rest";
+import { editOriginalResponse, followUp, resolveChannelId } from "../discord/rest";
+import { splitPayload } from "../discord/split";
 import {
   InteractionResponseType,
   MessageFlags,
@@ -20,6 +26,8 @@ import {
 } from "../discord/types";
 import type { Env } from "../env";
 import { currentAudition, reopenAudition } from "./auditionFlow";
+import { rosterText, traineeLine, type MemberLike } from "./roster";
+import { addTrainee, editTrainee, listTrainees } from "./rosterFlow";
 
 /**
  * The feature each subcommand sits behind. A new subcommand has to be added
@@ -27,7 +35,15 @@ import { currentAudition, reopenAudition } from "./auditionFlow";
  */
 const SUBCOMMAND_FLAGS: Record<string, Flag> = {
   reopen: "auditions",
+  list: "trainee_list",
+  add: "trainee_list",
+  edit: "trainee_list",
 };
+
+const SWITCHED_OFF: Record<Flag, string> = {
+  auditions: "Auditions are switched off.",
+  trainee_list: "The trainee list is switched off.",
+} as Record<Flag, string>;
 
 function subcommandName(interaction: Interaction): string {
   const first = (interaction.data?.options ?? [])[0] as { name?: string } | undefined;
@@ -74,7 +90,7 @@ export async function handleCoachCommand(
   const flag = SUBCOMMAND_FLAGS[sub];
   if (!flag) return json(ephemeral("Unknown /coach subcommand."));
   if (!(await isEnabled(env, flag))) {
-    return json(ephemeral("Auditions are switched off."));
+    return json(ephemeral(SWITCHED_OFF[flag] ?? "That's switched off."));
   }
 
   const userId = interaction.member?.user?.id ?? interaction.user?.id;
@@ -88,18 +104,28 @@ export async function handleCoachCommand(
   const misplaced = await wrongChannel(env, interaction);
   if (misplaced) return json(ephemeral(misplaced));
 
-  // Reopening DMs the trainee, which can run past Discord's 3 seconds.
+  // Reopening DMs the trainee and the list reads every record, either of
+  // which can run past Discord's 3 seconds.
   ctx.waitUntil(
     (async () => {
       let payload: MessagePayload;
       try {
-        payload = await runSubcommand(env, interaction, sub);
+        payload = await runSubcommand(env, interaction, sub, userId);
       } catch (err) {
         payload = {
           content: `That didn't go through: ${err instanceof Error ? err.message : String(err)}`,
         };
       }
-      await editOriginalResponse(env, interaction.application_id, interaction.token, payload);
+      // A long list is several messages: the reply, then follow-ups, all
+      // seen only by the coach. Mentions are names here, never pings.
+      const [first, ...rest] = splitPayload({ ...payload, allowed_mentions: { parse: [] } });
+      await editOriginalResponse(env, interaction.application_id, interaction.token, first!);
+      for (const part of rest) {
+        await followUp(env, interaction.application_id, interaction.token, {
+          ...part,
+          flags: MessageFlags.EPHEMERAL,
+        });
+      }
     })(),
   );
 
@@ -113,6 +139,7 @@ async function runSubcommand(
   env: Env,
   interaction: Interaction,
   sub: string,
+  coachId: string,
 ): Promise<MessagePayload> {
   if (sub === "reopen") {
     const trainee = option(interaction, "trainee");
@@ -128,7 +155,57 @@ async function runSubcommand(
     };
   }
 
+  if (sub === "list") {
+    return { content: rosterText(await listTrainees(env)) };
+  }
+
+  if (sub === "add") {
+    const result = await addTrainee(env, resolvedMember(interaction, option(interaction, "trainee")), coachId);
+    return {
+      content: result.ok
+        ? `➕ Added to the trainee list:\n${traineeLine(result.record)}\n` +
+          "Change their start date or past cycles with `/coach edit`."
+        : `❌ ${result.reason}`,
+    };
+  }
+
+  if (sub === "edit") {
+    const count = (name: string) => {
+      const raw = option(interaction, name);
+      return raw === "" ? undefined : Number(raw);
+    };
+    const text = (name: string) => option(interaction, name) || undefined;
+    const result = await editTrainee(
+      env,
+      option(interaction, "trainee"),
+      {
+        cyclesCompleted: count("completed"),
+        cyclesSkipped: count("skipped"),
+        excusedSkips: count("excused"),
+        startedOn: text("started"),
+        status: text("status"),
+      },
+      coachId,
+    );
+    return {
+      content: result.ok
+        ? `✏️ Updated (${result.record.status}):\n${traineeLine(result.record)}`
+        : `❌ ${result.reason}`,
+    };
+  }
+
   return { content: "Unhandled subcommand." };
+}
+
+/**
+ * The member a USER option pointed at, as Discord sent it with the command —
+ * their roles right now, without reading the member list.
+ */
+function resolvedMember(interaction: Interaction, id: string): MemberLike {
+  const resolved = interaction.data?.resolved;
+  const user = resolved?.users?.[id] ?? { id };
+  const member = resolved?.members?.[id];
+  return { user, nick: member?.nick, roles: member?.roles ?? [], joined_at: member?.joined_at };
 }
 
 /**

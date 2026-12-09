@@ -45,7 +45,8 @@ the process works.
 | --- | --- |
 | Worker routes, Discord verify | `src/index.ts`, `src/discord/` |
 | Applications | `src/applications/`, `src/drafts/`, `src/email/` |
-| Trainee auditions | `src/trainees/` |
+| Trainee auditions (`/clubs`, and `/coach reopen`) | `src/trainees/` |
+| Trainee list (morning check, `/coach list` · `add` · `edit`) | `src/trainees/roster.ts` (rules) · `rosterFlow.ts` · `coachHandlers.ts` |
 | Training cycles | `src/cycles/` |
 | Diamonds: rules (pure) · flow (does things) · cards/messages · buttons and commands | `src/diamonds/audition.ts` · `flow.ts` · `card.ts` · `handlers.ts` |
 | Shared by trainees and Diamonds: asking for time, read-back digest and one-send-at-a-time, the Review & send form | `src/auditions/extensions.ts`, `send.ts`, `sendForm.ts` |
