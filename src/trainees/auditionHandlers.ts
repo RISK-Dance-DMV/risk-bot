@@ -38,7 +38,6 @@ import {
 import {
   answerExtension,
   castBallot,
-  currentAudition,
   decideProposal,
   getAudition,
   recordReviewFinal,
@@ -47,7 +46,6 @@ import {
   resultDigest,
   sendReviewResult,
   proposeAudition,
-  reopenAudition,
   requestExtension,
   submitAudition,
   type FlowResult,
@@ -117,7 +115,12 @@ async function wrongChannel(env: Env, interaction: Interaction): Promise<string 
   return interaction.channel_id === allowed ? null : `Use this in #${env.CH_TRAINEE_BOT}.`;
 }
 
-export async function handleAuditionCommand(
+/**
+ * `/clubs` — the trainee's side of an audition. Also answers the retired
+ * `/audition` name (see RETIRED_DANCE_GUILD_COMMANDS), whose subcommands are
+ * the same.
+ */
+export async function handleClubsCommand(
   env: Env,
   interaction: Interaction,
   ctx: ExecutionContext,
@@ -132,10 +135,6 @@ export async function handleAuditionCommand(
   const sub = subcommandName(interaction);
   const misplaced = await wrongChannel(env, interaction);
   if (misplaced) return json(ephemeral(misplaced));
-
-  if (sub === "reopen" && !(await callerIsCoach(env, interaction, userId))) {
-    return json(ephemeral("Reopening an audition is a coach's call."));
-  }
 
   // Posting a card and DMing a trainee both run past the 3s budget.
   ctx.waitUntil(
@@ -195,14 +194,6 @@ async function runSubcommand(
       option(interaction, "extend", "reason"),
     );
     return said(result, "⏳ **Asked.** A coach will answer and you'll get a DM.");
-  }
-
-  if (sub === "reopen") {
-    const trainee = option(interaction, "reopen", "trainee");
-    const audition = await currentAudition(env, trainee);
-    if (!audition) return { content: `❌ <@${trainee}> has no audition on file.` };
-    const result = await reopenAudition(env, audition.auditionId);
-    return said(result, `Reopened <@${trainee}>'s audition and let them know.`);
   }
 
   return { content: "Unhandled subcommand." };

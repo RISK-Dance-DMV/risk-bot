@@ -1152,7 +1152,7 @@ export function videoReminderCard(session: CycleSession): MessagePayload {
       "Anything you want eyes on, post it today. A video put up tomorrow gets",
       "watched after the session, which is the wrong way round.",
       "",
-      "Auditioning this cycle? `/audition submit` if yours is ready.",
+      "Auditioning this cycle? `/clubs submit` if yours is ready.",
     ].join("\n"),
     allowed_mentions: { parse: [] },
   };
@@ -1239,7 +1239,7 @@ export function auditionsOpenCard(
       "Auditioning for Hearts or Spades? Put a song forward and a coach will",
       `approve it or suggest another. Proposals close <t:${closes}:D> (<t:${closes}:R>).`,
       "",
-      `\`/audition propose\` in #${traineeChannel}`,
+      `\`/clubs propose\` in #${traineeChannel}`,
     ].join("\n"),
     allowed_mentions: { parse: [] },
   };

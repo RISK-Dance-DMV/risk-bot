@@ -103,6 +103,6 @@ describe("the reminder messages", () => {
   it("asks for videos the day before, and points at the audition command", () => {
     const text = videoReminderCard(session()).content as string;
     expect(text).toContain("tomorrow");
-    expect(text).toContain("/audition submit");
+    expect(text).toContain("/clubs submit");
   });
 });

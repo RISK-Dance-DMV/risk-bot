@@ -64,7 +64,7 @@ describe("auditionState", () => {
 
   /**
    * A result recorded after a lapse wins. Late auditions are explicitly allowed
-   * to resolve, and /audition reopen exists precisely so a lapse isn't final.
+   * to resolve, and /coach reopen exists precisely so a lapse isn't final.
    */
   it("lets a late result override a lapse", () => {
     const late = approved({ lapsedOn: "2026-09-11T00:00:00.000Z", result: "pass" });

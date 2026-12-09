@@ -13,6 +13,7 @@ import {
   COMMUNITY_GUILD_COMMANDS,
   DANCE_GUILD_COMMANDS,
   INVITE_PERMISSIONS,
+  RETIRED_DANCE_GUILD_COMMANDS,
 } from "../src/commands/definitions";
 
 interface LoadedEnv {
@@ -160,17 +161,25 @@ async function main(): Promise<void> {
   }
 
   const danceGuildId = env.GUILD_DANCE_ID ?? "";
-  const targets: { guildId: string; label: string; commands: readonly unknown[] }[] = [
-    { guildId, label: "community", commands: COMMUNITY_GUILD_COMMANDS },
-  ];
+  const targets: {
+    guildId: string;
+    label: string;
+    commands: readonly unknown[];
+    retired: readonly string[];
+  }[] = [{ guildId, label: "community", commands: COMMUNITY_GUILD_COMMANDS, retired: [] }];
   // Skipped rather than failed when unset: the dance guild only matters once
   // rank 12 is in play, and everything before it registers fine without it.
   if (danceGuildId) {
-    targets.push({ guildId: danceGuildId, label: "dance", commands: DANCE_GUILD_COMMANDS });
+    targets.push({
+      guildId: danceGuildId,
+      label: "dance",
+      commands: DANCE_GUILD_COMMANDS,
+      retired: RETIRED_DANCE_GUILD_COMMANDS,
+    });
   } else {
     console.log(
       "GUILD_DANCE_ID isn't in wrangler.toml or the environment — skipping the\n" +
-        "dance guild, so /audition will not be registered.\n",
+        "dance guild, so /clubs, /coach, /cycle and /diamonds will not be registered.\n",
     );
   }
 
@@ -196,6 +205,29 @@ async function main(): Promise<void> {
     }
     const body = (await res.json()) as { id: string };
     console.log(`/${command.name} → ${body.id} (${target.label})`);
+  }
+
+  // Renamed commands: deleted after the new ones are in, so there is never a
+  // moment with neither. Looked up by name because only the name is known.
+  if (target.retired.length > 0) {
+    const base = `https://discord.com/api/v10/applications/${appId}/guilds/${target.guildId}/commands`;
+    const list = await fetch(base, { headers: { Authorization: `Bot ${token}` } });
+    if (!list.ok) {
+      console.error(`Couldn't list ${target.label} commands to remove old ones: HTTP ${list.status}`);
+      process.exit(1);
+    }
+    const existing = (await list.json()) as { id: string; name: string }[];
+    for (const old of existing.filter((c) => target.retired.includes(c.name))) {
+      const res = await fetch(`${base}/${old.id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bot ${token}` },
+      });
+      if (!res.ok && res.status !== 404) {
+        console.error(`/${old.name}: couldn't remove it, HTTP ${res.status} ${await res.text()}`);
+        process.exit(1);
+      }
+      console.log(`/${old.name} removed (${target.label}) — renamed`);
+    }
   }
   }
 
