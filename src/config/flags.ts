@@ -15,6 +15,7 @@ export type Flag =
   | "email_sends"
   | "bookings"
   | "trainee_program"
+  | "trainee_list"
   | "auditions"
   | "quiet_pings"
   | "simulate_votes"
@@ -47,6 +48,12 @@ const DEFAULTS: Record<Flag, boolean> = {
    * cycle_id rather than inventing one.
    */
   trainee_program: false,
+  /**
+   * The trainee list: the morning check of who holds the Club role, and
+   * `/coach list`, `/coach add` and `/coach edit`. Coaches only — nothing in
+   * it reaches a trainee.
+   */
+  trainee_list: false,
   auditions: false,
   /**
    * Test-only. Puts two buttons on a trainee review card that cast every

@@ -78,6 +78,7 @@ import {
   handleAuditionComponent,
 } from "./trainees/auditionHandlers";
 import { handleCoachCommand, traineeCommandFor } from "./trainees/coachHandlers";
+import { runTraineeSync } from "./trainees/rosterFlow";
 import {
   diamondsComponent,
   handleDiamondsCommand,
@@ -819,6 +820,7 @@ export default {
         // this one is about trainees, and a failure in either shouldn't be
         // reported as the other having gone wrong.
         return runJobs(env, [
+          ["trainee list", () => runTraineeSync(env)],
           ["audition deadlines", () => runAuditionDeadlines(env)],
           ["cycle prompt", () => runCyclePrompt(env)],
           ["poll close", () => runPollClose(env)],

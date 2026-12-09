@@ -63,6 +63,11 @@ export interface Interaction {
     values?: string[];
     /** Modal submissions: action rows wrapping the text inputs. */
     components?: { components?: { custom_id?: string; value?: string }[] }[];
+    /** The users and members a USER option pointed at, as they are now. */
+    resolved?: {
+      users?: Record<string, { id: string; username?: string; global_name?: string | null; bot?: boolean }>;
+      members?: Record<string, { roles?: string[]; nick?: string | null; joined_at?: string }>;
+    };
   };
   member?: {
     user?: { id: string; username?: string; global_name?: string };

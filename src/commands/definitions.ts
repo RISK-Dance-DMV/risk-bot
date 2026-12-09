@@ -192,6 +192,78 @@ export const COACH_COMMAND = {
         },
       ],
     },
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND,
+      name: "list",
+      description: "Everyone on the trainee list, with their cycles",
+    },
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND,
+      name: "add",
+      description: "Put someone with the Club role on the trainee list now",
+      options: [
+        {
+          type: ApplicationCommandOptionType.USER,
+          name: "trainee",
+          description: "Who to add",
+          required: true,
+        },
+      ],
+    },
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND,
+      name: "edit",
+      description: "Change a trainee's cycles, start date or status",
+      options: [
+        {
+          type: ApplicationCommandOptionType.USER,
+          name: "trainee",
+          description: "Whose record",
+          required: true,
+        },
+        {
+          type: ApplicationCommandOptionType.INTEGER,
+          name: "completed",
+          description: "Cycles completed",
+          required: false,
+          min_value: 0,
+          max_value: 99,
+        },
+        {
+          type: ApplicationCommandOptionType.INTEGER,
+          name: "skipped",
+          description: "Cycles skipped, excused or not",
+          required: false,
+          min_value: 0,
+          max_value: 99,
+        },
+        {
+          type: ApplicationCommandOptionType.INTEGER,
+          name: "excused",
+          description: "How many of the skipped cycles were excused",
+          required: false,
+          min_value: 0,
+          max_value: 99,
+        },
+        {
+          type: ApplicationCommandOptionType.STRING,
+          name: "started",
+          description: "Start date, as YYYY-MM-DD",
+          required: false,
+        },
+        {
+          type: ApplicationCommandOptionType.STRING,
+          name: "status",
+          description: "Still training, graduated, or quit",
+          required: false,
+          choices: [
+            { name: "Active", value: "active" },
+            { name: "Graduated", value: "graduated" },
+            { name: "Quit", value: "quit" },
+          ],
+        },
+      ],
+    },
   ],
 } as const;
 

@@ -334,6 +334,30 @@ export async function memberRoles(
   }
 }
 
+/**
+ * Every member of a guild, 1000 at a time.
+ *
+ * Needs the Server Members Intent switched on in the Developer Portal; without
+ * it Discord answers 403, which is thrown as a DiscordError for the caller to
+ * explain. Nothing else in the bot needs this — everywhere else a role is read
+ * off the one person who clicked.
+ */
+export async function listGuildMembers(env: Env, guildId: string): Promise<unknown[]> {
+  const members: unknown[] = [];
+  let after = "0";
+  // A hard stop well past any real server, so a bad cursor can't loop forever.
+  for (let page = 0; page < 50; page++) {
+    const res = await discordFetch(env, `/guilds/${guildId}/members?limit=1000&after=${after}`);
+    if (!res.ok) throw new DiscordError(res.status, await res.text());
+    const batch = (await res.json()) as { user?: { id: string } }[];
+    members.push(...batch);
+    const last = batch.at(-1)?.user?.id;
+    if (batch.length < 1000 || !last) break;
+    after = last;
+  }
+  return members;
+}
+
 export interface FetchedPoll {
   question?: { text?: string };
   answers?: { answer_id: number; poll_media?: { text?: string } }[];
