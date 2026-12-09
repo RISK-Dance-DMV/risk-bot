@@ -9,7 +9,7 @@
  * Also answers `/audition reopen`, the retired name for the same thing.
  */
 import { getCoachRoleId, getDirectorIds, isCoach } from "../config/directors";
-import { isEnabled } from "../config/flags";
+import { isEnabled, type Flag } from "../config/flags";
 import { ephemeral, json } from "../discord/respond";
 import { editOriginalResponse, resolveChannelId } from "../discord/rest";
 import {
@@ -20,6 +20,14 @@ import {
 } from "../discord/types";
 import type { Env } from "../env";
 import { currentAudition, reopenAudition } from "./auditionFlow";
+
+/**
+ * The feature each subcommand sits behind. A new subcommand has to be added
+ * here or it's refused — so none can ship without a switch.
+ */
+const SUBCOMMAND_FLAGS: Record<string, Flag> = {
+  reopen: "auditions",
+};
 
 function subcommandName(interaction: Interaction): string {
   const first = (interaction.data?.options ?? [])[0] as { name?: string } | undefined;
@@ -52,7 +60,7 @@ async function wrongChannel(env: Env, interaction: Interaction): Promise<string 
   if (allowed.length === 0) return `Couldn't find #${names.join(" or #")}.`;
   return interaction.channel_id && allowed.includes(interaction.channel_id)
     ? null
-    : `Use this in #${env.CH_COACHES_CONFIRMATION}.`;
+    : `Use this in #${env.CH_COACHES_CONFIRMATION} or #${env.CH_TRAINEE_BOT}.`;
 }
 
 export async function handleCoachCommand(
@@ -60,17 +68,21 @@ export async function handleCoachCommand(
   interaction: Interaction,
   ctx: ExecutionContext,
 ): Promise<Response> {
+  // Each subcommand belongs to a feature, and a switched-off feature says so
+  // before anything else — the order /audition reopen always answered in.
+  const sub = subcommandName(interaction);
+  const flag = SUBCOMMAND_FLAGS[sub];
+  if (!flag) return json(ephemeral("Unknown /coach subcommand."));
+  if (!(await isEnabled(env, flag))) {
+    return json(ephemeral("Auditions are switched off."));
+  }
+
   const userId = interaction.member?.user?.id ?? interaction.user?.id;
   if (!userId) return json(ephemeral("Couldn't tell who ran that."));
 
   const [coachRoleId, directorIds] = await Promise.all([getCoachRoleId(env), getDirectorIds(env)]);
   if (!isCoach(interaction.member?.roles, coachRoleId, directorIds, userId)) {
     return json(ephemeral("That's for coaches and directors."));
-  }
-
-  const sub = subcommandName(interaction);
-  if (sub === "reopen" && !(await isEnabled(env, "auditions"))) {
-    return json(ephemeral("Auditions are switched off."));
   }
 
   const misplaced = await wrongChannel(env, interaction);
@@ -117,4 +129,20 @@ async function runSubcommand(
   }
 
   return { content: "Unhandled subcommand." };
+}
+
+/**
+ * Which handler a trainee-program command goes to, or null if it isn't one.
+ *
+ * `/audition` is the retired name, answered until everyone's Discord has
+ * dropped it: its `reopen` moved to /coach, the rest to /clubs.
+ */
+export function traineeCommandFor(
+  name: string | undefined,
+  sub: string | undefined,
+): "clubs" | "coach" | null {
+  if (name === "clubs") return "clubs";
+  if (name === "coach") return "coach";
+  if (name === "audition") return sub === "reopen" ? "coach" : "clubs";
+  return null;
 }

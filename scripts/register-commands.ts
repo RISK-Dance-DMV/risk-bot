@@ -213,7 +213,9 @@ async function main(): Promise<void> {
     const base = `https://discord.com/api/v10/applications/${appId}/guilds/${target.guildId}/commands`;
     const list = await fetch(base, { headers: { Authorization: `Bot ${token}` } });
     if (!list.ok) {
-      console.error(`Couldn't list ${target.label} commands to remove old ones: HTTP ${list.status}`);
+      console.error(
+        `Couldn't list ${target.label} commands to remove old ones: HTTP ${list.status} ${await list.text()}`,
+      );
       process.exit(1);
     }
     const existing = (await list.json()) as { id: string; name: string }[];
@@ -232,8 +234,9 @@ async function main(): Promise<void> {
   }
 
   console.log(
-    "\nCommands are hidden by default_member_permissions: 0.\n" +
-      "Grant directors access in Server Settings → Integrations → RISK bot.\n" +
+    "\nCommands with default_member_permissions: 0 (/form, /waitlist, /cycle, /coach)\n" +
+      "are hidden until granted in Server Settings → Integrations → RISK bot:\n" +
+      "directors for /form and /waitlist, the Coach role for /cycle and /coach.\n" +
       "If a command's ID ever changes, those overrides are dropped and must be re-applied.",
   );
 }

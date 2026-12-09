@@ -77,7 +77,7 @@ import {
   handleClubsCommand,
   handleAuditionComponent,
 } from "./trainees/auditionHandlers";
-import { handleCoachCommand } from "./trainees/coachHandlers";
+import { handleCoachCommand, traineeCommandFor } from "./trainees/coachHandlers";
 import {
   diamondsComponent,
   handleDiamondsCommand,
@@ -218,16 +218,12 @@ async function handleCommand(
   // Rank 12 lives in the dance guild and is trainee-facing, so it does its own
   // gating: the channel allowlist is #trainee-bot and the roster is coaches,
   // neither of which declineReason knows about.
-  if (name === "clubs") return handleClubsCommand(env, interaction, ctx);
-  if (name === "coach") return handleCoachCommand(env, interaction, ctx);
-  // The retired name, answered until everyone's Discord has dropped it:
-  // `reopen` moved to /coach, the rest to /clubs.
-  if (name === "audition") {
-    const sub = ((interaction.data?.options ?? [])[0] as { name?: string } | undefined)?.name;
-    return sub === "reopen"
-      ? handleCoachCommand(env, interaction, ctx)
-      : handleClubsCommand(env, interaction, ctx);
-  }
+  const traineeCommand = traineeCommandFor(
+    name,
+    ((interaction.data?.options ?? [])[0] as { name?: string } | undefined)?.name,
+  );
+  if (traineeCommand === "clubs") return handleClubsCommand(env, interaction, ctx);
+  if (traineeCommand === "coach") return handleCoachCommand(env, interaction, ctx);
   if (name === "cycle") return handleCycleCommand(env, interaction, ctx);
   // Diamonds does its own gating too, and for a third set of reasons: the
   // channel is #diamonds-bot, five of the subcommands are for the people
