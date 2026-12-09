@@ -289,7 +289,7 @@ export const CYCLE_COMMAND = {
     {
       type: ApplicationCommandOptionType.SUB_COMMAND,
       name: "start",
-      description: "Record the cycle that's running now — every later one follows from it",
+      description: "Record a cycle that's already running, if it was set up outside the bot",
       options: [
         {
           type: ApplicationCommandOptionType.STRING,
@@ -327,6 +327,25 @@ export const CYCLE_COMMAND = {
           name: "choreo",
           description: "What they're learning",
           required: false,
+        },
+      ],
+    },
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND,
+      name: "next",
+      description: "Set the next cycle's dates — I'll remind coaches to plan it 3 weeks before",
+      options: [
+        {
+          type: ApplicationCommandOptionType.STRING,
+          name: "starts",
+          description: "First day, YYYY-MM-DD",
+          required: true,
+        },
+        {
+          type: ApplicationCommandOptionType.STRING,
+          name: "ends",
+          description: "Last day, YYYY-MM-DD",
+          required: true,
         },
       ],
     },

@@ -8,8 +8,13 @@ import {
   cycleRangeFor,
   formatCycleDate,
   isOverdueToClose,
-  needsNextCyclePrompt,
-  nextBlockAfter,
+  datedCycleId,
+  guessNextDates,
+  needsAskAgain,
+  needsPlanReminder,
+  planReminderOn,
+  suggestedFocus,
+  validateNextDates,
   parseSessionLines,
   sessionSpan,
   saturdaysBetween,
@@ -33,37 +38,78 @@ const cycle = (over: Partial<CycleRecord> = {}): CycleRecord => ({
   ...over,
 });
 
-describe("nextBlockAfter", () => {
-  it("walks the two-month sequence", () => {
-    expect(nextBlockAfter("2026-01-01")).toEqual({
-      startsOn: "2026-03-01",
-      endsOn: "2026-04-30",
-    });
-    expect(nextBlockAfter("2026-05-01")).toEqual({
-      startsOn: "2026-07-01",
-      endsOn: "2026-08-31",
+describe("guessNextDates", () => {
+  const NOW = new Date("2026-12-09T15:00:00Z");
+
+  it("starts two weeks after the last cycle and runs two months", () => {
+    expect(guessNextDates("2026-12-26", NOW)).toEqual({
+      startsOn: "2027-01-09",
+      endsOn: "2027-03-08",
     });
   });
 
-  /** The gap everyone gets wrong from memory. */
-  it("skips Nov/Dec, rolling Sep/Oct straight into January", () => {
-    expect(nextBlockAfter("2026-09-01")).toEqual({
-      startsOn: "2027-01-01",
-      endsOn: "2027-02-28",
+  /** Asked again weeks after the last one ended, the guess mustn't be in the past. */
+  it("never guesses a start in the past", () => {
+    expect(guessNextDates("2026-09-30", NOW).startsOn).toBe("2026-12-23");
+  });
+
+  it("guesses from today when nothing has run", () => {
+    expect(guessNextDates(undefined, NOW).startsOn).toBe("2026-12-23");
+  });
+
+  it("doesn't roll the end past a short month", () => {
+    expect(guessNextDates("2027-12-17", new Date("2027-12-01T00:00:00Z"))).toEqual({
+      startsOn: "2027-12-31",
+      endsOn: "2028-02-28",
+    });
+  });
+});
+
+describe("validateNextDates", () => {
+  const NOW = new Date("2026-12-09T15:00:00Z");
+
+  it("takes any length and any month, Nov and Dec included", () => {
+    expect(validateNextDates("2026-12-12", "2027-03-20", NOW)).toEqual({
+      ok: true,
+      startsOn: "2026-12-12",
+      endsOn: "2027-03-20",
     });
   });
 
-  it("lands February on the 29th in a leap year", () => {
-    expect(nextBlockAfter("2027-09-01")?.endsOn).toBe("2028-02-29");
+  it("refuses a start that has passed", () => {
+    expect(validateNextDates("2026-12-01", "2027-02-01", NOW)).toMatchObject({ ok: false });
   });
 
-  /** A block ending in a 30-day month must not claim a 31st. */
-  it("ends a block on the real last day of its month", () => {
-    expect(nextBlockAfter("2026-03-01")?.endsOn).toBe("2026-06-30");
+  /** "Today" late in the evening in the US is already tomorrow in UTC. */
+  it("allows a day's slack for timezones", () => {
+    expect(validateNextDates("2026-12-08", "2027-02-01", NOW)).toMatchObject({ ok: true });
   });
 
-  it("refuses a date it can't read", () => {
-    expect(nextBlockAfter("not a date")).toBeNull();
+  it("refuses to overlap the cycle that's running", () => {
+    const running = { name: "SEP–DEC 2026", endsOn: "2026-12-20" };
+    expect(validateNextDates("2026-12-20", "2027-02-01", NOW, running)).toMatchObject({ ok: false });
+    expect(validateNextDates("2026-12-21", "2027-02-01", NOW, running)).toMatchObject({ ok: true });
+  });
+
+  it("refuses an end before the start", () => {
+    expect(validateNextDates("2027-02-01", "2027-01-01", NOW)).toMatchObject({ ok: false });
+  });
+});
+
+describe("suggestedFocus", () => {
+  it("follows the fixed order", () => {
+    expect(suggestedFocus("Isolations & Body Control")).toBe("Power & Dynamics");
+    expect(suggestedFocus("Groove")).toBe("Footwork");
+  });
+
+  it("goes round again after Footwork", () => {
+    expect(suggestedFocus("Footwork")).toBe("Isolations & Body Control");
+  });
+
+  /** A coach who rearranged the order isn't fought: it follows what was picked. */
+  it("starts at the top with nothing to follow", () => {
+    expect(suggestedFocus(undefined)).toBe("Isolations & Body Control");
+    expect(suggestedFocus("Something old")).toBe("Isolations & Body Control");
   });
 });
 
@@ -73,8 +119,18 @@ describe("naming", () => {
     expect(cycleName("2027-01-01")).toBe("JAN–FEB 2027");
   });
 
-  it("makes an id that sorts and reads", () => {
+  it("keeps the old grid id for older records", () => {
     expect(cycleIdFor("2026-09-01")).toBe("2026-sep-oct");
+  });
+
+  it("names a cycle from the months it actually covers", () => {
+    expect(cycleName("2027-01-09", "2027-03-08")).toBe("JAN–MAR 2027");
+    expect(cycleName("2027-09-04", "2027-09-25")).toBe("SEP 2027");
+    expect(cycleName("2027-12-04", "2028-02-12")).toBe("DEC 2027–FEB 2028");
+  });
+
+  it("gives a new cycle its first day as its id", () => {
+    expect(datedCycleId("2027-01-09")).toBe("2027-01-09");
   });
 });
 
@@ -85,11 +141,10 @@ describe("saturdaysBetween", () => {
     expect(saturdays.at(-1)).toBe("2026-10-31");
   });
 
-  /** A native Discord poll caps at 10 answers; a two-month block never exceeds 9. */
-  it("never exceeds what a Discord poll can offer", () => {
-    for (const start of ["2026-01-01", "2026-03-01", "2026-05-01", "2026-07-01", "2026-09-01"]) {
-      const block = nextBlockAfter(start);
-      if (!block) throw new Error("no block");
+  /** A native Discord poll caps at 10 answers; the usual two months never exceeds 9. */
+  it("fits a two-month guess in a Discord poll", () => {
+    for (const last of ["2026-01-01", "2026-03-15", "2026-05-31", "2026-07-04", "2026-09-30"]) {
+      const block = guessNextDates(last, new Date("2025-12-01T00:00:00Z"));
       expect(saturdaysBetween(block.startsOn, block.endsOn).length).toBeLessThanOrEqual(9);
     }
   });
@@ -109,40 +164,54 @@ describe("formatCycleDate", () => {
   });
 });
 
-describe("needsNextCyclePrompt", () => {
+describe("the planning reminder", () => {
   const DAYS = 21;
+  const plan = (over: Record<string, string> = {}) => ({
+    startsOn: "2027-01-09",
+    endsOn: "2027-03-06",
+    setBy: "1",
+    setAt: "2026-12-01T00:00:00Z",
+    ...over,
+  });
+
+  it("is counted back from the next cycle's start", () => {
+    expect(planReminderOn(plan(), DAYS)).toBe("2026-12-19");
+  });
 
   it("stays quiet until three weeks out", () => {
-    expect(needsNextCyclePrompt(cycle(), DAYS, new Date("2026-10-01T00:00:00Z"))).toBe(false);
+    expect(needsPlanReminder(plan(), DAYS, new Date("2026-12-18T23:00:00Z"))).toBe(false);
   });
 
-  it("fires once inside the window", () => {
-    expect(needsNextCyclePrompt(cycle(), DAYS, new Date("2026-10-11T00:00:00Z"))).toBe(true);
+  it("fires on the day", () => {
+    expect(needsPlanReminder(plan(), DAYS, new Date("2026-12-19T13:20:00Z"))).toBe(true);
   });
 
-  /** A coach who hasn't answered doesn't need asking again every morning. */
+  /** A coach who hasn't answered doesn't need reminding every morning. */
   it("fires only once", () => {
-    const prompted = cycle({ nextPromptedAt: "2026-10-11T00:00:00Z" });
-    expect(needsNextCyclePrompt(prompted, DAYS, new Date("2026-10-20T00:00:00Z"))).toBe(false);
+    const reminded = plan({ remindedAt: "2026-12-19T13:20:00Z" });
+    expect(needsPlanReminder(reminded, DAYS, new Date("2026-12-25T00:00:00Z"))).toBe(false);
   });
 
-  it("ignores a cycle that isn't running", () => {
-    for (const status of ["polling", "scheduling", "closed"] as const) {
-      expect(
-        needsNextCyclePrompt(cycle({ status }), DAYS, new Date("2026-10-20T00:00:00Z")),
-      ).toBe(false);
-    }
+  /** Set late, the start is already inside three weeks: remind straight away. */
+  it("fires at once for dates set late", () => {
+    expect(needsPlanReminder(plan(), DAYS, new Date("2027-01-02T00:00:00Z"))).toBe(true);
+  });
+});
+
+describe("asking again for the next cycle's dates", () => {
+  it("asks when it never has", () => {
+    expect(needsAskAgain(null, new Date("2027-01-01T13:20:00Z"))).toBe(true);
   });
 
-  /**
-   * Counted back from this cycle's end rather than forward from a stored
-   * sequence position, so a cycle that was stretched or cut short still
-   * prompts at the right time.
-   */
-  it("follows a cycle that was moved", () => {
-    const stretched = cycle({ endsOn: "2026-12-15" });
-    expect(needsNextCyclePrompt(stretched, DAYS, new Date("2026-10-20T00:00:00Z"))).toBe(false);
-    expect(needsNextCyclePrompt(stretched, DAYS, new Date("2026-11-25T00:00:00Z"))).toBe(true);
+  it("waits a week between asks", () => {
+    const asked = "2027-01-01T13:20:00Z";
+    expect(needsAskAgain(asked, new Date("2027-01-07T13:20:00Z"))).toBe(false);
+    expect(needsAskAgain(asked, new Date("2027-01-08T13:20:00Z"))).toBe(true);
+  });
+
+  /** The daily job often runs late; a run 30 minutes early mustn't skip a week. */
+  it("isn't thrown by a daily job running early", () => {
+    expect(needsAskAgain("2027-01-01T14:00:00Z", new Date("2027-01-08T13:30:00Z"))).toBe(true);
   });
 });
 
@@ -218,9 +287,8 @@ describe("the poll's answer budget", () => {
    */
   it("leaves room for the none-of-these answer", () => {
     expect(MAX_POLL_DATES).toBe(9);
-    for (const start of ["2026-01-01", "2026-03-01", "2026-05-01", "2026-07-01", "2026-09-01"]) {
-      const block = nextBlockAfter(start);
-      if (!block) throw new Error("no block");
+    for (const last of ["2026-01-01", "2026-03-15", "2026-05-31", "2026-07-04", "2026-09-30"]) {
+      const block = guessNextDates(last, new Date("2025-12-01T00:00:00Z"));
       const dates = saturdaysBetween(block.startsOn, block.endsOn);
       expect(dates.length + 1).toBeLessThanOrEqual(10);
     }

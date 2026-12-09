@@ -1,8 +1,9 @@
 /**
  * `/cycle` (design doc rank 7).
  *
- * Four subcommands: `start` anchors the sequence, `poll` asks the trainees,
- * `schedule` records what was already decided, `close` finishes one.
+ * `next` sets the next cycle's dates, `poll` asks the trainees, `schedule`
+ * records what was decided, `close` finishes one, and `start` records a cycle
+ * that was set up outside the bot.
  */
 import { getCoachRoleId, getDirectorIds, isCoach } from "../config/directors";
 import { isEnabled } from "../config/flags";
@@ -27,7 +28,11 @@ import {
   type CycleRecord,
 } from "./cycle";
 import {
+  askAfterClose,
   closeCycle,
+  nextDatesGuess,
+  nextPlanCard,
+  setNextPlan,
   bookingWindowCard,
   closePollAndReport,
   lastBooking,
@@ -37,6 +42,7 @@ import {
   cycleCustomId,
   getCycle,
   parseCycleCustomId,
+  PLAN_ID,
   pollDraftCard,
   pollResultLines,
   postAvailabilityPoll,
@@ -109,7 +115,7 @@ export async function handleCycleCommand(
   // A modal has to be the immediate response, before any deferring.
   if (subcommandName(interaction) === "schedule") {
     const cycle = await currentCycle(env);
-    if (!cycle) return json(ephemeral("No cycle on record — run `/cycle start` first."));
+    if (!cycle) return json(ephemeral("No cycle on record yet — set the next one's dates with `/cycle next`."));
     return json(scheduleModal(cycle));
   }
 
@@ -154,8 +160,7 @@ async function runSubcommand(
       content:
         `📅 **${cycle.name}** is on record — ${formatCycleDate(cycle.startsOn)} to ${formatCycleDate(cycle.endsOn)}.\n` +
         (cycle.focus ? `Focus: **${cycle.focus}**.\n` : "") +
-        "Every later cycle follows from this one's end date. I'll offer to line up the next " +
-        "one three weeks before it finishes.",
+        "When it closes I'll ask when the next one runs, or set that now with `/cycle next`.",
     };
   }
 
@@ -200,18 +205,28 @@ async function runSubcommand(
     if (!result.ok) return { content: `❌ ${result.reason}` };
 
     const { cycle } = result;
+    const next = await askAfterClose(env, cycle);
     return {
       content: [
         `🔒 **${cycle.name}** closed — ${formatCycleDate(cycle.startsOn)} to ${formatCycleDate(cycle.endsOn)}` +
           (cycle.focus ? `, ${cycle.focus}` : "") +
           `, ${cycle.sessions?.length ?? 0} session(s).`,
         "",
-        "`/cycle start` or `/cycle poll` will set up the next one.",
+        next,
         "",
         "_Nothing was counted: attendance totals, completed/skipped counters and any_",
         "_unresolved auditions are rank 11, which needs the Trainees table._",
       ].join("\n"),
     };
+  }
+
+  if (sub === "next") {
+    return saveNextPlan(
+      env,
+      userId,
+      option(interaction, "next", "starts"),
+      option(interaction, "next", "ends"),
+    );
   }
 
   if (sub === "poll") {
@@ -231,6 +246,25 @@ async function runSubcommand(
   }
 
   return { content: "Unhandled subcommand." };
+}
+
+/** `/cycle next` and the "Set the dates" form both land here. */
+async function saveNextPlan(
+  env: Env,
+  userId: string,
+  startsOn: string,
+  endsOn: string,
+): Promise<MessagePayload> {
+  const result = await setNextPlan(env, userId, startsOn, endsOn);
+  if (!result.ok) return { content: `❌ ${result.reason}` };
+  // Posted where every coach sees it, not just the one who typed it.
+  await postToChannelByName(
+    env,
+    env.GUILD_DANCE_ID,
+    env.CH_COACHES_CONFIRMATION,
+    nextPlanCard(result.plan, await getNumber(env, "cycle_prompt_days")),
+  );
+  return { content: "Saved — posted below." };
 }
 
 // ------------------------------------------------------------ card buttons
@@ -275,6 +309,8 @@ export async function handleCycleComponent(
   }
 
   // Modals have to be the immediate response; they can't follow a defer.
+  if (action === "next-dates") return json(nextDatesModal(await nextDatesGuess(env)));
+
   if (action === "dates" || action === "confirm") {
     const cycle = await getCycle(env, cycleId);
     if (!cycle) return json(ephemeral("That cycle is no longer on file."));
@@ -339,6 +375,37 @@ function datesModal(cycle: CycleRecord): unknown {
             },
           ],
         },
+      ],
+    },
+  };
+}
+
+/** Prefilled with the guess, or with the dates already set. */
+function nextDatesModal(guess: { startsOn: string; endsOn: string }): unknown {
+  const field = (id: string, label: string, value: string) => ({
+    type: ComponentType.ACTION_ROW,
+    components: [
+      {
+        type: ComponentType.TEXT_INPUT,
+        custom_id: id,
+        style: TextInputStyle.SHORT,
+        label,
+        value,
+        placeholder: "YYYY-MM-DD",
+        min_length: 10,
+        max_length: 10,
+        required: true,
+      },
+    ],
+  });
+  return {
+    type: InteractionResponseType.MODAL,
+    data: {
+      custom_id: cycleCustomId("next-save", PLAN_ID),
+      title: "Next cycle — dates",
+      components: [
+        field(STARTS_INPUT, "First day (YYYY-MM-DD)", guess.startsOn),
+        field(ENDS_INPUT, "Last day (YYYY-MM-DD)", guess.endsOn),
       ],
     },
   };
@@ -501,9 +568,17 @@ async function runCycleComponent(
     case "defer":
       return {
         content:
-          "Left it for now. I won't ask again about this one — use `/cycle start` when you're ready, " +
-          "or I'll offer again three weeks before the cycle after it.",
+          "Left it for now. I won't remind you again about this one — use `/cycle poll` " +
+          "when you're ready to ask the trainees.",
       };
+
+    case "next-save":
+      return saveNextPlan(
+        env,
+        userId,
+        modalValue(interaction, STARTS_INPUT).trim(),
+        modalValue(interaction, ENDS_INPUT).trim(),
+      );
 
     case "dates-save": {
       const result = await setPollDates(env, cycleId, note);

@@ -1,20 +1,18 @@
 /**
  * Training cycles (design doc rank 7, reordered). Pure.
  *
- * Cycles are calendar-aligned two-month blocks — Jan/Feb, Mar/Apr, May/Jun,
- * Jul/Aug, Sep/Oct — **skipping Nov/Dec**.
+ * A coach sets each cycle's exact dates. There's no fixed grid and no built-in
+ * break: about two months is usual, and breaks fall wherever the schedule puts
+ * them (the maintainer's spec, piece 2 "cycle calendar").
  *
- * Two departures from the doc, both deliberate:
+ * The next cycle's dates are set ahead with `/cycle next`, or from the question
+ * the bot asks when a cycle closes. The planning reminder is counted back from
+ * that start date, not from the end of the cycle running now — a break of any
+ * length then needs no special case.
  *
- *   - The first cycle is set by hand with `/cycle start`. The doc computes
- *     every cycle from a stored sequence position, which assumes the sequence
- *     was ever clean; the one RISK is in now isn't, and a bootstrap command is
- *     honest about that where a fudged offset wouldn't be.
- *
- *   - The prompt fires a configurable number of days before the *current*
- *     cycle ends, rather than 30 days before the *next* one starts. Same
- *     moment in a tidy sequence, but it still works when a cycle has been
- *     stretched or cut short, which is the case that actually happens.
+ * Older records were named and keyed on the old two-month grid ("SEP–OCT
+ * 2026", "2026-sep-oct"). They keep those: an id is only ever minted when a
+ * record is created, never recomputed.
  */
 
 /**
@@ -34,9 +32,6 @@ export type CycleFocus = (typeof CYCLE_FOCUSES)[number];
 export function isCycleFocus(value: string): value is CycleFocus {
   return (CYCLE_FOCUSES as readonly string[]).includes(value);
 }
-
-/** Months a cycle may begin in, 1-indexed. Nov/Dec is the gap. */
-export const CYCLE_START_MONTHS = [1, 3, 5, 7, 9] as const;
 
 const MONTH_NAMES = [
   "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -108,6 +103,8 @@ export interface CycleRecord {
   coachDiscordId?: string;
   /** One of CYCLE_FOCUSES. */
   focus?: string;
+  /** The focus was the bot's suggestion and no coach has picked one yet. */
+  focusSuggested?: boolean;
   choreo?: string;
   sessions?: CycleSession[];
   deadlines?: CycleDeadline[];
@@ -128,7 +125,7 @@ export interface CycleRecord {
   proposedStartsOn?: string;
   proposedEndsOn?: string;
 
-  /** Set once the next cycle has been proposed, so it's proposed once. */
+  /** Written by older code, which reminded from this cycle's end. Unused now. */
   nextPromptedAt?: string;
   /** When the booking list was last posted, so a daily run doesn't nag daily. */
   bookingPostedAt?: string;
@@ -141,10 +138,6 @@ export interface CycleRecord {
 
 // ------------------------------------------------------------- date helpers
 
-function utc(year: number, month1: number, day: number): Date {
-  return new Date(Date.UTC(year, month1 - 1, day));
-}
-
 /** YYYY-MM-DD, which is how every date in a cycle is stored. */
 export function isoDate(date: Date): string {
   return date.toISOString().slice(0, 10);
@@ -156,48 +149,45 @@ export function parseIsoDate(value: string): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-/** The last day of a month, so a block's end never lands on the 31st of April. */
-function lastDayOf(year: number, month1: number): number {
-  return new Date(Date.UTC(year, month1, 0)).getUTCDate();
-}
-
 /**
- * The block that follows a given one.
+ * "SEP–OCT 2026", from the months the cycle actually covers. "SEP 2027" when it
+ * starts and ends in one month, "DEC 2027–FEB 2028" across a new year. An en
+ * dash, because that's what a range takes.
  *
- * Sep/Oct rolls to Jan/Mar of next year rather than Nov/Dec — the gap is the
- * one thing about this sequence people get wrong from memory.
+ * Without an end it assumes the old two-month block, which is what records
+ * written before coaches set the dates were named for.
  */
-export function nextBlockAfter(startsOn: string): { startsOn: string; endsOn: string } | null {
-  const start = parseIsoDate(startsOn);
-  if (!start) return null;
-
-  const year = start.getUTCFullYear();
-  const month = start.getUTCMonth() + 1;
-
-  // The next start month in the sequence, or January of next year.
-  const later = CYCLE_START_MONTHS.find((m) => m > month);
-  const nextYear = later ? year : year + 1;
-  const nextMonth = later ?? CYCLE_START_MONTHS[0];
-
-  const endMonth = nextMonth + 1;
-  return {
-    startsOn: isoDate(utc(nextYear, nextMonth, 1)),
-    endsOn: isoDate(utc(nextYear, endMonth, lastDayOf(nextYear, endMonth))),
-  };
-}
-
-/** "SEP–OCT 2026". An en dash, because that's what a range takes. */
-export function cycleName(startsOn: string): string {
+export function cycleName(startsOn: string, endsOn?: string): string {
   const start = parseIsoDate(startsOn);
   if (!start) return "";
   const year = start.getUTCFullYear();
   const month = start.getUTCMonth();
-  return `${MONTH_NAMES[month]}–${MONTH_NAMES[(month + 1) % 12]} ${year}`;
+
+  const end = endsOn ? parseIsoDate(endsOn) : null;
+  if (!end || end < start) {
+    return `${MONTH_NAMES[month]}–${MONTH_NAMES[(month + 1) % 12]} ${year}`;
+  }
+  const endYear = end.getUTCFullYear();
+  const endMonth = end.getUTCMonth();
+  if (endYear !== year) {
+    return `${MONTH_NAMES[month]} ${year}–${MONTH_NAMES[endMonth]} ${endYear}`;
+  }
+  if (endMonth === month) return `${MONTH_NAMES[month]} ${year}`;
+  return `${MONTH_NAMES[month]}–${MONTH_NAMES[endMonth]} ${year}`;
 }
 
-/** Stable and readable: "2026-sep-oct". */
+/** The old grid's id, "2026-sep-oct". Kept for reading older records' tests. */
 export function cycleIdFor(startsOn: string): string {
   return cycleName(startsOn).toLowerCase().replace("–", "-").split(" ").reverse().join("-");
+}
+
+/**
+ * The id a new cycle gets: its first day, "2027-01-09". Unique as long as two
+ * cycles never start on the same day, which the overlap check guarantees;
+ * the grid's month-based id stopped being unique once dates became free.
+ */
+export function datedCycleId(startsOn: string): string {
+  return startsOn;
 }
 
 /**
@@ -238,26 +228,118 @@ export function formatCycleDate(value: string): string {
   return `${WEEKDAYS[date.getUTCDay()]} ${date.getUTCDate()} ${MONTHS_SHORT[date.getUTCMonth()]}`;
 }
 
-// ------------------------------------------------------------ prompt timing
+// ----------------------------------------------------- planning the next one
+
+const DAY = 24 * 60 * 60 * 1000;
+
+function addDays(date: Date, days: number): Date {
+  return new Date(date.getTime() + days * DAY);
+}
 
 /**
- * Whether it's time to propose the next cycle.
- *
- * Counted back from the end of the cycle running now. Fires once — the record
- * carries the stamp — because a coach who hasn't answered yet doesn't need
- * asking again every morning.
+ * The next cycle's dates, set ahead of time by a coach. Lives on its own until
+ * somebody starts planning it, when it becomes a cycle record.
  */
-export function needsNextCyclePrompt(
-  cycle: CycleRecord,
-  promptDays: number,
-  now: Date,
-): boolean {
-  if (cycle.status !== "active" || cycle.nextPromptedAt) return false;
-  const end = parseIsoDate(cycle.endsOn);
-  if (!end) return false;
+export interface NextCyclePlan {
+  startsOn: string;
+  endsOn: string;
+  setBy: string;
+  setAt: string;
+  /** Stamped once the planning reminder has gone out, so it goes out once. */
+  remindedAt?: string;
+}
 
-  const promptFrom = end.getTime() - promptDays * 24 * 60 * 60 * 1000;
-  return now.getTime() >= promptFrom;
+/** The day the planning reminder goes out: promptDays before the start. */
+export function planReminderOn(plan: { startsOn: string }, promptDays: number): string | null {
+  const start = parseIsoDate(plan.startsOn);
+  return start ? isoDate(addDays(start, -promptDays)) : null;
+}
+
+/**
+ * Whether it's time to remind coaches to plan the next cycle.
+ *
+ * Counted back from the next cycle's start. Fires once — the plan carries the
+ * stamp — because a coach who hasn't answered yet doesn't need asking again
+ * every morning.
+ */
+export function needsPlanReminder(plan: NextCyclePlan, promptDays: number, now: Date): boolean {
+  if (plan.remindedAt) return false;
+  const on = planReminderOn(plan, promptDays);
+  return !!on && isoDate(now) >= on;
+}
+
+/** How often to ask again when a cycle has closed and nobody set the next one. */
+export const ASK_AGAIN_DAYS = 7;
+
+export function needsAskAgain(lastAskedAt: string | null, now: Date): boolean {
+  if (!lastAskedAt) return true;
+  const last = new Date(lastAskedAt).getTime();
+  if (Number.isNaN(last)) return true;
+  return now.getTime() - last >= ASK_AGAIN_DAYS * DAY - 60 * 60 * 1000;
+}
+
+/**
+ * A first guess for the next cycle's dates, for the form to start from: two
+ * weeks after the last one ends (never in the past), running two months.
+ * Only a prefill — the coach changes whatever's wrong.
+ */
+export function guessNextDates(
+  lastEndsOn: string | undefined,
+  now: Date,
+): { startsOn: string; endsOn: string } {
+  const today = parseIsoDate(isoDate(now)) as Date;
+  const afterLast = lastEndsOn ? parseIsoDate(lastEndsOn) : null;
+  let start = addDays(today, 14);
+  if (afterLast && addDays(afterLast, 14) > start) start = addDays(afterLast, 14);
+
+  // Two calendar months, less a day: 9 Jan → 8 Mar. The day is clamped so 31
+  // Dec doesn't roll past the end of February.
+  const year = start.getUTCFullYear();
+  const month = start.getUTCMonth() + 2;
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const end = addDays(
+    new Date(Date.UTC(year, month, Math.min(start.getUTCDate(), lastDay))),
+    -1,
+  );
+  return { startsOn: isoDate(start), endsOn: isoDate(end) };
+}
+
+/**
+ * Checks a coach's next-cycle dates: real, in order, not already past, and not
+ * overlapping the cycle that's running.
+ */
+export function validateNextDates(
+  startsOn: string,
+  endsOn: string,
+  now: Date,
+  running?: { name: string; endsOn: string } | null,
+): CycleDatesResult {
+  const valid = validateCycleDates(startsOn, endsOn);
+  if (!valid.ok) return valid;
+
+  // A day's slack: "today" in Discord's evening is already tomorrow in UTC.
+  if (valid.startsOn < isoDate(addDays(now, -1))) {
+    return { ok: false, reason: `${formatCycleDate(valid.startsOn)} has already passed.` };
+  }
+  if (running && valid.startsOn <= running.endsOn) {
+    return {
+      ok: false,
+      reason:
+        `**${running.name}** runs until ${formatCycleDate(running.endsOn)}, so the next cycle ` +
+        "has to start after that.",
+    };
+  }
+  return valid;
+}
+
+/**
+ * The focus to suggest next: the one after whatever the last cycle trained, in
+ * the fixed order, round again after Footwork. Follows what was actually
+ * picked, so a coach who rearranges the order isn't fought every cycle.
+ */
+export function suggestedFocus(previous?: string): CycleFocus {
+  const at = previous ? CYCLE_FOCUSES.indexOf(previous as CycleFocus) : -1;
+  return CYCLE_FOCUSES[(at + 1) % CYCLE_FOCUSES.length] as CycleFocus;
 }
 
 /** A cycle whose end has passed and which nothing has closed yet. */

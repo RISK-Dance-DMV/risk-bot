@@ -24,8 +24,9 @@ import {
 } from "./booking";
 import { dueReminders } from "./reminders";
 import {
-  cycleIdFor,
   cycleName,
+  datedCycleId,
+  guessNextDates,
   auditionWindow,
   cycleRangeFor,
   DEFAULT_SESSION_END,
@@ -33,8 +34,12 @@ import {
   CYCLE_FOCUSES,
   formatCycleDate,
   isCycleFocus,
-  needsNextCyclePrompt,
-  nextBlockAfter,
+  needsAskAgain,
+  needsPlanReminder,
+  planReminderOn,
+  suggestedFocus,
+  validateNextDates,
+  type NextCyclePlan,
   parseIsoDate,
   parseSessionLines,
   sessionSpan,
@@ -46,6 +51,10 @@ import {
 
 const RECORD_PREFIX = "cycle:rec:";
 const CURRENT_KEY = "cycle:current";
+/** The next cycle's dates, until somebody starts planning it. */
+const NEXT_KEY = "cycle:next";
+/** When coaches were last asked for the next cycle's dates. */
+const ASKED_KEY = "cycle:next-asked";
 /** Long enough that a finished cycle is still readable a year later. */
 const CYCLE_TTL = 400 * 24 * 60 * 60;
 
@@ -84,11 +93,9 @@ export interface StartCycleInput {
 }
 
 /**
- * `/cycle start` — records the cycle that is already running.
- *
- * Deliberately a command rather than something computed. Every later cycle is
- * derived from this one's end date, so the sequence needs one honest anchor,
- * and the cycle RISK is in now doesn't fit the two-month grid.
+ * `/cycle start` — records a cycle that is already running, for one that was
+ * set up outside the bot. Cycles planned through the bot start from
+ * `/cycle next` instead.
  */
 export async function startCycle(
   env: Env,
@@ -112,10 +119,10 @@ export async function startCycle(
     };
   }
 
-  const cycleId = cycleIdFor(dates.startsOn);
+  const cycleId = datedCycleId(dates.startsOn);
   const cycle: CycleRecord = {
     cycleId,
-    name: cycleName(dates.startsOn),
+    name: cycleName(dates.startsOn, dates.endsOn),
     startsOn: dates.startsOn,
     endsOn: dates.endsOn,
     status: "active",
@@ -132,72 +139,243 @@ export async function startCycle(
   return { ok: true, cycle };
 }
 
-// ------------------------------------------------------------- the T-21 prompt
+// ------------------------------------------------- the next cycle's dates
+
+export async function getNextPlan(env: Env): Promise<NextCyclePlan | null> {
+  return env.KV.get<NextCyclePlan>(NEXT_KEY, "json");
+}
+
+async function putNextPlan(env: Env, plan: NextCyclePlan): Promise<void> {
+  await env.KV.put(NEXT_KEY, JSON.stringify(plan), { expirationTtl: CYCLE_TTL });
+}
+
+export type PlanResult = { ok: true; plan: NextCyclePlan } | { ok: false; reason: string };
+
+/**
+ * `/cycle next`, and the form on the "when does the next one run?" card.
+ *
+ * Refused once planning has started — a cycle record already in setup has its
+ * own dates, and two sets of "the next cycle" would disagree about which one
+ * the reminder is for.
+ */
+export async function setNextPlan(
+  env: Env,
+  userId: string,
+  startsOn: string,
+  endsOn: string,
+  now = new Date(),
+): Promise<PlanResult> {
+  const current = await currentCycle(env);
+  const running = current && current.status === "active" ? current : null;
+  const setup = await cycleInSetup(env);
+  if (setup) {
+    return {
+      ok: false,
+      reason:
+        `Planning for **${setup.name}** has already started. Its poll dates are on its card, and ` +
+        "its start and end can be set with the schedule. `/cycle close` cancels it.",
+    };
+  }
+
+  const valid = validateNextDates(startsOn, endsOn, now, running);
+  if (!valid.ok) return valid;
+
+  const plan: NextCyclePlan = {
+    startsOn: valid.startsOn,
+    endsOn: valid.endsOn,
+    setBy: userId,
+    setAt: now.toISOString(),
+  };
+  await putNextPlan(env, plan);
+  return { ok: true, plan };
+}
+
+/** What coaches see once the next cycle's dates are set. */
+export function nextPlanCard(plan: NextCyclePlan, promptDays: number, now = new Date()): MessagePayload {
+  const name = cycleName(plan.startsOn, plan.endsOn);
+  const remindOn = planReminderOn(plan, promptDays);
+  const due = !remindOn || remindOn <= now.toISOString().slice(0, 10);
+  return {
+    content: [
+      `📅 Next cycle: **${name}**, ${formatCycleDate(plan.startsOn)} – ${formatCycleDate(plan.endsOn)}.` +
+        ` _Set by <@${plan.setBy}>._`,
+      due
+        ? "That's less than three weeks away, so you can start planning it now."
+        : `I'll remind coaches to plan it on **${formatCycleDate(remindOn)}** (${promptDays} days before).`,
+      "",
+      "_`/cycle next` changes the dates._",
+    ].join("\n"),
+    allowed_mentions: { parse: [] },
+    components: [
+      {
+        type: ComponentType.ACTION_ROW,
+        components: [
+          {
+            type: ComponentType.BUTTON,
+            style: due ? ButtonStyle.SUCCESS : ButtonStyle.SECONDARY,
+            label: "Start planning now",
+            custom_id: cycleCustomId("begin", datedCycleId(plan.startsOn)),
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/** The id the "when does the next one run?" buttons carry; there's no cycle yet. */
+export const PLAN_ID = "plan";
+
+/**
+ * "When does the next cycle run?" — posted when a cycle closes, and again every
+ * week until somebody answers.
+ */
+export function askForNextCard(closed: CycleRecord | null, again = false): MessagePayload {
+  const head = closed && !again
+    ? `✅ **${closed.name}** closed.`
+    : closed
+      ? `📅 Nothing is planned after **${closed.name}** yet.`
+      : "📅 No cycle is planned yet.";
+  return {
+    content: [
+      head,
+      "When does the next cycle run? Set the dates and I'll remind coaches to plan it three weeks before it starts.",
+      "",
+      "_Or use `/cycle next` any time._",
+    ].join("\n"),
+    allowed_mentions: { parse: [] },
+    components: [
+      {
+        type: ComponentType.ACTION_ROW,
+        components: [
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.PRIMARY,
+            label: "Set the dates",
+            custom_id: cycleCustomId("next-dates", PLAN_ID),
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/** The form's starting point: two weeks after the last cycle, two months long. */
+export async function nextDatesGuess(
+  env: Env,
+  now = new Date(),
+): Promise<{ startsOn: string; endsOn: string }> {
+  const plan = await getNextPlan(env);
+  if (plan) return { startsOn: plan.startsOn, endsOn: plan.endsOn };
+  const last = await currentCycle(env);
+  return guessNextDates(last?.endsOn, now);
+}
+
+/**
+ * After `/cycle close`: asks for the next cycle's dates, unless they're set
+ * already. Returns a line for the coach who closed it.
+ */
+export async function askAfterClose(env: Env, closed: CycleRecord): Promise<string> {
+  const plan = await getNextPlan(env);
+  if (plan) {
+    return (
+      `Next up: **${cycleName(plan.startsOn, plan.endsOn)}**, from ` +
+      `${formatCycleDate(plan.startsOn)}.`
+    );
+  }
+  await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_COACHES_CONFIRMATION, askForNextCard(closed));
+  await env.KV.put(ASKED_KEY, new Date().toISOString(), { expirationTtl: CYCLE_TTL });
+  return "I've asked in the channel when the next one runs.";
+}
+
+// ------------------------------------------------------------- the reminder
 
 export interface CyclePromptResult {
   skipped?: "flag_off" | "no_cycle";
   prompted: boolean;
+  /** Asked again for the next cycle's dates. */
+  asked?: boolean;
   cycle?: string;
 }
 
 /**
- * Daily: offers to start the next cycle once the current one is close to
- * ending.
+ * Daily: reminds coaches to plan the next cycle, counted back from its start.
+ * With no dates set and nothing running or in setup, asks for them once a week.
  *
  * Posts rather than acts. Everything downstream — the poll, the dates, the
  * schedule — hangs off a coach clicking, which is what keeps a cycle from
  * being created by a cron on a week when nobody wanted one.
  */
-export async function runCyclePrompt(env: Env): Promise<CyclePromptResult> {
+export async function runCyclePrompt(env: Env, now = new Date()): Promise<CyclePromptResult> {
   if (!(await isEnabled(env, "trainee_program"))) {
     return { skipped: "flag_off", prompted: false };
   }
 
-  const cycle = await currentCycle(env);
-  if (!cycle) return { skipped: "no_cycle", prompted: false };
+  const plan = await getNextPlan(env);
+  if (plan) {
+    const promptDays = await getNumber(env, "cycle_prompt_days");
+    const name = cycleName(plan.startsOn, plan.endsOn);
+    if (!needsPlanReminder(plan, promptDays, now)) return { prompted: false, cycle: name };
 
-  const promptDays = await getNumber(env, "cycle_prompt_days");
-  if (!needsNextCyclePrompt(cycle, promptDays, new Date())) {
-    return { prompted: false, cycle: cycle.cycleId };
+    await postToChannelByName(
+      env,
+      env.GUILD_DANCE_ID,
+      env.CH_COACHES_CONFIRMATION,
+      nextCyclePrompt(plan, await currentCycle(env)),
+    );
+    await putNextPlan(env, { ...plan, remindedAt: now.toISOString() });
+    return { prompted: true, cycle: name };
   }
 
-  const next = nextBlockAfter(cycle.startsOn);
-  if (!next) return { prompted: false, cycle: cycle.cycleId };
+  // Nothing ever ran: the first cycle is set up by hand with /cycle next.
+  const last = await currentCycle(env);
+  if (!last) return { skipped: "no_cycle", prompted: false };
 
+  // Something running or being set up is the next cycle, or will ask at close.
+  const open = await openCycle(env);
+  if (open && open.status !== "closed") return { prompted: false, cycle: open.cycleId };
+
+  if (!needsAskAgain(await env.KV.get(ASKED_KEY), now)) {
+    return { prompted: false, cycle: last.cycleId };
+  }
   await postToChannelByName(
     env,
     env.GUILD_DANCE_ID,
     env.CH_COACHES_CONFIRMATION,
-    nextCyclePrompt(cycle, next),
+    askForNextCard(last, true),
   );
-
-  await putCycle(env, { ...cycle, nextPromptedAt: new Date().toISOString() });
-  return { prompted: true, cycle: cycle.cycleId };
+  await env.KV.put(ASKED_KEY, now.toISOString(), { expirationTtl: CYCLE_TTL });
+  return { prompted: false, asked: true, cycle: last.cycleId };
 }
 
 /**
- * The prompt, showing what the poll would ask before anyone commits to it.
+ * The reminder, showing what the poll would ask before anyone commits to it.
  *
- * The dates are the block's Saturdays, which is the starting point rather than
+ * The dates are the cycle's Saturdays, which is the starting point rather than
  * the answer — the next step lets the coach add and remove before it goes up.
  */
 export function nextCyclePrompt(
-  current: CycleRecord,
-  next: { startsOn: string; endsOn: string },
+  plan: { startsOn: string; endsOn: string },
+  current?: CycleRecord | null,
 ): MessagePayload {
-  const saturdays = saturdaysBetween(next.startsOn, next.endsOn);
+  const saturdays = saturdaysBetween(plan.startsOn, plan.endsOn);
+  const shown = saturdays.slice(0, MAX_POLL_DATES);
   const lines = [
-    `📅 **${current.name} ends ${formatCycleDate(current.endsOn)}.** Time to line up the next one.`,
+    `📅 **${cycleName(plan.startsOn, plan.endsOn)}** starts ${formatCycleDate(plan.startsOn)}` +
+      ` and runs to ${formatCycleDate(plan.endsOn)}. Time to plan it.`,
+    ...(current && current.status === "active"
+      ? [`_${current.name} ends ${formatCycleDate(current.endsOn)}._`]
+      : []),
     "",
-    `**${cycleName(next.startsOn)}** would run ${formatCycleDate(next.startsOn)} – ${formatCycleDate(next.endsOn)}.`,
+    `Starting it asks the trainees which of these ${shown.length} Saturdays they can make.`,
+    "You get to add and remove dates, and pick the focus, before the poll goes up.",
     "",
-    `Starting the next cycle asks the trainees which of these ${saturdays.length} Saturdays they can make.`,
-    "You get to add and remove dates before the poll goes up, and the cycle's own",
-    "dates are set afterwards from what they answer.",
-    "",
-    saturdays.map(formatCycleDate).join(" · "),
+    shown.map(formatCycleDate).join(" · "),
+    ...(saturdays.length > shown.length
+      ? [`_A poll holds ${MAX_POLL_DATES} dates, so the last ${saturdays.length - shown.length} Saturday(s) are left off — swap them in if you need them._`]
+      : []),
   ];
 
+  const id = datedCycleId(plan.startsOn);
   return {
     content: lines.join("\n"),
     allowed_mentions: { parse: [] },
@@ -209,13 +387,13 @@ export function nextCyclePrompt(
             type: ComponentType.BUTTON,
             style: ButtonStyle.SUCCESS,
             label: "Start the next cycle",
-            custom_id: `cyc|begin|${cycleIdFor(next.startsOn)}`,
+            custom_id: cycleCustomId("begin", id),
           },
           {
             type: ComponentType.BUTTON,
             style: ButtonStyle.SECONDARY,
             label: "Not yet",
-            custom_id: `cyc|defer|${cycleIdFor(next.startsOn)}`,
+            custom_id: cycleCustomId("defer", id),
           },
         ],
       },
@@ -239,7 +417,9 @@ export type CycleAction =
   | "confirm"
   | "start-from-poll"
   | "book"
-  | "book-save";
+  | "book-save"
+  | "next-dates"
+  | "next-save";
 
 const CYCLE_ACTIONS: CycleAction[] = [
   "begin",
@@ -254,6 +434,8 @@ const CYCLE_ACTIONS: CycleAction[] = [
   "start-from-poll",
   "book",
   "book-save",
+  "next-dates",
+  "next-save",
 ];
 
 export function cycleCustomId(action: CycleAction, cycleId: string): string {
@@ -296,11 +478,33 @@ export const NONE_OF_THESE = "None of these";
  */
 export async function beginNextCycle(
   env: Env,
-  cycleId: string,
+  cycleId: string | undefined,
   userId: string,
   declared?: DeclaredDates,
 ): Promise<CycleResult> {
-  const existing = await getCycle(env, cycleId);
+  // A button on a draft already made goes back to that draft.
+  if (cycleId && !declared) {
+    const asked = await getCycle(env, cycleId);
+    if (asked?.status === "draft") return { ok: true, cycle: asked };
+  }
+
+  const plan = await getNextPlan(env);
+  let dates: { startsOn: string; endsOn: string };
+  if (declared) {
+    const valid = validateCycleDates(declared.startsOn, declared.endsOn);
+    if (!valid.ok) return { ok: false, reason: valid.reason };
+    dates = valid;
+  } else if (plan) {
+    dates = plan;
+  } else {
+    return {
+      ok: false,
+      reason: "The next cycle has no dates yet. Set them with `/cycle next`, then start it.",
+    };
+  }
+
+  const id = datedCycleId(dates.startsOn);
+  const existing = await getCycle(env, id);
 
   // A closed cycle that never ran was a setup somebody abandoned, and starting
   // it again is the obvious next thing to want. One that has sessions did run,
@@ -318,32 +522,32 @@ export async function beginNextCycle(
           : " `/cycle schedule` edits it; `/cycle close` finishes it."),
     };
   }
+  if (existing && !abandoned) return { ok: true, cycle: existing };
 
-  // Started over, not resumed: the old poll and its answers belong to the
-  // attempt that was abandoned.
-  const reuse = abandoned ? undefined : existing;
+  // The suggestion follows whatever the last cycle that ran actually trained.
+  const last = await currentCycle(env);
+  const focus = suggestedFocus(last?.focus);
 
-  const current = await currentCycle(env);
-  const block = current ? nextBlockAfter(current.startsOn) : null;
-  if (!block) return { ok: false, reason: "No current cycle to follow — run `/cycle start`." };
-
-  const draft: CycleRecord = reuse ?? {
-    cycleId,
-    name: cycleName(block.startsOn),
-    // The block is a proposal until the schedule narrows it; the real dates are
-    // written once the coach has picked sessions.
-    startsOn: block.startsOn,
-    endsOn: block.endsOn,
-    proposedStartsOn: block.startsOn,
-    proposedEndsOn: block.endsOn,
-    ...(declared ? { startsOn: declared.startsOn, endsOn: declared.endsOn, datesDeclared: true } : {}),
+  const draft: CycleRecord = {
+    cycleId: id,
+    name: cycleName(dates.startsOn, dates.endsOn),
+    startsOn: dates.startsOn,
+    endsOn: dates.endsOn,
+    proposedStartsOn: dates.startsOn,
+    proposedEndsOn: dates.endsOn,
+    // A coach set these, so the schedule widens them rather than replacing them.
+    datesDeclared: true,
     status: "draft",
-    pollDates: saturdaysBetween(block.startsOn, block.endsOn).slice(0, MAX_POLL_DATES),
+    focus,
+    focusSuggested: true,
+    pollDates: saturdaysBetween(dates.startsOn, dates.endsOn).slice(0, MAX_POLL_DATES),
     createdBy: userId,
     createdAt: new Date().toISOString(),
   };
 
   await putCycle(env, draft);
+  // The plan has become a cycle; from here its record is where the dates live.
+  if (plan) await env.KV.delete(NEXT_KEY);
   return { ok: true, cycle: draft };
 }
 
@@ -382,7 +586,10 @@ export function pollDraftCard(cycle: CycleRecord): MessagePayload {
   return {
     content: [
       `🗳️ **${cycle.name} — availability poll, not posted yet**`,
-      cycle.focus ? `Focus: **${cycle.focus}**` : "⚠️ No focus picked yet.",
+      cycle.focus
+        ? `Focus: **${cycle.focus}**` +
+          (cycle.focusSuggested ? " _(suggested: next in the order. Change it below.)_" : "")
+        : "⚠️ No focus picked yet.",
       "",
       `Asking about ${dates.length} date${dates.length === 1 ? "" : "s"}:`,
       ...dates.map((d) => `• ${formatCycleDate(d)}`),
@@ -438,7 +645,8 @@ export async function setCycleFocus(
   if (!cycle) return { ok: false, reason: "That cycle is no longer on file." };
   if (!isCycleFocus(focus)) return { ok: false, reason: `"${focus}" isn't one of the five.` };
 
-  const updated: CycleRecord = { ...cycle, focus };
+  const { focusSuggested: _suggested, ...rest } = cycle;
+  const updated: CycleRecord = { ...rest, focus };
   await putCycle(env, updated);
   return { ok: true, cycle: updated };
 }
@@ -576,8 +784,8 @@ export async function setSchedule(
   // them separately.
   if (!existing) {
     const created: CycleRecord = {
-      cycleId: cycleIdFor(stated?.startsOn ?? span.startsOn),
-      name: cycleName(stated?.startsOn ?? span.startsOn),
+      cycleId: datedCycleId(stated?.startsOn ?? span.startsOn),
+      name: cycleName(stated?.startsOn ?? span.startsOn, stated?.endsOn ?? span.endsOn),
       startsOn: stated?.startsOn ?? span.startsOn,
       endsOn: stated?.endsOn ?? span.endsOn,
       ...(stated ? { datesDeclared: true } : {}),
@@ -648,7 +856,7 @@ export function scheduleSummary(cycle: CycleRecord): string {
 /**
  * Drafts the next cycle's poll and returns the card to post.
  *
- * Shared by the T-21 prompt's button and `/cycle poll`, so the two can't drift
+ * Shared by the planning reminder's button and `/cycle poll`, so the two can't drift
  * — the difference between them is only what made the coach reach for it, not
  * what happens next.
  */
@@ -658,24 +866,29 @@ export async function draftNextCyclePoll(
   cycleId?: string,
   declared?: DeclaredDates,
 ): Promise<{ ok: true; cycle: CycleRecord; card: MessagePayload } | { ok: false; reason: string }> {
-  let id = cycleId;
-
-  if (!id) {
-    const current = await currentCycle(env);
-    if (!current) {
-      return { ok: false, reason: "No cycle on record — run `/cycle start` first." };
-    }
-    const block = nextBlockAfter(current.startsOn);
-    if (!block) return { ok: false, reason: "Couldn't work out which block comes next." };
-    id = cycleIdFor(block.startsOn);
-  }
-
-  const begun = await beginNextCycle(env, id, userId, declared);
+  const begun = await beginNextCycle(env, cycleId, userId, declared);
   if (!begun.ok) return begun;
   return { ok: true, cycle: begun.cycle, card: pollDraftCard(begun.cycle) };
 }
 
 // ------------------------------------------------------------------ closing
+
+/**
+ * A cycle being set up — drafted, polling or scheduling — if there is one.
+ * Read from every record, because only a running cycle is ever `cycle:current`.
+ */
+async function cycleInSetup(env: Env): Promise<CycleRecord | null> {
+  let cursor: string | undefined;
+  do {
+    const page = await env.KV.list({ prefix: RECORD_PREFIX, cursor });
+    for (const key of page.keys) {
+      const cycle = await env.KV.get<CycleRecord>(key.name, "json");
+      if (cycle && cycle.status !== "active" && cycle.status !== "closed") return cycle;
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return null;
+}
 
 /**
  * `/cycle close` — marks a cycle finished so the next one can start.
