@@ -135,9 +135,29 @@ describe("a coach's edit", () => {
     expect(applyEdit(record("1"), {}).ok).toBe(false);
   });
 
-  it("marking graduated records it as the coach's call; any status settles the missing flag", () => {
-    const edit = applyEdit(record("1", { clubRoleMissingSince: "x" }), { status: "graduated" });
-    expect(edit).toEqual({ ok: true, patch: { status: "graduated", graduatedBecause: "coach", clubRoleMissingSince: undefined } });
+  it("marking graduated records it as the coach's call", () => {
+    const edit = applyEdit(record("1"), { status: "graduated" });
+    expect(edit.ok && edit.patch).toMatchObject({ status: "graduated", graduatedBecause: "coach" });
+  });
+
+  it("leaves the missing-role flag alone, so the morning note doesn't repeat it", () => {
+    const edit = applyEdit(record("1", { clubRoleMissingSince: "x" }), { status: "active" });
+    expect(edit.ok && "clubRoleMissingSince" in edit.patch).toBe(false);
+    const after = { ...record("1", { clubRoleMissingSince: "x" }), ...(edit.ok ? edit.patch : {}) };
+    expect(planSync([after], [member("1", [])], ids, NOW).missing).toEqual([]);
+  });
+
+  it("a graduate put back to active by a coach stays active, Hearts and Spades or not", () => {
+    const graduate = record("1", { status: "graduated", graduatedBecause: "auditioned-out" });
+    const edit = applyEdit(graduate, { status: "active" });
+    expect(edit.ok && edit.patch.keepTraining).toBe(true);
+    const after = { ...graduate, ...(edit.ok ? edit.patch : {}) } as TraineeRecord;
+    expect(planSync([after], [member("1", ["club", "hearts", "spades"])], ids, NOW).graduated).toEqual([]);
+  });
+
+  it("someone a coach marks active who was never graduated is still graduated automatically later", () => {
+    const edit = applyEdit(record("1"), { status: "active" });
+    expect(edit.ok && edit.patch.keepTraining).toBeFalsy();
   });
 
   it("keeps the reason when a graduate is marked graduated again", () => {
@@ -150,7 +170,7 @@ describe("what coaches read", () => {
   it("groups the list by status, active first", () => {
     const text = rosterText([record("2", { status: "quit", name: "b" }), record("1", { name: "a" })]);
     expect(text.indexOf("Active")).toBeLessThan(text.indexOf("Quit"));
-    expect(text).toContain("<@1> — started 2025-03-01 · 2 done · 1 skipped");
+    expect(text).toContain("**a** (<@1>) — started 2025-03-01 · 2 done · 1 skipped");
   });
 
   it("says when the list is empty", () => {
@@ -165,8 +185,8 @@ describe("what coaches read", () => {
   it("names who was added, flagged and graduated", () => {
     const plan = planSync([record("1"), record("2")], [member("1", ["hearts", "spades"]), member("3", ["club"])], ids, NOW);
     const note = syncNote(plan)!;
-    expect(note).toContain("Added to the trainee list:** <@3>");
-    expect(note).toContain("both Hearts and Spades:** <@1>");
-    expect(note).toContain("Club role** (or left the server): <@2>");
+    expect(note).toContain("Added to the trainee list:** user3 (<@3>)");
+    expect(note).toContain("both Hearts and Spades:** user1 (<@1>)");
+    expect(note).toContain("Club role** (or left the server): user2 (<@2>)");
   });
 });

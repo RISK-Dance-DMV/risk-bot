@@ -37,6 +37,12 @@ export interface TraineeRecord {
   status: TraineeStatus;
   graduatedBecause?: GraduatedBecause;
   /**
+   * Set when a coach puts a graduate back to active. From then on the morning
+   * check doesn't graduate them again for holding Hearts and Spades — the
+   * coach already saw that and decided.
+   */
+  keepTraining?: boolean;
+  /**
    * Set by the morning check when an active trainee no longer has the Club
    * role, or has left the server. Cleared if the role comes back. A flag for
    * a coach, never a change of status by itself: losing a role is something a
@@ -145,7 +151,7 @@ export function planSync(
     const member = byId.get(record.discordId);
     const roles = member?.roles ?? [];
 
-    if (member && inBothSubunits(roles, ids)) {
+    if (member && !record.keepTraining && inBothSubunits(roles, ids)) {
       plan.graduated.push({
         record,
         patch: {
@@ -228,11 +234,15 @@ export function applyEdit(record: TraineeRecord, edit: TraineeEdit): EditResult 
     patch.status = edit.status;
     if (edit.status === "graduated") {
       if (record.status !== "graduated") patch.graduatedBecause = "coach";
+      patch.keepTraining = undefined;
     } else {
       patch.graduatedBecause = undefined;
+      // Back to active from graduated: the coach has overruled graduation, so
+      // the morning check mustn't graduate them again.
+      if (edit.status === "active" && record.status === "graduated") patch.keepTraining = true;
     }
-    // Whatever a coach decided settles the missing-role flag.
-    patch.clubRoleMissingSince = undefined;
+    // The missing-role flag is left alone: it says what's true of their roles,
+    // and clearing it would only make the morning note say it again.
   }
 
   if (Object.keys(patch).length === 0) return { ok: false, reason: "Nothing to change — pick at least one thing to set." };
@@ -262,7 +272,7 @@ export function traineeLine(record: TraineeRecord): string {
       : "",
   ].filter(Boolean);
   return (
-    `<@${record.discordId}> — started ${record.startedOn} · ${counts}` +
+    `**${record.name || "?"}** (<@${record.discordId}>) — started ${record.startedOn} · ${counts}` +
     (flags.length ? ` · ${flags.join(" · ")}` : "")
   );
 }
@@ -290,7 +300,12 @@ export function rosterText(records: readonly TraineeRecord[]): string {
 /** The morning note for coaches, or null when nothing worth saying changed. */
 export function syncNote(plan: SyncPlan): string | null {
   const lines: string[] = [];
-  const mention = (id: string) => `<@${id}>`;
+  // The name as well as the mention: a mention of someone who has left, or
+  // whom the phone app hasn't loaded, shows as a number.
+  const names = new Map<string, string>();
+  for (const r of plan.added) names.set(r.discordId, r.name);
+  for (const c of [...plan.graduated, ...plan.missing, ...plan.returned]) names.set(c.record.discordId, c.record.name);
+  const mention = (id: string) => (names.get(id) ? `${names.get(id)} (<@${id}>)` : `<@${id}>`);
   if (plan.added.length) {
     lines.push(`➕ **Added to the trainee list:** ${plan.added.map((r) => mention(r.discordId)).join(", ")}`);
   }

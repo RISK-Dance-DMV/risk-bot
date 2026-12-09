@@ -3,12 +3,16 @@
  *
  * Records live in KV, one per trainee. KV has no compare-and-set and reads can
  * be a minute stale, so every write here is a patch laid onto the record as it
- * is read just before writing — the morning check and a coach's edit touch
- * different fields, and neither can undo the other.
+ * is read just before writing, and the morning check only writes when it has
+ * something to change. The morning check and a coach's edit touch different
+ * fields, so in sequence neither undoes the other. Within about a minute of
+ * each other they still can — a stale read written back — which is KV's limit,
+ * the same one Diamonds lives with until both move to D1.
  */
 import { getCoachRoleId, getSubunitRoleId } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import { DiscordError, listGuildMembers, postToChannelByName } from "../discord/rest";
+import { splitPayload } from "../discord/split";
 import type { Env } from "../env";
 import {
   applyEdit,
@@ -82,11 +86,15 @@ async function rosterRoles(env: Env): Promise<RosterRoles | null> {
 }
 
 async function tellCoaches(env: Env, content: string): Promise<void> {
-  await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_COACHES_CONFIRMATION, {
+  // In parts: the first morning can add the whole server, which is far past
+  // Discord's 2000 characters.
+  for (const part of splitPayload({
     content,
     // Names, not pings: this is a record of what changed, read when convenient.
     allowed_mentions: { parse: [] },
-  });
+  })) {
+    await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_COACHES_CONFIRMATION, part);
+  }
 }
 
 /** Says a problem once; a later different problem, or a fix, resets it. */

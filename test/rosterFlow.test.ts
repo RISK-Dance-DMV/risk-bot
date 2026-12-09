@@ -156,6 +156,17 @@ describe("the morning check", () => {
     expect(rest.posts).toEqual([expect.stringContaining("config:role.clubs")]);
   });
 
+  it("posts a long first-morning note in parts, none over Discord's limit", async () => {
+    const env = makeEnv();
+    rest.members = Array.from({ length: 150 }, (_, i) =>
+      member(`1000000000000${String(i).padStart(5, "0")}`, [R.club], `Trainee number ${i}`),
+    );
+    expect((await runTraineeSync(env)).added).toBe(150);
+    expect(rest.posts.length).toBeGreaterThan(1);
+    for (const part of rest.posts) expect(part.length).toBeLessThanOrEqual(2000);
+    expect(rest.posts.join("\n").match(/<@/g)).toHaveLength(150);
+  });
+
   it("lets any other Discord failure through, for the job runner to report", async () => {
     rest.failWith = 500;
     await expect(runTraineeSync(makeEnv())).rejects.toThrow(/500/);
@@ -196,7 +207,7 @@ describe("/coach add, edit and list", () => {
   it("lists everyone, only to the coach", async () => {
     const env = makeEnv();
     await coach(env, command("add", { trainee: "7" }, resolvedFor("7", [R.club])));
-    expect(await coach(env, command("list", {}))).toMatch(/\*\*Active \(1\)\*\*\n<@7>/);
+    expect(await coach(env, command("list", {}))).toMatch(/\*\*Active \(1\)\*\*\n\*\*Tay\*\* \(<@7>\)/);
   });
 
   it("is refused to trainees, and while switched off", async () => {
