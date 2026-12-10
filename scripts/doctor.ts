@@ -61,7 +61,8 @@ async function main(): Promise<void> {
     "GUILD_COMMUNITY_ID",
     "CH_AUDITION_REVIEW",
     "CH_TRAINEE_BOT",
-    "CH_ANNOUNCEMENTS",
+    "CH_CLUB_ANNOUNCEMENTS",
+    "CH_SESSION_PLACES_ID",
     "CH_COACHES_CONFIRMATION",
     "CH_DIAMONDS_BOT",
     "CH_DIRECTORS_CONFIRMATION",
@@ -119,7 +120,7 @@ async function main(): Promise<void> {
       channelKeys: [
         "CH_TRAINEE_BOT",
         "CH_COACHES_CONFIRMATION",
-        "CH_ANNOUNCEMENTS",
+        "CH_CLUB_ANNOUNCEMENTS",
         "CH_DIAMONDS_BOT",
       ],
       commands: DANCE_GUILD_COMMANDS as readonly { name: string }[],

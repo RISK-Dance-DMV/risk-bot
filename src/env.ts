@@ -19,8 +19,10 @@ export interface Env {
    * anywhere a second person can read it.
    */
   CH_DIAMONDS_BOT: string;
-  /** Dance guild. Where the availability poll goes, so trainees see it. */
-  CH_ANNOUNCEMENTS: string;
+  /** Dance guild. Everything trainees read about a cycle goes here. */
+  CH_CLUB_ANNOUNCEMENTS: string;
+  /** Dance guild, by ID: each cycle's thread confirming session places. */
+  CH_SESSION_PLACES_ID: string;
   /** Channels new members are invited into, one per guild. */
   CH_COMMUNITY_INVITE: string;
   CH_DANCE_INVITE: string;

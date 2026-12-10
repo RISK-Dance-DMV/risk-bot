@@ -131,6 +131,12 @@ export interface CycleRecord {
   bookingPostedAt?: string;
   /** Set once the audition window has been announced, so it's announced once. */
   auditionsAnnouncedAt?: string;
+  /** When the schedule last went to #club-announcements. */
+  schedulePostedAt?: string;
+  /** The digest of the version that went out, so the same one can't go twice. */
+  schedulePostedDigest?: string;
+  /** The cycle's thread in the places channel, once the schedule has gone out. */
+  placesThreadId?: string;
   createdBy?: string;
   createdAt?: string;
   closedAt?: string;

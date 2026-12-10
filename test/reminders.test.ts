@@ -94,15 +94,35 @@ describe("the reminder messages", () => {
     expect(text).toContain("Mimi, Tay");
   });
 
-  /** Two days out with no room is exactly when someone needs to notice. */
-  it("flags a session that still has no room", () => {
+  /** Trainees read this: a place not yet set is "to be confirmed", not a booking alarm. */
+  it("says when the place isn't confirmed yet", () => {
     const text = sessionReminderCard(cycle, session()).content as string;
-    expect(text).toContain("no room booked yet");
+    expect(text).toContain("place to be confirmed");
   });
 
-  it("asks for videos the day before, and points at the audition command", () => {
-    const text = videoReminderCard(session()).content as string;
+  it("pings @Club, unless pings are quiet", () => {
+    const loud = sessionReminderCard(cycle, session(), "11");
+    expect(loud.content).toContain("<@&11>");
+    expect(loud.allowed_mentions).toEqual({ parse: [], roles: ["11"] });
+    const quiet = sessionReminderCard(cycle, session(), "11", true);
+    expect(quiet.content).toContain("<@&11>");
+    expect(quiet.allowed_mentions).toEqual({ parse: [] });
+  });
+
+  it("pings nobody when the Club role isn't configured", () => {
+    const card = sessionReminderCard(cycle, session(), null);
+    expect(card.content).not.toContain("<@&");
+    expect(card.allowed_mentions).toEqual({ parse: [] });
+  });
+
+  it("asks for videos the day before, to that session's lead", () => {
+    const text = videoReminderCard(session({ lead: "Ashna" })).content as string;
     expect(text).toContain("tomorrow");
+    expect(text).toContain("Send your videos to **Ashna**");
     expect(text).toContain("/clubs submit");
+  });
+
+  it("asks for videos to whoever leads it, with no lead set", () => {
+    expect(videoReminderCard(session()).content).toContain("the coach leading it");
   });
 });

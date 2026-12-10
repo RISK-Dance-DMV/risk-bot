@@ -21,6 +21,10 @@
 import type { CycleSession } from "./cycle";
 import { parseIsoDate } from "./cycle";
 
+/**
+ * "free" is any place with nothing to book or pay for — a university room, a
+ * park. Recording it settles the session like a booking does.
+ */
 export type VenueType = "library" | "studio" | "free";
 
 export const VENUE_TYPES: VenueType[] = ["library", "studio", "free"];
@@ -108,7 +112,9 @@ export function validateBooking(input: BookingInput): BookingResult {
   const venue = input.venue.trim();
   if (!venue) return { ok: false, reason: "A booking needs a venue." };
 
-  const type = input.venueType.trim().toLowerCase();
+  // The form says "free (no booking)"; anything after the first word is the
+  // explanation, not the type.
+  const type = (input.venueType.trim().toLowerCase().split(/[\s(]/)[0] ?? "");
   if (!VENUE_TYPES.includes(type as VenueType)) {
     return { ok: false, reason: `Venue type must be one of: ${VENUE_TYPES.join(", ")}.` };
   }
