@@ -15,8 +15,12 @@ CH_DIRECTORS_CONFIRMATION = "directors-bot-confirmation"
 CH_TRAINEE_BOT = "trainee-bot"
 CH_COACHES_CONFIRMATION = "coaches-bot-confirmation"
 CH_DIAMONDS_BOT = "diamonds-bot"
-# The availability poll goes here, so trainees see it.
-CH_ANNOUNCEMENTS = "announcements"
+# Everything trainees read about a cycle: the availability poll, the schedule,
+# session reminders and the auditions-open announcement.
+CH_CLUB_ANNOUNCEMENTS = "club-announcements"
+
+# The channel (by ID) where each cycle gets a thread confirming session places.
+CH_SESSION_PLACES_ID = "1460102100263375010"
 
 # Acceptance invites.
 #

@@ -9,8 +9,14 @@ import { getCoachRoleId, getDirectorIds, isCoach } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import { getNumber } from "../config/settings";
 import { ephemeral, json, modalValue } from "../discord/respond";
-import { editOriginalResponse, postToChannelByName, resolveChannelId } from "../discord/rest";
 import {
+  editMessage,
+  editOriginalResponse,
+  postToChannelByName,
+  resolveChannelId,
+} from "../discord/rest";
+import {
+  ButtonStyle,
   ComponentType,
   InteractionResponseType,
   MessageFlags,
@@ -21,6 +27,7 @@ import {
 } from "../discord/types";
 import type { Env } from "../env";
 import { bookableSessions, costEstimate, formatMoney } from "./booking";
+import { placeOf } from "./announce";
 import {
   DEFAULT_SESSION_END,
   DEFAULT_SESSION_START,
@@ -30,6 +37,13 @@ import {
 import {
   askAfterClose,
   closeCycle,
+  cycleInSetup,
+  getNextPlan,
+  listOpenCycles,
+  notePlace,
+  postSchedule,
+  scheduleReviewCard,
+  upcomingSessions,
   nextDatesGuess,
   nextPlanCard,
   setNextPlan,
@@ -114,9 +128,14 @@ export async function handleCycleCommand(
 
   // A modal has to be the immediate response, before any deferring.
   if (subcommandName(interaction) === "schedule") {
-    const cycle = await currentCycle(env);
-    if (!cycle) return json(ephemeral("No cycle on record yet — set the next one's dates with `/cycle next`."));
-    return json(scheduleModal(cycle));
+    // The running cycle, else the one being set up, else a new one. Never a
+    // closed one: scheduling that used to reopen it.
+    const current = await currentCycle(env);
+    if (current && current.status !== "closed") return json(scheduleModal(current));
+    const setup = await cycleInSetup(env);
+    if (setup) return json(scheduleModal(setup));
+    const plan = await getNextPlan(env);
+    return json(scheduleModal(null, undefined, plan ?? undefined));
   }
 
   ctx.waitUntil(
@@ -201,22 +220,55 @@ async function runSubcommand(
   }
 
   if (sub === "close") {
-    const result = await closeCycle(env);
-    if (!result.ok) return { content: `❌ ${result.reason}` };
+    const open = await listOpenCycles(env);
+    if (open.length === 0) return { content: "❌ No cycle is open." };
+    // More than one open — usually the next cycle set up before the last one
+    // closed. Guessing which was meant is how the wrong one got closed.
+    if (open.length > 1) {
+      return {
+        content: "More than one cycle is open. Which one should I close?",
+        components: [
+          {
+            type: ComponentType.ACTION_ROW,
+            components: open.slice(0, 5).map((c) => ({
+              type: ComponentType.BUTTON,
+              style: ButtonStyle.DANGER,
+              label: `${c.name} (${c.status})`.slice(0, 80),
+              custom_id: cycleCustomId("close", c.cycleId),
+            })),
+          },
+        ],
+      };
+    }
+    return closeReply(env, (open[0] as CycleRecord).cycleId);
+  }
 
-    const { cycle } = result;
-    const next = await askAfterClose(env, cycle);
+  if (sub === "place") {
+    const cycle = await currentCycle(env);
+    if (!cycle || cycle.status !== "active") return { content: "❌ No cycle is running." };
+    const upcoming = upcomingSessions(cycle);
+    if (upcoming.length === 0) return { content: `❌ **${cycle.name}** has no sessions still to come.` };
     return {
-      content: [
-        `🔒 **${cycle.name}** closed — ${formatCycleDate(cycle.startsOn)} to ${formatCycleDate(cycle.endsOn)}` +
-          (cycle.focus ? `, ${cycle.focus}` : "") +
-          `, ${cycle.sessions?.length ?? 0} session(s).`,
-        "",
-        next,
-        "",
-        "_Nothing was counted: attendance totals, completed/skipped counters and any_",
-        "_unresolved auditions are rank 11, which needs the Trainees table._",
-      ].join("\n"),
+      content: `**${cycle.name}** — pick a session to set or change its place.`,
+      components: [
+        {
+          type: ComponentType.ACTION_ROW,
+          components: [
+            {
+              type: ComponentType.STRING_SELECT,
+              custom_id: cycleCustomId("book", cycle.cycleId),
+              placeholder: "Pick a session…",
+              min_values: 1,
+              max_values: 1,
+              options: upcoming.slice(0, 25).map((s) => ({
+                label: `${formatCycleDate(s.date)} · ${s.start}–${s.end}`.slice(0, 100),
+                description: (placeOf(s) || "No place yet").slice(0, 100),
+                value: s.date,
+              })),
+            },
+          ],
+        },
+      ],
     };
   }
 
@@ -248,6 +300,46 @@ async function runSubcommand(
   return { content: "Unhandled subcommand." };
 }
 
+/** Closes one cycle and says what comes next. Shared by the command and its buttons. */
+async function closeReply(env: Env, cycleId: string): Promise<MessagePayload> {
+    const result = await closeCycle(env, cycleId);
+    if (!result.ok) return { content: `❌ ${result.reason}` };
+
+    const { cycle } = result;
+    const next = await askAfterClose(env, cycle);
+    return {
+      content: [
+        `🔒 **${cycle.name}** closed — ${formatCycleDate(cycle.startsOn)} to ${formatCycleDate(cycle.endsOn)}` +
+          (cycle.focus ? `, ${cycle.focus}` : "") +
+          `, ${cycle.sessions?.length ?? 0} session(s).`,
+        "",
+        next,
+        "",
+        "_Nothing was counted: attendance totals, completed/skipped counters and any_",
+        "_unresolved auditions are rank 11, which needs the Trainees table._",
+      ].join("\n"),
+    };
+}
+
+/** The schedule announcement, for a coach to read before it goes out. */
+async function postReview(env: Env, cycle: CycleRecord): Promise<string> {
+  try {
+    await postToChannelByName(
+      env,
+      env.GUILD_DANCE_ID,
+      env.CH_COACHES_CONFIRMATION,
+      await scheduleReviewCard(env, cycle),
+    );
+    return `_Nothing has gone to trainees. The announcement is below for you to check and post._`;
+  } catch (err) {
+    console.error("couldn't post the schedule for review", cycle.cycleId, err);
+    return (
+      `⚠️ The schedule is saved, but I couldn't post the announcement for review in ` +
+      `#${env.CH_COACHES_CONFIRMATION}. Nothing has gone to trainees.`
+    );
+  }
+}
+
 /** `/cycle next` and the "Set the dates" form both land here. */
 async function saveNextPlan(
   env: Env,
@@ -273,8 +365,19 @@ async function saveNextPlan(
 
 const DATES_INPUT = "dates";
 
-export function cycleComponent(customId: string): ReturnType<typeof parseCycleCustomId> {
-  return parseCycleCustomId(customId);
+/**
+ * A `cyc|…` button, select or form, routed with everything its id carries.
+ * One function for both kinds, so the fourth field — a form's session date —
+ * can't be dropped for one of them again. Null when it isn't a cycle id.
+ */
+export function routeCycleInteraction(
+  env: Env,
+  interaction: Interaction,
+  ctx: ExecutionContext,
+): Promise<Response> | null {
+  const parsed = parseCycleCustomId(interaction.data?.custom_id ?? "");
+  if (!parsed) return null;
+  return handleCycleComponent(env, interaction, ctx, parsed.action, parsed.cycleId, parsed.extra);
 }
 
 export async function handleCycleComponent(
@@ -424,7 +527,11 @@ const ENDS_INPUT = "ends";
  * One session per line. A textarea rather than a date picker per session,
  * because seven sessions is seven pickers and one paste.
  */
-function scheduleModal(cycle: CycleRecord | null, prefill?: string): unknown {
+function scheduleModal(
+  cycle: CycleRecord | null,
+  prefill?: string,
+  plan?: { startsOn: string; endsOn: string },
+): unknown {
   const existing = prefill ?? (cycle?.sessions ?? [])
     .map((s) => {
       const tail = s.attendees?.length
@@ -468,7 +575,7 @@ function scheduleModal(cycle: CycleRecord | null, prefill?: string): unknown {
               custom_id: STARTS_INPUT,
               style: TextInputStyle.SHORT,
               label: "Cycle starts (blank = first session)",
-              value: cycle?.datesDeclared ? cycle.startsOn : "",
+              value: cycle?.datesDeclared ? cycle.startsOn : (plan?.startsOn ?? ""),
               placeholder: "2026-08-29",
               required: false,
             },
@@ -482,7 +589,7 @@ function scheduleModal(cycle: CycleRecord | null, prefill?: string): unknown {
               custom_id: ENDS_INPUT,
               style: TextInputStyle.SHORT,
               label: "Cycle ends (blank = last session)",
-              value: cycle?.datesDeclared ? cycle.endsOn : "",
+              value: cycle?.datesDeclared ? cycle.endsOn : (plan?.endsOn ?? ""),
               placeholder: "2026-10-11",
               required: false,
             },
@@ -506,7 +613,9 @@ const BOOK_INPUTS = {
  * eight chances to type it differently.
  */
 function bookingModal(cycle: CycleRecord, date: string): unknown {
-  const last = lastBooking(cycle);
+  // Changing a place starts from that place; a new one from the last used.
+  const own = (cycle.sessions ?? []).find((s) => s.date === date)?.booking;
+  const last = own ?? lastBooking(cycle);
   const text = (
     id: string,
     label: string,
@@ -534,11 +643,16 @@ function bookingModal(cycle: CycleRecord, date: string): unknown {
       // The date rides in the custom_id: a modal submit carries no memory of
       // the select that opened it.
       custom_id: `${cycleCustomId("book-save", cycle.cycleId)}|${date}`,
-      title: `Booked — ${formatCycleDate(date)}`.slice(0, 45),
+      title: `Place — ${formatCycleDate(date)}`.slice(0, 45),
       components: [
         text(BOOK_INPUTS.venue, "Venue", last?.venue ?? "", "DL"),
         text(BOOK_INPUTS.room, "Room", last?.room ?? "", "Studio 2", false),
-        text(BOOK_INPUTS.type, "library / studio / free", last?.venueType ?? "library", "library"),
+        text(
+          BOOK_INPUTS.type,
+          "library / studio / free (no booking)",
+          last?.venueType ?? "library",
+          "library",
+        ),
         text(BOOK_INPUTS.cost, "Cost", last ? String(last.cost) : "", "100 — or 0 if free", false),
       ],
     },
@@ -607,6 +721,42 @@ async function runCycleComponent(
       return { content: `Focus set to **${chosen}** — redrafted below.` };
     }
 
+    case "post-schedule": {
+      const result = await postSchedule(env, cycleId, extra ?? "");
+      if (!result.ok) {
+        if (result.changed) {
+          await postToChannelByName(
+            env,
+            env.GUILD_DANCE_ID,
+            env.CH_COACHES_CONFIRMATION,
+            await scheduleReviewCard(env, result.changed),
+          );
+        }
+        return { content: `❌ ${result.reason}` };
+      }
+      // The card loses its button, so nobody posts it again from there.
+      const card = interaction.message as { id?: string; content?: string } | undefined;
+      if (card?.id && interaction.channel_id) {
+        try {
+          await editMessage(env, interaction.channel_id, card.id, {
+            content: `${card.content ?? ""}\n\n✅ _Posted by <@${userId}>._`.slice(0, 2000),
+            allowed_mentions: { parse: [] },
+            components: [],
+          });
+        } catch (err) {
+          console.error("couldn't take the button off the review card", err);
+        }
+      }
+      return {
+        content:
+          `📣 Posted the **${result.cycle.name}** schedule to #${env.CH_CLUB_ANNOUNCEMENTS}.` +
+          (result.threadNote ? `\n\n⚠️ ${result.threadNote}` : ""),
+      };
+    }
+
+    case "close":
+      return closeReply(env, cycleId);
+
     case "manual-save": {
       const result = await setSchedule(
         env,
@@ -621,11 +771,14 @@ async function runCycleComponent(
       );
       if (!result.ok) return { content: `❌ ${result.reason}` };
       const { cycle } = result;
+      const review = await postReview(env, cycle);
       return {
         content: [
           `📅 **${cycle.name}** — ${cycle.sessions?.length} session(s), ${formatCycleDate(cycle.startsOn)} to ${formatCycleDate(cycle.endsOn)}.`,
           "",
           scheduleSummary(cycle),
+          "",
+          review,
         ].join("\n"),
       };
     }
@@ -646,8 +799,11 @@ async function runCycleComponent(
       const result = await startFromPoll(env, cycleId);
       if (!result.ok) return { content: "\u274c " + result.reason };
       const { cycle } = result;
+      const review = await postReview(env, cycle);
       return {
         content: [
+          review,
+          "",
           `\ud83d\udcc5 **${cycle.name}** started — ${cycle.sessions?.length} session(s), ` +
             `${formatCycleDate(cycle.startsOn)} to ${formatCycleDate(cycle.endsOn)}.`,
           "",
@@ -660,6 +816,10 @@ async function runCycleComponent(
 
     case "book-save": {
       const date = extra ?? "";
+      const before = await getCycle(env, cycleId);
+      const previous = placeOf(
+        (before?.sessions ?? []).find((s) => s.date === date) ?? { date, start: "", end: "" },
+      );
       const result = await markBooked(env, cycleId, date, userId, {
         venue: modalValue(interaction, BOOK_INPUTS.venue),
         room: modalValue(interaction, BOOK_INPUTS.room),
@@ -671,12 +831,15 @@ async function runCycleComponent(
       const session = (result.cycle.sessions ?? []).find((s) => s.date === date);
       const booking = session?.booking;
       const each = booking ? costEstimate(booking.cost, session?.votes) : null;
+      const threadProblem = await notePlace(env, result.cycle, date, previous || undefined);
       return {
         content:
           `\ud83c\udfeb **${formatCycleDate(date)}** \u2014 ${booking?.venue}` +
           (booking?.room ? ` ${booking.room}` : "") +
           `, ${formatMoney(booking?.cost ?? 0)}` +
-          (each === null ? "." : ` \u00b7 ${formatMoney(each)} each.`),
+          (each === null ? "." : ` \u00b7 ${formatMoney(each)} each.`) +
+          (result.cycle.placesThreadId && !threadProblem ? " Added to the places thread." : "") +
+          (threadProblem ? `\n\n⚠️ ${threadProblem}` : ""),
       };
     }
 
@@ -687,7 +850,7 @@ async function runCycleComponent(
         ? `<t:${Math.floor(new Date(result.cycle.pollClosesAt).getTime() / 1000)}:R>`
         : "soon";
       return {
-        content: `🗳️ Posted to #${env.CH_ANNOUNCEMENTS}. It closes ${closes}, and I'll bring the results back here.`,
+        content: `🗳️ Posted to #${env.CH_CLUB_ANNOUNCEMENTS}. It closes ${closes}, and I'll bring the results back here.`,
       };
     }
 

@@ -6,11 +6,14 @@
  * exist yet; when it does, this moves and KV goes back to being markers.
  */
 import { getNumber } from "../config/settings";
+import { getSubunitRoleId } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import {
+  createThreadOnMessage,
   expirePoll,
   getMessage,
   pollAnswerVoters,
+  postMessage,
   postToChannelByName,
 } from "../discord/rest";
 import { ButtonStyle, ComponentType, type MessagePayload } from "../discord/types";
@@ -23,6 +26,16 @@ import {
   type SessionBooking,
 } from "./booking";
 import { dueReminders } from "./reminders";
+import {
+  clubMention,
+  clubMentions,
+  placeNote,
+  placeOf,
+  placesThreadName,
+  placesThreadStarter,
+  scheduleAnnouncementText,
+  textDigest,
+} from "./announce";
 import {
   cycleName,
   datedCycleId,
@@ -82,6 +95,39 @@ export async function setCurrentCycle(env: Env, cycleId: string): Promise<void> 
 }
 
 export type CycleResult = { ok: true; cycle: CycleRecord } | { ok: false; reason: string };
+
+/**
+ * Writes some fields onto the stored record, read fresh, rather than the whole
+ * record as it was read earlier — so a reminder stamp and a place set a moment
+ * apart don't undo each other. (KV has no compare-and-set; this narrows the
+ * window, it doesn't close it.)
+ */
+async function patchCycle(
+  env: Env,
+  cycleId: string,
+  patch: (fresh: CycleRecord) => Partial<CycleRecord>,
+): Promise<CycleRecord | null> {
+  const fresh = await getCycle(env, cycleId);
+  if (!fresh) return null;
+  const updated = { ...fresh, ...patch(fresh) };
+  await putCycle(env, updated);
+  return updated;
+}
+
+/** Every cycle not yet closed, oldest start first. */
+export async function listOpenCycles(env: Env): Promise<CycleRecord[]> {
+  const out: CycleRecord[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await env.KV.list({ prefix: RECORD_PREFIX, cursor });
+    for (const key of page.keys) {
+      const cycle = await env.KV.get<CycleRecord>(key.name, "json");
+      if (cycle && cycle.status !== "closed") out.push(cycle);
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return out.sort((a, b) => a.startsOn.localeCompare(b.startsOn));
+}
 
 // ------------------------------------------------------------- the bootstrap
 
@@ -451,7 +497,9 @@ export type CycleAction =
   | "book"
   | "book-save"
   | "next-dates"
-  | "next-save";
+  | "next-save"
+  | "post-schedule"
+  | "close";
 
 const CYCLE_ACTIONS: CycleAction[] = [
   "begin",
@@ -468,6 +516,8 @@ const CYCLE_ACTIONS: CycleAction[] = [
   "book-save",
   "next-dates",
   "next-save",
+  "post-schedule",
+  "close",
 ];
 
 export function cycleCustomId(action: CycleAction, cycleId: string): string {
@@ -749,7 +799,7 @@ export async function postAvailabilityPoll(
   if (dates.length === 0) return { ok: false, reason: "There are no dates to ask about." };
 
   const days = await getNumber(env, "poll_days");
-  const posted = await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_ANNOUNCEMENTS, {
+  const posted = await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_CLUB_ANNOUNCEMENTS, {
     poll: {
       question: { text: `${cycle.name} — which Saturdays can you make?` },
       answers: [
@@ -821,7 +871,16 @@ export async function setSchedule(
     stated = { startsOn: valid.startsOn, endsOn: valid.endsOn };
   }
 
-  const existing = cycleId ? await getCycle(env, cycleId) : await currentCycle(env);
+  let existing = cycleId ? await getCycle(env, cycleId) : await currentCycle(env);
+
+  // A finished cycle is a record of what happened. Editing it would reopen it,
+  // which is never what a coach scheduling "the cycle" means.
+  if (existing?.status === "closed") {
+    if (cycleId) {
+      return { ok: false, reason: `**${existing.name}** is closed. Its schedule can't be changed.` };
+    }
+    existing = null;
+  }
 
   // Nothing to attach to: the schedule *is* the cycle. Its name and dates come
   // from the sessions, which is the only honest source when nobody declared
@@ -840,6 +899,8 @@ export async function setSchedule(
     };
     await putCycle(env, created);
     await setCurrentCycle(env, created.cycleId);
+    // Scheduled straight away, without a poll: this is the next cycle.
+    if (await getNextPlan(env)) await env.KV.delete(NEXT_KEY);
     return { ok: true, cycle: created };
   }
 
@@ -859,9 +920,25 @@ export async function setSchedule(
           existing.datesDeclared,
         ));
 
+  // The form carries date, time, lead and who's coming. A session kept on the
+  // same date keeps everything else it had: its place, and which reminders
+  // went out — re-saving used to wipe both.
+  const fresh = (await getCycle(env, existing.cycleId)) ?? existing;
+  const kept = new Map((fresh.sessions ?? []).map((s) => [s.date, s]));
+  const sessions = parsed.sessions.map((s) => {
+    const old = kept.get(s.date);
+    if (!old) return s;
+    return {
+      ...s,
+      ...(old.booking ? { booking: old.booking } : {}),
+      ...(old.remindedSessionAt ? { remindedSessionAt: old.remindedSessionAt } : {}),
+      ...(old.remindedVideoAt ? { remindedVideoAt: old.remindedVideoAt } : {}),
+    };
+  });
+
   const updated: CycleRecord = {
-    ...existing,
-    sessions: parsed.sessions,
+    ...fresh,
+    sessions,
     status: "active",
     ...(focus && isCycleFocus(focus) ? { focus } : {}),
     ...(stated || existing.datesDeclared ? { datesDeclared: true } : {}),
@@ -924,7 +1001,7 @@ export async function draftNextCyclePoll(
  * A cycle being set up — drafted, polling or scheduling — if there is one.
  * Read from every record, because only a running cycle is ever `cycle:current`.
  */
-async function cycleInSetup(env: Env): Promise<CycleRecord | null> {
+export async function cycleInSetup(env: Env): Promise<CycleRecord | null> {
   let cursor: string | undefined;
   do {
     const page = await env.KV.list({ prefix: RECORD_PREFIX, cursor });
@@ -986,7 +1063,12 @@ export async function closeCycle(env: Env, cycleId?: string): Promise<CycleResul
   const cycle = cycleId ? await getCycle(env, cycleId) : await openCycle(env);
   if (!cycle) return { ok: false, reason: "No cycle on record to close." };
   if (cycle.status === "closed") {
-    return { ok: false, reason: `**${cycle.name}** is already closed, and nothing else is open.` };
+    return {
+      ok: false,
+      reason: cycleId
+        ? `**${cycle.name}** is already closed.`
+        : `**${cycle.name}** is already closed, and nothing else is open.`,
+    };
   }
 
   // A cycle cancelled mid-setup leaves a live poll behind otherwise.
@@ -1301,6 +1383,7 @@ export async function markBooked(
 ): Promise<CycleResult> {
   const cycle = await getCycle(env, cycleId);
   if (!cycle) return { ok: false, reason: "That cycle is no longer on file." };
+  if (cycle.status === "closed") return { ok: false, reason: `**${cycle.name}** is closed.` };
 
   const sessions = cycle.sessions ?? [];
   const target = sessions.find((s) => s.date === date);
@@ -1315,12 +1398,179 @@ export async function markBooked(
     bookedAt: new Date().toISOString(),
   };
 
-  const updated: CycleRecord = {
-    ...cycle,
-    sessions: sessions.map((s) => (s.date === date ? { ...s, booking } : s)),
-  };
-  await putCycle(env, updated);
+  // Only this session's place, onto the record as it is now — not the whole
+  // record as read, which could undo a schedule post a moment earlier.
+  const updated = await patchCycle(env, cycleId, (fresh) => ({
+    sessions: (fresh.sessions ?? []).map((s) => (s.date === date ? { ...s, booking } : s)),
+  }));
+  if (!updated) return { ok: false, reason: "That cycle is no longer on file." };
   return { ok: true, cycle: updated };
+}
+
+// ------------------------------------------- the schedule, for trainees
+
+/** What a coach reads before the schedule goes out, and the digest it carries. */
+export async function scheduleAnnouncement(
+  env: Env,
+  cycle: CycleRecord,
+): Promise<{ text: string; digest: string; clubRoleId: string | null }> {
+  const clubRoleId = await getSubunitRoleId(env, "clubs");
+  const places = env.CH_SESSION_PLACES_ID || null;
+  const text = scheduleAnnouncementText(cycle, clubRoleId, places);
+  // The digest is of what the schedule *says*, not of its heading: "updated"
+  // flips on the first post, and that alone isn't a change worth re-posting.
+  const { schedulePostedAt: _posted, ...unposted } = cycle;
+  const digest = textDigest(scheduleAnnouncementText(unposted, clubRoleId, places));
+  return { text, digest, clubRoleId };
+}
+
+/**
+ * The review card in #coaches-bot-confirmation: the exact message, and the
+ * button that posts it. Nothing pings from here — mentions are off.
+ */
+export async function scheduleReviewCard(env: Env, cycle: CycleRecord): Promise<MessagePayload> {
+  const { text, digest } = await scheduleAnnouncement(env, cycle);
+  if (cycle.schedulePostedDigest === digest) {
+    return {
+      content: `📅 **${cycle.name}** — nothing has changed since the schedule last went to #${env.CH_CLUB_ANNOUNCEMENTS}, so there's nothing to post.`,
+      allowed_mentions: { parse: [] },
+    };
+  }
+  return {
+    content: [
+      `👀 **Before it goes to #${env.CH_CLUB_ANNOUNCEMENTS}** — this is exactly what trainees will see:`,
+      "",
+      text,
+    ].join("\n"),
+    allowed_mentions: { parse: [] },
+    components: [
+      {
+        type: ComponentType.ACTION_ROW,
+        components: [
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.SUCCESS,
+            label: `Post to #${env.CH_CLUB_ANNOUNCEMENTS}`.slice(0, 80),
+            custom_id: `${cycleCustomId("post-schedule", cycle.cycleId)}|${digest}`,
+          },
+        ],
+      },
+    ],
+  };
+}
+
+export type PostScheduleResult =
+  | { ok: true; cycle: CycleRecord; threadNote?: string }
+  | { ok: false; reason: string; changed?: CycleRecord };
+
+/**
+ * [Post to #club-announcements]. Refused if the message has changed since the
+ * coach read it — the caller shows them the new version instead.
+ */
+export async function postSchedule(
+  env: Env,
+  cycleId: string,
+  digest: string,
+): Promise<PostScheduleResult> {
+  const cycle = await getCycle(env, cycleId);
+  if (!cycle) return { ok: false, reason: "That cycle is no longer on file." };
+  if (cycle.status === "closed") return { ok: false, reason: `**${cycle.name}** is closed.` };
+  if ((cycle.sessions ?? []).length === 0) {
+    return { ok: false, reason: `**${cycle.name}** has no sessions yet.` };
+  }
+
+  const { text, digest: now, clubRoleId } = await scheduleAnnouncement(env, cycle);
+  if (cycle.schedulePostedDigest === digest) {
+    return { ok: false, reason: "This version of the schedule has already gone out." };
+  }
+  if (now !== digest) {
+    return {
+      ok: false,
+      reason: "The schedule changed since you read it. Here's the current one.",
+      changed: cycle,
+    };
+  }
+
+  // A double-click, or two coaches at once, would otherwise both pass the
+  // check above. KV has no compare-and-set, so this narrows it rather than
+  // closing it; the card also loses its button once posted.
+  const lockKey = `cycle:posting:${cycleId}`;
+  if ((await env.KV.get(lockKey)) === digest) {
+    return { ok: false, reason: "This version of the schedule has already gone out." };
+  }
+  await env.KV.put(lockKey, digest, { expirationTtl: 120 });
+
+  const quiet = await isEnabled(env, "quiet_pings");
+  await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_CLUB_ANNOUNCEMENTS, {
+    content: text,
+    allowed_mentions: clubMentions(clubRoleId, quiet),
+  });
+  let updated =
+    (await patchCycle(env, cycleId, () => ({
+      schedulePostedAt: new Date().toISOString(),
+      schedulePostedDigest: digest,
+    }))) ?? cycle;
+
+  // The thread comes with the first post. Best-effort: the schedule is out
+  // either way, and a missing thread is worth a line, not a failure.
+  let threadNote: string | undefined;
+  if (!updated.placesThreadId && env.CH_SESSION_PLACES_ID) {
+    try {
+      const starter = await postMessage(env, env.CH_SESSION_PLACES_ID, {
+        content: placesThreadStarter(updated),
+        allowed_mentions: { parse: [] },
+      });
+      const threadId = await createThreadOnMessage(
+        env,
+        env.CH_SESSION_PLACES_ID,
+        starter.id,
+        placesThreadName(updated),
+      );
+      updated = (await patchCycle(env, cycleId, () => ({ placesThreadId: threadId }))) ?? updated;
+      for (const session of (updated.sessions ?? []).filter((s) => s.booking)) {
+        await postMessage(env, threadId, { content: placeNote(session), allowed_mentions: { parse: [] } });
+      }
+    } catch (err) {
+      console.error("couldn't start the places thread", cycleId, err);
+      threadNote = `I couldn't start the places thread in <#${env.CH_SESSION_PLACES_ID}>: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  }
+  return { ok: true, cycle: updated, ...(threadNote ? { threadNote } : {}) };
+}
+
+/**
+ * After a place is set: a line in the cycle's thread, if it has one yet. The
+ * coach just typed the place, so it goes straight out. Returns a note for the
+ * coach when it couldn't.
+ */
+export async function notePlace(
+  env: Env,
+  cycle: CycleRecord,
+  date: string,
+  previous?: string,
+): Promise<string | null> {
+  const session = (cycle.sessions ?? []).find((s) => s.date === date);
+  if (!session || !cycle.placesThreadId) return null;
+  // Saved again unchanged (a cost corrected, say): nothing new for trainees.
+  if (previous && previous === placeOf(session)) return null;
+  try {
+    await postMessage(env, cycle.placesThreadId, {
+      content: placeNote(session, previous),
+      allowed_mentions: { parse: [] },
+    });
+    return null;
+  } catch (err) {
+    console.error("couldn't note the place in the thread", cycle.cycleId, err);
+    return "I couldn't add it to the places thread.";
+  }
+}
+
+/** Sessions from today on — the ones a place can still matter for. */
+export function upcomingSessions(cycle: CycleRecord, now = new Date()): CycleSession[] {
+  const from = now.toISOString().slice(0, 10);
+  return (cycle.sessions ?? [])
+    .filter((s) => s.date >= from)
+    .sort((a, b) => a.date.localeCompare(b.date));
 }
 
 /** The last room booked, to prefill the next one. Venues repeat. */
@@ -1382,17 +1632,18 @@ export async function runBookingWindow(env: Env): Promise<BookingWindowResult> {
 export function sessionReminderCard(
   cycle: CycleRecord,
   session: CycleSession,
+  clubRoleId: string | null = null,
+  quiet = false,
 ): MessagePayload {
-  const where = session.booking
-    ? `${session.booking.venue}${session.booking.room ? ` ${session.booking.room}` : ""}`
-    : "⚠️ no room booked yet";
+  const where = placeOf(session) || "place to be confirmed";
   const who = session.attendees?.length
-    ? `\n**Expected:** ${session.attendees.join(", ")}`
+    ? `**Expected:** ${session.attendees.join(", ")}`
     : "";
+  const mention = clubMention(clubRoleId);
 
   return {
     content: [
-      `📣 **Training in 2 days — ${formatCycleDate(session.date)}**`,
+      `📣 **Training in 2 days — ${formatCycleDate(session.date)}**${mention ? ` ${mention}` : ""}`,
       `${session.start}–${session.end} · ${where}`,
       session.lead ? `Led by ${session.lead}` : "",
       cycle.focus ? `Focus: **${cycle.focus}**` : "",
@@ -1400,17 +1651,17 @@ export function sessionReminderCard(
     ]
       .filter(Boolean)
       .join("\n"),
-    allowed_mentions: { parse: [] },
+    allowed_mentions: clubMentions(clubRoleId, quiet),
   };
 }
 
 export function videoReminderCard(session: CycleSession): MessagePayload {
+  const to = session.lead ? `**${session.lead}**` : "the coach leading it";
   return {
     content: [
       `🎥 **Training is tomorrow — ${formatCycleDate(session.date)}.**`,
       "",
-      "Anything you want eyes on, post it today. A video put up tomorrow gets",
-      "watched after the session, which is the wrong way round.",
+      `Send your videos to ${to} for feedback today, so they can watch them before the session.`,
       "",
       "Auditioning this cycle? `/clubs submit` if yours is ready.",
     ].join("\n"),
@@ -1427,9 +1678,10 @@ export interface ReminderResult {
 /**
  * Daily: the two nudges before a session.
  *
- * Into #announcements, where the rest of the cycle's news goes — a reminder
- * nobody sees is the same as no reminder, and #trainee-bot is where trainees
- * run commands rather than where they read.
+ * Into #club-announcements, where the rest of the cycle's news goes — a
+ * reminder nobody sees is the same as no reminder, and #trainee-bot is where
+ * trainees run commands rather than where they read. The two-day one pings
+ * @Club; the video one doesn't, so it's one ping per session.
  */
 export async function runSessionReminders(env: Env): Promise<ReminderResult> {
   if (!(await isEnabled(env, "trainee_program"))) {
@@ -1447,8 +1699,13 @@ export async function runSessionReminders(env: Env): Promise<ReminderResult> {
   ]);
   const now = new Date();
   const stamp = now.toISOString();
+  const [clubRoleId, quiet] = await Promise.all([
+    getSubunitRoleId(env, "clubs"),
+    isEnabled(env, "quiet_pings"),
+  ]);
 
   let sessions = cycle.sessions ?? [];
+  const stamped: { date: string; field: "remindedSessionAt" | "remindedVideoAt" }[] = [];
   let sessionReminders = 0;
   let videoReminders = 0;
 
@@ -1456,12 +1713,13 @@ export async function runSessionReminders(env: Env): Promise<ReminderResult> {
     await postToChannelByName(
       env,
       env.GUILD_DANCE_ID,
-      env.CH_ANNOUNCEMENTS,
-      sessionReminderCard(cycle, session),
+      env.CH_CLUB_ANNOUNCEMENTS,
+      sessionReminderCard(cycle, session, clubRoleId, quiet),
     );
     sessions = sessions.map((s) =>
       s.date === session.date ? { ...s, remindedSessionAt: stamp } : s,
     );
+    stamped.push({ date: session.date, field: "remindedSessionAt" });
     sessionReminders++;
   }
 
@@ -1469,17 +1727,25 @@ export async function runSessionReminders(env: Env): Promise<ReminderResult> {
     await postToChannelByName(
       env,
       env.GUILD_DANCE_ID,
-      env.CH_ANNOUNCEMENTS,
+      env.CH_CLUB_ANNOUNCEMENTS,
       videoReminderCard(session),
     );
     sessions = sessions.map((s) =>
       s.date === session.date ? { ...s, remindedVideoAt: stamp } : s,
     );
+    stamped.push({ date: session.date, field: "remindedVideoAt" });
     videoReminders++;
   }
 
-  if (sessionReminders + videoReminders > 0) {
-    await putCycle(env, { ...cycle, sessions });
+  // Only the stamps, onto the record as it is now: a place a coach set while
+  // this ran stays set.
+  if (stamped.length > 0) {
+    await patchCycle(env, cycle.cycleId, (fresh) => ({
+      sessions: (fresh.sessions ?? []).map((s) => {
+        const marks = stamped.filter((m) => m.date === s.date);
+        return marks.reduce((acc, m) => ({ ...acc, [m.field]: stamp }), s);
+      }),
+    }));
   }
   return { sessionReminders, videoReminders };
 }
@@ -1542,7 +1808,7 @@ export async function runAuditionsOpen(env: Env): Promise<AuditionsOpenResult> {
   await postToChannelByName(
     env,
     env.GUILD_DANCE_ID,
-    env.CH_ANNOUNCEMENTS,
+    env.CH_CLUB_ANNOUNCEMENTS,
     auditionsOpenCard(cycle, window, env.CH_TRAINEE_BOT),
   );
   await putCycle(env, { ...cycle, auditionsAnnouncedAt: new Date().toISOString() });

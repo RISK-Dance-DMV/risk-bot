@@ -47,7 +47,7 @@ the process works.
 | Applications | `src/applications/`, `src/drafts/`, `src/email/` |
 | Trainee auditions (`/clubs`, and `/coach reopen`) | `src/trainees/` |
 | Trainee list (morning check, `/coach list` · `add` · `edit`) | `src/trainees/roster.ts` (rules) · `rosterFlow.ts` · `coachHandlers.ts` |
-| Training cycles | `src/cycles/` |
+| Training cycles: dates and next cycle (`cycle.ts`, `cycleFlow.ts`) · what trainees see about the schedule (`announce.ts`) · `/cycle` (`cycleHandlers.ts`) | `src/cycles/` |
 | Diamonds: rules (pure) · flow (does things) · cards/messages · buttons and commands | `src/diamonds/audition.ts` · `flow.ts` · `card.ts` · `handlers.ts` |
 | Shared by trainees and Diamonds: asking for time, read-back digest and one-send-at-a-time, the Review & send form | `src/auditions/extensions.ts`, `send.ts`, `sendForm.ts` |
 | A card with a thread under it | `src/discord/cards.ts` |

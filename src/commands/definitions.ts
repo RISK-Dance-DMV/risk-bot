@@ -351,6 +351,11 @@ export const CYCLE_COMMAND = {
     },
     {
       type: ApplicationCommandOptionType.SUB_COMMAND,
+      name: "place",
+      description: "Set or change where a session is — booked or not, any time before it",
+    },
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND,
       name: "booked",
       description: "Show which sessions still need a room, and mark one booked",
       options: [],
@@ -364,7 +369,7 @@ export const CYCLE_COMMAND = {
     {
       type: ApplicationCommandOptionType.SUB_COMMAND,
       name: "close",
-      description: "Close whichever cycle is open, whether it's running or mid-setup",
+      description: "Close a cycle, running or mid-setup — asks which if more than one is open",
       options: [],
     },
     {
