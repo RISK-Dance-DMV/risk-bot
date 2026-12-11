@@ -17,9 +17,10 @@ import { formatCycleDate, type CycleRecord, type SessionAttendance } from "./cyc
 export type CloseOutcome = "completed" | "skipped" | "excused";
 
 /**
- * The close-out of one cycle, stored under `cycle:closeout:<cycleId>` rather
- * than on the cycle record, for the same reason as attendance: ticks, the
- * daily job and schedule edits mustn't be able to overwrite each other.
+ * The close-out of one cycle. Its card and outcome are stored under
+ * `cycle:closeout:<cycleId>`; each person's tick under a key of their own
+ * (see closeoutFlow.ts), so two coaches ticking different people at once
+ * can't overwrite each other. `completed` and `excused` are read back from those.
  */
 export interface CycleCloseout {
   cycleId: string;
@@ -36,6 +37,8 @@ export interface CycleCloseout {
   closedAt?: string;
   /** What each person was counted as, once it closed. */
   counted?: Record<string, CloseOutcome>;
+  /** Names of anyone this close brought to five completed cycles. */
+  reachedFive?: string[];
 }
 
 /** Completed-tick selects, then the excused one, then the button: 5 rows. */
@@ -65,11 +68,17 @@ export function parseCloseoutExtra(extra: string): { list: CloseoutList; chunk: 
 export function closeoutPeople(
   trainees: readonly TraineeRecord[],
   co: Pick<CycleCloseout, "completed" | "excused">,
+  cycle?: Pick<CycleRecord, "endsOn">,
 ): TraineeRecord[] {
   const ticked = new Set([...co.completed, ...co.excused]);
   return trainees
-    .filter((t) => t.status === "active" || ticked.has(t.discordId))
+    .filter((t) => ticked.has(t.discordId) || (t.status === "active" && !joinedAfter(t, cycle)))
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Joined once the cycle was over: it isn't theirs to complete or skip. */
+function joinedAfter(t: TraineeRecord, cycle?: Pick<CycleRecord, "endsOn">): boolean {
+  return !!cycle?.endsOn && !!t.startedOn && t.startedOn > cycle.endsOn;
 }
 
 export function outcomeOf(co: Pick<CycleCloseout, "completed" | "excused">, id: string): CloseOutcome {
@@ -87,8 +96,17 @@ export function excusable(people: readonly TraineeRecord[], completed: readonly 
  * Stands for the ticks as the card showed them. Carried on the button, so a
  * close never acts on a read that's a moment behind the coach's last tick.
  */
-export function closeoutDigest(co: Pick<CycleCloseout, "completed" | "excused">): string {
-  return textDigest(JSON.stringify([[...co.completed].sort(), [...co.excused].sort()]));
+export function closeoutDigest(
+  co: Pick<CycleCloseout, "completed" | "excused">,
+  people: readonly Pick<TraineeRecord, "discordId">[] = [],
+): string {
+  return textDigest(
+    JSON.stringify([
+      [...co.completed].sort(),
+      [...co.excused].sort(),
+      people.map((p) => p.discordId).sort(),
+    ]),
+  );
 }
 
 export interface AttendanceSummary {
@@ -164,7 +182,7 @@ export function closeoutCard(
     ? trainees
         .filter((t) => co.counted && t.discordId in co.counted)
         .sort((a, b) => a.name.localeCompare(b.name))
-    : closeoutPeople(trainees, co);
+    : closeoutPeople(trainees, co, cycle);
   const result = (id: string): CloseOutcome =>
     closed ? (co.counted?.[id] ?? "skipped") : outcomeOf(co, id);
 
@@ -199,6 +217,12 @@ export function closeoutCard(
     `**${tally.completed} completed · ${tally.skipped} skipped · ${tally.excused} excused**`,
     ...(!closed && people.length > PER_SELECT * MAX_COMPLETED_SELECTS
       ? [`⚠️ Only the first ${PER_SELECT * MAX_COMPLETED_SELECTS} fit the lists; use \`/coach edit\` for the rest.`]
+      : []),
+    ...(!closed && people.length - co.completed.length > PER_SELECT
+      ? [`⚠️ The excused list shows the first ${PER_SELECT} not ticked as completed. Tick who completed first, and the rest will appear.`]
+      : []),
+    ...(closed
+      ? (co.reachedFive ?? []).map((name) => `🎓 **${name}** has now completed ${CYCLES_TO_GRADUATE} cycles.`)
       : []),
     ...(opts.footer?.length ? ["", ...opts.footer] : []),
     ...(opts.warning ? ["", `⚠️ ${opts.warning}`] : []),
@@ -258,7 +282,7 @@ export function closeoutCard(
         type: ComponentType.BUTTON,
         style: ButtonStyle.DANGER,
         label: "Close cycle",
-        custom_id: `cyc|co-ok|${cycle.cycleId}|${closeoutDigest(co)}`,
+        custom_id: `cyc|co-ok|${cycle.cycleId}|${closeoutDigest(co, people)}`,
       },
     ],
   });

@@ -25,6 +25,7 @@ const rest = vi.hoisted(() => ({
   getMessage: vi.fn(),
   pollAnswerVoters: vi.fn(),
   listGuildMembers: vi.fn(),
+  followUp: vi.fn(),
   DiscordError: class extends Error {},
 }));
 vi.mock("../src/discord/rest", () => rest);
@@ -32,6 +33,7 @@ vi.mock("../src/discord/rest", () => rest);
 import {
   closeoutCard,
   closeoutDigest,
+  closeoutPeople,
   countPatch,
   parseCloseoutExtra,
   summarizeAttendance,
@@ -48,7 +50,7 @@ import { getCycle, putCycle, setCurrentCycle } from "../src/cycles/cycleFlow";
 import { handleCycleComponent } from "../src/cycles/cycleHandlers";
 import type { CycleRecord, SessionAttendance } from "../src/cycles/cycle";
 import type { TraineeRecord } from "../src/trainees/roster";
-import { getTrainee } from "../src/trainees/rosterFlow";
+import { getTrainee, listTrainees } from "../src/trainees/rosterFlow";
 import type { Env } from "../src/env";
 import type { Interaction } from "../src/discord/types";
 
@@ -167,6 +169,27 @@ async function press(custom_id: string, values?: string[]) {
   return (await res.json()) as { type: number; data: { content: string; components?: unknown[] } };
 }
 
+/** The digest the card's button carries right now. */
+async function digestNow(e: Env = env): Promise<string> {
+  const co = (await getCloseout(e, ID)) as CycleCloseout;
+  const cycle = (await getCycle(e, ID)) as CycleRecord;
+  return closeoutDigest(co, closeoutPeople(await listTrainees(e), co, cycle));
+}
+
+/** Presses [Close cycle] the way Discord does: held, then the card edited. */
+async function pressClose(custom_id: string) {
+  const pending: Promise<unknown>[] = [];
+  const later = { waitUntil: (p: Promise<unknown>) => void pending.push(p) } as unknown as ExecutionContext;
+  rest.editOriginalResponse.mockClear();
+  rest.followUp.mockClear();
+  const [, , cycleId, extra] = custom_id.split("|");
+  const res = await handleCycleComponent(env, click(custom_id), later, "co-ok", cycleId ?? "", extra);
+  const first = (await res.json()) as { type: number };
+  await Promise.all(pending);
+  const edited = rest.editOriginalResponse.mock.calls.at(-1)?.[3] as { content: string; components?: unknown[] } | undefined;
+  return { first, edited, followUps: rest.followUp.mock.calls.map((c) => (c[3] as { content: string }).content) };
+}
+
 function buttonOf(card: { components?: unknown[] }): string {
   const rows = (card.components ?? []) as { components: { type: number; custom_id: string }[] }[];
   return rows.flatMap((r) => r.components).find((c) => c.type === 2)?.custom_id ?? "";
@@ -267,11 +290,16 @@ describe("ticking and closing", () => {
     card = await press(`cyc|co|${ID}|x~0`, ["1003"]);
     expect(card.data.content).toContain("**2 completed · 0 skipped · 1 excused**");
 
-    card = await press(buttonOf(card.data));
-    expect(card.type).toBe(7);
-    expect(card.data.content).toContain("Closed JAN 2027");
-    expect(card.data.content).toContain("Mimi** has now completed 5 cycles");
-    expect(card.data.components).toEqual([]);
+    const closed = await pressClose(buttonOf(card.data));
+    // Held straight away, so a long list can't outrun Discord's 3 seconds.
+    expect(closed.first.type).toBe(6);
+    expect(closed.edited?.content).toContain("Closed JAN 2027");
+    expect(closed.edited?.content).toContain("Mimi** has now completed 5 cycles");
+    expect(closed.edited?.components).toEqual([]);
+    expect(closed.followUps).toEqual([]);
+    // The note stays on every later redraw.
+    const redraw = await press(`cyc|co|${ID}|c~0`, ["1001"]);
+    expect(redraw.data.content).toContain("Mimi** has now completed 5 cycles");
 
     expect((await getCycle(env, ID))?.status).toBe("closed");
     expect(await getTrainee(env, "1001")).toMatchObject({ cyclesCompleted: 5, cyclesSkipped: 0, countedCycles: [ID] });
@@ -284,8 +312,7 @@ describe("ticking and closing", () => {
   it("everyone not ticked counts as skipped, including someone who never came", async () => {
     await running(env);
     await postCloseout(env, ID);
-    const co = (await getCloseout(env, ID)) as CycleCloseout;
-    expect((await finishCloseout(env, ID, closeoutDigest(co), COACH)).ok).toBe(true);
+    expect((await finishCloseout(env, ID, await digestNow(), COACH)).ok).toBe(true);
     for (const id of ["1001", "1002", "1003"]) {
       expect(await getTrainee(env, id)).toMatchObject({ cyclesSkipped: 1, excusedSkips: 0 });
     }
@@ -316,12 +343,12 @@ describe("ticking and closing", () => {
       "trainee:rec:1002",
       JSON.stringify({ ...tay, cyclesCompleted: 1, countedCycles: [ID] }),
     );
-    const co = (await getCloseout(env, ID)) as CycleCloseout;
-    expect((await finishCloseout(env, ID, closeoutDigest(co), COACH)).ok).toBe(true);
+    const digest = await digestNow();
+    expect((await finishCloseout(env, ID, digest, COACH)).ok).toBe(true);
     expect(await getTrainee(env, "1002")).toMatchObject({ cyclesCompleted: 1 });
 
     // And once closed, pressing again changes nothing.
-    const again = await finishCloseout(env, ID, closeoutDigest(co), COACH);
+    const again = await finishCloseout(env, ID, digest, COACH);
     expect(again.ok).toBe(false);
     expect(await getTrainee(env, "1002")).toMatchObject({ cyclesCompleted: 1 });
     expect(await getTrainee(env, "1001")).toMatchObject({ cyclesSkipped: 1 });
@@ -340,8 +367,7 @@ describe("ticking and closing", () => {
   it("a tick on a closed cycle redraws the card as it closed", async () => {
     await running(env);
     await postCloseout(env, ID);
-    const co = (await getCloseout(env, ID)) as CycleCloseout;
-    await finishCloseout(env, ID, closeoutDigest(co), COACH);
+    await finishCloseout(env, ID, await digestNow(), COACH);
     const card = await press(`cyc|co|${ID}|c~0`, ["1001"]);
     expect(card.type).toBe(7);
     expect(card.data.content).toContain("Closed JAN 2027");
@@ -360,6 +386,93 @@ describe("ticking and closing", () => {
       "c~0",
     );
     expect(((await res.json()) as { data: { content: string } }).data.content).toContain("coaches");
+  });
+});
+
+describe("found in review", () => {
+  it("someone who joined after the cycle ended isn't on the card or counted", async () => {
+    addTrainees(env, [trainee("1006", "Later", "active", { startedOn: "2027-02-03" })]);
+    await running(env);
+    await postCloseout(env, ID);
+    expect(rest.sent.at(-1)?.content).not.toContain("Later");
+    expect((await finishCloseout(env, ID, await digestNow(), COACH)).ok).toBe(true);
+    expect(await getTrainee(env, "1006")).toMatchObject({ cyclesSkipped: 0, cyclesCompleted: 0 });
+  });
+
+  it("someone added to the list after the card was drawn stops the close until it's redrawn", async () => {
+    await running(env);
+    await postCloseout(env, ID);
+    const shown = await digestNow();
+    addTrainees(env, [trainee("1007", "Newcomer")]);
+    expect(await finishCloseout(env, ID, shown, COACH)).toMatchObject({ ok: false });
+    expect((await getCycle(env, ID))?.status).toBe("active");
+  });
+
+  it("two coaches ticking different people don't undo each other", async () => {
+    await running(env);
+    await postCloseout(env, ID);
+    // Both read the card before either saved: each change is its own key.
+    await Promise.all([
+      setCloseoutTicks(env, ID, "c", 0, ["1002"], COACH, ["1002"]),
+      setCloseoutTicks(env, ID, "x", 0, ["1003"], "other", ["1003"]),
+    ]);
+    expect(await getCloseout(env, ID)).toMatchObject({ completed: ["1002"], excused: ["1003"] });
+  });
+
+  it("a tick only changes the people its list showed", async () => {
+    await running(env);
+    await postCloseout(env, ID);
+    await setCloseoutTicks(env, ID, "c", 0, ["1001"], COACH);
+    await setCloseoutTicks(env, ID, "x", 0, [], COACH, ["1002", "1003"]);
+    expect(await getCloseout(env, ID)).toMatchObject({ completed: ["1001"] });
+  });
+
+  it("warns when the excused list can't show everyone yet", async () => {
+    const cycle = await running(env);
+    const many = Array.from({ length: 30 }, (_, i) => trainee(String(5000 + i), `T${String(i).padStart(2, "0")}`));
+    const co: CycleCloseout = { cycleId: ID, completed: [], excused: [], postedAt: "", channelId: "", messageId: "" };
+    expect(closeoutCard(cycle, co, many, summarizeAttendance(cycle, [])).content).toContain(
+      "excused list shows the first 25",
+    );
+    const fewer = { ...co, completed: many.slice(0, 10).map((t) => t.discordId) };
+    expect(closeoutCard(cycle, fewer, many, summarizeAttendance(cycle, [])).content).not.toContain(
+      "excused list shows",
+    );
+  });
+
+  it("a close that stopped part-way finishes on the next press, counting nobody twice", async () => {
+    await running(env);
+    await postCloseout(env, ID);
+    await setCloseoutTicks(env, ID, "c", 0, ["1001"], COACH);
+    const digest = await digestNow();
+    // The close-out is saved, then closing the cycle itself fails once.
+    const realPut = env.KV.put;
+    let failed = false;
+    env.KV.put = (async (k: string, v: string, o?: unknown) => {
+      if (!failed && k.startsWith("cycle:rec:") && v.includes('"closed"')) {
+        failed = true;
+        throw new Error("KV 500");
+      }
+      return (realPut as (k: string, v: string, o?: unknown) => Promise<void>)(k, v, o);
+    }) as typeof env.KV.put;
+    await expect(finishCloseout(env, ID, digest, COACH)).rejects.toThrow();
+    expect((await getCycle(env, ID))?.status).toBe("active");
+
+    const retry = await finishCloseout(env, ID, "anything", COACH);
+    expect(retry.ok).toBe(true);
+    expect((await getCycle(env, ID))?.status).toBe("closed");
+    expect(await getTrainee(env, "1001")).toMatchObject({ cyclesCompleted: 5 });
+    expect(await getTrainee(env, "1002")).toMatchObject({ cyclesSkipped: 1 });
+    if (retry.ok) expect(retry.card.content).toContain("Mimi** has now completed 5 cycles");
+  });
+
+  it("a refused close says why, privately, and leaves the card", async () => {
+    await running(env);
+    await postCloseout(env, ID);
+    const r = await pressClose(`cyc|co-ok|${ID}|stale`);
+    expect(r.first.type).toBe(6);
+    expect(r.edited).toBeUndefined();
+    expect(r.followUps[0]).toContain("Not closed");
   });
 });
 
@@ -438,7 +551,7 @@ describe("random sequences through closing", () => {
           if (res.ok) digestShown = buttonOf(res.card).split("|")[3] ?? "";
         } else if (co && action === "close") {
           // Sometimes with the card's digest, sometimes a stale one.
-          const digest = rand() < 0.8 ? closeoutDigest(co) : digestShown || "stale";
+          const digest = rand() < 0.8 ? await digestNow() : digestShown || "stale";
           await finishCloseout(env, ID, digest, COACH);
         }
 
