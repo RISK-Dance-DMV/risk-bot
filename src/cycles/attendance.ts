@@ -13,7 +13,12 @@
 import { slotInstant } from "../applications/interviewSlot";
 import { ButtonStyle, ComponentType, type MessagePayload } from "../discord/types";
 import type { TraineeRecord } from "../trainees/roster";
-import { formatCycleDate, type CycleRecord, type CycleSession } from "./cycle";
+import {
+  formatCycleDate,
+  type CycleRecord,
+  type CycleSession,
+  type SessionAttendance,
+} from "./cycle";
 
 const HOUR = 60 * 60 * 1000;
 
@@ -31,56 +36,53 @@ export function sessionEnd(session: CycleSession, timeZone: string): Date {
 }
 
 /**
- * Sessions whose checklist is due: ended, not posted yet, and not so long ago
- * that switching the feature on would flood coaches with old sessions.
+ * Sessions that have ended recently enough for a checklist: not so long ago
+ * that switching the feature on would flood coaches with old sessions. Whether
+ * one has gone out already is the caller's check, against its own record.
  */
-export function checklistsDue(
+export function recentlyEnded(
   sessions: readonly CycleSession[],
   now: Date,
   timeZone: string,
 ): CycleSession[] {
   return sessions
     .filter((s) => {
-      if (s.attendance) return false;
       const end = sessionEnd(s, timeZone).getTime();
       return end <= now.getTime() && now.getTime() - end <= LATE_POST_HOURS * HOUR;
     })
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
-export function reminderDue(session: CycleSession, now: Date): boolean {
-  const a = session.attendance;
-  if (!a || a.confirmedAt || a.remindedAt) return false;
+export function reminderDue(a: SessionAttendance | null | undefined, now: Date): boolean {
+  if (!a || !a.messageId || a.confirmedAt || a.remindedAt) return false;
   return now.getTime() - new Date(a.postedAt).getTime() >= REMIND_AFTER_HOURS * HOUR;
 }
 
 const norm = (name: string) => name.trim().toLowerCase();
 
 /**
- * Who starts ticked. Accounts from the poll when the session came from one;
- * otherwise the typed names, matched to the trainee list by name. A typed name
- * that matches nobody is kept aside to show, not dropped.
+ * Who starts ticked. Each expected person by their account when the poll gave
+ * one, otherwise by name against the trainee list. Anyone who matches nobody —
+ * a typed name, or a voter not on the list — is kept aside to show, not dropped.
  */
 export function expectedFor(
   session: CycleSession,
   trainees: readonly TraineeRecord[],
 ): { ids: string[]; unmatched: string[] } {
   const known = new Set(trainees.map((t) => t.discordId));
-  if (session.expectedIds) {
-    return { ids: session.expectedIds.filter((id) => known.has(id)), unmatched: [] };
-  }
-
   const byName = new Map<string, string>();
   for (const t of trainees) byName.set(norm(t.name), t.discordId);
 
+  const people =
+    session.expectedPeople ?? (session.attendees ?? []).map((name) => ({ name, id: undefined }));
   const ids: string[] = [];
   const unmatched: string[] = [];
-  for (const name of session.attendees ?? []) {
-    const id = byName.get(norm(name));
+  for (const person of people) {
+    const id = person.id && known.has(person.id) ? person.id : byName.get(norm(person.name));
     if (id) {
       if (!ids.includes(id)) ids.push(id);
     } else {
-      unmatched.push(name);
+      unmatched.push(person.name);
     }
   }
   return { ids, unmatched };
@@ -130,13 +132,14 @@ export function chunkOf(people: readonly TraineeRecord[], chunk: number): Traine
 export function checklistCard(
   cycle: CycleRecord,
   session: CycleSession,
+  a: SessionAttendance,
   trainees: readonly TraineeRecord[],
+  warning?: string,
 ): MessagePayload {
-  const a = session.attendance;
-  const came = a?.came ?? [];
+  const came = a.came;
   const people = checklistPeople(trainees, came);
   const ticked = people.filter((p) => came.includes(p.discordId)).length;
-  const status = a?.confirmedAt
+  const status = a.confirmedAt
     ? `✅ Confirmed by <@${a.confirmedBy}>`
     : "_Not confirmed yet._";
 
@@ -145,7 +148,7 @@ export function checklistCard(
       (session.lead ? ` · led by ${session.lead}` : "") +
       ` · ${cycle.name}`,
     "Ticked = came. Untick anyone who didn't come; tick anyone who came without saying.",
-    ...(a?.unmatched?.length
+    ...(a.unmatched?.length
       ? [`_Expected but not on the trainee list: ${a.unmatched.join(", ")}_`]
       : []),
     ...(people.length === 0 ? ["⚠️ Nobody is on the trainee list yet — `/coach list` shows it."] : []),
@@ -154,6 +157,7 @@ export function checklistCard(
       : []),
     "",
     `**${ticked} of ${people.length}** ticked · ${status}`,
+    ...(warning ? ["", `⚠️ ${warning}`] : []),
   ].join("\n");
 
   const selects = [];
@@ -191,8 +195,8 @@ export function checklistCard(
         components: [
           {
             type: ComponentType.BUTTON,
-            style: a?.confirmedAt ? ButtonStyle.SECONDARY : ButtonStyle.SUCCESS,
-            label: a?.confirmedAt ? "Confirmed — confirm again" : "Confirm",
+            style: a.confirmedAt ? ButtonStyle.SECONDARY : ButtonStyle.SUCCESS,
+            label: a.confirmedAt ? "Confirmed — confirm again" : "Confirm",
             custom_id: `cyc|att-ok|${cycle.cycleId}|${session.date}`,
           },
         ],
@@ -201,15 +205,11 @@ export function checklistCard(
   };
 }
 
-export function attendanceReminder(
-  session: CycleSession,
-  guildId: string,
-): MessagePayload {
-  const a = session.attendance;
-  const link = a ? `https://discord.com/channels/${guildId}/${a.channelId}/${a.messageId}` : "";
+export function attendanceReminder(a: SessionAttendance, guildId: string): MessagePayload {
+  const link = a.messageId ? `https://discord.com/channels/${guildId}/${a.channelId}/${a.messageId}` : "";
   return {
     content:
-      `⏰ Attendance for **${formatCycleDate(session.date)}** isn't confirmed yet.` +
+      `⏰ Attendance for **${formatCycleDate(a.date)}** isn't confirmed yet.` +
       (link ? ` Tick who came and confirm: ${link}` : ""),
     allowed_mentions: { parse: [] },
   };

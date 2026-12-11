@@ -640,10 +640,31 @@ export async function beginNextCycle(
   return { ok: true, cycle: draft };
 }
 
-function sameNames(a?: readonly string[], b?: readonly string[]): boolean {
-  const x = [...(a ?? [])].sort().join("\n");
-  const y = [...(b ?? [])].sort().join("\n");
-  return x === y;
+/**
+ * Pairs each expected name with the Discord account that voted under it for
+ * that date, when the poll knew one. Done on every save from the names as they
+ * now stand, so a coach removing one name loses only that one, and a name typed
+ * by hand stays a name. Older poll results carry no accounts: names only.
+ */
+function withPollAccounts(
+  session: CycleSession,
+  results: CycleRecord["pollResults"],
+): CycleSession {
+  const { expectedPeople: _old, ...rest } = session;
+  const poll = (results ?? []).find((r) => r.date === session.date);
+  if (!poll?.ids || !session.attendees?.length) return rest;
+  const byName = new Map<string, string>();
+  poll.names.forEach((name, i) => {
+    const id = poll.ids?.[i];
+    if (id && !byName.has(name.trim())) byName.set(name.trim(), id);
+  });
+  return {
+    ...rest,
+    expectedPeople: session.attendees.map((name) => {
+      const id = byName.get(name.trim());
+      return id ? { name, id } : { name };
+    }),
+  };
 }
 
 function notADraft(cycle: CycleRecord): string {
@@ -943,14 +964,8 @@ export async function setSchedule(
       ...(old.booking ? { booking: old.booking } : {}),
       ...(old.remindedSessionAt ? { remindedSessionAt: old.remindedSessionAt } : {}),
       ...(old.remindedVideoAt ? { remindedVideoAt: old.remindedVideoAt } : {}),
-      ...(old.attendance ? { attendance: old.attendance } : {}),
-      // The poll's accounts still describe who's expected only while the
-      // names a coach can see and edit haven't changed.
-      ...(old.expectedIds && sameNames(old.attendees, s.attendees)
-        ? { expectedIds: old.expectedIds }
-        : {}),
     };
-  });
+  }).map((s) => withPollAccounts(s, fresh.pollResults));
 
   const updated: CycleRecord = {
     ...fresh,
@@ -1337,20 +1352,8 @@ export async function startFromPoll(env: Env, cycleId: string): Promise<CycleRes
     return { ok: false, reason: "Nobody picked a date, so there is nothing to start from." };
   }
 
-  const scheduled = await setSchedule(env, cycleId, lines);
-  if (!scheduled.ok) return scheduled;
-
-  // Who picked each date, as accounts, so attendance can start ticked for the
-  // right trainees. Older poll results carry names only; those sessions fall
-  // back to matching names.
-  const byDate = new Map(results.filter((r) => r.ids).map((r) => [r.date, r.ids as string[]]));
-  if (byDate.size === 0) return scheduled;
-  const updated = await patchCycle(env, cycleId, (fresh) => ({
-    sessions: (fresh.sessions ?? []).map((s) =>
-      byDate.has(s.date) ? { ...s, expectedIds: byDate.get(s.date) } : s,
-    ),
-  }));
-  return { ok: true, cycle: updated ?? scheduled.cycle };
+  // setSchedule pairs the names with the poll's accounts, in the same write.
+  return setSchedule(env, cycleId, lines);
 }
 // ------------------------------------------------------- rank 9: the window
 

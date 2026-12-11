@@ -80,15 +80,21 @@ export interface CycleSession {
    */
   attendees?: string[];
   /**
-   * The Discord accounts expected, when known — from the poll. Names alone
-   * can't be matched to the trainee list reliably; accounts can.
+   * Who's expected, as the poll knew them: each name with its Discord account
+   * where the poll had one. Names alone can't be matched to the trainee list
+   * reliably; accounts can. Absent for a schedule typed without a poll.
    */
-  expectedIds?: string[];
-  /** The coaches' checklist of who came, once the session has ended. */
-  attendance?: SessionAttendance;
+  expectedPeople?: { name: string; id?: string }[];
 }
 
+/**
+ * One session's checklist of who came. Stored under its own key
+ * (`cycle:att:<cycleId>:<date>`), not on the cycle record, so the timer, two
+ * coaches ticking, a schedule save and a booking can't overwrite each other.
+ */
 export interface SessionAttendance {
+  cycleId: string;
+  date: string;
   /** Discord accounts ticked as having come. */
   came: string[];
   /** Expected names that matched nobody on the trainee list. */
