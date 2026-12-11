@@ -564,7 +564,7 @@ export function parseCycleCustomId(
  */
 export const MAX_POLL_DATES = 9;
 /** More dates than one poll holds go across several, up to this many. */
-export const MAX_POLL_PARTS = 3;
+export const MAX_POLL_PARTS = 5;
 export const MAX_POLL_TOTAL = MAX_POLL_DATES * MAX_POLL_PARTS;
 
 /** The doc's "none of these" — an answer, so abstaining is visible. */
@@ -1364,7 +1364,7 @@ export async function readPollResults(
       let ids: string[] = [];
       let unread = false;
       try {
-        // Twice: up to 27 reads in a row can meet Discord's rate limit.
+        // Twice: up to 45 reads in a row can meet Discord's rate limit.
         const users = await pollAnswerVoters(env, part.channelId, part.messageId, answer.answer_id).catch(
           async () => {
             await new Promise((r) => setTimeout(r, 1000));
@@ -1510,7 +1510,7 @@ export async function runPollClose(env: Env): Promise<PollCloseResult> {
       const results = await readPollResults(env, cycle);
       if (!results) continue;
 
-      // In parts when long: 27 dates with their names can pass Discord's 2000.
+      // In parts when long: 45 dates with their names can pass Discord's 2000.
       for (const piece of splitPayload(pollResultsCard(cycle, results))) {
         await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_COACHES_CONFIRMATION, piece);
       }

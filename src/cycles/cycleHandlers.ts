@@ -217,7 +217,7 @@ async function runSubcommand(
   if (sub === "poll-close") {
     const result = await closePollAndReport(env);
     if (!result.ok) return { content: "❌ " + result.reason };
-    // In parts when long: 27 dates with their names can pass Discord's 2000.
+    // In parts when long: 45 dates with their names can pass Discord's 2000.
     for (const piece of splitPayload(result.card)) {
       await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_COACHES_CONFIRMATION, piece);
     }
@@ -921,7 +921,7 @@ async function runCycleComponent(
     case "close-poll": {
       const result = await closePollAndReport(env, cycleId);
       if (!result.ok) return { content: "\u274c " + result.reason };
-      // In parts when long: 27 dates with their names can pass Discord's 2000.
+      // In parts when long: 45 dates with their names can pass Discord's 2000.
       for (const piece of splitPayload(result.card)) {
         await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_COACHES_CONFIRMATION, piece);
       }

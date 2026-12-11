@@ -163,15 +163,16 @@ describe("splitting the dates", () => {
     expect(splitPollDates(saturdays(9)).map((p) => p.length)).toEqual([9]);
     expect(splitPollDates(saturdays(13)).map((p) => p.length)).toEqual([9, 4]);
     expect(splitPollDates(saturdays(27)).map((p) => p.length)).toEqual([9, 9, 9]);
+    expect(splitPollDates(saturdays(45)).map((p) => p.length)).toEqual([9, 9, 9, 9, 9]);
     expect(splitPollDates(saturdays(13))[1]?.[0]).toBe(saturdays(13)[9]);
   });
 
-  it("takes up to 27 dates, and says so past that", async () => {
+  it("takes up to 45 dates (5 polls of 9), and says so past that", async () => {
     await draft(env, saturdays(3));
-    expect((await setPollDates(env, ID, saturdays(27).join("\n"))).ok).toBe(true);
-    const over = await setPollDates(env, ID, saturdays(28).join("\n"));
+    expect((await setPollDates(env, ID, saturdays(45).join("\n"))).ok).toBe(true);
+    const over = await setPollDates(env, ID, saturdays(46).join("\n"));
     expect(over).toMatchObject({ ok: false });
-    if (!over.ok) expect(over.reason).toContain("27");
+    if (!over.ok) expect(over.reason).toContain("45");
   });
 
   it("the draft card shows each part before anything posts", async () => {
