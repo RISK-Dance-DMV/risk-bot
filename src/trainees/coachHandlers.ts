@@ -13,6 +13,7 @@
  *   add      someone with the Club role, straight away       (trainee_list)
  *   edit     a trainee's counts, start date or status        (trainee_list)
  */
+import { withRetry } from "../auditions/send";
 import { getCoachRoleId, getDirectorIds, isCoach } from "../config/directors";
 import { isEnabled, type Flag } from "../config/flags";
 import { ephemeral, json } from "../discord/respond";
@@ -27,7 +28,8 @@ import {
 import type { Env } from "../env";
 import { currentAudition, reopenAudition } from "./auditionFlow";
 import { rosterText, traineeLine, type MemberLike } from "./roster";
-import { addTrainee, editTrainee, listTrainees } from "./rosterFlow";
+import { addTrainee, editTrainee, getTrainee, listTrainees, patchTrainee } from "./rosterFlow";
+import { postGraduationCard } from "./graduationFlow";
 
 /**
  * The feature each subcommand sits behind. A new subcommand has to be added
@@ -175,6 +177,12 @@ async function runSubcommand(
       return raw === "" ? undefined : Number(raw);
     };
     const text = (name: string) => option(interaction, name) || undefined;
+    const graduation = await isEnabled(env, "graduation");
+    const before = await getTrainee(env, option(interaction, "trainee"));
+    // Graduates don't come back to training.
+    if (graduation && before?.status === "graduated" && text("status") === "active") {
+      return { content: `❌ <@${before.discordId}> has graduated, and graduates don't go back to training.` };
+    }
     const result = await editTrainee(
       env,
       option(interaction, "trainee"),
@@ -186,12 +194,23 @@ async function runSubcommand(
         status: text("status"),
       },
       coachId,
+      new Date(),
+      { stampGraduation: graduation },
     );
-    return {
-      content: result.ok
-        ? `✏️ Updated (${result.record.status}):\n${traineeLine(result.record)}`
-        : `❌ ${result.reason}`,
-    };
+    if (!result.ok) return { content: `❌ ${result.reason}` };
+    // Graduated by a coach — or set to graduated again, for someone graduated
+    // before cards existed: the card that tells them, once read.
+    if (graduation && result.record.status === "graduated" && !result.record.graduationCardMessageId) {
+      const id = result.record.discordId;
+      if (!result.record.graduatedOn) await withRetry(() => patchTrainee(env, id, { graduatedOn: new Date().toISOString() }));
+      await postGraduationCard(env, id);
+      return {
+        content:
+          `✏️ Updated (graduated):\n${traineeLine(result.record)}\n` +
+          `🎓 Their graduation card is in #${env.CH_COACHES_CONFIRMATION}: **Review & send** changes their roles and tells them.`,
+      };
+    }
+    return { content: `✏️ Updated (${result.record.status}):\n${traineeLine(result.record)}` };
   }
 
   return { content: "Unhandled subcommand." };

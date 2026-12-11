@@ -76,6 +76,7 @@ import {
   handleAuditionComponent,
 } from "./trainees/auditionHandlers";
 import { handleCoachCommand, traineeCommandFor } from "./trainees/coachHandlers";
+import { routeGraduationInteraction } from "./trainees/graduationHandlers";
 import { runTraineeSync } from "./trainees/rosterFlow";
 import {
   diamondsComponent,
@@ -636,6 +637,9 @@ async function handleInteraction(
     const cycle = routeCycleInteraction(env, interaction, ctx);
     if (cycle) return cycle;
 
+    const graduation = routeGraduationInteraction(env, interaction, ctx);
+    if (graduation) return graduation;
+
     const parsed = parseCustomId(interaction.data?.custom_id ?? "");
     if (parsed) {
       if (!(await isEnabled(env, "applications"))) {
@@ -677,6 +681,9 @@ async function handleInteraction(
 
     const cycle = routeCycleInteraction(env, interaction, ctx);
     if (cycle) return cycle;
+
+    const graduation = routeGraduationInteraction(env, interaction, ctx);
+    if (graduation) return graduation;
 
     const draftAction = parseDraftCustomId(interaction.data?.custom_id ?? "");
     if (draftAction?.action === "edit-save") {

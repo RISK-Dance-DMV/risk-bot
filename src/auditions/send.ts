@@ -78,3 +78,15 @@ export async function oneSendAtATime<T>(
     }
   }
 }
+
+/** KV refuses a second write to one key within about a second; wait and try again. */
+export async function withRetry<T>(write: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await write();
+    } catch (err) {
+      if (attempt >= 3) throw err;
+      await new Promise((r) => setTimeout(r, 1100 * (attempt + 1)));
+    }
+  }
+}

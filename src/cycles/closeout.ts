@@ -41,6 +41,8 @@ export interface CycleCloseout {
   counted?: Record<string, CloseOutcome>;
   /** Names of anyone this close brought to five completed cycles. */
   reachedFive?: string[];
+  /** Their accounts, for the [Graduate …] buttons (piece 7). */
+  reachedFiveIds?: string[];
 }
 
 /** Completed-tick selects, then the excused one, then the button: 5 rows. */
@@ -209,7 +211,13 @@ export function closeoutCard(
   co: CycleCloseout,
   trainees: readonly TraineeRecord[],
   summary: AttendanceSummary,
-  opts: { warning?: string; footer?: string[]; auditions?: readonly AuditionRecord[] } = {},
+  opts: {
+    warning?: string;
+    footer?: string[];
+    auditions?: readonly AuditionRecord[];
+    /** Buttons left on the closed card: [Graduate …] for who reached five. */
+    closedComponents?: unknown[];
+  } = {},
 ): MessagePayload {
   const closed = !!co.closedAt;
   const people = closed
@@ -267,7 +275,9 @@ export function closeoutCard(
   ];
 
   const content = fitLines(head, rows, tail);
-  if (closed) return { content, allowed_mentions: { parse: [] }, components: [] };
+  if (closed) {
+    return { content, allowed_mentions: { parse: [] }, components: opts.closedComponents ?? [] } as MessagePayload;
+  }
 
   const components: unknown[] = [];
   for (let chunk = 0; chunk < MAX_COMPLETED_SELECTS && chunk * PER_SELECT < people.length; chunk++) {

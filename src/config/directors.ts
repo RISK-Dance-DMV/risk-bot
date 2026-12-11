@@ -85,3 +85,12 @@ export async function mentionDirectors(
     allowed_mentions: { parse: [], users: ids },
   };
 }
+
+/**
+ * The Graduate role, in the community server (piece 7). Set with
+ *   wrangler kv:key put --binding=KV config:role.graduate "123..." --preview false
+ */
+export async function getGraduateRoleId(env: Env): Promise<string | null> {
+  const raw = await env.KV.get("config:role.graduate");
+  return raw && /^\d{5,25}$/.test(raw.trim()) ? raw.trim() : null;
+}

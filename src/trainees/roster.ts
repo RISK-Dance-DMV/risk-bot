@@ -22,7 +22,7 @@ export function isTraineeStatus(value: string): value is TraineeStatus {
  * Hearts and Spades (which the morning check sees for itself), or into one and
  * choosing to stop (which a coach marks).
  */
-export type GraduatedBecause = "auditioned-out" | "coach";
+export type GraduatedBecause = "auditioned-out" | "coach" | "cycles";
 
 export interface TraineeRecord {
   discordId: string;
@@ -54,6 +54,16 @@ export interface TraineeRecord {
    * same cycle twice can't count anyone twice. Absent on older records.
    */
   countedCycles?: string[];
+  /** When they graduated (piece 7). Absent on graduates from before then. */
+  graduatedOn?: string;
+  /** The coaches' graduation card, with its Review & send. */
+  graduationCardChannelId?: string;
+  graduationCardMessageId?: string;
+  /** Club off and Graduate on: done before the DM, kept so a retry can say so. */
+  graduationRolesAt?: string;
+  /** The graduation DM went out, and who sent it. */
+  graduationSentAt?: string;
+  graduationSentBy?: string;
   addedOn: string;
   /** "sync" for the morning check, otherwise the Discord ID of the coach. */
   addedBy: string;
@@ -273,7 +283,9 @@ export function traineeLine(record: TraineeRecord): string {
     record.status === "graduated"
       ? record.graduatedBecause === "auditioned-out"
         ? "auditioned out"
-        : ""
+        : record.graduatedBecause === "cycles"
+          ? "5 cycles"
+          : ""
       : "",
   ].filter(Boolean);
   return (

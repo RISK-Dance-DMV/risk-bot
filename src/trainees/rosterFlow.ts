@@ -15,6 +15,7 @@ import { DiscordError, listGuildMembers, postToChannelByName } from "../discord/
 import { splitPayload } from "../discord/split";
 import type { Env } from "../env";
 import { countPatch, type CloseOutcome } from "../cycles/closeout";
+import { postGraduationCard } from "./graduationFlow";
 import {
   applyEdit,
   isTraineeMember,
@@ -54,7 +55,7 @@ export async function listTrainees(env: Env): Promise<TraineeRecord[]> {
  * Lays `patch` onto the record as it is now. An `undefined` in the patch
  * removes that field. Returns the record as written, or null if it's gone.
  */
-async function patchTrainee(
+export async function patchTrainee(
   env: Env,
   discordId: string,
   patch: Partial<TraineeRecord>,
@@ -153,12 +154,35 @@ export async function runTraineeSync(env: Env, now = new Date()): Promise<SyncRe
   await reportOnce(env, null);
 
   const stamp = now.toISOString();
-  const plan = planSync(await listTrainees(env), members, ids, stamp);
+  const records = await listTrainees(env);
+  const plan = planSync(records, members, ids, stamp);
 
   const added: TraineeRecord[] = [];
   for (const record of plan.added) if (await createTrainee(env, record)) added.push(record);
+  const graduation = await isEnabled(env, "graduation");
   for (const change of [...plan.graduated, ...plan.missing, ...plan.returned, ...plan.renamed]) {
-    await patchTrainee(env, change.record.discordId, change.patch);
+    // The graduation date goes in the same save as the status.
+    const patch = graduation && plan.graduated.includes(change as never) ? { ...change.patch, graduatedOn: stamp } : change.patch;
+    await patchTrainee(env, change.record.discordId, patch);
+  }
+  // Auditioned into both Hearts and Spades: a graduation card like any other,
+  // so they get the Graduate role and a message once a coach has read it.
+  // Also anyone graduated while the switch was on whose card never went up (a
+  // refused save, a failed post): every morning tries again until it's there.
+  if (graduation) {
+    const waiting = new Set([
+      ...plan.graduated.map((g) => g.record.discordId),
+      ...records
+        .filter((r) => r.status === "graduated" && r.graduatedOn && !r.graduationCardMessageId)
+        .map((r) => r.discordId),
+    ]);
+    for (const id of waiting) {
+      try {
+        await postGraduationCard(env, id);
+      } catch (err) {
+        console.error("couldn't post the graduation card", id, err);
+      }
+    }
   }
 
   const note = syncNote({ ...plan, added });
@@ -240,6 +264,7 @@ export async function editTrainee(
   edit: TraineeEdit,
   coachId: string,
   now = new Date(),
+  opts: { stampGraduation?: boolean } = {},
 ): Promise<RosterResult> {
   const record = await getTrainee(env, discordId);
   if (!record) {
@@ -248,8 +273,23 @@ export async function editTrainee(
   const checked = applyEdit(record, edit);
   if (!checked.ok) return checked;
 
+  const graduationPatch: Partial<TraineeRecord> = {};
+  // Graduated, in the same save as the status, so a card can always follow.
+  if (opts.stampGraduation && checked.patch.status === "graduated" && record.status !== "graduated") {
+    graduationPatch.graduatedOn = now.toISOString();
+  }
+  // No longer graduated: their old card no longer stands, and a fresh
+  // graduation gets a fresh one. A DM already sent stays recorded as sent.
+  if (record.status === "graduated" && checked.patch.status && checked.patch.status !== "graduated") {
+    Object.assign(graduationPatch, {
+      graduatedOn: undefined,
+      graduationCardChannelId: undefined,
+      graduationCardMessageId: undefined,
+    });
+  }
   const written = await patchTrainee(env, discordId, {
     ...checked.patch,
+    ...graduationPatch,
     updatedOn: now.toISOString(),
     updatedBy: coachId,
   });

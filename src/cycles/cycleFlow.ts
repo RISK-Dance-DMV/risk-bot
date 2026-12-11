@@ -5,6 +5,7 @@
  * of record is the Cycles tab of the RISK Training Program sheet, which doesn't
  * exist yet; when it does, this moves and KV goes back to being markers.
  */
+import { withRetry } from "../auditions/send";
 import { getNumber } from "../config/settings";
 import { getSubunitRoleId } from "../config/directors";
 import { isEnabled } from "../config/flags";
@@ -912,17 +913,6 @@ export async function postedParts(env: Env, cycleId: string): Promise<(PostedPar
   return out;
 }
 
-/** KV refuses a second write to one key within about a second; wait and try again. */
-async function withRetry<T>(write: () => Promise<T>): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await write();
-    } catch (err) {
-      if (attempt >= 3) throw err;
-      await new Promise((r) => setTimeout(r, 1100 * (attempt + 1)));
-    }
-  }
-}
 
 export function pollQuestion(cycle: CycleRecord, index: number, of: number): string {
   return `${cycle.name} — which Saturdays can you make?${of > 1 ? ` (${index + 1} of ${of})` : ""}`;
