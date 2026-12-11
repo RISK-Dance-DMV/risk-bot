@@ -69,6 +69,7 @@ import {
 } from "./cycles/cycleFlow";
 import { handleCycleCommand, routeCycleInteraction } from "./cycles/cycleHandlers";
 import { runAttendanceTick } from "./cycles/attendanceFlow";
+import { runCloseoutCheck } from "./cycles/closeoutFlow";
 import {
   auditionComponent,
   handleClubsCommand,
@@ -830,6 +831,7 @@ export default {
           ["booking window", () => runBookingWindow(env)],
           ["session reminders", () => runSessionReminders(env)],
           ["auditions open", () => runAuditionsOpen(env)],
+          ["cycle close-out", () => runCloseoutCheck(env)],
         ]);
       }
 

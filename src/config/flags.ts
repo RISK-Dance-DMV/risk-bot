@@ -17,6 +17,7 @@ export type Flag =
   | "trainee_program"
   | "trainee_list"
   | "attendance"
+  | "cycle_closeout"
   | "auditions"
   | "quiet_pings"
   | "simulate_votes"
@@ -61,6 +62,13 @@ const DEFAULTS: Record<Flag, boolean> = {
    * the trainee list to pick people from.
    */
   attendance: false,
+  /**
+   * Closing a cycle with a card: the day after its last day, coaches tick who
+   * completed and who is excused, and [Close cycle] adds one to each
+   * trainee's counts. Off, `/cycle close` just closes, counting nothing.
+   * Needs trainee_program on.
+   */
+  cycle_closeout: false,
   auditions: false,
   /**
    * Test-only. Puts two buttons on a trainee review card that cast every

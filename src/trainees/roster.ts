@@ -49,6 +49,11 @@ export interface TraineeRecord {
    * coach does on purpose or by mistake, and only they know which.
    */
   clubRoleMissingSince?: string;
+  /**
+   * Cycles already added to the counts above, by cycle ID, so closing the
+   * same cycle twice can't count anyone twice. Absent on older records.
+   */
+  countedCycles?: string[];
   addedOn: string;
   /** "sync" for the morning check, otherwise the Discord ID of the coach. */
   addedBy: string;

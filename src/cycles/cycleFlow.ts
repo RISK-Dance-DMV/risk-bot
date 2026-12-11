@@ -501,7 +501,9 @@ export type CycleAction =
   | "post-schedule"
   | "close"
   | "att"
-  | "att-ok";
+  | "att-ok"
+  | "co"
+  | "co-ok";
 
 const CYCLE_ACTIONS: CycleAction[] = [
   "begin",
@@ -522,6 +524,8 @@ const CYCLE_ACTIONS: CycleAction[] = [
   "close",
   "att",
   "att-ok",
+  "co",
+  "co-ok",
 ];
 
 export function cycleCustomId(action: CycleAction, cycleId: string): string {
@@ -1046,16 +1050,6 @@ export async function cycleInSetup(env: Env): Promise<CycleRecord | null> {
 }
 
 /**
- * `/cycle close` — marks a cycle finished so the next one can start.
- *
- * Deliberately just the state change. The doc's rank 11 close does considerably
- * more — works out who was enrolled from attendance, writes cycles_completed,
- * counts skips, and lists unresolved auditions — and every one of those needs
- * the Trainees table, which doesn't exist. Doing the bookkeeping half badly
- * would be worse than not doing it, so this closes the cycle and says what
- * rank 11 would have added.
- */
-/**
  * Finds the cycle a bare `/cycle close` means.
  *
  * The current one if it's still going, otherwise any record that isn't closed —
@@ -1083,12 +1077,9 @@ async function openCycle(env: Env): Promise<CycleRecord | null> {
 /**
  * `/cycle close` — marks a cycle finished so the next one can start.
  *
- * Deliberately just the state change. The doc's rank 11 close does considerably
- * more — works out who was enrolled from attendance, writes cycles_completed,
- * counts skips, and lists unresolved auditions — and every one of those needs
- * the Trainees table, which doesn't exist. Doing the bookkeeping half badly
- * would be worse than not doing it, so this closes the cycle and says what
- * rank 11 would have added.
+ * Just the state change. Counting who completed is the close-out card's job
+ * (closeoutFlow.ts), which calls this once everyone is counted; with that
+ * switched off, or for a cycle still being set up, this is the whole close.
  */
 export async function closeCycle(env: Env, cycleId?: string): Promise<CycleResult> {
   const cycle = cycleId ? await getCycle(env, cycleId) : await openCycle(env);
