@@ -12,6 +12,7 @@ import { ephemeral, json, modalValue } from "../discord/respond";
 import {
   editMessage,
   editOriginalResponse,
+  followUp,
   postToChannelByName,
   resolveChannelId,
 } from "../discord/rest";
@@ -30,6 +31,8 @@ import { bookableSessions, costEstimate, formatMoney } from "./booking";
 import { placeOf } from "./announce";
 import { parseTickExtra } from "./attendance";
 import { confirmAttendance, setTicks } from "./attendanceFlow";
+import { parseCloseoutExtra } from "./closeout";
+import { closeoutOn, finishCloseout, postCloseout, setCloseoutTicks } from "./closeoutFlow";
 import {
   DEFAULT_SESSION_END,
   DEFAULT_SESSION_START,
@@ -304,23 +307,43 @@ async function runSubcommand(
 
 /** Closes one cycle and says what comes next. Shared by the command and its buttons. */
 async function closeReply(env: Env, cycleId: string): Promise<MessagePayload> {
-    const result = await closeCycle(env, cycleId);
-    if (!result.ok) return { content: `❌ ${result.reason}` };
+  // A running cycle closes through its card, where coaches say who completed.
+  // One still being set up has nobody to count, and just closes.
+  if (await closeoutOn(env)) {
+    const cycle = await getCycle(env, cycleId);
+    if (cycle?.status === "active") {
+      try {
+        const posted = await postCloseout(env, cycleId);
+        if (!posted.ok) return { content: `❌ ${posted.reason}` };
+      } catch (err) {
+        console.error("couldn't post the close-out card", cycleId, err);
+        return { content: `❌ I couldn't post the close-out card in #${env.CH_COACHES_CONFIRMATION}. Try again in a minute.` };
+      }
+      return {
+        content:
+          `🏁 The close-out card for **${cycle.name}** is in #${env.CH_COACHES_CONFIRMATION}. ` +
+          "Tick who completed and who is excused, then press **Close cycle**. Nothing is closed until then.",
+      };
+    }
+  }
+  const result = await closeCycle(env, cycleId);
+  if (!result.ok) return { content: `❌ ${result.reason}` };
 
-    const { cycle } = result;
-    const next = await askAfterClose(env, cycle);
-    return {
-      content: [
-        `🔒 **${cycle.name}** closed — ${formatCycleDate(cycle.startsOn)} to ${formatCycleDate(cycle.endsOn)}` +
-          (cycle.focus ? `, ${cycle.focus}` : "") +
-          `, ${cycle.sessions?.length ?? 0} session(s).`,
-        "",
-        next,
-        "",
-        "_Nothing was counted: attendance totals, completed/skipped counters and any_",
-        "_unresolved auditions are rank 11, which needs the Trainees table._",
-      ].join("\n"),
-    };
+  const { cycle } = result;
+  const next = await askAfterClose(env, cycle);
+  return {
+    content: [
+      `🔒 **${cycle.name}** closed — ${formatCycleDate(cycle.startsOn)} to ${formatCycleDate(cycle.endsOn)}` +
+        (cycle.focus ? `, ${cycle.focus}` : "") +
+        `, ${cycle.sessions?.length ?? 0} session(s).`,
+      "",
+      next,
+      "",
+      cycle.sessions?.length
+        ? "_Nothing was counted on the trainee list. Use `/coach edit` to change anyone's counts._"
+        : "_Nothing was counted: it never ran._",
+    ].join("\n"),
+  };
 }
 
 /** The schedule announcement, for a coach to read before it goes out. */
@@ -432,6 +455,58 @@ export async function handleCycleComponent(
     }
     // Redrawn from what's stored, so the select doesn't keep showing a choice
     // that wasn't saved.
+    if (result.card) return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: result.card });
+    return json(ephemeral(`❌ ${result.reason}`));
+  }
+
+  // The close-out card answers the same way: redrawn on every tick.
+  if (action === "co" || action === "co-ok") {
+    if (!(await closeoutOn(env))) return json(ephemeral("Closing with a card is switched off."));
+    // Closing counts every trainee, which can outrun Discord's 3 seconds: the
+    // card is held, and redrawn when it's done.
+    if (action === "co-ok") {
+      ctx.waitUntil(
+        (async () => {
+          try {
+            const done = await finishCloseout(env, cycleId, extra ?? "", userId);
+            if (done.ok || done.card) {
+              await editOriginalResponse(env, interaction.application_id, interaction.token, done.ok ? done.card : (done.card as MessagePayload));
+            }
+            if (!done.ok) {
+              await followUp(env, interaction.application_id, interaction.token, {
+                content: `❌ ${done.reason}`,
+                flags: MessageFlags.EPHEMERAL,
+              } as MessagePayload);
+            }
+          } catch (err) {
+            console.error("close-out failed", cycleId, err);
+            await followUp(env, interaction.application_id, interaction.token, {
+              content: "❌ That didn't go through. Press **Close cycle** again — nobody is counted twice.",
+              flags: MessageFlags.EPHEMERAL,
+            } as MessagePayload).catch(() => undefined);
+          }
+        })(),
+      );
+      return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+    }
+    const result =
+      action === "co"
+        ? await (async () => {
+            const parsed = parseCloseoutExtra(extra ?? "");
+            if (!parsed) return { ok: false as const, reason: "That card is out of date." };
+            return setCloseoutTicks(
+              env,
+              cycleId,
+              parsed.list,
+              parsed.chunk,
+              interaction.data?.values ?? [],
+              userId,
+              shownOptions(interaction),
+            );
+          })()
+        : null;
+    if (!result) return json(ephemeral("Unhandled."));
+    if (result.ok) return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: result.card });
     if (result.card) return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: result.card });
     return json(ephemeral(`❌ ${result.reason}`));
   }

@@ -14,6 +14,7 @@ import { isEnabled } from "../config/flags";
 import { DiscordError, listGuildMembers, postToChannelByName } from "../discord/rest";
 import { splitPayload } from "../discord/split";
 import type { Env } from "../env";
+import { countPatch, type CloseOutcome } from "../cycles/closeout";
 import {
   applyEdit,
   isTraineeMember,
@@ -205,6 +206,31 @@ export async function addTrainee(
     return { ok: false, reason: `<@${id}> is already on the list.` };
   }
   return { ok: true, record };
+}
+
+/**
+ * Adds one closed cycle to a trainee's counts — once. Read fresh, and skipped
+ * if this cycle is already among the ones counted, so a second press of
+ * [Close cycle] (or a retry after a failure part-way) counts nobody twice.
+ */
+export async function countCycle(
+  env: Env,
+  discordId: string,
+  cycleId: string,
+  outcome: CloseOutcome,
+  coachId: string,
+  now = new Date(),
+): Promise<{ record: TraineeRecord; counted: boolean } | null> {
+  const record = await getTrainee(env, discordId);
+  if (!record) return null;
+  if (record.countedCycles?.includes(cycleId)) return { record, counted: false };
+  const written = await patchTrainee(env, discordId, {
+    ...countPatch(record, outcome),
+    countedCycles: [...(record.countedCycles ?? []), cycleId],
+    updatedOn: now.toISOString(),
+    updatedBy: coachId,
+  });
+  return written ? { record: written, counted: true } : null;
 }
 
 /** `/coach edit` — counts, start date or status. */
