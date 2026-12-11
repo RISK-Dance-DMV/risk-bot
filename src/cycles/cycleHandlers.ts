@@ -589,8 +589,8 @@ function datesModal(cycle: CycleRecord): unknown {
               type: ComponentType.TEXT_INPUT,
               custom_id: DATES_INPUT,
               style: TextInputStyle.PARAGRAPH,
-              label: "One per line, YYYY-MM-DD",
-              placeholder: "2027-01-02\n2027-01-09\n2027-01-16",
+              label: "One per line: date, then time if not usual",
+              placeholder: "Jan 9\nJan 16 1pm-3pm\nJan 16 13:00-15:00",
               max_length: MODAL_TEXT_LIMIT,
               required: true,
               value: (cycle.pollDates ?? []).join("\n"),
@@ -632,7 +632,7 @@ function nextDatesModal(guess: { startsOn: string; endsOn: string }): unknown {
         style: TextInputStyle.SHORT,
         label,
         value,
-        placeholder: "YYYY-MM-DD",
+        placeholder: "Jan 16, or 2027-01-16",
         min_length: 10,
         max_length: 10,
         required: true,
@@ -841,7 +841,7 @@ async function runCycleComponent(
         env.CH_COACHES_CONFIRMATION,
         pollDraftCard(result.cycle),
       );
-      return { content: `Saved ${result.cycle.pollDates?.length} date(s) — redrafted below.` };
+      return { content: `Saved ${result.cycle.pollDates?.length} option(s) — redrafted below.` };
     }
 
     case "focus": {

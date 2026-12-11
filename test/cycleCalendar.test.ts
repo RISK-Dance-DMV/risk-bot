@@ -123,7 +123,7 @@ describe("the first cycle, with nothing on record", () => {
       focus: "Isolations & Body Control",
       focusSuggested: true,
     });
-    expect(begun.cycle.pollDates?.[0]).toBe("2027-01-09");
+    expect(begun.cycle.pollDates?.[0]).toBe("2027-01-09 10:15-12:15");
     expect(pollDraftCard(begun.cycle).content).toContain("suggested");
     // The plan became the record.
     expect(await getNextPlan(env)).toBeNull();

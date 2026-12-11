@@ -141,7 +141,10 @@ export interface CycleRecord {
   pollMessageId?: string;
   pollChannelId?: string;
   pollClosesAt?: string;
-  /** Dates the poll offered, in order, so answers can be mapped back. */
+  /**
+   * What the poll offered, in order, so answers can be mapped back: each
+   * "2027-01-16 13:00-15:00", or just the date on records from older code.
+   */
   pollDates?: string[];
   /**
    * Each poll posted, when the dates took more than one (Discord's 10-answer
@@ -154,7 +157,7 @@ export interface CycleRecord {
    * dates] can open a prefilled modal inside the 3s a modal has to answer in —
    * fetching voters per answer would never make it.
    */
-  pollResults?: { date: string; names: string[]; ids?: string[]; unread?: boolean }[];
+  pollResults?: { date: string; start?: string; end?: string; names: string[]; ids?: string[]; unread?: boolean }[];
   /** The block this cycle would occupy, before the schedule narrows it. */
   proposedStartsOn?: string;
   proposedEndsOn?: string;
@@ -253,6 +256,154 @@ export function saturdaysBetween(startsOn: string, endsOn: string): string[] {
     cursor.setUTCDate(cursor.getUTCDate() + 7);
   }
   return out;
+}
+
+// ------------------------------------------------ dates and times as typed
+
+/** Said wherever a date didn't read, so the way out is always on screen. */
+export const DATE_EXAMPLES = "Try `Jan 16`, `16 Jan`, `1/16` or `2027-01-16`.";
+
+const MONTH_PREFIXES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** Jan, jan., January, Sept: any word that starts with a month's first three letters. */
+function monthFrom(word: string): number | null {
+  const w = word.toLowerCase().replace(/\.$/, "");
+  if (w.length < 3 || !/^[a-z]+$/.test(w)) return null;
+  const i = MONTH_PREFIXES.findIndex((m) => w.startsWith(m));
+  return i >= 0 ? i : null;
+}
+
+function realDate(year: number, month: number, day: number): string | null {
+  const date = new Date(Date.UTC(year, month, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month || date.getUTCDate() !== day) return null;
+  return isoDate(date);
+}
+
+/**
+ * A date as a coach types it: 2027-01-16, Jan 16, January 16 2027, 16 Jan,
+ * 1/16 or 1/16/27 (month first), with or without a weekday in front. With no
+ * year, the next time that date comes round — counted from two months back,
+ * so a cycle that started recently still reads as this year's.
+ */
+export function readDate(text: string, today = new Date()): string | null {
+  const t = text
+    .trim()
+    .replace(/^(sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?,?\s+/i, "")
+    .replace(/(\d)(st|nd|rd|th)\b/gi, "$1")
+    .replace(/,/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  let year: number | null = null;
+  let month: number | null = null;
+  let day: number | null = null;
+  let m: RegExpMatchArray | null;
+  if ((m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/))) {
+    return realDate(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  } else if ((m = t.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{2}|\d{4}))?$/))) {
+    month = Number(m[1]) - 1;
+    day = Number(m[2]);
+    if (m[3]) year = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+  } else if ((m = t.match(/^([a-z.]+) (\d{1,2})(?: (\d{4}))?$/i))) {
+    month = monthFrom(m[1] as string);
+    day = Number(m[2]);
+    if (m[3]) year = Number(m[3]);
+  } else if ((m = t.match(/^(\d{1,2}) ([a-z.]+)(?: (\d{4}))?$/i))) {
+    month = monthFrom(m[2] as string);
+    day = Number(m[1]);
+    if (m[3]) year = Number(m[3]);
+  }
+  if (month === null || day === null || month < 0 || month > 11) return null;
+  if (year !== null) return realDate(year, month, day);
+
+  const from = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()) - 60 * DAY);
+  for (const y of [from.getUTCFullYear(), from.getUTCFullYear() + 1]) {
+    const iso = realDate(y, month, day);
+    if (iso && (parseIsoDate(iso) as Date) >= from) return iso;
+  }
+  // 29 Feb with no leap year coming: say so rather than guess.
+  return null;
+}
+
+/** "13:00", "1pm", "1:30 pm" → "13:00". No am/pm means the 24-hour clock. */
+function readClock(text: string, suffix?: string): string | null {
+  const m = text.trim().match(/^(\d{1,2})(?::(\d{2}))?\s*([ap])?\.?m?\.?$/i);
+  if (!m) return null;
+  let hour = Number(m[1]);
+  const minute = m[2] ? Number(m[2]) : 0;
+  const half = (m[3] ?? suffix ?? "").toLowerCase();
+  if (minute > 59) return null;
+  if (half) {
+    if (hour < 1 || hour > 12) return null;
+    hour = (hour % 12) + (half === "p" ? 12 : 0);
+  } else if (hour > 23) return null;
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
+
+const HALF = /([ap])\.?m?\.?\s*$/i;
+
+/**
+ * "13:00-15:00", "1pm-3pm", "1-3pm" (the pm carries back, unless that would
+ * put the start after the end: "11-1pm" is 11am to 1pm).
+ */
+export function readTimeRange(text: string): { start: string; end: string } | { error: string } {
+  const parts = text.split(/\s*(?:-|–|—|\bto\b)\s*/i);
+  if (parts.length !== 2) return { error: `\`${text}\` isn't a time range. Try \`13:00-15:00\` or \`1pm-3pm\`.` };
+  const [a, b] = parts as [string, string];
+  const end = readClock(b);
+  const endHalf = b.match(HALF)?.[1];
+  let start = readClock(a);
+  if (start && endHalf && !HALF.test(a)) {
+    const carried = readClock(a, endHalf);
+    if (carried && end && carried < end) start = carried;
+  }
+  if (!start || !end) return { error: `\`${text}\` isn't a time range. Try \`13:00-15:00\` or \`1pm-3pm\`.` };
+  if (end <= start) return { error: `\`${text}\` ends before it starts.` };
+  // No am/pm is the 24-hour clock, so 1:00 is 1 in the morning. Nobody
+  // practises then; it's a missing pm.
+  if (start < "06:00") {
+    return { error: `\`${text}\` starts at ${start}, in the night. Write \`1pm\` or \`13:00\` for the afternoon.` };
+  }
+  return { start, end };
+}
+
+/**
+ * One poll option: a date, then its time if it isn't the usual. Stored as
+ * "2027-01-16 13:00-15:00". Records from older code hold just the date, which
+ * reads as the usual time but is shown, as it always was, without one.
+ */
+export function pollOption(date: string, start: string, end: string): string {
+  return `${date} ${start}-${end}`;
+}
+
+export function splitPollOption(option: string): { date: string; start: string; end: string; timed: boolean } {
+  const m = option.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})-(\d{2}:\d{2})$/);
+  if (m) return { date: m[1] as string, start: m[2] as string, end: m[3] as string, timed: true };
+  return { date: option, start: DEFAULT_SESSION_START, end: DEFAULT_SESSION_END, timed: false };
+}
+
+/** "Sat 16 Jan · 13:00–15:00" — what trainees see as a poll answer. */
+export function formatPollOption(option: string): string {
+  const o = splitPollOption(option);
+  return o.timed ? `${formatCycleDate(o.date)} · ${o.start}–${o.end}` : formatCycleDate(o.date);
+}
+
+/** A line of the Edit dates form, as a poll option, or why it isn't one. */
+export function readPollLine(line: string, today = new Date()): { option: string } | { error: string } {
+  const whole = readDate(line, today);
+  if (whole) return { option: pollOption(whole, DEFAULT_SESSION_START, DEFAULT_SESSION_END) };
+
+  const range = line.match(
+    /(\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m?\.?)?)\s*(?:-|–|—|\bto\b)\s*(\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m?\.?)?)\s*$/i,
+  );
+  if (!range || range.index === undefined || range.index === 0) {
+    return { error: `\`${line}\` isn't a date I can read. ${DATE_EXAMPLES}` };
+  }
+  const date = readDate(line.slice(0, range.index), today);
+  if (!date) return { error: `\`${line.slice(0, range.index).trim()}\` isn't a date I can read. ${DATE_EXAMPLES}` };
+  const times = readTimeRange(range[0].trim());
+  if ("error" in times) return times;
+  return { option: pollOption(date, times.start, times.end) };
 }
 
 /** "Sat 12 Sep" — a label, not an instant, so no timezone is involved. */
@@ -396,12 +547,18 @@ export type CycleDatesResult =
   | { ok: false; reason: string };
 
 /** The bootstrap command's input, checked rather than trusted. */
-export function validateCycleDates(startsOn: string, endsOn: string): CycleDatesResult {
-  const start = parseIsoDate(startsOn.trim());
-  const end = parseIsoDate(endsOn.trim());
+export function validateCycleDates(startsOn: string, endsOn: string, today = new Date()): CycleDatesResult {
+  const startIso = readDate(startsOn, today);
+  const start = startIso ? parseIsoDate(startIso) : null;
+  // A yearless end that would land before the start means the next year's.
+  let endIso = readDate(endsOn, today);
+  if (endIso && startIso && endIso <= startIso && !/\d{4}/.test(endsOn)) {
+    endIso = `${Number(endIso.slice(0, 4)) + 1}${endIso.slice(4)}`;
+  }
+  const end = endIso ? parseIsoDate(endIso) : null;
 
-  if (!start) return { ok: false, reason: "Start date must be YYYY-MM-DD." };
-  if (!end) return { ok: false, reason: "End date must be YYYY-MM-DD." };
+  if (!start) return { ok: false, reason: `\`${startsOn.trim()}\` isn't a date I can read. ${DATE_EXAMPLES}` };
+  if (!end) return { ok: false, reason: `\`${endsOn.trim()}\` isn't a date I can read. ${DATE_EXAMPLES}` };
   if (end <= start) return { ok: false, reason: "The end has to come after the start." };
 
   const days = (end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000);

@@ -294,13 +294,13 @@ export const CYCLE_COMMAND = {
         {
           type: ApplicationCommandOptionType.STRING,
           name: "starts",
-          description: "First day, YYYY-MM-DD",
+          description: "First day, e.g. Jan 16 or 2027-01-16",
           required: true,
         },
         {
           type: ApplicationCommandOptionType.STRING,
           name: "ends",
-          description: "Last day, YYYY-MM-DD",
+          description: "Last day, e.g. Mar 13 or 2027-03-13",
           required: true,
         },
         {
@@ -338,13 +338,13 @@ export const CYCLE_COMMAND = {
         {
           type: ApplicationCommandOptionType.STRING,
           name: "starts",
-          description: "First day, YYYY-MM-DD",
+          description: "First day, e.g. Jan 16 or 2027-01-16",
           required: true,
         },
         {
           type: ApplicationCommandOptionType.STRING,
           name: "ends",
-          description: "Last day, YYYY-MM-DD",
+          description: "Last day, e.g. Mar 13 or 2027-03-13",
           required: true,
         },
       ],
@@ -380,13 +380,13 @@ export const CYCLE_COMMAND = {
         {
           type: ApplicationCommandOptionType.STRING,
           name: "starts",
-          description: "First day of the cycle, if it starts before the first practice",
+          description: "First day of the cycle, if before the first practice — e.g. Jan 16",
           required: false,
         },
         {
           type: ApplicationCommandOptionType.STRING,
           name: "ends",
-          description: "Last day of the cycle, if it runs past the last practice",
+          description: "Last day of the cycle, if after the last practice — e.g. Mar 13",
           required: false,
         },
       ],
