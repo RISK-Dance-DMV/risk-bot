@@ -27,7 +27,8 @@ import {
 import type { Env } from "../env";
 import { currentAudition, reopenAudition } from "./auditionFlow";
 import { rosterText, traineeLine, type MemberLike } from "./roster";
-import { addTrainee, editTrainee, listTrainees } from "./rosterFlow";
+import { addTrainee, editTrainee, getTrainee, listTrainees, patchTrainee } from "./rosterFlow";
+import { postGraduationCard } from "./graduationFlow";
 
 /**
  * The feature each subcommand sits behind. A new subcommand has to be added
@@ -175,6 +176,12 @@ async function runSubcommand(
       return raw === "" ? undefined : Number(raw);
     };
     const text = (name: string) => option(interaction, name) || undefined;
+    const graduation = await isEnabled(env, "graduation");
+    const before = await getTrainee(env, option(interaction, "trainee"));
+    // Graduates don't come back to training.
+    if (graduation && before?.status === "graduated" && text("status") === "active") {
+      return { content: `❌ <@${before.discordId}> has graduated, and graduates don't go back to training.` };
+    }
     const result = await editTrainee(
       env,
       option(interaction, "trainee"),
@@ -187,11 +194,18 @@ async function runSubcommand(
       },
       coachId,
     );
-    return {
-      content: result.ok
-        ? `✏️ Updated (${result.record.status}):\n${traineeLine(result.record)}`
-        : `❌ ${result.reason}`,
-    };
+    if (!result.ok) return { content: `❌ ${result.reason}` };
+    // Newly graduated by a coach: the card that tells them, once read.
+    if (graduation && result.record.status === "graduated" && before?.status !== "graduated") {
+      const marked = await patchTrainee(env, result.record.discordId, { graduatedOn: new Date().toISOString() });
+      if (marked && !marked.graduationCardMessageId) await postGraduationCard(env, marked);
+      return {
+        content:
+          `✏️ Updated (graduated):\n${traineeLine(result.record)}\n` +
+          `🎓 Their graduation card is in #${env.CH_COACHES_CONFIRMATION}: **Review & send** changes their roles and tells them.`,
+      };
+    }
+    return { content: `✏️ Updated (${result.record.status}):\n${traineeLine(result.record)}` };
   }
 
   return { content: "Unhandled subcommand." };

@@ -591,3 +591,30 @@ describe("random sequences through closing", () => {
     }
   });
 });
+
+describe("graduate buttons on the closed card", () => {
+  it("only with graduation on, only for people still training who reached five", async () => {
+    env.store.set("config:features.graduation", "true");
+    await running(env);
+    await postCloseout(env, ID);
+    const card = await press(`cyc|co|${ID}|c~0`, ["1001", "1002"]);
+    const closed = await pressClose(buttonOf(card.data));
+    const buttons = JSON.stringify(closed.edited?.components ?? []);
+    expect(buttons).toContain("grad|go|1001");
+    expect(buttons).toContain("Graduate Mimi");
+    expect(buttons).not.toContain("grad|go|1002");
+
+    // Once graduated, the button goes on the next redraw.
+    env.store.set("trainee:rec:1001", JSON.stringify({ ...(await getTrainee(env, "1001")), status: "graduated" }));
+    const redraw = await press(`cyc|co|${ID}|c~0`, ["1001"]);
+    expect(JSON.stringify(redraw.data.components ?? [])).not.toContain("grad|go|");
+  });
+
+  it("no buttons while graduation is off", async () => {
+    await running(env);
+    await postCloseout(env, ID);
+    const card = await press(`cyc|co|${ID}|c~0`, ["1001"]);
+    const closed = await pressClose(buttonOf(card.data));
+    expect(closed.edited?.components).toEqual([]);
+  });
+});

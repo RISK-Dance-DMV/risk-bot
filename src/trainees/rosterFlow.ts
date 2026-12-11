@@ -15,6 +15,7 @@ import { DiscordError, listGuildMembers, postToChannelByName } from "../discord/
 import { splitPayload } from "../discord/split";
 import type { Env } from "../env";
 import { countPatch, type CloseOutcome } from "../cycles/closeout";
+import { postGraduationCard } from "./graduationFlow";
 import {
   applyEdit,
   isTraineeMember,
@@ -54,7 +55,7 @@ export async function listTrainees(env: Env): Promise<TraineeRecord[]> {
  * Lays `patch` onto the record as it is now. An `undefined` in the patch
  * removes that field. Returns the record as written, or null if it's gone.
  */
-async function patchTrainee(
+export async function patchTrainee(
   env: Env,
   discordId: string,
   patch: Partial<TraineeRecord>,
@@ -159,6 +160,18 @@ export async function runTraineeSync(env: Env, now = new Date()): Promise<SyncRe
   for (const record of plan.added) if (await createTrainee(env, record)) added.push(record);
   for (const change of [...plan.graduated, ...plan.missing, ...plan.returned, ...plan.renamed]) {
     await patchTrainee(env, change.record.discordId, change.patch);
+  }
+  // Auditioned into both Hearts and Spades: a graduation card like any other,
+  // so they get the Graduate role and a message once a coach has read it.
+  if (plan.graduated.length && (await isEnabled(env, "graduation"))) {
+    for (const g of plan.graduated) {
+      try {
+        const marked = await patchTrainee(env, g.record.discordId, { graduatedOn: stamp });
+        if (marked && !marked.graduationCardMessageId) await postGraduationCard(env, marked);
+      } catch (err) {
+        console.error("couldn't post the graduation card", g.record.discordId, err);
+      }
+    }
   }
 
   const note = syncNote({ ...plan, added });

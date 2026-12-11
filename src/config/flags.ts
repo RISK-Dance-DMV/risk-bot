@@ -18,6 +18,7 @@ export type Flag =
   | "trainee_list"
   | "attendance"
   | "cycle_closeout"
+  | "graduation"
   | "auditions"
   | "quiet_pings"
   | "simulate_votes"
@@ -69,6 +70,12 @@ const DEFAULTS: Record<Flag, boolean> = {
    * Needs trainee_program on.
    */
   cycle_closeout: false,
+  /**
+   * Graduation: a card with Review & send for each graduate, which takes the
+   * Club role off, gives the Graduate role in the community server and DMs
+   * them. Off, graduating only changes the trainee list, as before.
+   */
+  graduation: false,
   auditions: false,
   /**
    * Test-only. Puts two buttons on a trainee review card that cast every

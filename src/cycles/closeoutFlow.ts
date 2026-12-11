@@ -16,6 +16,7 @@ import type { Env } from "../env";
 import type { TraineeRecord } from "../trainees/roster";
 import { countCycle, listTrainees } from "../trainees/rosterFlow";
 import { auditionsForCycle } from "../trainees/auditionFlow";
+import { graduateButtons } from "../trainees/graduation";
 import { PER_SELECT } from "./attendance";
 import { listAttendance } from "./attendanceFlow";
 import {
@@ -94,7 +95,17 @@ async function drawCard(
     listAttendance(env, cycle.cycleId),
     auditionsForCycle(env, cycle.cycleId),
   ]);
-  return closeoutCard(cycle, co, people, summarizeAttendance(cycle, records), { ...opts, auditions });
+  // Closed: a [Graduate …] button for each person who reached five and is
+  // still training, while graduation is switched on.
+  const closedComponents =
+    co.closedAt && co.reachedFiveIds?.length && (await isEnabled(env, "graduation"))
+      ? graduateButtons(people.filter((p) => co.reachedFiveIds?.includes(p.discordId) && p.status === "active"))
+      : undefined;
+  return closeoutCard(cycle, co, people, summarizeAttendance(cycle, records), {
+    ...opts,
+    auditions,
+    ...(closedComponents ? { closedComponents } : {}),
+  });
 }
 
 /** Whether `/cycle close` should open the card rather than close outright. */
@@ -304,6 +315,7 @@ export async function finishCloseout(
   try {
     const counted: Record<string, CloseOutcome> = {};
     const reachedFive: string[] = [];
+    const reachedFiveIds: string[] = [];
     const outcomeFor = (id: string) => co.counted?.[id] ?? outcomeOf(co, id);
     // In parallel: each is a different trainee's record.
     const results = await Promise.all(
@@ -316,6 +328,7 @@ export async function finishCloseout(
       counted[p.discordId] = outcome;
       if (outcome === "completed" && res.record.cyclesCompleted === CYCLES_TO_GRADUATE) {
         reachedFive.push(res.record.name);
+        reachedFiveIds.push(res.record.discordId);
       }
     });
 
@@ -327,6 +340,7 @@ export async function finishCloseout(
       closedAt: co.closedAt ?? now.toISOString(),
       counted,
       reachedFive,
+      reachedFiveIds,
     };
     await putCloseout(env, final);
 

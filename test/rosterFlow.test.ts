@@ -283,3 +283,54 @@ describe("random order: the morning check never undoes a coach", () => {
     }
   });
 });
+
+describe("graduation cards, with graduation switched on", () => {
+  const on = { "config:features.graduation": "true" };
+
+  it("the morning check puts up a card for someone in both Hearts and Spades", async () => {
+    const env = makeEnv(on);
+    rest.members = [member("7", [R.club])];
+    await runTraineeSync(env);
+    rest.posts = [];
+    rest.members = [member("7", [R.club, R.hearts, R.spades])];
+    await runTraineeSync(env);
+    expect(await getTrainee(env, "7")).toMatchObject({ status: "graduated", graduatedBecause: "auditioned-out" });
+    expect(rest.posts.some((p) => p.includes("graduated — "))).toBe(true);
+    // The next morning doesn't put up another.
+    const before = rest.posts.length;
+    await runTraineeSync(env);
+    expect(rest.posts.slice(before).some((p) => p.includes("graduated — "))).toBe(false);
+  });
+
+  it("puts up no card while graduation is off", async () => {
+    const env = makeEnv();
+    rest.members = [member("7", [R.club])];
+    await runTraineeSync(env);
+    rest.posts = [];
+    rest.members = [member("7", [R.club, R.hearts, R.spades])];
+    await runTraineeSync(env);
+    expect(rest.posts.some((p) => p.includes("graduated — "))).toBe(false);
+  });
+
+  it("/coach edit to graduated puts up the card; back to active is refused", async () => {
+    const env = makeEnv(on);
+    rest.members = [member("7", [R.club])];
+    await runTraineeSync(env);
+    rest.posts = [];
+    expect(await coach(env, command("edit", { trainee: "7", status: "graduated" }))).toMatch(/Review & send/);
+    expect(rest.posts.filter((p) => p.includes("graduated — "))).toHaveLength(1);
+    expect(await getTrainee(env, "7")).toMatchObject({ status: "graduated", graduationCardMessageId: "m" });
+
+    expect(await coach(env, command("edit", { trainee: "7", status: "active" }))).toMatch(/don't go back to training/);
+    expect(await getTrainee(env, "7")).toMatchObject({ status: "graduated" });
+  });
+
+  it("while graduation is off, a coach can still undo a graduation", async () => {
+    const env = makeEnv();
+    rest.members = [member("7", [R.club])];
+    await runTraineeSync(env);
+    await coach(env, command("edit", { trainee: "7", status: "graduated" }));
+    await coach(env, command("edit", { trainee: "7", status: "active" }));
+    expect(await getTrainee(env, "7")).toMatchObject({ status: "active" });
+  });
+});
