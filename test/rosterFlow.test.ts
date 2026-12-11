@@ -333,4 +333,35 @@ describe("graduation cards, with graduation switched on", () => {
     await coach(env, command("edit", { trainee: "7", status: "active" }));
     expect(await getTrainee(env, "7")).toMatchObject({ status: "active" });
   });
+
+  it("a card that never went up is tried again the next morning", async () => {
+    const env = makeEnv(on);
+    env.store.set(
+      "trainee:rec:7",
+      JSON.stringify({
+        discordId: "7", name: "Tay", startedOn: "2025-01-01", cyclesCompleted: 5, cyclesSkipped: 0,
+        excusedSkips: 0, status: "graduated", graduatedBecause: "cycles", graduatedOn: "2027-01-01T00:00:00Z",
+        addedOn: "x", addedBy: "sync",
+      }),
+    );
+    rest.members = [member("7", [R.club])];
+    await runTraineeSync(env);
+    expect(rest.posts.filter((p) => p.includes("graduated — "))).toHaveLength(1);
+    await runTraineeSync(env);
+    expect(rest.posts.filter((p) => p.includes("graduated — "))).toHaveLength(1);
+  });
+
+  it("someone graduated before cards existed gets one when a coach sets graduated again", async () => {
+    const env = makeEnv();
+    rest.members = [member("7", [R.club])];
+    await runTraineeSync(env);
+    await coach(env, command("edit", { trainee: "7", status: "graduated" }));
+    env.store.set("config:features.graduation", "true");
+    rest.posts = [];
+    // Switching on alone doesn't flood the channel with old graduates.
+    await runTraineeSync(env);
+    expect(rest.posts.some((p) => p.includes("graduated — "))).toBe(false);
+    expect(await coach(env, command("edit", { trainee: "7", status: "graduated" }))).toMatch(/Review & send/);
+    expect(rest.posts.filter((p) => p.includes("graduated — "))).toHaveLength(1);
+  });
 });

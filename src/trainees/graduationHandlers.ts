@@ -80,7 +80,8 @@ async function handle(
           const res = await sendGraduation(env, discordId, body, extra ?? "", userId);
           payload = {
             content: res.ok
-              ? `🎓 Sent. <@${discordId}> has the Graduate role, the Club role is off, and they've been told.`
+              ? `🎓 Sent. <@${discordId}> has the Graduate role, the Club role is off, and they've been told.` +
+                (res.note ? `\n⚠️ ${res.note}` : "")
               : `❌ ${res.reason}`,
           };
         }

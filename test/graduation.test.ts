@@ -242,6 +242,70 @@ describe("Review & send", () => {
   });
 });
 
+describe("found in review", () => {
+  it("a refused save after the DM still reports it sent, and says not to press again", async () => {
+    vi.useFakeTimers();
+    try {
+      const record = await graduateAndRead();
+      const put = env.KV.put;
+      env.KV.put = (async (k: string, v: string) => {
+        if (discord.state.dms.length && k === `trainee:rec:${MIA}`) throw new Error("KV 429");
+        return put(k, v);
+      }) as typeof env.KV.put;
+      const pending = sendGraduation(env, MIA, "Hi", graduationDigest(record), COACH);
+      await vi.runAllTimersAsync();
+      const res = await pending;
+      expect(res).toMatchObject({ ok: true, note: expect.stringContaining("Don't press Review & send again") });
+      expect(discord.state.dms).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a save refused once, straight after the DM, is tried again and lands", async () => {
+    vi.useFakeTimers();
+    try {
+      const record = await graduateAndRead();
+      const put = env.KV.put;
+      let refuse = 0;
+      env.KV.put = (async (k: string, v: string) => {
+        if (k === `trainee:rec:${MIA}` && discord.state.dms.length && refuse++ === 0) throw new Error("KV 429");
+        return put(k, v);
+      }) as typeof env.KV.put;
+      const pending = sendGraduation(env, MIA, "Hi", graduationDigest(record), COACH);
+      await vi.runAllTimersAsync();
+      expect((await pending).ok).toBe(true);
+      expect(await getTrainee(env, MIA)).toMatchObject({ graduationSentBy: COACH });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("without the Club role set up, nothing changes and nothing is sent", async () => {
+    env.store.delete("config:role.clubs");
+    const record = await graduateAndRead();
+    const res = await sendGraduation(env, MIA, "Hi", graduationDigest(record), COACH);
+    expect(res).toMatchObject({ ok: false, reason: expect.stringContaining("config:role.clubs") });
+    expect(roles("community").has(GRADUATE)).toBe(false);
+    expect(discord.state.dms).toHaveLength(0);
+  });
+
+  it("a second press while the first is still posting puts up one card", async () => {
+    const first = graduate(env, MIA, "cycles", COACH);
+    await new Promise((r) => setTimeout(r, 0));
+    const second = graduate(env, MIA, "cycles", COACH);
+    await Promise.all([first, second]);
+    expect(discord.state.posts).toHaveLength(1);
+  });
+
+  it("someone graduated before cards existed gets one when Graduate is pressed", async () => {
+    put(env, trainee({ status: "graduated", graduatedBecause: "coach" }));
+    expect((await graduate(env, MIA, "cycles", COACH)).ok).toBe(true);
+    expect(discord.state.posts).toHaveLength(1);
+    expect(await getTrainee(env, MIA)).toMatchObject({ graduatedBecause: "coach", graduatedOn: expect.any(String) });
+  });
+});
+
 describe("the close-out card", () => {
   it("leaves a Graduate button for each person who reached five", () => {
     const cycle = { cycleId: "c1", name: "JAN", startsOn: "2027-01-01", endsOn: "2027-03-01", status: "closed", sessions: [] } as CycleRecord;

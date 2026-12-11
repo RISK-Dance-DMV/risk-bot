@@ -13,6 +13,7 @@
  *   add      someone with the Club role, straight away       (trainee_list)
  *   edit     a trainee's counts, start date or status        (trainee_list)
  */
+import { withRetry } from "../auditions/send";
 import { getCoachRoleId, getDirectorIds, isCoach } from "../config/directors";
 import { isEnabled, type Flag } from "../config/flags";
 import { ephemeral, json } from "../discord/respond";
@@ -193,12 +194,16 @@ async function runSubcommand(
         status: text("status"),
       },
       coachId,
+      new Date(),
+      { stampGraduation: graduation },
     );
     if (!result.ok) return { content: `❌ ${result.reason}` };
-    // Newly graduated by a coach: the card that tells them, once read.
-    if (graduation && result.record.status === "graduated" && before?.status !== "graduated") {
-      const marked = await patchTrainee(env, result.record.discordId, { graduatedOn: new Date().toISOString() });
-      if (marked && !marked.graduationCardMessageId) await postGraduationCard(env, marked);
+    // Graduated by a coach — or set to graduated again, for someone graduated
+    // before cards existed: the card that tells them, once read.
+    if (graduation && result.record.status === "graduated" && !result.record.graduationCardMessageId) {
+      const id = result.record.discordId;
+      if (!result.record.graduatedOn) await withRetry(() => patchTrainee(env, id, { graduatedOn: new Date().toISOString() }));
+      await postGraduationCard(env, id);
       return {
         content:
           `✏️ Updated (graduated):\n${traineeLine(result.record)}\n` +

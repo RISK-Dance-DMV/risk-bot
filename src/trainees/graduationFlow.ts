@@ -7,7 +7,7 @@
  * landed is the worse of the two failures. Every step can be retried: adding
  * and removing a role are safe to repeat, and the DM is stamped once sent.
  */
-import { oneSendAtATime, readBackStale } from "../auditions/send";
+import { oneSendAtATime, readBackStale, withRetry } from "../auditions/send";
 import { getGraduateRoleId, getSubunitRoleId } from "../config/directors";
 import { addRole, editMessage, postToChannelByName, removeRole, sendDirectMessage } from "../discord/rest";
 import type { MessagePayload } from "../discord/types";
@@ -20,20 +20,27 @@ export type GraduationResult =
   | { ok: true; record: TraineeRecord; note?: string }
   | { ok: false; reason: string };
 
-/** Posts (or reposts) the coaches' card for someone already marked graduated. */
-export async function postGraduationCard(env: Env, record: TraineeRecord): Promise<TraineeRecord> {
-  const posted = await postToChannelByName(
-    env,
-    env.GUILD_DANCE_ID,
-    env.CH_COACHES_CONFIRMATION,
-    graduationCard(record),
-  );
-  return (
-    (await patchTrainee(env, record.discordId, {
-      graduationCardChannelId: posted.channelId,
-      graduationCardMessageId: posted.id,
-    })) ?? record
-  );
+/**
+ * Puts up the coaches' card for someone marked graduated, unless they have one.
+ * One at a time per person, read fresh, so a double-tap or the morning check
+ * landing alongside a coach's press doesn't post two. The card's ids are saved
+ * with retries: KV refuses a second write to a record within about a second,
+ * and this save follows the one that marked them graduated.
+ */
+export async function postGraduationCard(env: Env, discordId: string): Promise<TraineeRecord | null> {
+  return oneSendAtATime(env, `grad-card:${discordId}`, null, async () => {
+    const fresh = await getTrainee(env, discordId);
+    if (!fresh || fresh.status !== "graduated" || fresh.graduationCardMessageId) return fresh;
+    const posted = await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_COACHES_CONFIRMATION, graduationCard(fresh));
+    return (
+      (await withRetry(() =>
+        patchTrainee(env, discordId, {
+          graduationCardChannelId: posted.channelId,
+          graduationCardMessageId: posted.id,
+        }),
+      )) ?? fresh
+    );
+  });
 }
 
 /**
@@ -55,19 +62,30 @@ export async function graduate(
   }
 
   const marked =
-    record.status === "graduated"
+    record.status === "graduated" && record.graduatedOn
       ? record
-      : await patchTrainee(env, discordId, {
-          status: "graduated",
-          graduatedBecause: because,
-          graduatedOn: now.toISOString(),
-          keepTraining: undefined,
-          updatedOn: now.toISOString(),
-          updatedBy: coachId,
-        });
+      : await withRetry(() =>
+          patchTrainee(
+            env,
+            discordId,
+            record.status === "graduated"
+              ? { graduatedOn: now.toISOString() }
+              : {
+                  status: "graduated",
+                  graduatedBecause: because,
+                  graduatedOn: now.toISOString(),
+                  keepTraining: undefined,
+                  updatedOn: now.toISOString(),
+                  updatedBy: coachId,
+                },
+          ),
+        );
   if (!marked) return { ok: false, reason: "That record has just gone — try again." };
-  const withDate = marked.graduatedOn ? marked : ((await patchTrainee(env, discordId, { graduatedOn: now.toISOString() })) ?? marked);
-  return { ok: true, record: await postGraduationCard(env, withDate) };
+  const carded = await postGraduationCard(env, discordId);
+  if (!carded?.graduationCardMessageId) {
+    return { ok: false, reason: "Another press is putting their card up right now — it'll be there in a moment." };
+  }
+  return { ok: true, record: carded };
 }
 
 /** What Review & send opens on, or why it can't. */
@@ -110,6 +128,12 @@ export async function sendGraduation(
       if (!body.trim()) return { ok: false, reason: "The message is empty — nothing was sent." };
 
       const [clubId, graduateId] = await Promise.all([getSubunitRoleId(env, "Clubs"), getGraduateRoleId(env)]);
+      if (!clubId) {
+        return {
+          ok: false,
+          reason: "The Club role isn't set up: `config:role.clubs` needs its ID. Nothing was sent.",
+        };
+      }
       if (!graduateId) {
         return {
           ok: false,
@@ -128,32 +152,51 @@ export async function sendGraduation(
             "They may not be in that server, or the bot's role sits below Graduate. Nothing was sent.",
         };
       }
-      if (clubId) {
-        try {
-          await removeRole(env, env.GUILD_DANCE_ID, discordId, clubId);
-        } catch (err) {
-          return {
-            ok: false,
-            reason:
-              `They have the Graduate role, but the Club role wouldn't come off: ${err instanceof Error ? err.message : String(err)}. ` +
-              "Nothing was sent. Press Review & send again once it's fixed.",
-          };
-        }
+      try {
+        await removeRole(env, env.GUILD_DANCE_ID, discordId, clubId);
+      } catch (err) {
+        return {
+          ok: false,
+          reason:
+            `They have the Graduate role, but the Club role wouldn't come off: ${err instanceof Error ? err.message : String(err)}. ` +
+            "Nothing was sent. Press Review & send again once it's fixed.",
+        };
       }
-      const rolesDone = (await patchTrainee(env, discordId, { graduationRolesAt: now.toISOString() })) ?? record;
 
+      // Nothing is saved between the roles and the DM: the save straight after
+      // the DM must not be the second write to this record in a second.
       const delivered = await sendDirectMessage(env, discordId, { content: body, allowed_mentions: { parse: [] } });
       if (!delivered) {
-        const card = graduationCard(rolesDone, "Their DMs are closed, so the message didn't go. Tell them yourself, or press Review & send to try again.");
+        const rolesDone =
+          (await withRetry(() => patchTrainee(env, discordId, { graduationRolesAt: now.toISOString() }))) ?? record;
+        const card = graduationCard(
+          rolesDone,
+          "Their DMs are closed, or Discord refused part of the message, so it may not have gone. Tell them yourself, or press Review & send to try again.",
+        );
         await redraw(env, rolesDone, card);
-        return { ok: false, reason: "Roles done, but their DMs are closed — the message didn't go.", card };
+        return { ok: false, reason: "Roles done, but the DM didn't go — their DMs may be closed.", card };
       }
 
-      const sent =
-        (await patchTrainee(env, discordId, {
-          graduationSentAt: now.toISOString(),
-          graduationSentBy: coachId,
-        })) ?? rolesDone;
+      // The DM has gone. From here nothing may report a failure, or a coach
+      // would press again and they'd get it twice.
+      let sent: TraineeRecord;
+      try {
+        sent =
+          (await withRetry(() =>
+            patchTrainee(env, discordId, {
+              graduationSentAt: now.toISOString(),
+              graduationSentBy: coachId,
+              graduationRolesAt: now.toISOString(),
+            }),
+          )) ?? record;
+      } catch (err) {
+        console.error("graduation DM sent, but couldn't save that it was", discordId, err);
+        return {
+          ok: true,
+          record,
+          note: "The DM went, but the bot couldn't record it. Don't press Review & send again — the card may still show the button.",
+        };
+      }
       const card = graduationCard(sent);
       await redraw(env, sent, card);
       return { ok: true, record: sent, card };
