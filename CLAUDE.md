@@ -32,7 +32,9 @@ the process works.
 - **Deploys are automatic.** Every push to `main` runs typecheck, tests and
   `wrangler deploy` (`.github/workflows/deploy.yml`). Daily jobs: applications
   and trainees 13:20 UTC, Diamonds and drafts 13:40 UTC (GitHub often runs
-  them late).
+  them late). One Cloudflare timer runs every 15 minutes (`[triggers]` in
+  `wrangler.toml`, `scheduled` in `src/index.ts`): only the attendance
+  checklist, which must follow a session's end closely.
 - **Slash commands are GUILD commands, never global.** After changing a
   definition in `src/commands/definitions.ts`, re-register by dispatching the
   deploy workflow with `register=true`:
@@ -47,7 +49,7 @@ the process works.
 | Applications | `src/applications/`, `src/drafts/`, `src/email/` |
 | Trainee auditions (`/clubs`, and `/coach reopen`) | `src/trainees/` |
 | Trainee list (morning check, `/coach list` · `add` · `edit`) | `src/trainees/roster.ts` (rules) · `rosterFlow.ts` · `coachHandlers.ts` |
-| Training cycles: dates and next cycle (`cycle.ts`, `cycleFlow.ts`) · what trainees see about the schedule (`announce.ts`) · `/cycle` (`cycleHandlers.ts`) | `src/cycles/` |
+| Training cycles: dates and next cycle (`cycle.ts`, `cycleFlow.ts`) · what trainees see about the schedule (`announce.ts`) · attendance checklist (`attendance.ts` rules, `attendanceFlow.ts`) · `/cycle` (`cycleHandlers.ts`) | `src/cycles/` |
 | Diamonds: rules (pure) · flow (does things) · cards/messages · buttons and commands | `src/diamonds/audition.ts` · `flow.ts` · `card.ts` · `handlers.ts` |
 | Shared by trainees and Diamonds: asking for time, read-back digest and one-send-at-a-time, the Review & send form | `src/auditions/extensions.ts`, `send.ts`, `sendForm.ts` |
 | A card with a thread under it | `src/discord/cards.ts` |

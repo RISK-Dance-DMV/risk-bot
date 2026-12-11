@@ -28,6 +28,8 @@ import {
 import type { Env } from "../env";
 import { bookableSessions, costEstimate, formatMoney } from "./booking";
 import { placeOf } from "./announce";
+import { parseTickExtra } from "./attendance";
+import { confirmAttendance, setTicks } from "./attendanceFlow";
 import {
   DEFAULT_SESSION_END,
   DEFAULT_SESSION_START,
@@ -401,6 +403,24 @@ export async function handleCycleComponent(
   ]);
   if (!isCoach(interaction.member?.roles, coachRoleId, directorIds, userId)) {
     return json(ephemeral("Cycles are set up by coaches and directors."));
+  }
+
+  // The checklist answers by redrawing itself, inside Discord's 3 seconds:
+  // a tick is a KV read and write, and the coach sees the count change.
+  if (action === "att" || action === "att-ok") {
+    if (!(await isEnabled(env, "attendance"))) {
+      return json(ephemeral("Attendance is switched off."));
+    }
+    const result =
+      action === "att"
+        ? await (async () => {
+            const parsed = parseTickExtra(extra ?? "");
+            if (!parsed) return { ok: false as const, reason: "That checklist is out of date." };
+            return setTicks(env, cycleId, parsed.date, parsed.chunk, interaction.data?.values ?? [], userId);
+          })()
+        : await confirmAttendance(env, cycleId, extra ?? "", userId);
+    if (!result.ok) return json(ephemeral(`❌ ${result.reason}`));
+    return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: result.card });
   }
 
   // The date comes from the select, and has to survive into the modal — a

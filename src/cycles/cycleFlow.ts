@@ -102,7 +102,7 @@ export type CycleResult = { ok: true; cycle: CycleRecord } | { ok: false; reason
  * apart don't undo each other. (KV has no compare-and-set; this narrows the
  * window, it doesn't close it.)
  */
-async function patchCycle(
+export async function patchCycle(
   env: Env,
   cycleId: string,
   patch: (fresh: CycleRecord) => Partial<CycleRecord>,
@@ -499,7 +499,9 @@ export type CycleAction =
   | "next-dates"
   | "next-save"
   | "post-schedule"
-  | "close";
+  | "close"
+  | "att"
+  | "att-ok";
 
 const CYCLE_ACTIONS: CycleAction[] = [
   "begin",
@@ -518,6 +520,8 @@ const CYCLE_ACTIONS: CycleAction[] = [
   "next-save",
   "post-schedule",
   "close",
+  "att",
+  "att-ok",
 ];
 
 export function cycleCustomId(action: CycleAction, cycleId: string): string {
@@ -634,6 +638,12 @@ export async function beginNextCycle(
     if (still && still.setAt === plan.setAt) await env.KV.delete(NEXT_KEY);
   }
   return { ok: true, cycle: draft };
+}
+
+function sameNames(a?: readonly string[], b?: readonly string[]): boolean {
+  const x = [...(a ?? [])].sort().join("\n");
+  const y = [...(b ?? [])].sort().join("\n");
+  return x === y;
 }
 
 function notADraft(cycle: CycleRecord): string {
@@ -933,6 +943,12 @@ export async function setSchedule(
       ...(old.booking ? { booking: old.booking } : {}),
       ...(old.remindedSessionAt ? { remindedSessionAt: old.remindedSessionAt } : {}),
       ...(old.remindedVideoAt ? { remindedVideoAt: old.remindedVideoAt } : {}),
+      ...(old.attendance ? { attendance: old.attendance } : {}),
+      // The poll's accounts still describe who's expected only while the
+      // names a coach can see and edit haven't changed.
+      ...(old.expectedIds && sameNames(old.attendees, s.attendees)
+        ? { expectedIds: old.expectedIds }
+        : {}),
     };
   });
 
@@ -1100,13 +1116,13 @@ export async function closeCycle(env: Env, cycleId?: string): Promise<CycleResul
 export async function readPollResults(
   env: Env,
   cycle: CycleRecord,
-): Promise<{ date: string; names: string[] }[] | null> {
+): Promise<{ date: string; names: string[]; ids: string[] }[] | null> {
   if (!cycle.pollMessageId || !cycle.pollChannelId) return null;
 
   const message = await getMessage(env, cycle.pollChannelId, cycle.pollMessageId);
   const answers = message.poll?.answers ?? [];
   const dates = cycle.pollDates ?? [];
-  const out: { date: string; names: string[] }[] = [];
+  const out: { date: string; names: string[]; ids: string[] }[] = [];
 
   // Answers were created in the order of pollDates, with "None of these" last,
   // so position maps them back. Anything past the dates is that last answer.
@@ -1115,6 +1131,7 @@ export async function readPollResults(
     if (!date) continue;
 
     let names: string[] = [];
+    let ids: string[] = [];
     try {
       const users = await pollAnswerVoters(
         env,
@@ -1123,10 +1140,12 @@ export async function readPollResults(
         answer.answer_id,
       );
       names = users.map((u) => u.global_name ?? u.username ?? u.id);
+      // Accounts too: attendance is per trainee, and names don't identify one.
+      ids = users.map((u) => u.id);
     } catch (err) {
       console.error("couldn't read poll voters", answer.answer_id, err);
     }
-    out.push({ date, names });
+    out.push({ date, names, ids });
   }
   return out;
 }
@@ -1318,7 +1337,20 @@ export async function startFromPoll(env: Env, cycleId: string): Promise<CycleRes
     return { ok: false, reason: "Nobody picked a date, so there is nothing to start from." };
   }
 
-  return setSchedule(env, cycleId, lines);
+  const scheduled = await setSchedule(env, cycleId, lines);
+  if (!scheduled.ok) return scheduled;
+
+  // Who picked each date, as accounts, so attendance can start ticked for the
+  // right trainees. Older poll results carry names only; those sessions fall
+  // back to matching names.
+  const byDate = new Map(results.filter((r) => r.ids).map((r) => [r.date, r.ids as string[]]));
+  if (byDate.size === 0) return scheduled;
+  const updated = await patchCycle(env, cycleId, (fresh) => ({
+    sessions: (fresh.sessions ?? []).map((s) =>
+      byDate.has(s.date) ? { ...s, expectedIds: byDate.get(s.date) } : s,
+    ),
+  }));
+  return { ok: true, cycle: updated ?? scheduled.cycle };
 }
 // ------------------------------------------------------- rank 9: the window
 

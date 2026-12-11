@@ -79,6 +79,28 @@ export interface CycleSession {
    * called" is the thing people forget by the following week.
    */
   attendees?: string[];
+  /**
+   * The Discord accounts expected, when known — from the poll. Names alone
+   * can't be matched to the trainee list reliably; accounts can.
+   */
+  expectedIds?: string[];
+  /** The coaches' checklist of who came, once the session has ended. */
+  attendance?: SessionAttendance;
+}
+
+export interface SessionAttendance {
+  /** Discord accounts ticked as having come. */
+  came: string[];
+  /** Expected names that matched nobody on the trainee list. */
+  unmatched?: string[];
+  postedAt: string;
+  channelId: string;
+  messageId: string;
+  updatedBy?: string;
+  updatedAt?: string;
+  confirmedBy?: string;
+  confirmedAt?: string;
+  remindedAt?: string;
 }
 
 export interface CycleDeadline {
@@ -120,7 +142,7 @@ export interface CycleRecord {
    * dates] can open a prefilled modal inside the 3s a modal has to answer in —
    * fetching voters per answer would never make it.
    */
-  pollResults?: { date: string; names: string[] }[];
+  pollResults?: { date: string; names: string[]; ids?: string[] }[];
   /** The block this cycle would occupy, before the schedule narrows it. */
   proposedStartsOn?: string;
   proposedEndsOn?: string;
