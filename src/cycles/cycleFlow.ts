@@ -436,7 +436,7 @@ export function nextCyclePrompt(
   current?: CycleRecord | null,
 ): MessagePayload {
   const saturdays = saturdaysBetween(plan.startsOn, plan.endsOn);
-  const shown = saturdays.slice(0, MAX_POLL_DATES);
+  const shown = saturdays.slice(0, MAX_POLL_TOTAL);
   const lines = [
     `📅 **${cycleName(plan.startsOn, plan.endsOn)}** starts ${formatCycleDate(plan.startsOn)}` +
       ` and runs to ${formatCycleDate(plan.endsOn)}. Time to plan it.`,
@@ -449,7 +449,7 @@ export function nextCyclePrompt(
     "",
     shown.map(formatCycleDate).join(" · "),
     ...(saturdays.length > shown.length
-      ? [`_A poll holds ${MAX_POLL_DATES} dates, so the last ${saturdays.length - shown.length} Saturday(s) are left off — swap them in if you need them._`]
+      ? [`_The polls hold ${MAX_POLL_TOTAL} dates, so the last ${saturdays.length - shown.length} Saturday(s) are left off — swap them in if you need them._`]
       : []),
   ];
 
@@ -555,9 +555,48 @@ export function parseCycleCustomId(
  * how you get eleven.
  */
 export const MAX_POLL_DATES = 9;
+/** More dates than one poll holds go across several, up to this many. */
+export const MAX_POLL_PARTS = 3;
+export const MAX_POLL_TOTAL = MAX_POLL_DATES * MAX_POLL_PARTS;
 
 /** The doc's "none of these" — an answer, so abstaining is visible. */
 export const NONE_OF_THESE = "None of these";
+
+/** The dates in order, 9 to a poll. One poll when they fit. */
+export function splitPollDates(dates: readonly string[]): string[][] {
+  const parts: string[][] = [];
+  for (let i = 0; i < dates.length; i += MAX_POLL_DATES) parts.push(dates.slice(i, i + MAX_POLL_DATES));
+  return parts;
+}
+
+/**
+ * The polls a cycle has up, whichever way they were recorded: several parts,
+ * or (a single poll, and records from older code) the one message with every date.
+ */
+export function pollPartsOf(
+  cycle: CycleRecord,
+): { messageId: string; channelId: string; dates: string[] }[] {
+  if (cycle.pollParts?.length) return cycle.pollParts;
+  if (cycle.pollMessageId && cycle.pollChannelId) {
+    return [{ messageId: cycle.pollMessageId, channelId: cycle.pollChannelId, dates: cycle.pollDates ?? [] }];
+  }
+  return [];
+}
+
+/** Expires every part; a failure on one doesn't stop the rest. */
+async function expireAllPolls(env: Env, cycle: CycleRecord): Promise<unknown>;
+async function expireAllPolls(env: Env, cycle: CycleRecord, all: true): Promise<unknown[]>;
+async function expireAllPolls(env: Env, cycle: CycleRecord, all?: true): Promise<unknown> {
+  const failures: unknown[] = [];
+  for (const part of pollPartsOf(cycle)) {
+    try {
+      await expirePoll(env, part.channelId, part.messageId);
+    } catch (err) {
+      failures.push(err);
+    }
+  }
+  return all ? failures : failures[0];
+}
 
 /**
  * [Start the next cycle] — drafts the poll without posting it.
@@ -629,7 +668,7 @@ export async function beginNextCycle(
     status: "draft",
     focus,
     focusSuggested: true,
-    pollDates: saturdaysBetween(dates.startsOn, dates.endsOn).slice(0, MAX_POLL_DATES),
+    pollDates: saturdaysBetween(dates.startsOn, dates.endsOn).slice(0, MAX_POLL_TOTAL),
     createdBy: userId,
     createdAt: new Date().toISOString(),
   };
@@ -720,10 +759,21 @@ export function pollDraftCard(cycle: CycleRecord): MessagePayload {
           (cycle.focusSuggested ? " _(suggested: next in the order. Change it below.)_" : "")
         : "⚠️ No focus picked yet.",
       "",
-      `Asking about ${dates.length} date${dates.length === 1 ? "" : "s"}:`,
-      ...dates.map((d) => `• ${formatCycleDate(d)}`),
+      `Asking about ${dates.length} date${dates.length === 1 ? "" : "s"}` +
+        (splitPollDates(dates).length > 1
+          ? `, across ${splitPollDates(dates).length} polls (Discord fits ${MAX_POLL_DATES} dates in one):`
+          : ":"),
+      ...(splitPollDates(dates).length > 1
+        ? splitPollDates(dates).flatMap((part, i, all) => [
+            `**Part ${i + 1} of ${all.length}:** ${formatCycleDate(part[0] as string)} – ${formatCycleDate(part.at(-1) as string)} (${part.length} date${part.length === 1 ? "" : "s"})` +
+              (i === all.length - 1 ? ` · plus "${NONE_OF_THESE}"` : ""),
+            ...part.map((d) => `• ${formatCycleDate(d)}`),
+          ])
+        : dates.map((d) => `• ${formatCycleDate(d)}`)),
       "",
-      "_A poll can't be edited once it's up, so change the dates now if you need to._",
+      cycle.pollParts?.length
+        ? `⚠️ Only ${cycle.pollParts.length} of ${splitPollDates(dates).length} parts went up. **Post the poll** posts the rest.`
+        : "_A poll can't be edited once it's up, so change the dates now if you need to._",
     ].join("\n"),
     allowed_mentions: { parse: [] },
     components: [
@@ -791,6 +841,12 @@ export async function setPollDates(
   if (cycle.status !== "draft") {
     return { ok: false, reason: "The poll is already up — dates can't change now." };
   }
+  if (cycle.pollParts?.length) {
+    return {
+      ok: false,
+      reason: "Part of the poll is already up, so the dates can't change. Press **Post the poll** to post the rest.",
+    };
+  }
 
   const lines = text
     .split("\n")
@@ -806,10 +862,10 @@ export async function setPollDates(
   }
 
   if (dates.length === 0) return { ok: false, reason: "A poll needs at least one date." };
-  if (dates.length > MAX_POLL_DATES) {
+  if (dates.length > MAX_POLL_TOTAL) {
     return {
       ok: false,
-      reason: `Discord allows ${MAX_POLL_DATES + 1} answers and one is "${NONE_OF_THESE}", so ${MAX_POLL_DATES} dates is the limit. You gave ${dates.length}.`,
+      reason: `Up to ${MAX_POLL_TOTAL} dates: ${MAX_POLL_PARTS} polls of ${MAX_POLL_DATES}. You gave ${dates.length}.`,
     };
   }
 
@@ -819,7 +875,14 @@ export async function setPollDates(
   return { ok: true, cycle: updated };
 }
 
-/** [Post the poll] — the first thing trainees see. */
+/**
+ * [Post the poll] — the first thing trainees see.
+ *
+ * More than 9 dates go out as several polls, one after another, each saved as
+ * it goes: if one fails part-way, pressing again posts only the parts still
+ * missing, so trainees never see a part twice. "None of these" goes on the
+ * last part only.
+ */
 export async function postAvailabilityPoll(
   env: Env,
   cycleId: string,
@@ -832,29 +895,64 @@ export async function postAvailabilityPoll(
 
   const dates = cycle.pollDates ?? [];
   if (dates.length === 0) return { ok: false, reason: "There are no dates to ask about." };
+  const split = splitPollDates(dates);
+  if (split.length > MAX_POLL_PARTS) {
+    return { ok: false, reason: `Up to ${MAX_POLL_TOTAL} dates: ${MAX_POLL_PARTS} polls of ${MAX_POLL_DATES}.` };
+  }
 
-  const days = await getNumber(env, "poll_days");
-  const posted = await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_CLUB_ANNOUNCEMENTS, {
-    poll: {
-      question: { text: `${cycle.name} — which Saturdays can you make?` },
-      answers: [
-        ...dates.map((d) => ({ poll_media: { text: formatCycleDate(d) } })),
-        { poll_media: { text: NONE_OF_THESE } },
-      ],
-      duration: Math.max(1, Math.round(days * 24)),
-      allow_multiselect: true,
-    },
-  });
+  // A second press while the first is still posting would post every part twice.
+  const lockKey = `cycle:poll-posting:${cycleId}`;
+  if (await env.KV.get(lockKey)) {
+    return { ok: false, reason: "The poll is being posted right now. Give it a minute." };
+  }
+  await env.KV.put(lockKey, "1", { expirationTtl: 60 });
 
-  const updated: CycleRecord = {
-    ...cycle,
-    status: "polling",
-    pollMessageId: posted.id,
-    pollChannelId: posted.channelId,
-    pollClosesAt: new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString(),
-  };
-  await putCycle(env, updated);
-  return { ok: true, cycle: updated };
+  try {
+    const days = await getNumber(env, "poll_days");
+    // Parts already up from a try that stopped part-way, matched by their dates.
+    const done = (cycle.pollParts ?? []).filter((p, i) => sameDates(p.dates, split[i]));
+    const parts = [...done];
+    let current: CycleRecord = { ...cycle, pollParts: parts };
+    for (let i = parts.length; i < split.length; i++) {
+      const part = split[i] as string[];
+      const last = i === split.length - 1;
+      const label = split.length > 1 ? ` (${i + 1} of ${split.length})` : "";
+      const posted = await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_CLUB_ANNOUNCEMENTS, {
+        poll: {
+          question: { text: `${cycle.name} — which Saturdays can you make?${label}` },
+          answers: [
+            ...part.map((d) => ({ poll_media: { text: formatCycleDate(d) } })),
+            ...(last ? [{ poll_media: { text: NONE_OF_THESE } }] : []),
+          ],
+          duration: Math.max(1, Math.round(days * 24)),
+          allow_multiselect: true,
+        },
+      });
+      parts.push({ messageId: posted.id, channelId: posted.channelId, dates: part });
+      current = { ...cycle, pollParts: [...parts] };
+      if (!last) await patchCycle(env, cycleId, () => ({ pollParts: [...parts] }));
+    }
+
+    const first = parts[0] as { messageId: string; channelId: string };
+    const updated: CycleRecord = {
+      ...current,
+      status: "polling",
+      pollMessageId: first.messageId,
+      pollChannelId: first.channelId,
+      // One poll is recorded the way older code did, which every reader still understands.
+      ...(parts.length > 1 ? { pollParts: parts } : { pollParts: undefined }),
+      pollClosesAt: new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString(),
+    };
+    if (!updated.pollParts) delete updated.pollParts;
+    await putCycle(env, updated);
+    return { ok: true, cycle: updated };
+  } finally {
+    await env.KV.delete(lockKey);
+  }
+}
+
+function sameDates(a: readonly string[], b: readonly string[] | undefined): boolean {
+  return !!b && a.length === b.length && a.every((d, i) => d === b[i]);
 }
 
 // ------------------------------------------------------- scheduling by hand
@@ -1094,12 +1192,9 @@ export async function closeCycle(env: Env, cycleId?: string): Promise<CycleResul
   }
 
   // A cycle cancelled mid-setup leaves a live poll behind otherwise.
-  if (cycle.status === "polling" && cycle.pollMessageId && cycle.pollChannelId) {
-    try {
-      await expirePoll(env, cycle.pollChannelId, cycle.pollMessageId);
-    } catch (err) {
-      console.error("couldn't expire the poll while closing", cycle.cycleId, err);
-    }
+  if (cycle.status === "polling" || (cycle.status === "draft" && cycle.pollParts?.length)) {
+    const err = await expireAllPolls(env, cycle);
+    if (err) console.error("couldn't expire the poll while closing", cycle.cycleId, err);
   }
 
   const updated: CycleRecord = { ...cycle, status: "closed", closedAt: new Date().toISOString() };
@@ -1123,35 +1218,32 @@ export async function readPollResults(
   env: Env,
   cycle: CycleRecord,
 ): Promise<{ date: string; names: string[]; ids: string[] }[] | null> {
-  if (!cycle.pollMessageId || !cycle.pollChannelId) return null;
+  const parts = pollPartsOf(cycle);
+  if (parts.length === 0) return null;
 
-  const message = await getMessage(env, cycle.pollChannelId, cycle.pollMessageId);
-  const answers = message.poll?.answers ?? [];
-  const dates = cycle.pollDates ?? [];
   const out: { date: string; names: string[]; ids: string[] }[] = [];
+  for (const part of parts) {
+    const message = await getMessage(env, part.channelId, part.messageId);
+    const answers = message.poll?.answers ?? [];
 
-  // Answers were created in the order of pollDates, with "None of these" last,
-  // so position maps them back. Anything past the dates is that last answer.
-  for (const [i, answer] of answers.entries()) {
-    const date = dates[i];
-    if (!date) continue;
+    // Answers were created in the order of the part's dates, with "None of
+    // these" last, so position maps them back. Anything past the dates is that.
+    for (const [i, answer] of answers.entries()) {
+      const date = part.dates[i];
+      if (!date) continue;
 
-    let names: string[] = [];
-    let ids: string[] = [];
-    try {
-      const users = await pollAnswerVoters(
-        env,
-        cycle.pollChannelId,
-        cycle.pollMessageId,
-        answer.answer_id,
-      );
-      names = users.map((u) => u.global_name ?? u.username ?? u.id);
-      // Accounts too: attendance is per trainee, and names don't identify one.
-      ids = users.map((u) => u.id);
-    } catch (err) {
-      console.error("couldn't read poll voters", answer.answer_id, err);
+      let names: string[] = [];
+      let ids: string[] = [];
+      try {
+        const users = await pollAnswerVoters(env, part.channelId, part.messageId, answer.answer_id);
+        names = users.map((u) => u.global_name ?? u.username ?? u.id);
+        // Accounts too: attendance is per trainee, and names don't identify one.
+        ids = users.map((u) => u.id);
+      } catch (err) {
+        console.error("couldn't read poll voters", answer.answer_id, err);
+      }
+      out.push({ date, names, ids });
     }
-    out.push({ date, names, ids });
   }
   return out;
 }
@@ -1265,13 +1357,15 @@ export async function runPollClose(env: Env): Promise<PollCloseResult> {
 export async function closePollEarly(env: Env, cycleId: string): Promise<CycleResult> {
   const cycle = await getCycle(env, cycleId);
   if (!cycle) return { ok: false, reason: "That cycle is no longer on file." };
-  if (cycle.status !== "polling" || !cycle.pollMessageId || !cycle.pollChannelId) {
+  if (cycle.status !== "polling" || pollPartsOf(cycle).length === 0) {
     return { ok: false, reason: "There's no open poll on that cycle." };
   }
 
-  try {
-    await expirePoll(env, cycle.pollChannelId, cycle.pollMessageId);
-  } catch (err) {
+  // A part that won't expire (often: already ended) mustn't block the rest.
+  const parts = pollPartsOf(cycle);
+  const failures = await expireAllPolls(env, cycle, true);
+  const err = failures.length === parts.length ? failures[0] : undefined;
+  if (err) {
     return {
       ok: false,
       reason: `Couldn't close the poll: ${err instanceof Error ? err.message : String(err)}`,
