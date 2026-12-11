@@ -272,7 +272,6 @@ export function renderReviewCard(
   // Fields rather than a run of bold lines: each fact is labelled, and a
   // reviewer scanning a stack of these finds the same thing in the same place.
   const fields = [
-    ...(audition.cycleName ? [{ name: "Cycle", value: escapeMd(audition.cycleName), inline: true }] : []),
     { name: "Auditioning for", value: escapeMd(audition.targetSubunit), inline: true },
     { name: "Song", value: escapeMd(truncate(audition.song, 200)), inline: true },
     {
@@ -280,6 +279,8 @@ export function renderReviewCard(
       value: audition.timestamp.trim() ? escapeMd(truncate(audition.timestamp, 60)) : "—",
       inline: true,
     },
+    // Last of the short ones, so the layout reviewers know doesn't shift.
+    ...(audition.cycleName ? [{ name: "Cycle", value: escapeMd(audition.cycleName), inline: true }] : []),
     { name: "Song reference", value: audition.songLink, inline: false },
     {
       name: "Audition video",

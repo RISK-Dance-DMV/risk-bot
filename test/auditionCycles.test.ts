@@ -43,7 +43,8 @@ import { postCloseout } from "../src/cycles/closeoutFlow";
 import { putCycle, setCurrentCycle } from "../src/cycles/cycleFlow";
 import type { CycleRecord } from "../src/cycles/cycle";
 import type { AuditionRecord } from "../src/trainees/audition";
-import { renderProposalCard } from "../src/trainees/auditionCard";
+import { renderProposalCard, renderReviewCard } from "../src/trainees/auditionCard";
+import { runningCycle } from "../src/cycles/cycle";
 import { auditionsForCycle, proposeAudition } from "../src/trainees/auditionFlow";
 import type { Env } from "../src/env";
 
@@ -145,6 +146,7 @@ describe("filing a proposal under its cycle", () => {
     env.store.delete("config:features.trainee_program");
     await running(env, 50);
     const res = await propose(env);
+    expect(res.ok).toBe(true);
     if (res.ok) {
       expect(res.audition.cycleId).toBeUndefined();
       expect(res.audition.outsideWindow).toBeUndefined();
@@ -163,6 +165,77 @@ describe("filing a proposal under its cycle", () => {
       proposalStatus: "proposed",
     } as AuditionRecord;
     expect(JSON.stringify(renderProposalCard(old))).not.toContain("Cycle:");
+  });
+});
+
+describe("found in review", () => {
+  const day = (n: number) =>
+    new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date(Date.now() + n * 86_400_000));
+
+  it("the next cycle, scheduled while the last still runs, doesn't take its proposals", async () => {
+    await running(env, 20);
+    const next: CycleRecord = {
+      cycleId: "2027-04-03",
+      name: "APR–JUN 2027",
+      startsOn: day(30),
+      endsOn: day(90),
+      status: "active",
+    };
+    await putCycle(env, next);
+    await setCurrentCycle(env, next.cycleId);
+    const res = await propose(env);
+    expect(res.ok && res.audition.cycleId).toBe(ID);
+  });
+
+  it("only a cycle that hasn't started: filed under nothing, marked", async () => {
+    await putCycle(env, { cycleId: "2027-04-03", name: "APR", startsOn: day(10), endsOn: day(70), status: "active" });
+    await setCurrentCycle(env, "2027-04-03");
+    const res = await propose(env);
+    expect(res.ok).toBe(true);
+    if (res.ok) expect(res.audition).toMatchObject({ outsideWindow: true });
+    if (res.ok) expect(res.audition.cycleId).toBeUndefined();
+  });
+
+  it("a cycle left running past its end still takes proposals, marked", async () => {
+    await running(env, -3);
+    const res = await propose(env);
+    expect(res.ok && res.audition).toMatchObject({ cycleId: ID, outsideWindow: true });
+  });
+
+  it("picks the running cycle by its dates", () => {
+    const c = (id: string, startsOn: string, endsOn: string, status: CycleRecord["status"] = "active") =>
+      ({ cycleId: id, name: id, startsOn, endsOn, status }) as CycleRecord;
+    const old = c("old", "2027-01-01", "2027-03-01");
+    const next = c("next", "2027-03-06", "2027-05-01");
+    expect(runningCycle([old, next], "2027-02-20")?.cycleId).toBe("old");
+    expect(runningCycle([old, next], "2027-03-03")?.cycleId).toBe("old");
+    expect(runningCycle([old, next], "2027-03-06")?.cycleId).toBe("next");
+    expect(runningCycle([c("d", "2027-01-01", "2027-03-01", "draft")], "2027-02-01")).toBeNull();
+  });
+
+  it("the window's first and last days are inside it; the days either side aren't", async () => {
+    // Window: 35 to 14 days before the end, on the crew's clock.
+    for (const [ahead, inside] of [[36, false], [35, true], [14, true], [13, false]] as const) {
+      env = makeEnv();
+      await running(env, ahead);
+      const res = await propose(env);
+      expect(res.ok).toBe(true);
+      if (res.ok) expect([ahead, !!res.audition.outsideWindow]).toEqual([ahead, !inside]);
+    }
+  });
+
+  it("the review card shows the cycle", async () => {
+    await running(env, 20);
+    const res = await propose(env);
+    if (!res.ok) throw new Error(res.reason);
+    const card = JSON.stringify(renderReviewCard(res.audition, { minVotes: 2, directorIds: [] }));
+    expect(card).toContain('"name":"Cycle","value":"JAN–MAR 2027"');
+  });
+
+  it("a name with markdown in it doesn't break the card; no name falls back to a mention", () => {
+    const base = { auditionId: "a", discordId: "42", proposedOn: "", targetSubunit: "Hearts", song: "", songLink: "", timestamp: "", proposalStatus: "proposed" } as AuditionRecord;
+    expect(auditionLines([{ ...base, displayName: "*star*" }])[1]).toContain("\\*star\\*");
+    expect(auditionLines([base])[1]).toContain("<@42>");
   });
 });
 
@@ -190,7 +263,7 @@ describe("the close-out card", () => {
       a({ displayName: "Sam", proposalStatus: "declined" }),
     ]);
     expect(lines).toEqual([
-      "🎤 **Mimi** passed into Hearts this cycle.",
+      "🎤 **Mimi** passed into Hearts (proposed this cycle).",
       "🎤 **Auditions still going** (they carry on after the close):",
       "• Tay — Hearts, waiting on their video",
     ]);
@@ -214,10 +287,10 @@ describe("the close-out card", () => {
     ).not.toContain("🎤");
   });
 
-  it("keeps a long list to the first ten", () => {
+  it("keeps a long list to the first five", () => {
     const many = Array.from({ length: 14 }, (_, i) => a({ displayName: `T${i}` }));
     const lines = auditionLines(many);
-    expect(lines.at(-1)).toBe("…and 4 more");
-    expect(lines).toHaveLength(12);
+    expect(lines.at(-1)).toBe("…and 9 more");
+    expect(lines).toHaveLength(7);
   });
 });

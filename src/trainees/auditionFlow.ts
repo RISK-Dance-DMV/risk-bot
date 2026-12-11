@@ -30,7 +30,7 @@ import {
   reviewStatus,
 } from "./review";
 import { isEnabled } from "../config/flags";
-import { getNumber } from "../config/settings";
+import { getNumber, getTimeZone } from "../config/settings";
 import { postCard } from "../discord/cards";
 import { splitPayload } from "../discord/split";
 import { oneSendAtATime, readBackDigest, readBackStale } from "../auditions/send";
@@ -67,11 +67,13 @@ import {
   type AuditionResult,
 } from "./audition";
 import { renderProposalCard, renderReviewCard } from "./auditionCard";
-import { auditionWindow } from "../cycles/cycle";
-import { currentCycle } from "../cycles/cycleFlow";
+import { auditionWindow, runningCycle } from "../cycles/cycle";
+import { listOpenCycles } from "../cycles/cycleFlow";
 
 const RECORD_PREFIX = "aud:rec:";
 const CURRENT_PREFIX = "aud:current:";
+/** `aud:cycle:<cycleId>:<auditionId>`: which auditions a cycle has, without reading them all. */
+const CYCLE_INDEX_PREFIX = "aud:cycle:";
 /** A cycle is two months; an attempt outliving that is history, not state. */
 const AUDITION_TTL = 400 * 24 * 60 * 60;
 
@@ -104,7 +106,8 @@ export async function currentAudition(
 }
 
 /**
- * Which cycle a proposal belongs to: the one running when it's made. The
+ * Which cycle a proposal belongs to: the one running when it's made (see
+ * runningCycle — not one only scheduled, which can be "current" early). The
  * audition window (from that cycle's end) is a guide: outside it, or with no
  * cycle running, the proposal still stands and the coaches' card says so.
  * Nothing is filed while cycles are switched off.
@@ -114,25 +117,26 @@ async function cycleForProposal(
   now: Date,
 ): Promise<Pick<AuditionRecord, "cycleId" | "cycleName" | "outsideWindow">> {
   if (!(await isEnabled(env, "trainee_program"))) return {};
-  const cycle = await currentCycle(env);
-  if (!cycle || cycle.status !== "active") return { outsideWindow: true };
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: await getTimeZone(env) }).format(now);
+  const cycle = runningCycle(await listOpenCycles(env), today);
+  if (!cycle) return { outsideWindow: true };
   const [openDays, closeDays] = await Promise.all([
     getNumber(env, "audition_open_days"),
     getNumber(env, "audition_close_days"),
   ]);
   const window = auditionWindow(cycle, openDays, closeDays);
-  const today = now.toISOString().slice(0, 10);
   const inside = !!window && today >= window.opensOn && today <= window.closesOn;
   return { cycleId: cycle.cycleId, cycleName: cycle.name, ...(inside ? {} : { outsideWindow: true }) };
 }
 
-/** Every audition filed under a cycle. */
+/** Every audition filed under a cycle, read through its own small index. */
 export async function auditionsForCycle(env: Env, cycleId: string): Promise<AuditionRecord[]> {
   const out: AuditionRecord[] = [];
+  const prefix = `${CYCLE_INDEX_PREFIX}${cycleId}:`;
   let cursor: string | undefined;
   do {
-    const page = await env.KV.list({ prefix: RECORD_PREFIX, cursor });
-    const batch = await Promise.all(page.keys.map((k) => env.KV.get<AuditionRecord>(k.name, "json")));
+    const page = await env.KV.list({ prefix, cursor });
+    const batch = await Promise.all(page.keys.map((k) => getAudition(env, k.name.slice(prefix.length))));
     for (const a of batch) if (a?.cycleId === cycleId) out.push(a);
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
@@ -386,6 +390,11 @@ export async function proposeAudition(
   };
   await putAudition(env, stored);
   await env.KV.put(currentKey(discordId), stored.auditionId, { expirationTtl: AUDITION_TTL });
+  if (stored.cycleId) {
+    await env.KV.put(`${CYCLE_INDEX_PREFIX}${stored.cycleId}:${stored.auditionId}`, "1", {
+      expirationTtl: AUDITION_TTL,
+    });
+  }
   return { ok: true, audition: stored };
 }
 

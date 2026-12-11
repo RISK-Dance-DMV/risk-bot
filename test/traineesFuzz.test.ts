@@ -218,7 +218,9 @@ async function randomStep(env: Env, store: Map<string, string>, r: Rand): Promis
       run: async () => {
         const id = r.pick(["2027-01-09", "2027-04-03"]);
         const end = new Date(Date.now() + r.int(-10, 60) * 86_400_000).toISOString().slice(0, 10);
-        store.set(`cycle:rec:${id}`, JSON.stringify({ cycleId: id, name: `C ${id}`, startsOn: "2027-01-01", endsOn: end, status: r.pick(["active", "closed"]) }));
+        const start = new Date(Date.now() + r.int(-90, 20) * 86_400_000).toISOString().slice(0, 10);
+        store.set(`cycle:rec:${id}`, JSON.stringify({ cycleId: id, name: `C ${id}`, startsOn: start, endsOn: end, status: r.pick(["active", "closed", "draft"]) }));
+        if (r.chance(0.1)) store.set("config:features.trainee_program", r.chance(0.5) ? "true" : "false");
         store.set("cycle:current", id);
       },
     },
@@ -238,6 +240,9 @@ function violations(step: Step, before: AuditionRecord | undefined, after: Audit
   if (before.resultSentAt && (after.resultSentAt !== before.resultSentAt || after.result !== before.result)) {
     broke.push("a sent result changed");
   }
+
+  // Filed under a cycle only if it says which, and indexed there.
+  if (after.cycleId && !after.cycleName) broke.push("filed under a cycle with no name");
 
   // Filing under a cycle never changes once made.
   if (before.cycleId !== after.cycleId || before.cycleName !== after.cycleName) {
