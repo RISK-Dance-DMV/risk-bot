@@ -108,6 +108,8 @@ function discordDate(iso: string): string {
 function songLines(audition: AuditionRecord): string[] {
   const at = audition.timestamp.trim();
   return [
+    ...(audition.cycleName ? [`**Cycle:** ${escapeMd(audition.cycleName)}`] : []),
+    ...(audition.outsideWindow ? ["⚠️ Proposed outside the audition window."] : []),
     `**Auditioning for:** ${escapeMd(audition.targetSubunit)}`,
     `**Song:** ${escapeMd(truncate(audition.song, 200))}${at ? ` · from ${escapeMd(truncate(at, 40))}` : ""}`,
     audition.songLink,
@@ -277,6 +279,8 @@ export function renderReviewCard(
       value: audition.timestamp.trim() ? escapeMd(truncate(audition.timestamp, 60)) : "—",
       inline: true,
     },
+    // Last of the short ones, so the layout reviewers know doesn't shift.
+    ...(audition.cycleName ? [{ name: "Cycle", value: escapeMd(audition.cycleName), inline: true }] : []),
     { name: "Song reference", value: audition.songLink, inline: false },
     {
       name: "Audition video",

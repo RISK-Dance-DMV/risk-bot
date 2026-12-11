@@ -554,6 +554,23 @@ export function cycleRangeFor(
  * cycle, so a coach can ask for a different song and the trainee can still
  * learn it.
  */
+/**
+ * The cycle running on a day: active, and the day within its dates. The next
+ * cycle is marked active (and current) as soon as it's scheduled, often while
+ * the last one still has a week to go, so "current" alone isn't the answer.
+ * Failing that, the most recent active one that has started (one left
+ * running past its end). A cycle that hasn't started isn't running.
+ */
+export function runningCycle(
+  open: readonly CycleRecord[],
+  today: string,
+): CycleRecord | null {
+  const started = open
+    .filter((c) => c.status === "active" && c.startsOn <= today)
+    .sort((a, b) => b.startsOn.localeCompare(a.startsOn));
+  return started.find((c) => today <= c.endsOn) ?? started[0] ?? null;
+}
+
 export function auditionWindow(
   cycle: { endsOn: string },
   openDays: number,
