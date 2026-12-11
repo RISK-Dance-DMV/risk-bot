@@ -47,6 +47,13 @@ export interface AuditionRecord {
   displayName?: string;
   /** rank 7. Recorded when there is a cycle to attribute the row to. */
   cycleId?: string;
+  /** That cycle's name as it was, so a card can say it without a lookup. */
+  cycleName?: string;
+  /**
+   * Proposed with no cycle running, or outside its audition window. The
+   * window is a guide, not a rule: the proposal stands, and coaches see this.
+   */
+  outsideWindow?: boolean;
   proposedOn: string;
   /**
    * Which subunit they're auditioning for. Exactly one — a trainee auditions

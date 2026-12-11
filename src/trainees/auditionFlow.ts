@@ -67,6 +67,8 @@ import {
   type AuditionResult,
 } from "./audition";
 import { renderProposalCard, renderReviewCard } from "./auditionCard";
+import { auditionWindow } from "../cycles/cycle";
+import { currentCycle } from "../cycles/cycleFlow";
 
 const RECORD_PREFIX = "aud:rec:";
 const CURRENT_PREFIX = "aud:current:";
@@ -99,6 +101,42 @@ export async function currentAudition(
 ): Promise<AuditionRecord | null> {
   const id = await env.KV.get(currentKey(discordId));
   return id ? getAudition(env, id) : null;
+}
+
+/**
+ * Which cycle a proposal belongs to: the one running when it's made. The
+ * audition window (from that cycle's end) is a guide: outside it, or with no
+ * cycle running, the proposal still stands and the coaches' card says so.
+ * Nothing is filed while cycles are switched off.
+ */
+async function cycleForProposal(
+  env: Env,
+  now: Date,
+): Promise<Pick<AuditionRecord, "cycleId" | "cycleName" | "outsideWindow">> {
+  if (!(await isEnabled(env, "trainee_program"))) return {};
+  const cycle = await currentCycle(env);
+  if (!cycle || cycle.status !== "active") return { outsideWindow: true };
+  const [openDays, closeDays] = await Promise.all([
+    getNumber(env, "audition_open_days"),
+    getNumber(env, "audition_close_days"),
+  ]);
+  const window = auditionWindow(cycle, openDays, closeDays);
+  const today = now.toISOString().slice(0, 10);
+  const inside = !!window && today >= window.opensOn && today <= window.closesOn;
+  return { cycleId: cycle.cycleId, cycleName: cycle.name, ...(inside ? {} : { outsideWindow: true }) };
+}
+
+/** Every audition filed under a cycle. */
+export async function auditionsForCycle(env: Env, cycleId: string): Promise<AuditionRecord[]> {
+  const out: AuditionRecord[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await env.KV.list({ prefix: RECORD_PREFIX, cursor });
+    const batch = await Promise.all(page.keys.map((k) => env.KV.get<AuditionRecord>(k.name, "json")));
+    for (const a of batch) if (a?.cycleId === cycleId) out.push(a);
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return out;
 }
 
 export type FlowResult =
@@ -323,10 +361,13 @@ export async function proposeAudition(
     return { ok: false, reason: "That song link doesn't look like a URL." };
   }
 
+  const now = new Date();
+  const filed = await cycleForProposal(env, now);
   const audition: AuditionRecord = {
     auditionId: newAuditionId(),
     discordId,
-    proposedOn: new Date().toISOString(),
+    proposedOn: now.toISOString(),
+    ...filed,
     targetSubunit: input.targetSubunit,
     song: input.song.trim(),
     songLink: input.songLink.trim(),

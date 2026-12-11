@@ -10,6 +10,7 @@
  */
 import { ButtonStyle, ComponentType, type MessagePayload } from "../discord/types";
 import type { TraineeRecord } from "../trainees/roster";
+import { auditionState, isUnresolved, type AuditionRecord } from "../trainees/audition";
 import { textDigest } from "./announce";
 import { PER_SELECT } from "./attendance";
 import { formatCycleDate, type CycleRecord, type SessionAttendance } from "./cycle";
@@ -147,6 +148,38 @@ export function summarizeAttendance(
   return { counted, came, unconfirmed, missing };
 }
 
+const AUDITION_STATE: Record<string, string> = {
+  proposed: "waiting on a coach",
+  approved: "waiting on their video",
+  submitted: "waiting on the directors",
+};
+/** Enough to see at a glance; the audition cards have the rest. */
+const MAX_AUDITION_LINES = 10;
+
+/**
+ * The cycle's auditions, for the close-out card: who passed (for the record —
+ * counts don't change), and what's still going (it carries on after the close).
+ */
+export function auditionLines(auditions: readonly AuditionRecord[]): string[] {
+  const who = (a: AuditionRecord) => a.displayName || `<@${a.discordId}>`;
+  const list = (items: string[]) =>
+    items.length > MAX_AUDITION_LINES
+      ? [...items.slice(0, MAX_AUDITION_LINES), `…and ${items.length - MAX_AUDITION_LINES} more`]
+      : items;
+  const passed = auditions
+    .filter((a) => auditionState(a) === "passed")
+    .map((a) => `🎤 **${who(a)}** passed into ${(a.subunits?.length ? a.subunits : [a.targetSubunit]).join(" and ")} this cycle.`);
+  const open = auditions
+    .filter(isUnresolved)
+    .map((a) => `• ${who(a)} — ${a.targetSubunit}, ${AUDITION_STATE[auditionState(a)] ?? auditionState(a)}`);
+  return [
+    ...list(passed),
+    ...(open.length
+      ? ["🎤 **Auditions still going** (they carry on after the close):", ...list(open)]
+      : []),
+  ];
+}
+
 const ICON: Record<CloseOutcome, string> = {
   completed: "✅ completed",
   skipped: "➖ skipped",
@@ -175,7 +208,7 @@ export function closeoutCard(
   co: CycleCloseout,
   trainees: readonly TraineeRecord[],
   summary: AttendanceSummary,
-  opts: { warning?: string; footer?: string[] } = {},
+  opts: { warning?: string; footer?: string[]; auditions?: readonly AuditionRecord[] } = {},
 ): MessagePayload {
   const closed = !!co.closedAt;
   const people = closed
@@ -200,6 +233,7 @@ export function closeoutCard(
       ? [`⚠️ No checklist: ${summary.missing.map(formatCycleDate).join(", ")}.`]
       : []),
     ...(people.length === 0 ? ["⚠️ Nobody is on the trainee list — `/coach list` shows it."] : []),
+    ...(opts.auditions?.length ? auditionLines(opts.auditions) : []),
     "",
   ];
 

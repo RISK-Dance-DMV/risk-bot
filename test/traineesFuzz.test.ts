@@ -212,6 +212,16 @@ async function randomStep(env: Env, store: Map<string, string>, r: Rand): Promis
     { name: "final", id, run: () => recordReviewFinal(env, id, coach, r.chance(0.5)) },
     { name: "send", id, run: () => sendReviewResult(env, id, coach, "") },
     { name: "reopen", id, run: () => reopenAudition(env, id) },
+    // A cycle starts or ends between proposals: later ones are filed under it, or under nothing.
+    {
+      name: "cycle",
+      run: async () => {
+        const id = r.pick(["2027-01-09", "2027-04-03"]);
+        const end = new Date(Date.now() + r.int(-10, 60) * 86_400_000).toISOString().slice(0, 10);
+        store.set(`cycle:rec:${id}`, JSON.stringify({ cycleId: id, name: `C ${id}`, startsOn: "2027-01-01", endsOn: end, status: r.pick(["active", "closed"]) }));
+        store.set("cycle:current", id);
+      },
+    },
   ];
   return r.pick(options);
 }
@@ -227,6 +237,11 @@ function violations(step: Step, before: AuditionRecord | undefined, after: Audit
   // 1. A result, once sent, is final.
   if (before.resultSentAt && (after.resultSentAt !== before.resultSentAt || after.result !== before.result)) {
     broke.push("a sent result changed");
+  }
+
+  // Filing under a cycle never changes once made.
+  if (before.cycleId !== after.cycleId || before.cycleName !== after.cycleName) {
+    broke.push("an audition moved cycle");
   }
 
   // 2. Ballots don't disappear.

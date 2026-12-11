@@ -108,6 +108,8 @@ function discordDate(iso: string): string {
 function songLines(audition: AuditionRecord): string[] {
   const at = audition.timestamp.trim();
   return [
+    ...(audition.cycleName ? [`**Cycle:** ${escapeMd(audition.cycleName)}`] : []),
+    ...(audition.outsideWindow ? ["⚠️ Proposed outside the audition window."] : []),
     `**Auditioning for:** ${escapeMd(audition.targetSubunit)}`,
     `**Song:** ${escapeMd(truncate(audition.song, 200))}${at ? ` · from ${escapeMd(truncate(at, 40))}` : ""}`,
     audition.songLink,
@@ -270,6 +272,7 @@ export function renderReviewCard(
   // Fields rather than a run of bold lines: each fact is labelled, and a
   // reviewer scanning a stack of these finds the same thing in the same place.
   const fields = [
+    ...(audition.cycleName ? [{ name: "Cycle", value: escapeMd(audition.cycleName), inline: true }] : []),
     { name: "Auditioning for", value: escapeMd(audition.targetSubunit), inline: true },
     { name: "Song", value: escapeMd(truncate(audition.song, 200)), inline: true },
     {

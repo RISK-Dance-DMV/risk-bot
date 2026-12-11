@@ -15,6 +15,7 @@ import type { MessagePayload } from "../discord/types";
 import type { Env } from "../env";
 import type { TraineeRecord } from "../trainees/roster";
 import { countCycle, listTrainees } from "../trainees/rosterFlow";
+import { auditionsForCycle } from "../trainees/auditionFlow";
 import { PER_SELECT } from "./attendance";
 import { listAttendance } from "./attendanceFlow";
 import {
@@ -88,11 +89,12 @@ async function drawCard(
   trainees?: TraineeRecord[],
   opts: { warning?: string; footer?: string[] } = {},
 ): Promise<MessagePayload> {
-  const [people, records] = await Promise.all([
+  const [people, records, auditions] = await Promise.all([
     trainees ?? listTrainees(env),
     listAttendance(env, cycle.cycleId),
+    auditionsForCycle(env, cycle.cycleId),
   ]);
-  return closeoutCard(cycle, co, people, summarizeAttendance(cycle, records), opts);
+  return closeoutCard(cycle, co, people, summarizeAttendance(cycle, records), { ...opts, auditions });
 }
 
 /** Whether `/cycle close` should open the card rather than close outright. */
