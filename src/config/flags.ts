@@ -16,6 +16,7 @@ export type Flag =
   | "bookings"
   | "trainee_program"
   | "trainee_list"
+  | "attendance"
   | "auditions"
   | "quiet_pings"
   | "simulate_votes"
@@ -54,6 +55,12 @@ const DEFAULTS: Record<Flag, boolean> = {
    * it reaches a trainee.
    */
   trainee_list: false,
+  /**
+   * The attendance checklist after each session, and its reminder a day later,
+   * run by the 15-minute timer. Coaches only. Needs trainee_program on, and
+   * the trainee list to pick people from.
+   */
+  attendance: false,
   auditions: false,
   /**
    * Test-only. Puts two buttons on a trainee review card that cast every

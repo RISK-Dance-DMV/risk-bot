@@ -68,6 +68,7 @@ import {
   runSessionReminders,
 } from "./cycles/cycleFlow";
 import { handleCycleCommand, routeCycleInteraction } from "./cycles/cycleHandlers";
+import { runAttendanceTick } from "./cycles/attendanceFlow";
 import {
   auditionComponent,
   handleClubsCommand,
@@ -754,6 +755,23 @@ async function runJobs(
 }
 
 export default {
+  /**
+   * Cloudflare's 15-minute timer (wrangler.toml [triggers]). Only the
+   * attendance checklist runs on it, because "right when a session ends" is
+   * the one thing the daily GitHub jobs can't do. Does nothing while the
+   * `attendance` switch is off.
+   */
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(
+      runAttendanceTick(env).then(
+        (result) => {
+          if (result.posted || result.reminded) console.log("attendance tick", result);
+        },
+        (err) => console.error("attendance tick failed", err),
+      ),
+    );
+  },
+
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 

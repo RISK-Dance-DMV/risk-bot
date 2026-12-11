@@ -28,6 +28,8 @@ import {
 import type { Env } from "../env";
 import { bookableSessions, costEstimate, formatMoney } from "./booking";
 import { placeOf } from "./announce";
+import { parseTickExtra } from "./attendance";
+import { confirmAttendance, setTicks } from "./attendanceFlow";
 import {
   DEFAULT_SESSION_END,
   DEFAULT_SESSION_START,
@@ -403,6 +405,37 @@ export async function handleCycleComponent(
     return json(ephemeral("Cycles are set up by coaches and directors."));
   }
 
+  // The checklist answers by redrawing itself, inside Discord's 3 seconds:
+  // a tick is a KV read and write, and the coach sees the count change.
+  if (action === "att" || action === "att-ok") {
+    if (!(await isEnabled(env, "attendance"))) {
+      return json(ephemeral("Attendance is switched off."));
+    }
+    const result =
+      action === "att"
+        ? await (async () => {
+            const parsed = parseTickExtra(extra ?? "");
+            if (!parsed) return { ok: false as const, reason: "That checklist is out of date." };
+            return setTicks(
+              env,
+              cycleId,
+              parsed.date,
+              parsed.chunk,
+              interaction.data?.values ?? [],
+              userId,
+              shownOptions(interaction),
+            );
+          })()
+        : await confirmAttendance(env, cycleId, extra ?? "", userId);
+    if (result.ok) {
+      return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: result.card });
+    }
+    // Redrawn from what's stored, so the select doesn't keep showing a choice
+    // that wasn't saved.
+    if (result.card) return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: result.card });
+    return json(ephemeral(`❌ ${result.reason}`));
+  }
+
   // The date comes from the select, and has to survive into the modal — a
   // modal submit carries no memory of the component that opened it.
   if (action === "book") {
@@ -483,6 +516,25 @@ function datesModal(cycle: CycleRecord): unknown {
       ],
     },
   };
+}
+
+/**
+ * Who the select that was just changed offered, as the coach saw it: read off
+ * the message, because the trainee list may have changed since it was drawn.
+ */
+function shownOptions(interaction: Interaction): string[] | undefined {
+  const id = interaction.data?.custom_id;
+  const rows = ((interaction as { message?: { components?: unknown[] } }).message?.components ?? []) as {
+    components?: { custom_id?: string; options?: { value?: string }[] }[];
+  }[];
+  for (const row of rows) {
+    for (const c of row.components ?? []) {
+      if (c.custom_id === id && c.options) {
+        return c.options.map((o) => o.value ?? "").filter(Boolean);
+      }
+    }
+  }
+  return undefined;
 }
 
 /** Prefilled with the guess, or with the dates already set. */

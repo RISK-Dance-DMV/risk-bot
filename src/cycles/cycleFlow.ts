@@ -102,7 +102,7 @@ export type CycleResult = { ok: true; cycle: CycleRecord } | { ok: false; reason
  * apart don't undo each other. (KV has no compare-and-set; this narrows the
  * window, it doesn't close it.)
  */
-async function patchCycle(
+export async function patchCycle(
   env: Env,
   cycleId: string,
   patch: (fresh: CycleRecord) => Partial<CycleRecord>,
@@ -499,7 +499,9 @@ export type CycleAction =
   | "next-dates"
   | "next-save"
   | "post-schedule"
-  | "close";
+  | "close"
+  | "att"
+  | "att-ok";
 
 const CYCLE_ACTIONS: CycleAction[] = [
   "begin",
@@ -518,6 +520,8 @@ const CYCLE_ACTIONS: CycleAction[] = [
   "next-save",
   "post-schedule",
   "close",
+  "att",
+  "att-ok",
 ];
 
 export function cycleCustomId(action: CycleAction, cycleId: string): string {
@@ -634,6 +638,33 @@ export async function beginNextCycle(
     if (still && still.setAt === plan.setAt) await env.KV.delete(NEXT_KEY);
   }
   return { ok: true, cycle: draft };
+}
+
+/**
+ * Pairs each expected name with the Discord account that voted under it for
+ * that date, when the poll knew one. Done on every save from the names as they
+ * now stand, so a coach removing one name loses only that one, and a name typed
+ * by hand stays a name. Older poll results carry no accounts: names only.
+ */
+function withPollAccounts(
+  session: CycleSession,
+  results: CycleRecord["pollResults"],
+): CycleSession {
+  const { expectedPeople: _old, ...rest } = session;
+  const poll = (results ?? []).find((r) => r.date === session.date);
+  if (!poll?.ids || !session.attendees?.length) return rest;
+  const byName = new Map<string, string>();
+  poll.names.forEach((name, i) => {
+    const id = poll.ids?.[i];
+    if (id && !byName.has(name.trim())) byName.set(name.trim(), id);
+  });
+  return {
+    ...rest,
+    expectedPeople: session.attendees.map((name) => {
+      const id = byName.get(name.trim());
+      return id ? { name, id } : { name };
+    }),
+  };
 }
 
 function notADraft(cycle: CycleRecord): string {
@@ -934,7 +965,7 @@ export async function setSchedule(
       ...(old.remindedSessionAt ? { remindedSessionAt: old.remindedSessionAt } : {}),
       ...(old.remindedVideoAt ? { remindedVideoAt: old.remindedVideoAt } : {}),
     };
-  });
+  }).map((s) => withPollAccounts(s, fresh.pollResults));
 
   const updated: CycleRecord = {
     ...fresh,
@@ -1100,13 +1131,13 @@ export async function closeCycle(env: Env, cycleId?: string): Promise<CycleResul
 export async function readPollResults(
   env: Env,
   cycle: CycleRecord,
-): Promise<{ date: string; names: string[] }[] | null> {
+): Promise<{ date: string; names: string[]; ids: string[] }[] | null> {
   if (!cycle.pollMessageId || !cycle.pollChannelId) return null;
 
   const message = await getMessage(env, cycle.pollChannelId, cycle.pollMessageId);
   const answers = message.poll?.answers ?? [];
   const dates = cycle.pollDates ?? [];
-  const out: { date: string; names: string[] }[] = [];
+  const out: { date: string; names: string[]; ids: string[] }[] = [];
 
   // Answers were created in the order of pollDates, with "None of these" last,
   // so position maps them back. Anything past the dates is that last answer.
@@ -1115,6 +1146,7 @@ export async function readPollResults(
     if (!date) continue;
 
     let names: string[] = [];
+    let ids: string[] = [];
     try {
       const users = await pollAnswerVoters(
         env,
@@ -1123,10 +1155,12 @@ export async function readPollResults(
         answer.answer_id,
       );
       names = users.map((u) => u.global_name ?? u.username ?? u.id);
+      // Accounts too: attendance is per trainee, and names don't identify one.
+      ids = users.map((u) => u.id);
     } catch (err) {
       console.error("couldn't read poll voters", answer.answer_id, err);
     }
-    out.push({ date, names });
+    out.push({ date, names, ids });
   }
   return out;
 }
@@ -1318,6 +1352,7 @@ export async function startFromPoll(env: Env, cycleId: string): Promise<CycleRes
     return { ok: false, reason: "Nobody picked a date, so there is nothing to start from." };
   }
 
+  // setSchedule pairs the names with the poll's accounts, in the same write.
   return setSchedule(env, cycleId, lines);
 }
 // ------------------------------------------------------- rank 9: the window

@@ -69,3 +69,8 @@ preview_id = "d2d8406da4054a07977b35f94830edf1"
 #   APPS_SCRIPT_URL      - deployed web app /exec URL
 #   APPS_SCRIPT_SECRET   - Worker -> Apps Script
 #   INBOUND_SECRET       - Apps Script notifier + Actions cron -> Worker
+
+# Every 15 minutes: posts the attendance checklist once a session has ended,
+# and its reminder a day later. Does nothing while `attendance` is off.
+[triggers]
+crons = ["*/15 * * * *"]
