@@ -713,15 +713,17 @@ function withPollAccounts(
   results: CycleRecord["pollResults"],
 ): CycleSession {
   const { expectedPeople: _old, ...rest } = session;
-  // The answer at this session's time, if the day was offered at more than one.
-  const sameDay = (results ?? []).filter((r) => r.date === session.date);
-  const poll = sameDay.find((r) => r.start === session.start) ?? pickedPerDay(sameDay)[0] ?? sameDay[0];
-  if (!poll?.ids || !session.attendees?.length) return rest;
+  // Every answer that day, so someone who picked the other time keeps their
+  // account if a coach adds them to this one.
+  const sameDay = (results ?? []).filter((r) => r.date === session.date && r.ids);
+  if (sameDay.length === 0 || !session.attendees?.length) return rest;
   const byName = new Map<string, string>();
-  poll.names.forEach((name, i) => {
-    const id = poll.ids?.[i];
-    if (id && !byName.has(name.trim())) byName.set(name.trim(), id);
-  });
+  for (const poll of sameDay) {
+    poll.names.forEach((name, i) => {
+      const id = poll.ids?.[i];
+      if (id && !byName.has(name.trim())) byName.set(name.trim(), id);
+    });
+  }
   return {
     ...rest,
     expectedPeople: session.attendees.map((name) => {
@@ -925,7 +927,10 @@ export async function postedParts(env: Env, cycleId: string): Promise<(PostedPar
 
 
 export function pollQuestion(cycle: CycleRecord, index: number, of: number): string {
-  return `${cycle.name} — which Saturdays can you make?${of > 1 ? ` (${index + 1} of ${of})` : ""}`;
+  // "Saturdays" only while it's true: options can now fall on any day.
+  const allSaturdays = (cycle.pollDates ?? []).every((o) => parseIsoDate(splitPollOption(o).date)?.getUTCDay() === 6);
+  const ask = allSaturdays ? "which Saturdays can you make?" : "which of these can you make?";
+  return `${cycle.name} — ${ask}${of > 1 ? ` (${index + 1} of ${of})` : ""}`;
 }
 
 /**
@@ -1430,9 +1435,18 @@ export function pollResultsCard(cycle: CycleRecord, results: readonly PollResult
       ),
       ...split.flatMap((d) => {
         const taken = answered.find((r) => r.date === d);
-        return taken
-          ? [`↳ ${formatCycleDate(d)} was offered at more than one time; the schedule takes **${taken.start}–${taken.end}**, which most people picked.`]
-          : [];
+        if (!taken) return [];
+        const tied = results.some((r) => r.date === d && r !== taken && r.names.length === taken.names.length);
+        const unread = results.some((r) => r.date === d && r.unread);
+        const why = unread
+          ? "the busiest time that could be read — check the poll"
+          : tied
+            ? "the earlier of the times tied for most picks"
+            : "which most people picked";
+        return [
+          `↳ ${formatCycleDate(d)} was offered at more than one time; the schedule takes **${taken.start}–${taken.end}**, ${why}. ` +
+            "People who only picked the other time aren't on it — **Edit first** to add them.",
+        ];
       }),
       "",
       answered.length > 0

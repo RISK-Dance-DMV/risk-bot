@@ -265,13 +265,20 @@ export const DATE_EXAMPLES = "Try `Jan 16`, `16 Jan`, `1/16` or `2027-01-16`.";
 
 const MONTH_PREFIXES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
-/** Jan, jan., January, Sept: any word that starts with a month's first three letters. */
+const MONTH_WORDS = [
+  "january", "february", "march", "april", "may", "june",
+  "july", "august", "september", "october", "november", "december",
+];
+
+/** Jan, jan., January, Sept — a month's short form or its full name, nothing else. */
 function monthFrom(word: string): number | null {
   const w = word.toLowerCase().replace(/\.$/, "");
-  if (w.length < 3 || !/^[a-z]+$/.test(w)) return null;
-  const i = MONTH_PREFIXES.findIndex((m) => w.startsWith(m));
+  if (w === "sept") return 8;
+  const i = MONTH_WORDS.findIndex((m) => w === m || w === m.slice(0, 3));
   return i >= 0 ? i : null;
 }
+
+const WEEKDAY_WORDS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
 function realDate(year: number, month: number, day: number): string | null {
   const date = new Date(Date.UTC(year, month, day));
@@ -282,13 +289,31 @@ function realDate(year: number, month: number, day: number): string | null {
 /**
  * A date as a coach types it: 2027-01-16, Jan 16, January 16 2027, 16 Jan,
  * 1/16 or 1/16/27 (month first), with or without a weekday in front. With no
- * year, the next time that date comes round — counted from two months back,
- * so a cycle that started recently still reads as this year's.
+ * year, the one nearest today, or with onOrAfter, the first on or after it.
  */
-export function readDate(text: string, today = new Date()): string | null {
+export function readDate(text: string, today = new Date(), onOrAfter?: string): string | null {
+  // A weekday in front must be one, and must be right: "Fri Jan 16" when the
+  // 16th is a Saturday is a typo in one or the other, so neither is guessed.
+  const named = text.trim().match(/^([a-z]+)\.?,?\s+/i);
+  const weekdayWord = named?.[1]?.toLowerCase() ?? "";
+  const weekday = named
+    ? WEEKDAY_WORDS.findIndex(
+        (w) => weekdayWord === w || weekdayWord === w.slice(0, 3) || (w.startsWith(weekdayWord) && ["tues", "thur", "thurs"].includes(weekdayWord)),
+      )
+    : -1;
+  const iso = readBareDate(weekday >= 0 ? text.trim().slice(named![0].length) : text, today, onOrAfter);
+  if (!iso || weekday < 0) return iso;
+  return (parseIsoDate(iso) as Date).getUTCDay() === weekday ? iso : null;
+}
+
+/** Whether a typed date says its year. */
+export function saysYear(text: string): boolean {
+  return /\d{4}/.test(text) || /\d{1,2}\/\d{1,2}\/\d{2}/.test(text);
+}
+
+function readBareDate(text: string, today: Date, onOrAfter?: string): string | null {
   const t = text
     .trim()
-    .replace(/^(sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?,?\s+/i, "")
     .replace(/(\d)(st|nd|rd|th)\b/gi, "$1")
     .replace(/,/g, " ")
     .replace(/\s+/g, " ")
@@ -316,13 +341,25 @@ export function readDate(text: string, today = new Date()): string | null {
   if (month === null || day === null || month < 0 || month > 11) return null;
   if (year !== null) return realDate(year, month, day);
 
-  const from = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()) - 60 * DAY);
-  for (const y of [from.getUTCFullYear(), from.getUTCFullYear() + 1]) {
-    const iso = realDate(y, month, day);
-    if (iso && (parseIsoDate(iso) as Date) >= from) return iso;
+  // After a given date (an end after its start): the first one on or after it.
+  if (onOrAfter) {
+    const y0 = Number(onOrAfter.slice(0, 4));
+    for (const y of [y0, y0 + 1]) {
+      const iso = realDate(y, month, day);
+      if (iso && iso >= onOrAfter) return iso;
+    }
+    return null;
   }
-  // 29 Feb with no leap year coming: say so rather than guess.
-  return null;
+  // Otherwise the one nearest today: Jan 16 typed in December is next month,
+  // Oct 5 typed in December is the October just gone.
+  const now = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+  let best: string | null = null;
+  for (const y of [today.getUTCFullYear() - 1, today.getUTCFullYear(), today.getUTCFullYear() + 1]) {
+    const iso = realDate(y, month, day);
+    if (!iso) continue;
+    if (!best || Math.abs((parseIsoDate(iso) as Date).getTime() - now) < Math.abs((parseIsoDate(best) as Date).getTime() - now)) best = iso;
+  }
+  return best;
 }
 
 /** "13:00", "1pm", "1:30 pm" → "13:00". No am/pm means the 24-hour clock. */
@@ -358,7 +395,11 @@ export function readTimeRange(text: string): { start: string; end: string } | { 
     if (carried && end && carried < end) start = carried;
   }
   if (!start || !end) return { error: `\`${text}\` isn't a time range. Try \`13:00-15:00\` or \`1pm-3pm\`.` };
-  if (end <= start) return { error: `\`${text}\` ends before it starts.` };
+  if (end <= start) {
+    return {
+      error: `\`${text}\` ends before it starts${HALF.test(b) ? "" : " — with no am/pm it's the 24-hour clock, so write `1pm` or `13:00`"}.`,
+    };
+  }
   // No am/pm is the 24-hour clock, so 1:00 is 1 in the morning. Nobody
   // practises then; it's a missing pm.
   if (start < "06:00") {
@@ -397,6 +438,11 @@ export function readPollLine(line: string, today = new Date()): { option: string
     /(\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m?\.?)?)\s*(?:-|–|—|\bto\b)\s*(\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m?\.?)?)\s*$/i,
   );
   if (!range || range.index === undefined || range.index === 0) {
+    // A date, then something that was meant as a time but didn't read.
+    const loose = line.match(/^(.*?)\s+(\S+\s*(?:-|–|—|\bto\b)\s*\S+)$/i);
+    if (loose && readDate(loose[1] as string, today)) {
+      return { error: `\`${loose[2]}\` isn't a time range I can read. Try \`13:00-15:00\` or \`1pm-3pm\`.` };
+    }
     return { error: `\`${line}\` isn't a date I can read. ${DATE_EXAMPLES}` };
   }
   const date = readDate(line.slice(0, range.index), today);
@@ -550,11 +596,8 @@ export type CycleDatesResult =
 export function validateCycleDates(startsOn: string, endsOn: string, today = new Date()): CycleDatesResult {
   const startIso = readDate(startsOn, today);
   const start = startIso ? parseIsoDate(startIso) : null;
-  // A yearless end that would land before the start means the next year's.
-  let endIso = readDate(endsOn, today);
-  if (endIso && startIso && endIso <= startIso && !/\d{4}/.test(endsOn)) {
-    endIso = `${Number(endIso.slice(0, 4)) + 1}${endIso.slice(4)}`;
-  }
+  // A yearless end is the first such date after the start.
+  const endIso = startIso && !saysYear(endsOn) ? readDate(endsOn, today, startIso) : readDate(endsOn, today);
   const end = endIso ? parseIsoDate(endIso) : null;
 
   if (!start) return { ok: false, reason: `\`${startsOn.trim()}\` isn't a date I can read. ${DATE_EXAMPLES}` };

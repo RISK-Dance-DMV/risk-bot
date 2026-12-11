@@ -28,19 +28,28 @@ describe("reading a date", () => {
     ["1/16", "2027-01-16"],
     ["1/16/27", "2027-01-16"],
     ["12/19", "2026-12-19"],
-    // A cycle that started a few weeks ago is still this year's.
+    // The nearest one: a cycle that started recently is this year's.
     ["Nov 20", "2026-11-20"],
-    ["Sept 5", "2027-09-05"],
+    ["Oct 5", "2026-10-05"],
+    ["Mar 13", "2027-03-13"],
+    ["Sept 5", "2026-09-05"],
+    ["Saturday January 16", "2027-01-16"],
   ])("%s → %s", (typed, iso) => {
     expect(readDate(typed, TODAY)).toBe(iso);
   });
 
-  it.each(["Feb 30", "13/1", "Saturday", "", "16", "Jan", "2027-02-30"])("refuses %s", (typed) => {
+  it.each(["Feb 30", "13/1", "Saturday", "", "16", "Jan", "2027-02-30", "junk 5", "decimal 3", "Saturn 16 Jan", "Fri Jan 16"])("refuses %s", (typed) => {
     expect(readDate(typed, TODAY)).toBeNull();
   });
 
-  it("a yearless end before the start is next year's", () => {
+  it("a yearless end is the first one after the start", () => {
     expect(validateCycleDates("Dec 5", "Feb 6", TODAY)).toEqual({ ok: true, startsOn: "2026-12-05", endsOn: "2027-02-06" });
+    expect(validateCycleDates("Oct 5", "Dec 20", TODAY)).toEqual({ ok: true, startsOn: "2026-10-05", endsOn: "2026-12-20" });
+  });
+
+  it("an end that says its year, even two digits, isn't moved", () => {
+    const res = validateCycleDates("1/16/27", "1/10/27", TODAY);
+    expect(res).toMatchObject({ ok: false, reason: expect.stringContaining("after the start") });
   });
 
   it("says how to write it when it can't read one", () => {
@@ -88,9 +97,11 @@ describe("a line of the Edit dates form", () => {
     expect(readPollLine(line, TODAY)).toEqual({ option });
   });
 
-  it("explains a date or a time it can't read", () => {
+  it("explains a date or a time it can't read, naming which", () => {
     expect(readPollLine("someday", TODAY)).toMatchObject({ error: expect.stringContaining("Jan 16") });
     expect(readPollLine("Jan 16 1:00-3:00", TODAY)).toMatchObject({ error: expect.stringContaining("1pm") });
+    expect(readPollLine("Jan 16 noon-2pm", TODAY)).toMatchObject({ error: expect.stringContaining("isn't a time range") });
+    expect(readPollLine("Jan 16 11am-1", TODAY)).toMatchObject({ error: expect.stringContaining("24-hour clock") });
   });
 
   it("shows trainees the time; older records' bare dates read exactly as before", () => {
@@ -124,7 +135,8 @@ describe("results", () => {
     const card = pollResultsCard(cycle, results);
     expect(card.content).toContain("Sat 16 Jan · 10:15–12:15 — **1**");
     expect(card.content).toContain("Sat 16 Jan · 13:00–15:00 — **2**");
-    expect(card.content).toContain("the schedule takes **13:00–15:00**");
+    expect(card.content).toContain("the schedule takes **13:00–15:00**, which most people picked");
+    expect(card.content).toContain("aren't on it");
     expect(card.content).toContain("these 2 date(s) at the times above");
   });
 
@@ -132,5 +144,14 @@ describe("results", () => {
     const old = [{ date: "2027-01-16", names: ["Mia"] }];
     expect(pollResultLines(old, "10:15-12:15")).toBe("2027-01-16 10:15-12:15 | Mia");
     expect(pollResultsCard(cycle, old).content).toContain("at 10:15–12:15");
+  });
+});
+
+describe("the poll's question", () => {
+  it("says Saturdays only while every option is one", async () => {
+    const { pollQuestion } = await import("../src/cycles/cycleFlow");
+    const base = { cycleId: "c", name: "JAN 2027", startsOn: "2027-01-09", endsOn: "2027-01-30", status: "draft" } as CycleRecord;
+    expect(pollQuestion({ ...base, pollDates: ["2027-01-16 13:00-15:00", "2027-01-23"] }, 0, 1)).toBe("JAN 2027 — which Saturdays can you make?");
+    expect(pollQuestion({ ...base, pollDates: ["2027-01-16", "2027-01-17 13:00-15:00"] }, 0, 1)).toBe("JAN 2027 — which of these can you make?");
   });
 });

@@ -633,8 +633,7 @@ function nextDatesModal(guess: { startsOn: string; endsOn: string }): unknown {
         label,
         value,
         placeholder: "Jan 16, or 2027-01-16",
-        min_length: 10,
-        max_length: 10,
+        max_length: 30,
         required: true,
       },
     ],
@@ -645,8 +644,8 @@ function nextDatesModal(guess: { startsOn: string; endsOn: string }): unknown {
       custom_id: cycleCustomId("next-save", PLAN_ID),
       title: "Next cycle — dates",
       components: [
-        field(STARTS_INPUT, "First day (YYYY-MM-DD)", guess.startsOn),
-        field(ENDS_INPUT, "Last day (YYYY-MM-DD)", guess.endsOn),
+        field(STARTS_INPUT, "First day", guess.startsOn),
+        field(ENDS_INPUT, "Last day", guess.endsOn),
       ],
     },
   };

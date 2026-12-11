@@ -255,8 +255,9 @@ describe("validateCycleDates", () => {
     expect(validateCycleDates("2026-01-01", "2027-06-01").ok).toBe(false);
   });
 
-  it("rejects a date it can't read", () => {
-    expect(validateCycleDates("Sept 1", "2026-10-31").ok).toBe(false);
+  it("rejects a date it can't read, and reads one written the easy way", () => {
+    expect(validateCycleDates("someday", "2026-10-31").ok).toBe(false);
+    expect(validateCycleDates("Sept 1 2026", "2026-10-31")).toMatchObject({ ok: true, startsOn: "2026-09-01" });
   });
 });
 
