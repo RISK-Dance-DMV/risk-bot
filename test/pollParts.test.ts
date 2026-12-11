@@ -190,7 +190,7 @@ describe("posting", () => {
     const res = await postAvailabilityPoll(env, ID);
     expect(res.ok).toBe(true);
     expect(rest.sent).toHaveLength(1);
-    expect(rest.sent[0]?.poll?.question.text).toBe("JAN–MAR 2027 — which Saturdays can you make?");
+    expect(rest.sent[0]?.poll?.question.text).toBe("JAN–MAR 2027 — which dates are you free for this cycle?");
     expect(rest.sent[0]?.poll?.answers.at(-1)?.poll_media.text).toBe("None of these");
     const cycle = (await getCycle(env, ID)) as CycleRecord;
     expect(cycle.pollParts).toBeUndefined();
@@ -202,8 +202,8 @@ describe("posting", () => {
     expect((await postAvailabilityPoll(env, ID)).ok).toBe(true);
     expect(rest.sent.map((m) => m.where)).toEqual(["#club-announcements", "#club-announcements"]);
     expect(rest.sent.map((m) => m.poll?.question.text)).toEqual([
-      "JAN–MAR 2027 — which Saturdays can you make? (1 of 2)",
-      "JAN–MAR 2027 — which Saturdays can you make? (2 of 2)",
+      "JAN–MAR 2027 — which dates are you free for this cycle? (1 of 2)",
+      "JAN–MAR 2027 — which dates are you free for this cycle? (2 of 2)",
     ]);
     expect(rest.sent[0]?.poll?.answers).toHaveLength(9);
     expect(rest.sent[0]?.poll?.answers.map((a) => a.poll_media.text)).not.toContain("None of these");
@@ -237,9 +237,9 @@ describe("posting", () => {
     expect((await postAvailabilityPoll(env, ID)).ok).toBe(true);
     const questions = rest.sent.map((m) => m.poll?.question.text);
     expect(questions).toEqual([
-      "JAN–MAR 2027 — which Saturdays can you make? (1 of 3)",
-      "JAN–MAR 2027 — which Saturdays can you make? (2 of 3)",
-      "JAN–MAR 2027 — which Saturdays can you make? (3 of 3)",
+      "JAN–MAR 2027 — which dates are you free for this cycle? (1 of 3)",
+      "JAN–MAR 2027 — which dates are you free for this cycle? (2 of 3)",
+      "JAN–MAR 2027 — which dates are you free for this cycle? (3 of 3)",
     ]);
   });
 });

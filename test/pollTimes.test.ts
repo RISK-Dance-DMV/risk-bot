@@ -148,10 +148,10 @@ describe("results", () => {
 });
 
 describe("the poll's question", () => {
-  it("says Saturdays only while every option is one", async () => {
+  it("asks about dates, whatever days are offered", async () => {
     const { pollQuestion } = await import("../src/cycles/cycleFlow");
     const base = { cycleId: "c", name: "JAN 2027", startsOn: "2027-01-09", endsOn: "2027-01-30", status: "draft" } as CycleRecord;
-    expect(pollQuestion({ ...base, pollDates: ["2027-01-16 13:00-15:00", "2027-01-23"] }, 0, 1)).toBe("JAN 2027 — which Saturdays can you make?");
-    expect(pollQuestion({ ...base, pollDates: ["2027-01-16", "2027-01-17 13:00-15:00"] }, 0, 1)).toBe("JAN 2027 — which of these can you make?");
+    expect(pollQuestion({ ...base, pollDates: ["2027-01-16 13:00-15:00", "2027-01-23"] }, 0, 1)).toBe("JAN 2027 — which dates are you free for this cycle?");
+    expect(pollQuestion({ ...base, pollDates: ["2027-01-16", "2027-01-17 13:00-15:00"] }, 0, 1)).toBe("JAN 2027 — which dates are you free for this cycle?");
   });
 });

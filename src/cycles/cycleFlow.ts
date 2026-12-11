@@ -927,10 +927,8 @@ export async function postedParts(env: Env, cycleId: string): Promise<(PostedPar
 
 
 export function pollQuestion(cycle: CycleRecord, index: number, of: number): string {
-  // "Saturdays" only while it's true: options can now fall on any day.
-  const allSaturdays = (cycle.pollDates ?? []).every((o) => parseIsoDate(splitPollOption(o).date)?.getUTCDay() === 6);
-  const ask = allSaturdays ? "which Saturdays can you make?" : "which of these can you make?";
-  return `${cycle.name} — ${ask}${of > 1 ? ` (${index + 1} of ${of})` : ""}`;
+  // Not "which Saturdays": coaches can offer any day.
+  return `${cycle.name} — which dates are you free for this cycle?${of > 1 ? ` (${index + 1} of ${of})` : ""}`;
 }
 
 /**
