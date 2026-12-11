@@ -80,7 +80,7 @@ import {
   setPollDates,
   splitPollDates,
 } from "../src/cycles/cycleFlow";
-import { formatCycleDate, type CycleRecord } from "../src/cycles/cycle";
+import { formatPollOption, type CycleRecord } from "../src/cycles/cycle";
 import type { Env } from "../src/env";
 
 const ID = "2027-01-09";
@@ -178,8 +178,8 @@ describe("splitting the dates", () => {
     const cycle = await draft(env, saturdays(13));
     const card = pollDraftCard(cycle);
     expect(card.content).toContain("across 2 polls");
-    expect(card.content).toContain("**Part 1 of 2:** Sat 9 Jan – Sat 6 Mar (9 dates)");
-    expect(card.content).toContain("**Part 2 of 2:** Sat 13 Mar – Sat 3 Apr (4 dates) · plus \"None of these\"");
+    expect(card.content).toContain("**Part 1 of 2:** Sat 9 Jan – Sat 6 Mar (9 options)");
+    expect(card.content).toContain("**Part 2 of 2:** Sat 13 Mar – Sat 3 Apr (4 options) · plus \"None of these\"");
     expect(rest.sent).toHaveLength(0);
   });
 });
@@ -467,7 +467,7 @@ describe("random sequences through posting the poll", () => {
       for (const part of pollPartsOf(final)) {
         const m = rest.sent.find((x) => x.id === part.messageId);
         expect(m?.poll?.answers.slice(0, part.dates.length).map((a) => a.poll_media.text)).toEqual(
-          part.dates.map(formatCycleDate),
+          part.dates.map(formatPollOption),
         );
       }
 
@@ -483,5 +483,52 @@ describe("random sequences through posting the poll", () => {
       });
       expect(pollPartsOf(final).flatMap((p) => p.dates)).toEqual(final.pollDates);
     }
+  });
+});
+
+describe("times on the poll", () => {
+  it("Edit dates takes dates and times as typed, the same day twice, and posts each with its time", async () => {
+    await draft(env, saturdays(2));
+    const saved = await setPollDates(env, ID, "Jan 16 1pm-3pm\nJan 16\n2027-01-09\nJan 16 10:15-12:15", new Date("2026-12-11T00:00:00Z"));
+    expect(saved.ok).toBe(true);
+    expect((await getCycle(env, ID))?.pollDates).toEqual([
+      "2027-01-09 10:15-12:15",
+      "2027-01-16 10:15-12:15",
+      "2027-01-16 13:00-15:00",
+    ]);
+    await postAvailabilityPoll(env, ID);
+    expect(rest.sent[0]?.poll?.answers.map((a) => a.poll_media.text)).toEqual([
+      "Sat 9 Jan · 10:15–12:15",
+      "Sat 16 Jan · 10:15–12:15",
+      "Sat 16 Jan · 13:00–15:00",
+      "None of these",
+    ]);
+  });
+
+  it("a line it can't read changes nothing and says how to write it", async () => {
+    await draft(env, saturdays(2));
+    const res = await setPollDates(env, ID, "Jan 16\nnext week");
+    expect(res).toMatchObject({ ok: false, reason: expect.stringContaining("Jan 16") });
+    expect((await getCycle(env, ID))?.pollDates).toEqual(saturdays(2));
+  });
+
+  it("a draft from older code, with bare dates, posts exactly as it would have", async () => {
+    await draft(env, saturdays(2));
+    await postAvailabilityPoll(env, ID);
+    expect(rest.sent[0]?.poll?.answers.map((a) => a.poll_media.text)).toEqual(["Sat 9 Jan", "Sat 16 Jan", "None of these"]);
+  });
+});
+
+describe("times on the poll, coming back", () => {
+  it("results carry each option's time, and the schedule starts at it", async () => {
+    await draft(env, ["2027-01-09 13:00-15:00", "2027-01-09 10:15-12:15", "2027-01-16 11:00-13:00"]);
+    await postAvailabilityPoll(env, ID);
+    rest.voters.set("m1:1", [{ id: "1001", global_name: "Mimi" }]);
+    rest.voters.set("m1:2", [{ id: "1002", global_name: "Tay" }, { id: "1003", global_name: "Jo" }]);
+    rest.voters.set("m1:3", [{ id: "1001", global_name: "Mimi" }]);
+    const results = await readPollResults(env, (await getCycle(env, ID)) as CycleRecord);
+    expect(results?.map((r) => `${r.date} ${r.start}`)).toEqual(["2027-01-09 13:00", "2027-01-09 10:15", "2027-01-16 11:00"]);
+    const { pollResultLines } = await import("../src/cycles/cycleFlow");
+    expect(pollResultLines(results ?? [], "10:15-12:15")).toBe("2027-01-09 10:15-12:15 | Tay, Jo\n2027-01-16 11:00-13:00 | Mimi");
   });
 });

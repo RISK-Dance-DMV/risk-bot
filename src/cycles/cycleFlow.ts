@@ -50,6 +50,10 @@ import {
   DEFAULT_SESSION_START,
   CYCLE_FOCUSES,
   formatCycleDate,
+  formatPollOption,
+  pollOption,
+  readPollLine,
+  splitPollOption,
   isCycleFocus,
   isOverdueToClose,
   needsAskAgain,
@@ -681,7 +685,9 @@ export async function beginNextCycle(
     status: "draft",
     focus,
     focusSuggested: true,
-    pollDates: saturdaysBetween(dates.startsOn, dates.endsOn).slice(0, MAX_POLL_TOTAL),
+    pollDates: saturdaysBetween(dates.startsOn, dates.endsOn)
+      .slice(0, MAX_POLL_TOTAL)
+      .map((d) => pollOption(d, DEFAULT_SESSION_START, DEFAULT_SESSION_END)),
     createdBy: userId,
     createdAt: new Date().toISOString(),
   };
@@ -707,13 +713,17 @@ function withPollAccounts(
   results: CycleRecord["pollResults"],
 ): CycleSession {
   const { expectedPeople: _old, ...rest } = session;
-  const poll = (results ?? []).find((r) => r.date === session.date);
-  if (!poll?.ids || !session.attendees?.length) return rest;
+  // Every answer that day, so someone who picked the other time keeps their
+  // account if a coach adds them to this one.
+  const sameDay = (results ?? []).filter((r) => r.date === session.date && r.ids);
+  if (sameDay.length === 0 || !session.attendees?.length) return rest;
   const byName = new Map<string, string>();
-  poll.names.forEach((name, i) => {
-    const id = poll.ids?.[i];
-    if (id && !byName.has(name.trim())) byName.set(name.trim(), id);
-  });
+  for (const poll of sameDay) {
+    poll.names.forEach((name, i) => {
+      const id = poll.ids?.[i];
+      if (id && !byName.has(name.trim())) byName.set(name.trim(), id);
+    });
+  }
   return {
     ...rest,
     expectedPeople: session.attendees.map((name) => {
@@ -772,21 +782,21 @@ export function pollDraftCard(cycle: CycleRecord, partsUp = 0): MessagePayload {
           (cycle.focusSuggested ? " _(suggested: next in the order. Change it below.)_" : "")
         : "⚠️ No focus picked yet.",
       "",
-      `Asking about ${dates.length} date${dates.length === 1 ? "" : "s"}` +
+      `Asking about ${dates.length} option${dates.length === 1 ? "" : "s"}` +
         (splitPollDates(dates).length > 1
-          ? `, across ${splitPollDates(dates).length} polls (Discord fits ${MAX_POLL_DATES} dates in one):`
+          ? `, across ${splitPollDates(dates).length} polls (Discord fits ${MAX_POLL_DATES} in one):`
           : ":"),
       ...(splitPollDates(dates).length > 1
         ? splitPollDates(dates).flatMap((part, i, all) => [
-            `**Part ${i + 1} of ${all.length}:** ${formatCycleDate(part[0] as string)} – ${formatCycleDate(part.at(-1) as string)} (${part.length} date${part.length === 1 ? "" : "s"})` +
+            `**Part ${i + 1} of ${all.length}:** ${formatCycleDate(splitPollOption(part[0] as string).date)} – ${formatCycleDate(splitPollOption(part.at(-1) as string).date)} (${part.length} option${part.length === 1 ? "" : "s"})` +
               (i === all.length - 1 ? ` · plus "${NONE_OF_THESE}"` : ""),
-            ...part.map((d) => `• ${formatCycleDate(d)}`),
+            ...part.map((d) => `• ${formatPollOption(d)}`),
           ])
-        : dates.map((d) => `• ${formatCycleDate(d)}`)),
+        : dates.map((d) => `• ${formatPollOption(d)}`)),
       "",
       partsUp > 0
         ? `⚠️ Only ${partsUp} of ${splitPollDates(dates).length} parts went up. **Post the poll** posts the rest.`
-        : "_A poll can't be edited once it's up, so change the dates now if you need to._",
+        : "_A poll can't be edited once it's up, so change the dates and times now if you need to._",
     ].join("\n"),
     allowed_mentions: { parse: [] },
     components: [
@@ -848,6 +858,7 @@ export async function setPollDates(
   env: Env,
   cycleId: string,
   text: string,
+  today = new Date(),
 ): Promise<CycleResult> {
   const cycle = await getCycle(env, cycleId);
   if (!cycle) return { ok: false, reason: "That cycle is no longer on file." };
@@ -870,19 +881,20 @@ export async function setPollDates(
     .map((line) => line.trim())
     .filter(Boolean);
 
+  // One option per line: a date, then its time if it isn't the usual. The
+  // same day may come twice at different times; the very same option once.
   const dates: string[] = [];
   for (const line of lines) {
-    if (!parseIsoDate(line)) {
-      return { ok: false, reason: `\`${line}\` isn't a date. One per line, YYYY-MM-DD.` };
-    }
-    if (!dates.includes(line)) dates.push(line);
+    const read = readPollLine(line, today);
+    if ("error" in read) return { ok: false, reason: read.error };
+    if (!dates.includes(read.option)) dates.push(read.option);
   }
 
   if (dates.length === 0) return { ok: false, reason: "A poll needs at least one date." };
   if (dates.length > MAX_POLL_TOTAL) {
     return {
       ok: false,
-      reason: `Up to ${MAX_POLL_TOTAL} dates: ${MAX_POLL_PARTS} polls of ${MAX_POLL_DATES}. You gave ${dates.length}.`,
+      reason: `Up to ${MAX_POLL_TOTAL} options: ${MAX_POLL_PARTS} polls of ${MAX_POLL_DATES}. You gave ${dates.length}.`,
     };
   }
 
@@ -915,7 +927,10 @@ export async function postedParts(env: Env, cycleId: string): Promise<(PostedPar
 
 
 export function pollQuestion(cycle: CycleRecord, index: number, of: number): string {
-  return `${cycle.name} — which Saturdays can you make?${of > 1 ? ` (${index + 1} of ${of})` : ""}`;
+  // "Saturdays" only while it's true: options can now fall on any day.
+  const allSaturdays = (cycle.pollDates ?? []).every((o) => parseIsoDate(splitPollOption(o).date)?.getUTCDay() === 6);
+  const ask = allSaturdays ? "which Saturdays can you make?" : "which of these can you make?";
+  return `${cycle.name} — ${ask}${of > 1 ? ` (${index + 1} of ${of})` : ""}`;
 }
 
 /**
@@ -971,7 +986,7 @@ export async function postAvailabilityPoll(
         continue;
       }
       const up = visible.find((m) => m.question === question);
-      if (up && !sameDates(up.answers.slice(0, part.length), part.map(formatCycleDate))) {
+      if (up && !sameDates(up.answers.slice(0, part.length), part.map(formatPollOption))) {
         // Up already, but asking about other dates (edited since): posting
         // another "1 of 2" would leave trainees two different ones to answer.
         return {
@@ -1005,7 +1020,7 @@ export async function postAvailabilityPoll(
         poll: {
           question: { text: question },
           answers: [
-            ...part.map((d) => ({ poll_media: { text: formatCycleDate(d) } })),
+            ...part.map((d) => ({ poll_media: { text: formatPollOption(d) } })),
             ...(last ? [{ poll_media: { text: NONE_OF_THESE } }] : []),
           ],
           duration: Math.max(1, Math.round(hoursLeft)),
@@ -1331,11 +1346,11 @@ export async function closeCycle(env: Env, cycleId?: string): Promise<CycleResul
 export async function readPollResults(
   env: Env,
   cycle: CycleRecord,
-): Promise<{ date: string; names: string[]; ids: string[]; unread?: boolean }[] | null> {
+): Promise<{ date: string; start?: string; end?: string; names: string[]; ids: string[]; unread?: boolean }[] | null> {
   const parts = pollPartsOf(cycle);
   if (parts.length === 0) return null;
 
-  const out: { date: string; names: string[]; ids: string[]; unread?: boolean }[] = [];
+  const out: { date: string; start?: string; end?: string; names: string[]; ids: string[]; unread?: boolean }[] = [];
   for (const part of parts) {
     const message = await getMessage(env, part.channelId, part.messageId);
     const answers = message.poll?.answers ?? [];
@@ -1343,8 +1358,9 @@ export async function readPollResults(
     // Answers were created in the order of the part's dates, with "None of
     // these" last, so position maps them back. Anything past the dates is that.
     for (const [i, answer] of answers.entries()) {
-      const date = part.dates[i];
-      if (!date) continue;
+      const option = part.dates[i];
+      if (!option) continue;
+      const { date, start, end, timed } = splitPollOption(option);
 
       let names: string[] = [];
       let ids: string[] = [];
@@ -1365,28 +1381,48 @@ export async function readPollResults(
         console.error("couldn't read poll voters", answer.answer_id, err);
         unread = true;
       }
-      out.push({ date, names, ids, ...(unread ? { unread } : {}) });
+      out.push({ date, ...(timed ? { start, end } : {}), names, ids, ...(unread ? { unread } : {}) });
     }
   }
   return out;
 }
 
+type PollResult = NonNullable<CycleRecord["pollResults"]>[number];
+
+/**
+ * A schedule has one session a day. Where a day was offered at more than one
+ * time, the time more people picked (the earlier on a tie).
+ */
+export function pickedPerDay(results: readonly PollResult[]): PollResult[] {
+  const best = new Map<string, PollResult>();
+  for (const r of results) {
+    if (r.names.length === 0) continue;
+    const held = best.get(r.date);
+    if (!held || r.names.length > held.names.length) best.set(r.date, r);
+  }
+  return [...best.values()];
+}
+
+/** Days offered at more than one time, for the card to say which was taken. */
+function splitDays(results: readonly PollResult[]): string[] {
+  const seen = new Map<string, number>();
+  for (const r of results) seen.set(r.date, (seen.get(r.date) ?? 0) + 1);
+  return [...seen].filter(([, n]) => n > 1).map(([d]) => d);
+}
+
 /** The schedule lines a poll's answers imply, ready for the coach to edit. */
-export function pollResultLines(
-  results: readonly { date: string; names: string[] }[],
-  times: string,
-): string {
-  return results
-    .filter((r) => r.names.length > 0)
-    .map((r) => `${r.date} ${times}${r.names.length ? ` | ${r.names.join(", ")}` : ""}`)
+export function pollResultLines(results: readonly PollResult[], times: string): string {
+  return pickedPerDay(results)
+    .map((r) => `${r.date} ${r.start && r.end ? `${r.start}-${r.end}` : times}${r.names.length ? ` | ${r.names.join(", ")}` : ""}`)
     .join("\n");
 }
 
-export function pollResultsCard(
-  cycle: CycleRecord,
-  results: readonly { date: string; names: string[]; unread?: boolean }[],
-): MessagePayload {
-  const answered = results.filter((r) => r.names.length > 0);
+const resultLabel = (r: PollResult) => formatPollOption(r.start && r.end ? pollOption(r.date, r.start, r.end) : r.date);
+
+export function pollResultsCard(cycle: CycleRecord, results: readonly PollResult[]): MessagePayload {
+  const answered = pickedPerDay(results);
+  const timed = results.some((r) => r.start);
+  const split = splitDays(results);
   return {
     content: [
       `🗳️ **${cycle.name} — the poll is closed.**`,
@@ -1394,12 +1430,27 @@ export function pollResultsCard(
       "",
       ...results.map((r) =>
         r.unread
-          ? `• ${formatCycleDate(r.date)} — ⚠️ couldn't read who picked this; check the poll`
-          : `• ${formatCycleDate(r.date)} — **${r.names.length}**${r.names.length ? ` · ${r.names.join(", ")}` : ""}`,
+          ? `• ${resultLabel(r)} — ⚠️ couldn't read who picked this; check the poll`
+          : `• ${resultLabel(r)} — **${r.names.length}**${r.names.length ? ` · ${r.names.join(", ")}` : ""}`,
       ),
+      ...split.flatMap((d) => {
+        const taken = answered.find((r) => r.date === d);
+        if (!taken) return [];
+        const tied = results.some((r) => r.date === d && r !== taken && r.names.length === taken.names.length);
+        const unread = results.some((r) => r.date === d && r.unread);
+        const why = unread
+          ? "the busiest time that could be read — check the poll"
+          : tied
+            ? "the earlier of the times tied for most picks"
+            : "which most people picked";
+        return [
+          `↳ ${formatCycleDate(d)} was offered at more than one time; the schedule takes **${taken.start}–${taken.end}**, ${why}. ` +
+            "People who only picked the other time aren't on it — **Edit first** to add them.",
+        ];
+      }),
       "",
       answered.length > 0
-        ? `**Start the cycle** takes these ${answered.length} date(s) at ${DEFAULT_SESSION_START}–${DEFAULT_SESSION_END} with those people. **Edit first** opens them so you can change times, drop dates or set who's leading.`
+        ? `**Start the cycle** takes these ${answered.length} date(s) at ${timed ? "the times above" : `${DEFAULT_SESSION_START}–${DEFAULT_SESSION_END}`} with those people. **Edit first** opens them so you can change times, drop dates or set who's leading.`
         : "⚠️ Nobody picked a date, so there's nothing to start from.",
     ].join("\n"),
     allowed_mentions: { parse: [] },
