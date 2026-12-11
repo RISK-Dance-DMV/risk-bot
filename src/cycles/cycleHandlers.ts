@@ -9,6 +9,7 @@ import { getCoachRoleId, getDirectorIds, isCoach } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import { getNumber } from "../config/settings";
 import { ephemeral, json, modalValue } from "../discord/respond";
+import { splitPayload } from "../discord/split";
 import {
   editMessage,
   editOriginalResponse,
@@ -63,6 +64,7 @@ import {
   parseCycleCustomId,
   PLAN_ID,
   pollDraftCard,
+  pollPosting,
   pollResultLines,
   postAvailabilityPoll,
   startFromPoll,
@@ -215,12 +217,10 @@ async function runSubcommand(
   if (sub === "poll-close") {
     const result = await closePollAndReport(env);
     if (!result.ok) return { content: "❌ " + result.reason };
-    await postToChannelByName(
-      env,
-      env.GUILD_DANCE_ID,
-      env.CH_COACHES_CONFIRMATION,
-      result.card,
-    );
+    // In parts when long: 27 dates with their names can pass Discord's 2000.
+    for (const piece of splitPayload(result.card)) {
+      await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_COACHES_CONFIRMATION, piece);
+    }
     return { content: "Poll closed — the answers are below." };
   }
 
@@ -533,9 +533,18 @@ export async function handleCycleComponent(
     if (results.every((r) => r.names.length === 0)) {
       return json(ephemeral("Nobody picked a date, so there's nothing to start from."));
     }
-    return json(
-      scheduleModal(cycle, pollResultLines(results, `${DEFAULT_SESSION_START}-${DEFAULT_SESSION_END}`)),
-    );
+    const lines = pollResultLines(results, `${DEFAULT_SESSION_START}-${DEFAULT_SESSION_END}`);
+    // Discord refuses a form whose text is past its limit; cutting names off
+    // would quietly drop people, so say so instead.
+    if (lines.length > MODAL_TEXT_LIMIT) {
+      return json(
+        ephemeral(
+          "There are too many dates and names to fit in the edit form. Press **Start the cycle** " +
+            "to take them as they are; times and leads can be changed afterwards.",
+        ),
+      );
+    }
+    return json(scheduleModal(cycle, lines));
   }
 
   const note =
@@ -913,13 +922,11 @@ async function runCycleComponent(
     case "close-poll": {
       const result = await closePollAndReport(env, cycleId);
       if (!result.ok) return { content: "\u274c " + result.reason };
-      await postToChannelByName(
-        env,
-        env.GUILD_DANCE_ID,
-        env.CH_COACHES_CONFIRMATION,
-        result.card,
-      );
-      return { content: "Poll closed \u2014 the answers are below." };
+      // In parts when long: 27 dates with their names can pass Discord's 2000.
+      for (const piece of splitPayload(result.card)) {
+        await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_COACHES_CONFIRMATION, piece);
+      }
+      return { content: "Poll closed — the answers are below." };
     }
 
     case "start-from-poll": {
@@ -971,13 +978,30 @@ async function runCycleComponent(
     }
 
     case "post": {
-      const result = await postAvailabilityPoll(env, cycleId);
-      if (!result.ok) return { content: `❌ ${result.reason}` };
+      let result: Awaited<ReturnType<typeof postAvailabilityPoll>>;
+      try {
+        result = await postAvailabilityPoll(env, cycleId);
+      } catch (err) {
+        result = { ok: false, reason: `That didn't go through: ${err instanceof Error ? err.message : String(err)}` };
+      }
+      if (!result.ok) {
+        // Says how far it got, so a coach knows pressing again posts only the rest.
+        const cycle = await getCycle(env, cycleId);
+        const up = await pollPosting(env, cycleId);
+        if (cycle?.status === "draft" && typeof up === "number" && up > 0) {
+          const card = pollDraftCard(cycle, up);
+          return { ...card, content: `❌ ${result.reason}\n\n${card.content}` };
+        }
+        return { content: `❌ ${result.reason}` };
+      }
       const closes = result.cycle.pollClosesAt
         ? `<t:${Math.floor(new Date(result.cycle.pollClosesAt).getTime() / 1000)}:R>`
         : "soon";
+      const count = result.cycle.pollParts?.length ?? 1;
       return {
-        content: `🗳️ Posted to #${env.CH_CLUB_ANNOUNCEMENTS}. It closes ${closes}, and I'll bring the results back here.`,
+        content:
+          `🗳️ Posted ${count > 1 ? `${count} polls` : "the poll"} to #${env.CH_CLUB_ANNOUNCEMENTS}. ` +
+          `${count > 1 ? "They close" : "It closes"} ${closes}, and I'll bring the results back here.`,
       };
     }
 

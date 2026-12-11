@@ -144,11 +144,17 @@ export interface CycleRecord {
   /** Dates the poll offered, in order, so answers can be mapped back. */
   pollDates?: string[];
   /**
+   * Each poll posted, when the dates took more than one (Discord's 10-answer
+   * cap). Absent on a single poll and on records from older code, which use
+   * pollMessageId / pollChannelId with all of pollDates — see pollPartsOf.
+   */
+  pollParts?: { messageId: string; channelId: string; dates: string[] }[];
+  /**
    * What the poll came back with. Stored rather than re-read, so [Use these
    * dates] can open a prefilled modal inside the 3s a modal has to answer in —
    * fetching voters per answer would never make it.
    */
-  pollResults?: { date: string; names: string[]; ids?: string[] }[];
+  pollResults?: { date: string; names: string[]; ids?: string[]; unread?: boolean }[];
   /** The block this cycle would occupy, before the schedule narrows it. */
   proposedStartsOn?: string;
   proposedEndsOn?: string;

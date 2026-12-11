@@ -381,6 +381,34 @@ export async function authorsSince(env: Env, channelId: string, since: Date): Pr
   return new Set(messages.filter((m) => m.author && !m.author.bot).map((m) => m.author!.id));
 }
 
+/**
+ * The bot's own polls in a channel since a moment, newest 100 messages: what
+ * trainees can actually see, so a poll is never posted twice.
+ */
+export async function botPollsSince(
+  env: Env,
+  channelId: string,
+  since: Date,
+): Promise<{ id: string; question: string; answers: string[]; timestamp: string }[]> {
+  const after = ((BigInt(since.getTime()) - 1420070400000n) << 22n).toString();
+  const res = await discordFetch(env, `/channels/${channelId}/messages?after=${after}&limit=100`);
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
+  const messages = (await res.json()) as {
+    id: string;
+    timestamp?: string;
+    author?: { id: string; bot?: boolean };
+    poll?: FetchedPoll;
+  }[];
+  return messages
+    .filter((m) => m.author?.bot && m.author.id === env.DISCORD_APPLICATION_ID && m.poll?.question?.text)
+    .map((m) => ({
+      id: m.id,
+      question: m.poll?.question?.text ?? "",
+      answers: (m.poll?.answers ?? []).map((a) => a.poll_media?.text ?? ""),
+      timestamp: m.timestamp ?? "",
+    }));
+}
+
 /** One message, for reading a poll's results off it. */
 export async function getMessage(
   env: Env,
