@@ -67,11 +67,7 @@ import {
   runAuditionsOpen,
   runSessionReminders,
 } from "./cycles/cycleFlow";
-import {
-  cycleComponent,
-  handleCycleCommand,
-  handleCycleComponent,
-} from "./cycles/cycleHandlers";
+import { handleCycleCommand, routeCycleInteraction } from "./cycles/cycleHandlers";
 import {
   auditionComponent,
   handleClubsCommand,
@@ -635,17 +631,8 @@ async function handleInteraction(
       );
     }
 
-    const cycle = cycleComponent(interaction.data?.custom_id ?? "");
-    if (cycle) {
-      return handleCycleComponent(
-        env,
-        interaction,
-        ctx,
-        cycle.action,
-        cycle.cycleId,
-        cycle.extra,
-      );
-    }
+    const cycle = routeCycleInteraction(env, interaction, ctx);
+    if (cycle) return cycle;
 
     const parsed = parseCustomId(interaction.data?.custom_id ?? "");
     if (parsed) {
@@ -686,10 +673,8 @@ async function handleInteraction(
       );
     }
 
-    const cycle = cycleComponent(interaction.data?.custom_id ?? "");
-    if (cycle) {
-      return handleCycleComponent(env, interaction, ctx, cycle.action, cycle.cycleId);
-    }
+    const cycle = routeCycleInteraction(env, interaction, ctx);
+    if (cycle) return cycle;
 
     const draftAction = parseDraftCustomId(interaction.data?.custom_id ?? "");
     if (draftAction?.action === "edit-save") {

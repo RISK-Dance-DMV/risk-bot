@@ -9,7 +9,12 @@ import { getCoachRoleId, getDirectorIds, isCoach } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import { getNumber } from "../config/settings";
 import { ephemeral, json, modalValue } from "../discord/respond";
-import { editOriginalResponse, postToChannelByName, resolveChannelId } from "../discord/rest";
+import {
+  editMessage,
+  editOriginalResponse,
+  postToChannelByName,
+  resolveChannelId,
+} from "../discord/rest";
 import {
   ButtonStyle,
   ComponentType,
@@ -297,7 +302,6 @@ async function runSubcommand(
 
 /** Closes one cycle and says what comes next. Shared by the command and its buttons. */
 async function closeReply(env: Env, cycleId: string): Promise<MessagePayload> {
-  {
     const result = await closeCycle(env, cycleId);
     if (!result.ok) return { content: `❌ ${result.reason}` };
 
@@ -315,11 +319,10 @@ async function closeReply(env: Env, cycleId: string): Promise<MessagePayload> {
         "_unresolved auditions are rank 11, which needs the Trainees table._",
       ].join("\n"),
     };
-  }
 }
 
 /** The schedule announcement, for a coach to read before it goes out. */
-async function postReview(env: Env, cycle: CycleRecord): Promise<void> {
+async function postReview(env: Env, cycle: CycleRecord): Promise<string> {
   try {
     await postToChannelByName(
       env,
@@ -327,8 +330,13 @@ async function postReview(env: Env, cycle: CycleRecord): Promise<void> {
       env.CH_COACHES_CONFIRMATION,
       await scheduleReviewCard(env, cycle),
     );
+    return `_Nothing has gone to trainees. The announcement is below for you to check and post._`;
   } catch (err) {
     console.error("couldn't post the schedule for review", cycle.cycleId, err);
+    return (
+      `⚠️ The schedule is saved, but I couldn't post the announcement for review in ` +
+      `#${env.CH_COACHES_CONFIRMATION}. Nothing has gone to trainees.`
+    );
   }
 }
 
@@ -357,8 +365,19 @@ async function saveNextPlan(
 
 const DATES_INPUT = "dates";
 
-export function cycleComponent(customId: string): ReturnType<typeof parseCycleCustomId> {
-  return parseCycleCustomId(customId);
+/**
+ * A `cyc|…` button, select or form, routed with everything its id carries.
+ * One function for both kinds, so the fourth field — a form's session date —
+ * can't be dropped for one of them again. Null when it isn't a cycle id.
+ */
+export function routeCycleInteraction(
+  env: Env,
+  interaction: Interaction,
+  ctx: ExecutionContext,
+): Promise<Response> | null {
+  const parsed = parseCycleCustomId(interaction.data?.custom_id ?? "");
+  if (!parsed) return null;
+  return handleCycleComponent(env, interaction, ctx, parsed.action, parsed.cycleId, parsed.extra);
 }
 
 export async function handleCycleComponent(
@@ -715,6 +734,19 @@ async function runCycleComponent(
         }
         return { content: `❌ ${result.reason}` };
       }
+      // The card loses its button, so nobody posts it again from there.
+      const card = interaction.message as { id?: string; content?: string } | undefined;
+      if (card?.id && interaction.channel_id) {
+        try {
+          await editMessage(env, interaction.channel_id, card.id, {
+            content: `${card.content ?? ""}\n\n✅ _Posted by <@${userId}>._`.slice(0, 2000),
+            allowed_mentions: { parse: [] },
+            components: [],
+          });
+        } catch (err) {
+          console.error("couldn't take the button off the review card", err);
+        }
+      }
       return {
         content:
           `📣 Posted the **${result.cycle.name}** schedule to #${env.CH_CLUB_ANNOUNCEMENTS}.` +
@@ -739,14 +771,14 @@ async function runCycleComponent(
       );
       if (!result.ok) return { content: `❌ ${result.reason}` };
       const { cycle } = result;
-      await postReview(env, cycle);
+      const review = await postReview(env, cycle);
       return {
         content: [
           `📅 **${cycle.name}** — ${cycle.sessions?.length} session(s), ${formatCycleDate(cycle.startsOn)} to ${formatCycleDate(cycle.endsOn)}.`,
           "",
           scheduleSummary(cycle),
           "",
-          `_Nothing has gone to trainees. The announcement is below for you to check and post._`,
+          review,
         ].join("\n"),
       };
     }
@@ -767,9 +799,11 @@ async function runCycleComponent(
       const result = await startFromPoll(env, cycleId);
       if (!result.ok) return { content: "\u274c " + result.reason };
       const { cycle } = result;
-      await postReview(env, cycle);
+      const review = await postReview(env, cycle);
       return {
         content: [
+          review,
+          "",
           `\ud83d\udcc5 **${cycle.name}** started — ${cycle.sessions?.length} session(s), ` +
             `${formatCycleDate(cycle.startsOn)} to ${formatCycleDate(cycle.endsOn)}.`,
           "",

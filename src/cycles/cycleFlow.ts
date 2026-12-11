@@ -920,9 +920,25 @@ export async function setSchedule(
           existing.datesDeclared,
         ));
 
+  // The form carries date, time, lead and who's coming. A session kept on the
+  // same date keeps everything else it had: its place, and which reminders
+  // went out — re-saving used to wipe both.
+  const fresh = (await getCycle(env, existing.cycleId)) ?? existing;
+  const kept = new Map((fresh.sessions ?? []).map((s) => [s.date, s]));
+  const sessions = parsed.sessions.map((s) => {
+    const old = kept.get(s.date);
+    if (!old) return s;
+    return {
+      ...s,
+      ...(old.booking ? { booking: old.booking } : {}),
+      ...(old.remindedSessionAt ? { remindedSessionAt: old.remindedSessionAt } : {}),
+      ...(old.remindedVideoAt ? { remindedVideoAt: old.remindedVideoAt } : {}),
+    };
+  });
+
   const updated: CycleRecord = {
-    ...existing,
-    sessions: parsed.sessions,
+    ...fresh,
+    sessions,
     status: "active",
     ...(focus && isCycleFocus(focus) ? { focus } : {}),
     ...(stated || existing.datesDeclared ? { datesDeclared: true } : {}),
@@ -1047,7 +1063,12 @@ export async function closeCycle(env: Env, cycleId?: string): Promise<CycleResul
   const cycle = cycleId ? await getCycle(env, cycleId) : await openCycle(env);
   if (!cycle) return { ok: false, reason: "No cycle on record to close." };
   if (cycle.status === "closed") {
-    return { ok: false, reason: `**${cycle.name}** is already closed, and nothing else is open.` };
+    return {
+      ok: false,
+      reason: cycleId
+        ? `**${cycle.name}** is already closed.`
+        : `**${cycle.name}** is already closed, and nothing else is open.`,
+    };
   }
 
   // A cycle cancelled mid-setup leaves a live poll behind otherwise.
@@ -1362,6 +1383,7 @@ export async function markBooked(
 ): Promise<CycleResult> {
   const cycle = await getCycle(env, cycleId);
   if (!cycle) return { ok: false, reason: "That cycle is no longer on file." };
+  if (cycle.status === "closed") return { ok: false, reason: `**${cycle.name}** is closed.` };
 
   const sessions = cycle.sessions ?? [];
   const target = sessions.find((s) => s.date === date);
@@ -1376,11 +1398,12 @@ export async function markBooked(
     bookedAt: new Date().toISOString(),
   };
 
-  const updated: CycleRecord = {
-    ...cycle,
-    sessions: sessions.map((s) => (s.date === date ? { ...s, booking } : s)),
-  };
-  await putCycle(env, updated);
+  // Only this session's place, onto the record as it is now — not the whole
+  // record as read, which could undo a schedule post a moment earlier.
+  const updated = await patchCycle(env, cycleId, (fresh) => ({
+    sessions: (fresh.sessions ?? []).map((s) => (s.date === date ? { ...s, booking } : s)),
+  }));
+  if (!updated) return { ok: false, reason: "That cycle is no longer on file." };
   return { ok: true, cycle: updated };
 }
 
@@ -1392,8 +1415,13 @@ export async function scheduleAnnouncement(
   cycle: CycleRecord,
 ): Promise<{ text: string; digest: string; clubRoleId: string | null }> {
   const clubRoleId = await getSubunitRoleId(env, "clubs");
-  const text = scheduleAnnouncementText(cycle, clubRoleId, env.CH_SESSION_PLACES_ID || null);
-  return { text, digest: textDigest(text), clubRoleId };
+  const places = env.CH_SESSION_PLACES_ID || null;
+  const text = scheduleAnnouncementText(cycle, clubRoleId, places);
+  // The digest is of what the schedule *says*, not of its heading: "updated"
+  // flips on the first post, and that alone isn't a change worth re-posting.
+  const { schedulePostedAt: _posted, ...unposted } = cycle;
+  const digest = textDigest(scheduleAnnouncementText(unposted, clubRoleId, places));
+  return { text, digest, clubRoleId };
 }
 
 /**
@@ -1402,6 +1430,12 @@ export async function scheduleAnnouncement(
  */
 export async function scheduleReviewCard(env: Env, cycle: CycleRecord): Promise<MessagePayload> {
   const { text, digest } = await scheduleAnnouncement(env, cycle);
+  if (cycle.schedulePostedDigest === digest) {
+    return {
+      content: `📅 **${cycle.name}** — nothing has changed since the schedule last went to #${env.CH_CLUB_ANNOUNCEMENTS}, so there's nothing to post.`,
+      allowed_mentions: { parse: [] },
+    };
+  }
   return {
     content: [
       `👀 **Before it goes to #${env.CH_CLUB_ANNOUNCEMENTS}** — this is exactly what trainees will see:`,
@@ -1457,6 +1491,15 @@ export async function postSchedule(
     };
   }
 
+  // A double-click, or two coaches at once, would otherwise both pass the
+  // check above. KV has no compare-and-set, so this narrows it rather than
+  // closing it; the card also loses its button once posted.
+  const lockKey = `cycle:posting:${cycleId}`;
+  if ((await env.KV.get(lockKey)) === digest) {
+    return { ok: false, reason: "This version of the schedule has already gone out." };
+  }
+  await env.KV.put(lockKey, digest, { expirationTtl: 120 });
+
   const quiet = await isEnabled(env, "quiet_pings");
   await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_CLUB_ANNOUNCEMENTS, {
     content: text,
@@ -1508,6 +1551,8 @@ export async function notePlace(
 ): Promise<string | null> {
   const session = (cycle.sessions ?? []).find((s) => s.date === date);
   if (!session || !cycle.placesThreadId) return null;
+  // Saved again unchanged (a cost corrected, say): nothing new for trainees.
+  if (previous && previous === placeOf(session)) return null;
   try {
     await postMessage(env, cycle.placesThreadId, {
       content: placeNote(session, previous),
@@ -1520,9 +1565,9 @@ export async function notePlace(
   }
 }
 
-/** Sessions from yesterday on — the ones a place can still matter for. */
+/** Sessions from today on — the ones a place can still matter for. */
 export function upcomingSessions(cycle: CycleRecord, now = new Date()): CycleSession[] {
-  const from = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const from = now.toISOString().slice(0, 10);
   return (cycle.sessions ?? [])
     .filter((s) => s.date >= from)
     .sort((a, b) => a.date.localeCompare(b.date));

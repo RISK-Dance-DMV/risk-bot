@@ -32,6 +32,10 @@ const rest = vi.hoisted(() => {
     }),
     resolveChannelId: vi.fn(async (_e: unknown, _g: string, name: string) => `id-${name}`),
     replies: [] as { content: string; components?: unknown }[],
+    edited: [] as { messageId: string; components?: unknown }[],
+    editMessage: vi.fn(async (_e: unknown, _c: string, messageId: string, p: { components?: unknown }) => {
+      rest.edited.push({ messageId, ...p });
+    }),
     editOriginalResponse: vi.fn(async (_e: unknown, _a: string, _t: string, p: { content: string }) => {
       rest.replies.push(p);
     }),
@@ -58,7 +62,11 @@ import {
   setSchedule,
   upcomingSessions,
 } from "../src/cycles/cycleFlow";
-import { handleCycleCommand, handleCycleComponent } from "../src/cycles/cycleHandlers";
+import {
+  handleCycleCommand,
+  handleCycleComponent,
+  routeCycleInteraction,
+} from "../src/cycles/cycleHandlers";
 import { validateBooking } from "../src/cycles/booking";
 import { scheduleAnnouncementText, textDigest } from "../src/cycles/announce";
 import type { CycleRecord } from "../src/cycles/cycle";
@@ -130,6 +138,7 @@ beforeEach(() => {
   env = makeEnv();
   rest.sent.length = 0;
   rest.replies.length = 0;
+  rest.edited.length = 0;
   rest.failThread = false;
 });
 
@@ -320,6 +329,72 @@ describe("the two old problems", () => {
   });
 });
 
+describe("found in review", () => {
+  it("re-saving the schedule keeps places and which reminders went out", async () => {
+    const cycle = await running(env, {
+      sessions: [
+        { date: iso(7), start: "10:15", end: "12:15", remindedSessionAt: "t1" },
+        { date: iso(14), start: "10:15", end: "12:15" },
+      ],
+    });
+    await markBooked(env, cycle.cycleId, iso(7), COACH, place);
+    const saved = await setSchedule(env, cycle.cycleId, `${iso(7)} 11:00-13:00 Ashna\n${iso(21)}`);
+    if (!saved.ok) throw new Error(saved.reason);
+    const kept = saved.cycle.sessions?.find((s) => s.date === iso(7));
+    expect(kept).toMatchObject({ start: "11:00", lead: "Ashna", remindedSessionAt: "t1" });
+    expect(kept?.booking?.venue).toBe("Georgetown");
+    expect(saved.cycle.sessions?.map((s) => s.date)).toEqual([iso(7), iso(21)]);
+  });
+
+  it("a place set after posting doesn't undo the post", async () => {
+    const cycle = await running(env);
+    const { digest } = await scheduleAnnouncement(env, cycle);
+    await postSchedule(env, cycle.cycleId, digest);
+    await markBooked(env, cycle.cycleId, iso(7), COACH, place);
+    const saved = (await getCycle(env, cycle.cycleId)) as CycleRecord;
+    expect(saved.schedulePostedDigest).toBe(digest);
+    expect(saved.placesThreadId).toBeTruthy();
+  });
+
+  it("re-saving an unchanged schedule after posting says there's nothing to post", async () => {
+    const cycle = await running(env);
+    const { digest } = await scheduleAnnouncement(env, cycle);
+    await postSchedule(env, cycle.cycleId, digest);
+    const fresh = (await getCycle(env, cycle.cycleId)) as CycleRecord;
+    const card = await scheduleReviewCard(env, fresh);
+    expect(card.content).toContain("nothing to post");
+    expect(card.components).toBeUndefined();
+    // And an older card for the same content is refused as already out, not "changed".
+    const again = await postSchedule(env, cycle.cycleId, digest);
+    expect(again).toMatchObject({ ok: false, reason: expect.stringContaining("already gone out") });
+  });
+
+  it("a double-click posts once", async () => {
+    const cycle = await running(env);
+    const { digest } = await scheduleAnnouncement(env, cycle);
+    // The second click reads the record from before the first one's write.
+    const stale = JSON.stringify(cycle);
+    await postSchedule(env, cycle.cycleId, digest);
+    env.store.set(`cycle:rec:${cycle.cycleId}`, stale);
+    expect(await postSchedule(env, cycle.cycleId, digest)).toMatchObject({ ok: false });
+    expect(rest.sent.filter((m) => m.where === "#club-announcements")).toHaveLength(1);
+  });
+
+  it("a place can't be set on a closed cycle", async () => {
+    const cycle = await running(env);
+    await closeCycle(env, cycle.cycleId);
+    expect(await markBooked(env, cycle.cycleId, iso(7), COACH, place)).toMatchObject({ ok: false });
+  });
+
+  it("saving the same place again adds nothing to the thread", async () => {
+    const cycle = await running(env, { placesThreadId: "t1" });
+    const set = await markBooked(env, cycle.cycleId, iso(7), COACH, place);
+    if (!set.ok) throw new Error(set.reason);
+    expect(await notePlace(env, set.cycle, iso(7), "Georgetown ICC 105")).toBeNull();
+    expect(rest.sent).toHaveLength(0);
+  });
+});
+
 // --------------------------------------------------------------- handlers
 
 function command(sub: string, options: { name: string; value: string }[] = []): Interaction {
@@ -411,6 +486,44 @@ describe("/cycle handlers", () => {
     expect(JSON.stringify(body.data?.components)).toContain("Georgetown");
   });
 
+  /** The blocker: the form's session date was dropped on the way in. */
+  it("a place form submitted through the worker's routing saves the place", async () => {
+    const cycle = await running(env);
+    const c = ctx();
+    const submit = {
+      ...component(`cyc|book-save|${cycle.cycleId}|${iso(14)}`),
+      type: 5,
+      data: {
+        custom_id: `cyc|book-save|${cycle.cycleId}|${iso(14)}`,
+        components: [
+          { type: 1, components: [{ type: 4, custom_id: "venue", value: "Georgetown" }] },
+          { type: 1, components: [{ type: 4, custom_id: "room", value: "ICC 105" }] },
+          { type: 1, components: [{ type: 4, custom_id: "venue_type", value: "free (no booking)" }] },
+          { type: 1, components: [{ type: 4, custom_id: "cost", value: "" }] },
+        ],
+      },
+    } as unknown as Interaction;
+    const routed = routeCycleInteraction(env, submit, c.ctx);
+    expect(routed).not.toBeNull();
+    await run(routed as Promise<Response>, c.waits);
+    expect(rest.replies[0]?.content).toContain("Georgetown ICC 105");
+    const saved = (await getCycle(env, cycle.cycleId)) as CycleRecord;
+    expect(saved.sessions?.find((s) => s.date === iso(14))?.booking?.venueType).toBe("free");
+  });
+
+  it("posting takes the button off the review card", async () => {
+    const cycle = await running(env);
+    const { digest } = await scheduleAnnouncement(env, cycle);
+    const c = ctx();
+    const click = {
+      ...component(`cyc|post-schedule|${cycle.cycleId}|${digest}`),
+      message: { id: "card1", content: "review" },
+    } as unknown as Interaction;
+    await run(routeCycleInteraction(env, click, c.ctx) as Promise<Response>, c.waits);
+    expect(rest.replies[0]?.content).toContain("Posted the **JAN–MAR 2027** schedule");
+    expect(rest.edited[0]).toMatchObject({ messageId: "card1", components: [] });
+  });
+
   it("saving a schedule shows coaches the announcement, and posts nothing to trainees", async () => {
     await running(env);
     const c = ctx();
@@ -475,7 +588,9 @@ describe("random sequences through schedule and places", () => {
           if (result.ok) {
             // What went out is exactly a message a coach was shown.
             const text = after.at(-1)?.content as string;
-            expect(textDigest(text)).toBe(digest);
+            // The digest is of the content; the heading says "updated" after
+            // the first post.
+            expect(textDigest(text.replace(" — updated schedule**", " schedule**"))).toBe(digest);
             // Never the version that's already out. (A schedule changed and
             // changed back can rightly go out again later.)
             expect(text).not.toBe(announced.at(-1));
