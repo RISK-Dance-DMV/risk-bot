@@ -154,7 +154,7 @@ export interface CycleRecord {
    * dates] can open a prefilled modal inside the 3s a modal has to answer in —
    * fetching voters per answer would never make it.
    */
-  pollResults?: { date: string; names: string[]; ids?: string[] }[];
+  pollResults?: { date: string; names: string[]; ids?: string[]; unread?: boolean }[];
   /** The block this cycle would occupy, before the schedule narrows it. */
   proposedStartsOn?: string;
   proposedEndsOn?: string;
