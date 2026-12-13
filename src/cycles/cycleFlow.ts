@@ -56,6 +56,7 @@ import {
   splitPollOption,
   isCycleFocus,
   isOverdueToClose,
+  isDueToAskForNext,
   needsAskAgain,
   needsPlanReminder,
   planReminderOn,
@@ -412,11 +413,11 @@ export async function runCyclePrompt(env: Env, now = new Date()): Promise<CycleP
   const last = await currentCycle(env);
   if (!last) return { skipped: "no_cycle", prompted: false };
 
-  // Something being set up is the next cycle. One running will ask at close —
-  // unless its end has passed and nobody closed it, which is how a cycle left
-  // running by older code would otherwise go quiet for good.
+  // Something being set up is the next cycle. One running starts asking
+  // cycle_ask_days before its end (cycles run nearly back to back, so its close
+  // is too late to plan the next), and keeps asking weekly, past its end too.
   if (await cycleInSetup(env)) return { prompted: false, cycle: last.cycleId };
-  if (last.status === "active" && !isOverdueToClose(last, now)) {
+  if (last.status === "active" && !isDueToAskForNext(last, await getNumber(env, "cycle_ask_days"), now)) {
     return { prompted: false, cycle: last.cycleId };
   }
 
