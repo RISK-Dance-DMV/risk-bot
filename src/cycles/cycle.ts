@@ -505,7 +505,7 @@ export function needsPlanReminder(plan: NextCyclePlan, promptDays: number, now: 
   return !!on && isoDate(now) >= on;
 }
 
-/** How often to ask again when a cycle has closed and nobody set the next one. */
+/** How often to ask again when nobody has set the next cycle's dates. */
 export const ASK_AGAIN_DAYS = 7;
 
 export function needsAskAgain(lastAskedAt: string | null, now: Date): boolean {
@@ -597,7 +597,8 @@ export function isOverdueToClose(cycle: CycleRecord, now: Date): boolean {
 export function isDueToAskForNext(cycle: CycleRecord, askDays: number, now: Date): boolean {
   if (cycle.status !== "active") return false;
   const end = parseIsoDate(cycle.endsOn);
-  if (!end) return isOverdueToClose(cycle, now);
+  // No readable end (very old records): never asked about, as before.
+  if (!end) return false;
   return isoDate(now) >= isoDate(addDays(end, -askDays));
 }
 

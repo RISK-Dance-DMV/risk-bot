@@ -261,6 +261,20 @@ describe("found in review", () => {
     expect(await runCyclePrompt(env, at("2026-10-10"))).toMatchObject({ asked: true });
   });
 
+  it("the lead time is a setting", async () => {
+    await env.KV.put("config:cycle_ask_days", "14");
+    await ranCycle(env, { endsOn: "2026-10-31" });
+    expect((await runCyclePrompt(env, at("2026-10-16"))).asked).toBeUndefined();
+    expect(await runCyclePrompt(env, at("2026-10-17"))).toMatchObject({ asked: true });
+  });
+
+  it("doesn't ask while the next cycle is being set up", async () => {
+    await ranCycle(env, { endsOn: "2026-12-26" });
+    await setNextPlan(env, COACH, "2027-01-02", "2027-03-01", at("2026-11-20"));
+    await beginNextCycle(env, undefined, COACH);
+    expect((await runCyclePrompt(env, at("2026-12-10"))).asked).toBeUndefined();
+  });
+
   it("doesn't ask before the end when the next dates are already set", async () => {
     await ranCycle(env, { endsOn: "2026-12-26" });
     await setNextPlan(env, COACH, "2027-01-02", "2027-03-01", at("2026-11-20"));
