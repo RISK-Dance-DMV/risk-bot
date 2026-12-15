@@ -505,7 +505,7 @@ export function needsPlanReminder(plan: NextCyclePlan, promptDays: number, now: 
   return !!on && isoDate(now) >= on;
 }
 
-/** How often to ask again when a cycle has closed and nobody set the next one. */
+/** How often to ask again when nobody has set the next cycle's dates. */
 export const ASK_AGAIN_DAYS = 7;
 
 export function needsAskAgain(lastAskedAt: string | null, now: Date): boolean {
@@ -516,9 +516,9 @@ export function needsAskAgain(lastAskedAt: string | null, now: Date): boolean {
 }
 
 /**
- * A first guess for the next cycle's dates, for the form to start from: two
- * weeks after the last one ends (never in the past), running two months.
- * Only a prefill — the coach changes whatever's wrong.
+ * A first guess for the next cycle's dates, for the form to start from: the
+ * first Saturday after the last one ends, since cycles run nearly back to back
+ * (never in the past), running two months.
  */
 export function guessNextDates(
   lastEndsOn: string | undefined,
@@ -526,8 +526,11 @@ export function guessNextDates(
 ): { startsOn: string; endsOn: string } {
   const today = parseIsoDate(isoDate(now)) as Date;
   const afterLast = lastEndsOn ? parseIsoDate(lastEndsOn) : null;
-  let start = addDays(today, 14);
-  if (afterLast && addDays(afterLast, 14) > start) start = addDays(afterLast, 14);
+  // The day after the last one, or two weeks out when nothing has run; never
+  // before tomorrow. Then the first Saturday from there.
+  let start = afterLast ? addDays(afterLast, 1) : addDays(today, 14);
+  if (start <= today) start = addDays(today, 1);
+  start = addDays(start, (6 - start.getUTCDay() + 7) % 7);
 
   // Two calendar months, less a day: 9 Jan → 8 Mar. The day is clamped so 31
   // Dec doesn't roll past the end of February.
@@ -584,6 +587,19 @@ export function isOverdueToClose(cycle: CycleRecord, now: Date): boolean {
   if (cycle.status !== "active") return false;
   const end = parseIsoDate(cycle.endsOn);
   return !!end && now.getTime() > end.getTime() + 24 * 60 * 60 * 1000;
+}
+
+/**
+ * Whether to ask "when does the next cycle run?" about a running cycle: from
+ * askDays before its end (cycles run nearly back to back, so the close is too
+ * late), and still once its end has passed unclosed.
+ */
+export function isDueToAskForNext(cycle: CycleRecord, askDays: number, now: Date): boolean {
+  if (cycle.status !== "active") return false;
+  const end = parseIsoDate(cycle.endsOn);
+  // No readable end (very old records): never asked about, as before.
+  if (!end) return false;
+  return isoDate(now) >= isoDate(addDays(end, -askDays));
 }
 
 // ------------------------------------------------------------- validation
