@@ -182,14 +182,6 @@ export async function setupChecklist(
           : { ok: false, line: `#${name} not found. ${similar(channels, name)}` },
       );
     }
-    // #member-deposits is in the community server, next to #secret-money.
-    const community = (await listGuildChannels(env, env.GUILD_COMMUNITY_ID)).filter((c) => c.type === 0 || c.type === 5);
-    const deposits = matchChannel(community, env.CH_MEMBER_DEPOSITS);
-    out.push(
-      deposits.ok
-        ? { ok: true, line: `#${env.CH_MEMBER_DEPOSITS} found in ${env.GUILD_COMMUNITY_NAME} (#${deposits.name}).` }
-        : { ok: false, line: `#${env.CH_MEMBER_DEPOSITS} not found in ${env.GUILD_COMMUNITY_NAME}. ${similar(community, env.CH_MEMBER_DEPOSITS)}` },
-    );
     const missingCats = DANCE_CATEGORIES.filter((name) => !matchChannel(categories, name).ok);
     out.push({
       ok: missingCats.length === 0,
@@ -198,7 +190,19 @@ export async function setupChecklist(
         : "All five dance categories found.",
     });
   } catch (err) {
-    out.push({ ok: false, line: `Couldn't read the server's channels: ${err instanceof Error ? err.message : String(err)}` });
+    out.push({ ok: false, line: `Couldn't read the dance server's channels: ${err instanceof Error ? err.message : String(err)}` });
+  }
+  try {
+    // #member-deposits is in the community server, next to #secret-money.
+    const community = (await listGuildChannels(env, env.GUILD_COMMUNITY_ID)).filter((c) => c.type === 0 || c.type === 5);
+    const deposits = matchChannel(community, env.CH_MEMBER_DEPOSITS);
+    out.push(
+      deposits.ok
+        ? { ok: true, line: `#${env.CH_MEMBER_DEPOSITS} found in ${env.GUILD_COMMUNITY_NAME} (#${deposits.name}).` }
+        : { ok: false, line: `#${env.CH_MEMBER_DEPOSITS} not found in ${env.GUILD_COMMUNITY_NAME}. ${similar(community, env.CH_MEMBER_DEPOSITS)}` },
+    );
+  } catch (err) {
+    out.push({ ok: false, line: `Couldn't read ${env.GUILD_COMMUNITY_NAME}'s channels: ${err instanceof Error ? err.message : String(err)}` });
   }
   return out;
 }

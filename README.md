@@ -350,7 +350,7 @@ automatic when2dance and Venmo checks, money) build on it.
 - **Sign up** (anyone) shows that dancer the dates to fill in and their two
   to-dos. Until steps 5 and 6, they tick when2dance and Venmo themselves;
   **Paid by Zelle** takes a screenshot. Every payment goes to the private
-  #member-deposits, where a director presses **Received**.
+  #member-deposits (in the community server), where a director presses **Received**.
 - `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the
   Artistic Director(s), the when2dance link and test mode, and checks the
   channels. Test mode names new dances `test-…`, sends sign-ups to
