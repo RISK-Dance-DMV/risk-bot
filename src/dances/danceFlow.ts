@@ -174,7 +174,7 @@ export async function setupChecklist(
     const categories = all.filter((c) => c.type === 4);
     const channels = all.filter((c) => c.type === 0 || c.type === 5);
     // The same matching the bot uses when it posts, so "found" here means it works.
-    for (const name of [env.CH_DANCE_LEADER_BOT, env.CH_MEMBER_DEPOSITS, signupChannel(env, settings)]) {
+    for (const name of [env.CH_DANCE_LEADER_BOT, signupChannel(env, settings)]) {
       const match = matchChannel(channels, name);
       out.push(
         match.ok
@@ -182,6 +182,14 @@ export async function setupChecklist(
           : { ok: false, line: `#${name} not found. ${similar(channels, name)}` },
       );
     }
+    // #member-deposits is in the community server, next to #secret-money.
+    const community = (await listGuildChannels(env, env.GUILD_COMMUNITY_ID)).filter((c) => c.type === 0 || c.type === 5);
+    const deposits = matchChannel(community, env.CH_MEMBER_DEPOSITS);
+    out.push(
+      deposits.ok
+        ? { ok: true, line: `#${env.CH_MEMBER_DEPOSITS} found in ${env.GUILD_COMMUNITY_NAME} (#${deposits.name}).` }
+        : { ok: false, line: `#${env.CH_MEMBER_DEPOSITS} not found in ${env.GUILD_COMMUNITY_NAME}. ${similar(community, env.CH_MEMBER_DEPOSITS)}` },
+    );
     const missingCats = DANCE_CATEGORIES.filter((name) => !matchChannel(categories, name).ok);
     out.push({
       ok: missingCats.length === 0,
@@ -487,10 +495,10 @@ export async function markPaid(
   if (view.receipt) return view;
   const payload = depositCheckPayload(dance, user.id, method);
   if (method === "zelle" && screenshot) {
-    const channelId = await resolveChannelId(env, env.GUILD_DANCE_ID, env.CH_MEMBER_DEPOSITS);
+    const channelId = await resolveChannelId(env, env.GUILD_COMMUNITY_ID, env.CH_MEMBER_DEPOSITS);
     await postMessageWithFileFrom(env, channelId, payload, screenshot);
   } else {
-    await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_MEMBER_DEPOSITS, payload);
+    await postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_MEMBER_DEPOSITS, payload);
   }
   const paid = { method, at: now.toISOString() };
   await put(env, paidKey(dance.id, user.id), JSON.stringify(paid));

@@ -22,9 +22,10 @@ export interface Env {
   /** Dance guild. Everything trainees read about a cycle goes here. */
   CH_CLUB_ANNOUNCEMENTS: string;
   /**
-   * Dance guild. Dance leader tools: where `/dance new` is run and the dance
-   * cards live, where deposits are checked (private), and where sign-ups are
-   * posted — the test channel instead while `config:dances.test` is on.
+   * Dance leader tools: where `/dance new` is run and the dance cards live
+   * (dance guild), where deposits are checked (community guild, private, next
+   * to #secret-money), and where sign-ups are posted (dance guild; the test
+   * channel instead while `config:dances.test` is on).
    */
   CH_DANCE_LEADER_BOT: string;
   CH_MEMBER_DEPOSITS: string;
