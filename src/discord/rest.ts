@@ -460,3 +460,109 @@ export async function expirePoll(
   });
   if (!res.ok) throw new DiscordError(res.status, await res.text());
 }
+
+/* -------------------------------------------------------------------------- */
+/* Dances (dance leader tools)                                                 */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A private thread in a channel: only the people added to it (and anyone with
+ * Manage Threads) can see it. Discord can't hang a private thread off a
+ * message, so the dance card links to it instead.
+ *
+ * Needs CREATE_PRIVATE_THREADS in the channel.
+ */
+export async function createPrivateThread(
+  env: Env,
+  channelId: string,
+  name: string,
+): Promise<string> {
+  const res = await discordFetch(env, `/channels/${channelId}/threads`, {
+    method: "POST",
+    body: JSON.stringify({
+      name: name.slice(0, 100),
+      type: 12, // PRIVATE_THREAD
+      invitable: false,
+      auto_archive_duration: 10080,
+    }),
+  });
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
+  return ((await res.json()) as { id: string }).id;
+}
+
+/** Adds someone to a thread, so a private thread shows up for them. */
+export async function addThreadMember(env: Env, threadId: string, userId: string): Promise<void> {
+  const res = await discordFetch(env, `/channels/${threadId}/thread-members/${userId}`, {
+    method: "PUT",
+  });
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
+}
+
+/** Pins a message. Needs Pin Messages (or Manage Messages) where it is. */
+export async function pinMessage(env: Env, channelId: string, messageId: string): Promise<void> {
+  const res = await discordFetch(env, `/channels/${channelId}/pins/${messageId}`, {
+    method: "PUT",
+  });
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
+}
+
+/**
+ * Who reacted to a message with one emoji, one page of up to 100. Bots come
+ * back as "bot:<id>" so paging still works; callers drop them.
+ * Needs READ_MESSAGE_HISTORY where the message is.
+ */
+export async function reactors(
+  env: Env,
+  channelId: string,
+  messageId: string,
+  emoji: string,
+  after?: string,
+): Promise<string[]> {
+  const res = await discordFetch(
+    env,
+    `/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent(emoji)}?limit=100${after ? `&after=${after}` : ""}`,
+  );
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
+  // Bots are dropped after paging, so a page of 100 still means "maybe more".
+  const users = (await res.json()) as { id: string; bot?: boolean }[];
+  return users.map((u) => (u.bot ? `bot:${u.id}` : u.id));
+}
+
+/** Every channel and category in a guild, by name and type. */
+export async function listGuildChannels(
+  env: Env,
+  guildId: string,
+): Promise<{ id: string; name: string; type: number }[]> {
+  const res = await discordFetch(env, `/guilds/${guildId}/channels`);
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
+  return (await res.json()) as { id: string; name: string; type: number }[];
+}
+
+/**
+ * Posts a message with one file attached, copied from a URL.
+ *
+ * Used for Zelle screenshots: the link Discord gives a modal upload expires,
+ * so the bot fetches the file and posts its own copy where it'll be checked.
+ */
+export async function postMessageWithFileFrom(
+  env: Env,
+  channelId: string,
+  payload: MessagePayload,
+  file: { url: string; filename: string },
+): Promise<{ id: string }> {
+  const download = await fetch(file.url);
+  if (!download.ok) throw new Error(`Couldn't fetch the upload (${download.status}).`);
+  const form = new FormData();
+  form.append(
+    "payload_json",
+    JSON.stringify({ ...payload, attachments: [{ id: 0, filename: file.filename }] }),
+  );
+  form.append("files[0]", await download.blob(), file.filename);
+  const res = await fetch(`${API}/channels/${channelId}/messages`, {
+    method: "POST",
+    headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+    body: form,
+  });
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
+  return (await res.json()) as { id: string };
+}

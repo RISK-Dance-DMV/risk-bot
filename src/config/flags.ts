@@ -22,7 +22,8 @@ export type Flag =
   | "auditions"
   | "quiet_pings"
   | "simulate_votes"
-  | "diamonds";
+  | "diamonds"
+  | "dances";
 
 const DEFAULTS: Record<Flag, boolean> = {
   applications: false,
@@ -97,6 +98,12 @@ const DEFAULTS: Record<Flag, boolean> = {
    * that hasn't been announced yet.
    */
   diamonds: false,
+  /**
+   * Dance leader tools: `/dance`, the dance card and leader thread, sign-ups
+   * and deposits. While off, every `/dance` subcommand and dance button
+   * refuses, so nothing new appears for leaders or dancers.
+   */
+  dances: false,
 };
 
 export async function isEnabled(env: Env, flag: Flag): Promise<boolean> {

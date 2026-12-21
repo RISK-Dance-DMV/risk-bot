@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import {
   CLUBS_COMMAND,
   COACH_COMMAND,
+  DANCE_COMMAND,
   DANCE_GUILD_COMMANDS,
   DIAMONDS_COMMAND,
   RETIRED_DANCE_GUILD_COMMANDS,
@@ -39,6 +40,13 @@ describe("registered commands match their handlers", () => {
 
   it("/coach", () => {
     expect(registered(COACH_COMMAND)).toEqual(handled("src/trainees/coachHandlers.ts"));
+  });
+
+  it("/dance", () => {
+    const src = readFileSync(new URL("../src/dances/danceHandlers.ts", import.meta.url), "utf8");
+    const handledDance = [...new Set([...src.matchAll(/sub\?\.name === "([a-z-]+)"/g)].map((m) => m[1]!))].sort();
+    expect(registered(DANCE_COMMAND)).toEqual(handledDance);
+    expect(DANCE_COMMAND.default_member_permissions).toBe("0");
   });
 
   it("/clubs is for trainees, so it isn't hidden; /coach is", () => {

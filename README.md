@@ -336,6 +336,29 @@ it was live, and writes the new config.
 Both triggers guard on the **sheet id**, not the tab name, so renaming a tab
 doesn't silently stop intake.
 
+## Dance leader tools (build step 1)
+
+Spec: the "One process" and "Build plan" tabs of the Majors Claude Doc. Step 1
+is starting a dance and sign-ups; later steps (lineup, lock, calendar,
+automatic when2dance and Venmo checks, money) build on it.
+
+- `/dance new` (Dance Leaders, Trial Leaders, directors; in #dance-leader-bot)
+  shows a preview with the deposit range. **Post** puts the card in
+  #dance-leader-bot, opens a private thread for the leader(s) and the AD with
+  a pinned panel, and posts the sign-up message in #dance-coordination with a
+  thread that tags whoever reacted 🔥 or 🤍 on the dump post.
+- **Sign up** (anyone) shows that dancer the dates to fill in and their two
+  to-dos. Until steps 5 and 6, they tick when2dance and Venmo themselves;
+  **Paid by Zelle** takes a screenshot. Every payment goes to the private
+  #member-deposits, where a director presses **Received**.
+- `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the
+  Artistic Director(s), the when2dance link and test mode, and checks the
+  channels. Test mode names new dances `test-…`, sends sign-ups to
+  #test-dance-coordination, and never pings the dump's reactors.
+- Off until `config:features.dances` is `true`. `/dance` is registered hidden
+  (`default_member_permissions: "0"`); allow Directors, Dance Leaders and Trial
+  Leaders under Server Settings → Integrations.
+
 ## Before this can run
 
 1. **Fill in `src/config/columns.ts`.** C/D/E are pinned by the doc, AL and AM–AP

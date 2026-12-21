@@ -26,6 +26,11 @@ export const ComponentType = {
   BUTTON: 2,
   STRING_SELECT: 3,
   TEXT_INPUT: 4,
+  USER_SELECT: 5,
+  /** A modal field with a label above it. Holds one component. */
+  LABEL: 18,
+  /** A modal field that takes file uploads. Must sit inside a LABEL. */
+  FILE_UPLOAD: 19,
 } as const;
 
 export const TextInputStyle = { SHORT: 1, PARAGRAPH: 2 } as const;
@@ -61,12 +66,21 @@ export interface Interaction {
     options?: InteractionOption[];
     /** String-select submissions: the chosen option values. */
     values?: string[];
-    /** Modal submissions: action rows wrapping the text inputs. */
-    components?: { components?: { custom_id?: string; value?: string }[] }[];
+    /**
+     * Modal submissions: action rows wrapping the text inputs, or labels
+     * wrapping one field each (file uploads arrive this way, with `values`
+     * holding attachment ids).
+     */
+    components?: {
+      components?: { custom_id?: string; value?: string }[];
+      component?: { custom_id?: string; value?: string; values?: string[] };
+    }[];
     /** The users and members a USER option pointed at, as they are now. */
     resolved?: {
       users?: Record<string, { id: string; username?: string; global_name?: string | null; bot?: boolean }>;
       members?: Record<string, { roles?: string[]; nick?: string | null; joined_at?: string }>;
+      /** Files uploaded through a modal. */
+      attachments?: Record<string, { id: string; filename: string; url: string; content_type?: string; size?: number }>;
     };
   };
   member?: {

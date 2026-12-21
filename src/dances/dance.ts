@@ -1,0 +1,556 @@
+/**
+ * Dance leader tools, build step 1: starting a dance and sign-ups. Pure.
+ *
+ * The spec is the "One process" tab of the Majors doc. In short: a leader runs
+ * `/dance new`, checks a preview, and presses Post. The bot posts the dance's
+ * card in #dance-leader-bot, opens a private thread for the leader(s) and the
+ * AD with a pinned panel, and posts the sign-up message in #dance-coordination.
+ * Dancers press Sign up to see what's left: fill in when2dance, and pay the
+ * deposit. Zelle and Venmo payments are confirmed by a director in the private
+ * #member-deposits channel.
+ *
+ * Until build steps 5 and 6 land, the when2dance and Venmo ticks are the
+ * dancer saying so (a button), not the bot checking.
+ */
+import { readDate } from "../cycles/cycle";
+import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
+
+/* -------------------------------------------------------------------------- */
+/* Records                                                                     */
+/* -------------------------------------------------------------------------- */
+
+export const DANCE_SUBUNITS = ["Hearts", "Spades", "Diamonds", "Clubs", "Mixed"] as const;
+
+/** Venmo and Zelle, as the sign-up message gives them. */
+export const VENMO_HANDLE = "@risky-aliners";
+export const ZELLE_HANDLE = "571-271-2663";
+
+/** The deposit a leader may ask for, per dancer, in dollars. 0 is "no deposit". */
+export const DEPOSIT_MAX = 35;
+export const CAST_MAX = 40;
+
+export interface DanceRecord {
+  id: string;
+  /** As people say it: "Genie". A test dance's name starts with "test-". */
+  name: string;
+  artist?: string;
+  subunit: string;
+  test: boolean;
+  dumpUrl: string;
+  leaderId: string;
+  coLeaderIds: string[];
+  /** A trial leader's supporting leader. */
+  supportingLeaderId?: string;
+  trial: boolean;
+  /** YYYY-MM-DD. */
+  deadline: string;
+  startsOn: string;
+  endsOn: string;
+  /** How many dancers split the studio costs. */
+  castSize: number;
+  /** Dollars per dancer; 0 means free studios only. */
+  deposit: number;
+  createdAt: string;
+  /** "draft" until the leader presses Post; "posting" while it's being posted. */
+  stage: "draft" | "posting" | "signups";
+  postedAt?: string;
+  card?: { channelId: string; messageId: string };
+  threadId?: string;
+  panel?: { channelId: string; messageId: string };
+  signupPost?: { channelId: string; messageId: string; threadId?: string };
+}
+
+/**
+ * One dancer's sign-up. Only the dancer writes this record, so two dancers
+ * signing up at once never overwrite each other (KV has no compare-and-set).
+ */
+export interface SignupRecord {
+  danceId: string;
+  userId: string;
+  name: string;
+  signedUpAt: string;
+  /** When they said their when2dance is filled in. */
+  datesAt?: string;
+  /** When they said they paid, and how. */
+  paid?: { method: "zelle" | "venmo"; at: string };
+}
+
+/** A director confirming the money arrived. Only directors write this. */
+export interface ReceiptRecord {
+  danceId: string;
+  userId: string;
+  by: string;
+  at: string;
+}
+
+export interface SignupView {
+  signup: SignupRecord;
+  receipt?: ReceiptRecord;
+}
+
+/* -------------------------------------------------------------------------- */
+/* /dance new                                                                  */
+/* -------------------------------------------------------------------------- */
+
+export interface NewDanceInput {
+  name: string;
+  artist?: string;
+  subunit: string;
+  dumpUrl: string;
+  deadline: string;
+  starts: string;
+  ends: string;
+  castSize: number;
+  deposit: number;
+  coLeaderIds: string[];
+  supportingLeaderId?: string;
+}
+
+export type NewDanceCheck =
+  | {
+      ok: true;
+      name: string;
+      deadline: string;
+      startsOn: string;
+      endsOn: string;
+    }
+  | { ok: false; reason: string };
+
+/** A link to a Discord message: guild, channel, message. */
+export function parseMessageLink(
+  url: string,
+): { guildId: string; channelId: string; messageId: string } | null {
+  const m = url
+    .trim()
+    .match(/^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/channels\/(\d+)\/(\d+)\/(\d+)\/?$/);
+  return m ? { guildId: m[1]!, channelId: m[2]!, messageId: m[3]! } : null;
+}
+
+/**
+ * Checks what a leader typed. Dates are read the way `/cycle` reads them, so
+ * "Jan 9" works; with no year, the start and end are taken on or after the
+ * deadline.
+ */
+export function checkNewDance(
+  input: NewDanceInput,
+  opts: { trial: boolean; test: boolean; leaderId: string },
+  today = new Date(),
+): NewDanceCheck {
+  const bare = input.name.trim().replace(/^test-/i, "");
+  if (!bare) return { ok: false, reason: "The dance needs a name." };
+  if (bare.length > 60) return { ok: false, reason: "That name is too long; keep it under 60 characters." };
+  if (!(DANCE_SUBUNITS as readonly string[]).includes(input.subunit)) {
+    return { ok: false, reason: `Subunit must be one of ${DANCE_SUBUNITS.join(", ")}.` };
+  }
+  if (!parseMessageLink(input.dumpUrl)) {
+    return {
+      ok: false,
+      reason:
+        "The dance dump link should be a link to the dump post (right-click or long-press the post → Copy Message Link).",
+    };
+  }
+  if (opts.trial && !input.supportingLeaderId) {
+    return { ok: false, reason: "Trial leaders need a supporting leader. Add one with `supporting_leader`." };
+  }
+  if (input.supportingLeaderId === opts.leaderId || input.coLeaderIds.includes(opts.leaderId)) {
+    return { ok: false, reason: "You're already the leader, so leave yourself out of the co-leaders." };
+  }
+  if (!Number.isInteger(input.castSize) || input.castSize < 1 || input.castSize > CAST_MAX) {
+    return { ok: false, reason: `How many dancers split costs should be 1 to ${CAST_MAX}.` };
+  }
+  if (!Number.isInteger(input.deposit) || input.deposit < 0 || input.deposit > DEPOSIT_MAX) {
+    return {
+      ok: false,
+      reason: `The deposit should be $1 to $${DEPOSIT_MAX} per dancer, or 0 for no deposit (free studios only).`,
+    };
+  }
+  const deadline = readDate(input.deadline, today);
+  if (!deadline) return { ok: false, reason: `Couldn't read the deadline "${input.deadline}". Try \`Jan 9\` or \`2027-01-09\`.` };
+  const startsOn = readDate(input.starts, today, deadline);
+  if (!startsOn) return { ok: false, reason: `Couldn't read the start date "${input.starts}".` };
+  const endsOn = readDate(input.ends, today, startsOn);
+  if (!endsOn) return { ok: false, reason: `Couldn't read the end date "${input.ends}".` };
+  if (endsOn < startsOn) return { ok: false, reason: "The end date is before the start date." };
+  if (deadline < isoToday(today)) return { ok: false, reason: "The sign-up deadline has already passed." };
+  return { ok: true, name: opts.test ? `test-${bare}` : bare, deadline, startsOn, endsOn };
+}
+
+function isoToday(today: Date): string {
+  return today.toISOString().slice(0, 10);
+}
+
+/** A short, readable id: "genie-k3f9". */
+export function danceIdFor(name: string, random: string): string {
+  const slug =
+    name
+      .toLowerCase()
+      .normalize("NFKD")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 30) || "dance";
+  return `${slug}-${random.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 4)}`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Money                                                                       */
+/* -------------------------------------------------------------------------- */
+
+/** A practice is counted as 2.5 hours at $24 to $58 an hour. */
+export const PRACTICE_LOW = 60;
+export const PRACTICE_HIGH = 145;
+
+/**
+ * Roughly how many practices the deposits cover, since a dance can mix cheap
+ * and dear studios. For 8 dancers: $15 → 1 to 2, $25 → 1 to 3, $35 → 2 to 4.
+ */
+export function practicesCovered(deposit: number, castSize: number): { low: number; high: number } {
+  const total = deposit * castSize;
+  const high = Math.floor(total / PRACTICE_LOW);
+  const low = Math.min(Math.round(total / PRACTICE_HIGH), high);
+  return { low, high };
+}
+
+export function depositLine(dance: Pick<DanceRecord, "deposit" | "castSize">): string {
+  if (dance.deposit === 0) return "No deposit (free studios only).";
+  const { low, high } = practicesCovered(dance.deposit, dance.castSize);
+  const total = dance.deposit * dance.castSize;
+  const range =
+    high === 0 ? "less than one practice" : low === high ? `about ${low} practice${low === 1 ? "" : "s"}` : `about ${low} to ${high} practices`;
+  return `$${dance.deposit} per dancer × ${dance.castSize} = $${total}, which covers ${range} (a practice is 2.5 hours at $24 to $58 an hour).`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Words                                                                       */
+/* -------------------------------------------------------------------------- */
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** "Fri Jan 9". */
+export function dayLabel(iso: string): string {
+  const d = new Date(`${iso}T12:00:00Z`);
+  return `${DAYS[d.getUTCDay()]} ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+}
+
+/** "Jan 10". */
+function shortDate(iso: string): string {
+  const d = new Date(`${iso}T12:00:00Z`);
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+}
+
+export function deadlinePassed(dance: Pick<DanceRecord, "deadline">, now: Date): boolean {
+  return isoToday(now) > dance.deadline;
+}
+
+/** The dance as its title reads: "Genie (SNSD)". */
+export function title(dance: Pick<DanceRecord, "name" | "artist">): string {
+  return dance.artist ? `${dance.name} (${dance.artist})` : dance.name;
+}
+
+export type SignupStatus = "ready" | "todo";
+
+/** What's still missing for one dancer, in words, or [] when they're done. */
+export function missing(dance: Pick<DanceRecord, "deposit">, view: SignupView): string[] {
+  const out: string[] = [];
+  if (!view.signup.datesAt) out.push("when2dance");
+  if (dance.deposit > 0 && !view.receipt) {
+    out.push(
+      view.signup.paid
+        ? `deposit (says they paid by ${view.signup.paid.method === "zelle" ? "Zelle" : "Venmo"}, waiting for a director)`
+        : "deposit",
+    );
+  }
+  return out;
+}
+
+export function isReady(dance: Pick<DanceRecord, "deposit">, view: SignupView): boolean {
+  return missing(dance, view).length === 0;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Custom ids                                                                  */
+/* -------------------------------------------------------------------------- */
+
+export type DanceAction =
+  | "post" // leader: publish the draft
+  | "discard" // leader: throw the draft away
+  | "signup" // dancer: open their sign-up view
+  | "dates" // dancer: "I've filled in my dates"
+  | "venmo" // dancer: "I paid by Venmo"
+  | "zelle" // dancer: opens the screenshot form
+  | "zelle-save" // the screenshot form
+  | "recv"; // director: the money arrived
+
+const ACTIONS: readonly DanceAction[] = ["post", "discard", "signup", "dates", "venmo", "zelle", "zelle-save", "recv"];
+
+export function danceCustomId(action: DanceAction, danceId: string, userId?: string): string {
+  return ["dance", action, danceId, ...(userId ? [userId] : [])].join("|");
+}
+
+export function parseDanceCustomId(
+  customId: string,
+): { action: DanceAction; danceId: string; userId?: string } | null {
+  const [prefix, action, danceId, userId] = customId.split("|");
+  if (prefix !== "dance" || !danceId || !ACTIONS.includes(action as DanceAction)) return null;
+  return { action: action as DanceAction, danceId, ...(userId ? { userId } : {}) };
+}
+
+export const ZELLE_UPLOAD_ID = "screenshot";
+
+/* -------------------------------------------------------------------------- */
+/* Messages                                                                    */
+/* -------------------------------------------------------------------------- */
+
+const NO_PINGS = { parse: [] as string[] };
+
+function button(label: string, customId: string, style: number = ButtonStyle.SECONDARY, disabled = false) {
+  return { type: ComponentType.BUTTON, style, label, custom_id: customId, ...(disabled ? { disabled } : {}) };
+}
+
+function row(...components: unknown[]) {
+  return { type: ComponentType.ACTION_ROW, components };
+}
+
+function leadersLine(dance: DanceRecord): string {
+  const parts = [`Leader <@${dance.leaderId}>`];
+  if (dance.coLeaderIds.length) parts.push(`co-leading ${dance.coLeaderIds.map((id) => `<@${id}>`).join(", ")}`);
+  if (dance.supportingLeaderId) parts.push(`supporting leader <@${dance.supportingLeaderId}>`);
+  return parts.join(" · ");
+}
+
+const PANEL_LIMIT = 1950;
+
+export const STAGES = ["Sign-ups", "Lineup", "Scheduling", "Lock", "Final check", "Done"] as const;
+
+/** "Sign-ups ●  →  Lineup  →  …", with the ● after the current stage. */
+export function progressLine(current: (typeof STAGES)[number]): string {
+  return STAGES.map((s) => (s === current ? `**${s} ●**` : s)).join("  →  ");
+}
+
+/** The card in #dance-leader-bot: where the dance is, and what's next. */
+export function cardPayload(dance: DanceRecord, signedUp: number, now: Date): MessagePayload {
+  const next = deadlinePassed(dance, now)
+    ? `Next: the deadline has passed (${signedUp} signed up). Picking the lineup comes in the next bot update; for now, pick by hand.`
+    : `Next: waiting for sign-ups until ${dayLabel(dance.deadline)} (${signedUp} signed up so far).`;
+  return {
+    content: [
+      `**${title(dance)}** · ${dance.subunit} · ${leadersLine(dance)}${dance.test ? " · 🧪 test dance" : ""}`,
+      "",
+      progressLine("Sign-ups"),
+      "",
+      next,
+      ...(dance.threadId ? ["", `Leader thread: <#${dance.threadId}>`] : []),
+    ].join("\n"),
+    allowed_mentions: NO_PINGS,
+  };
+}
+
+/**
+ * The pinned panel at the top of the private thread. In step 1 it only lists
+ * where everyone is; the lineup buttons come with step 2.
+ */
+export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date): MessagePayload {
+  const ready = views.filter((v) => isReady(dance, v));
+  const todo = views.filter((v) => !isReady(dance, v));
+  const todoLines = todo.map((v) => `• <@${v.signup.userId}>: ${missing(dance, v).join(", ")}`);
+  const build = (shown: string[]) => [
+    `**${dance.name} · Sign-ups** · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""} · ${dance.castSize} paying dancers · ${dance.deposit ? `$${dance.deposit} deposit` : "no deposit"}`,
+    `Rehearsals ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`,
+    "",
+    `**Done (${ready.length})**`,
+    ready.length ? ready.map((v) => `<@${v.signup.userId}>`).join(", ") : "Nobody yet.",
+    "",
+    `**Signed up, still to do (${todo.length})**`,
+    ...(todo.length ? shown : ["Nobody."]),
+    ...(shown.length < todoLines.length ? [`…and ${todoLines.length - shown.length} more`] : []),
+    "",
+    "-# This list updates by itself. Picking the lineup with the AD comes in the next bot update.",
+  ].join("\n");
+  // Discord refuses a message over 2000 characters, and a refused edit would
+  // freeze the panel, so the to-do list is cut short to fit.
+  let shown = todoLines;
+  let content = build(shown);
+  while (content.length > PANEL_LIMIT && shown.length > 0) {
+    shown = shown.slice(0, -1);
+    content = build(shown);
+  }
+  return { content: content.slice(0, 2000), allowed_mentions: NO_PINGS };
+}
+
+/** The first message in the private thread, under the panel. */
+export function threadWelcome(dance: DanceRecord, memberIds: string[]): MessagePayload {
+  return {
+    content: [
+      `This is the private thread for **${dance.name}**: ${memberIds.map((id) => `<@${id}>`).join(", ")}. Only the people here (and directors) can see it.`,
+      "The pinned panel at the top always shows who has signed up and what they still need to do.",
+    ].join("\n"),
+    allowed_mentions: { parse: [], users: memberIds },
+  };
+}
+
+/**
+ * The sign-up message in #dance-coordination. Step 1 wording: until the bot
+ * checks when2dance and Venmo itself, dancers tick those off with Sign up.
+ */
+export function signupPostPayload(dance: DanceRecord): MessagePayload {
+  const lines = [
+    `**${title(dance)}** sign-ups are open until **${dayLabel(dance.deadline)}**!${dance.test ? " 🧪 (test dance)" : ""}`,
+    `Rehearsals are planned for ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}. ${leadersLine(dance)}`,
+    "",
+    dance.deposit ? "To sign up, do both of these:" : "To sign up:",
+    `1. Fill out when2dance for ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}.`,
+    ...(dance.deposit
+      ? [
+          `2. Pay the $${dance.deposit} deposit: Venmo ${VENMO_HANDLE}, or Zelle ${ZELLE_HANDLE}.`,
+          `   **Use the note "${dance.name}" on Venmo.**`,
+        ]
+      : []),
+    "",
+    dance.deposit
+      ? "Then press **Sign up** and tick off what you've done. Paying by Zelle? Pay first, then press Sign up → Paid by Zelle and upload a screenshot."
+      : "Then press **Sign up** and tick off when2dance.",
+  ];
+  return {
+    content: lines.join("\n"),
+    components: [row(button("Sign up", danceCustomId("signup", dance.id), ButtonStyle.PRIMARY))],
+    allowed_mentions: { parse: [], users: [dance.leaderId, ...dance.coLeaderIds, ...(dance.supportingLeaderId ? [dance.supportingLeaderId] : [])] },
+  };
+}
+
+/**
+ * Tags the people who reacted to the dump post, in the sign-up thread. A test
+ * dance lists them without pinging, so nobody outside the test is notified.
+ */
+export function reactorsPayload(dance: DanceRecord, ids: string[]): MessagePayload | null {
+  if (ids.length === 0) return null;
+  const mentions = ids.map((id) => `<@${id}>`).join(" ");
+  return {
+    content: dance.test
+      ? `🧪 Test dance, so nobody is pinged. These people reacted 🔥 or 🤍 on the dump post: ${mentions}`
+      : `${mentions}: you reacted to ${dance.name} in the dance dump. Sign-ups are open above!`,
+    allowed_mentions: dance.test ? NO_PINGS : { parse: [], users: ids },
+  };
+}
+
+/** What Sign up shows, only to that dancer. */
+export function signupViewPayload(
+  dance: DanceRecord,
+  view: SignupView,
+  opts: { now: Date; when2danceUrl?: string },
+): MessagePayload {
+  const s = view.signup;
+  const tick = (done: boolean) => (done ? "✅" : "⬜");
+  const lines: string[] = [];
+  if (deadlinePassed(dance, opts.now)) {
+    lines.push(`${dance.name} has passed the deadline, but you can still sign up here and talk to the leader.`, "");
+  }
+  lines.push(`**${title(dance)}**: you're signed up.${isReady(dance, view) ? " You've done everything! 🎉" : " Here's what's left:"}`, "");
+  const w2d = opts.when2danceUrl ? `[when2dance](${opts.when2danceUrl})` : "when2dance";
+  lines.push(`${tick(!!s.datesAt)} Fill in ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)} on your ${w2d} tab.`);
+  if (dance.deposit) {
+    const depositState = view.receipt
+      ? "received ✔"
+      : s.paid
+        ? `you said you paid by ${s.paid.method === "zelle" ? "Zelle" : "Venmo"}; a director will confirm it soon`
+        : `Venmo ${VENMO_HANDLE} (note **"${dance.name}"**) or Zelle ${ZELLE_HANDLE}`;
+    lines.push(`${tick(!!view.receipt)} Pay the $${dance.deposit} deposit: ${depositState}.`);
+  }
+  const buttons = [
+    button(
+      s.datesAt ? "when2dance filled in ✔" : "I've filled in when2dance",
+      danceCustomId("dates", dance.id),
+      s.datesAt ? ButtonStyle.SECONDARY : ButtonStyle.PRIMARY,
+      !!s.datesAt,
+    ),
+  ];
+  if (dance.deposit && !view.receipt) {
+    buttons.push(button("Paid by Venmo", danceCustomId("venmo", dance.id), ButtonStyle.SECONDARY, s.paid?.method === "venmo"));
+    buttons.push(button("Paid by Zelle", danceCustomId("zelle", dance.id), ButtonStyle.SECONDARY));
+  }
+  return {
+    content: lines.join("\n"),
+    components: [row(...buttons)],
+    flags: MessageFlags.EPHEMERAL | MessageFlags.SUPPRESS_EMBEDS,
+    allowed_mentions: NO_PINGS,
+  };
+}
+
+/** The screenshot form behind Paid by Zelle. */
+export function zelleModal(dance: DanceRecord): unknown {
+  return {
+    type: 9, // MODAL
+    data: {
+      custom_id: danceCustomId("zelle-save", dance.id),
+      title: `Zelle for ${dance.name}`.slice(0, 45),
+      components: [
+        {
+          type: ComponentType.LABEL,
+          label: "Screenshot of your Zelle payment",
+          description: `The $${dance.deposit} deposit to ${ZELLE_HANDLE}.`,
+          component: {
+            type: ComponentType.FILE_UPLOAD,
+            custom_id: ZELLE_UPLOAD_ID,
+            min_values: 1,
+            max_values: 1,
+            required: true,
+          },
+        },
+      ],
+    },
+  };
+}
+
+/** A payment to check, in #member-deposits. Directors press Received. */
+export function depositCheckPayload(
+  dance: DanceRecord,
+  userId: string,
+  method: "zelle" | "venmo",
+): MessagePayload {
+  const how =
+    method === "zelle"
+      ? "by Zelle. Their screenshot is attached."
+      : `by Venmo. Check ${VENMO_HANDLE} for $${dance.deposit} with the note "${dance.name}".`;
+  return {
+    content: `${dance.test ? "🧪 Test dance. " : ""}<@${userId}> says they paid the **$${dance.deposit}** deposit for **${dance.name}** ${how}`,
+    components: [row(button("Received", danceCustomId("recv", dance.id, userId), ButtonStyle.SUCCESS))],
+    allowed_mentions: NO_PINGS,
+  };
+}
+
+export function depositReceivedPayload(
+  dance: DanceRecord,
+  userId: string,
+  method: "zelle" | "venmo" | undefined,
+  by: string,
+): MessagePayload {
+  return {
+    content: `${dance.test ? "🧪 Test dance. " : ""}✅ <@${userId}>'s $${dance.deposit} deposit for **${dance.name}**${method ? ` (${method === "zelle" ? "Zelle" : "Venmo"})` : ""} was received, confirmed by <@${by}>.`,
+    components: [],
+    allowed_mentions: NO_PINGS,
+  };
+}
+
+/** The preview a leader sees before anything is posted. */
+export function previewPayload(dance: DanceRecord): MessagePayload {
+  const post = signupPostPayload(dance).content ?? "";
+  return {
+    content: [
+      `Here's **${title(dance)}** before anything is posted.${dance.test ? " 🧪 Test mode is on, so this is a test dance." : ""}`,
+      "",
+      `**Deposit:** ${depositLine(dance)}`,
+      "",
+      `**The sign-up message${dance.test ? " (goes to the test channel)" : ""}:**`,
+      ...post.split("\n").map((l) => `> ${l}`),
+      "",
+      "Press **Post** to post the card and your private thread, and open sign-ups. Or **Discard** and run `/dance new` again to change something.",
+    ].join("\n"),
+    components: [
+      row(
+        button("Post", danceCustomId("post", dance.id), ButtonStyle.SUCCESS),
+        button("Discard", danceCustomId("discard", dance.id), ButtonStyle.DANGER),
+      ),
+    ],
+    flags: MessageFlags.EPHEMERAL,
+    allowed_mentions: NO_PINGS,
+  };
+}

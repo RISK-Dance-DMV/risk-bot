@@ -21,6 +21,15 @@ export interface Env {
   CH_DIAMONDS_BOT: string;
   /** Dance guild. Everything trainees read about a cycle goes here. */
   CH_CLUB_ANNOUNCEMENTS: string;
+  /**
+   * Dance guild. Dance leader tools: where `/dance new` is run and the dance
+   * cards live, where deposits are checked (private), and where sign-ups are
+   * posted — the test channel instead while `config:dances.test` is on.
+   */
+  CH_DANCE_LEADER_BOT: string;
+  CH_MEMBER_DEPOSITS: string;
+  CH_DANCE_COORDINATION: string;
+  CH_DANCE_COORDINATION_TEST: string;
   /** Dance guild, by ID: each cycle's thread confirming session places. */
   CH_SESSION_PLACES_ID: string;
   /** Channels new members are invited into, one per guild. */
