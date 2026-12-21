@@ -5,6 +5,7 @@ import {
   checkNewDance,
   danceCustomId,
   danceIdFor,
+  depositLine,
   isReady,
   missing,
   panelPayload,
@@ -25,12 +26,10 @@ const DUMP = "https://discord.com/channels/1/2/3";
 
 const input = (over: Partial<NewDanceInput> = {}): NewDanceInput => ({
   name: "Genie",
-  subunit: "Hearts",
   dumpUrl: DUMP,
   deadline: "Jan 9",
   starts: "Jan 10",
   ends: "Feb 22",
-  castSize: 8,
   deposit: 25,
   coLeaderIds: [],
   ...over,
@@ -42,7 +41,6 @@ const dance = (over: Partial<DanceRecord> = {}): DanceRecord => ({
   id: "genie-ab12",
   name: "Genie",
   artist: "SNSD",
-  subunit: "Hearts",
   test: false,
   dumpUrl: DUMP,
   leaderId: "100",
@@ -96,13 +94,32 @@ describe("/dance new checks", () => {
     expect(checkNewDance(input({ deadline: "2027-01-01" }), opts, TODAY).ok).toBe(false);
   });
 
-  it("refuses an end before the start, and an unknown subunit", () => {
+  it("refuses an end before the start", () => {
     expect(checkNewDance(input({ starts: "2027-02-10", ends: "2027-02-01" }), opts, TODAY).ok).toBe(false);
-    expect(checkNewDance(input({ subunit: "Stars" }), opts, TODAY).ok).toBe(false);
   });
 
   it("doesn't let the leader list themselves as a co-leader", () => {
     expect(checkNewDance(input({ coLeaderIds: ["100"] }), opts, TODAY).ok).toBe(false);
+  });
+});
+
+describe("only name, dates and deposit are required", () => {
+  it("works without a dump link or paying dancers, and checks paying dancers when given", () => {
+    expect(checkNewDance(input({ dumpUrl: undefined }), opts, TODAY).ok).toBe(true);
+    expect(checkNewDance(input({ castSize: 8 }), opts, TODAY).ok).toBe(true);
+    expect(checkNewDance(input({ castSize: 41 }), opts, TODAY).ok).toBe(false);
+    expect(depositLine({ deposit: 25 })).toContain("8 dancers: $200, about 1 to 3 practices");
+    expect(depositLine({ deposit: 25, castSize: 8 })).toContain("about 1 to 3 practices");
+  });
+
+  it("the panel header reads cleanly with or without paying dancers", () => {
+    expect(panelPayload(dance(), [], TODAY).content).toContain("deadline Sat Jan 9 · 8 paying dancers · $25 deposit");
+    expect(panelPayload(dance({ castSize: undefined }), [], TODAY).content).toContain("deadline Sat Jan 9 · $25 deposit");
+  });
+
+  it("a dance started before subunit was dropped still shows it; a new one doesn't", () => {
+    expect(cardPayload(dance({ subunit: "Hearts" }), 0, TODAY).content).toContain("· Hearts ·");
+    expect(cardPayload(dance(), 0, TODAY).content).not.toContain("Hearts");
   });
 });
 

@@ -429,8 +429,8 @@ export async function claimForPosting(env: Env, draft: DanceRecord): Promise<voi
 }
 
 /** Everyone who reacted 🔥 (Majors) or 🤍 (trainees) on the dump post, all pages. */
-async function dumpReactors(env: Env, dumpUrl: string): Promise<string[]> {
-  const link = parseMessageLink(dumpUrl);
+async function dumpReactors(env: Env, dumpUrl: string | undefined): Promise<string[]> {
+  const link = dumpUrl ? parseMessageLink(dumpUrl) : null;
   if (!link) return [];
   const all = new Set<string>();
   for (const emoji of ["🔥", "🤍"]) {

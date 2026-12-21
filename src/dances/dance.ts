@@ -19,8 +19,6 @@ import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from ".
 /* Records                                                                     */
 /* -------------------------------------------------------------------------- */
 
-export const DANCE_SUBUNITS = ["Hearts", "Spades", "Diamonds", "Clubs", "Mixed"] as const;
-
 /** Venmo and Zelle, as the sign-up message gives them. */
 export const VENMO_HANDLE = "@risky-aliners";
 export const ZELLE_HANDLE = "571-271-2663";
@@ -33,10 +31,13 @@ export interface DanceRecord {
   id: string;
   /** As people say it: "Genie". A test dance's name starts with "test-". */
   name: string;
+  /** Older records only. */
   artist?: string;
-  subunit: string;
+  /** Older records only: /dance new no longer asks. */
+  subunit?: string;
   test: boolean;
-  dumpUrl: string;
+  /** The dance dump post, if the leader gave it: used to tag who reacted. */
+  dumpUrl?: string;
   leaderId: string;
   coLeaderIds: string[];
   /** A trial leader's supporting leader. */
@@ -46,8 +47,11 @@ export interface DanceRecord {
   deadline: string;
   startsOn: string;
   endsOn: string;
-  /** How many dancers split the studio costs. */
-  castSize: number;
+  /**
+   * How many dancers split the studio costs, if the leader said: the lineup's
+   * spots (step 2) and the deposit range in the preview.
+   */
+  castSize?: number;
   /** Dollars per dancer; 0 means free studios only. */
   deposit: number;
   createdAt: string;
@@ -94,13 +98,12 @@ export interface SignupView {
 
 export interface NewDanceInput {
   name: string;
-  artist?: string;
-  subunit: string;
-  dumpUrl: string;
+  dumpUrl?: string;
   deadline: string;
   starts: string;
   ends: string;
-  castSize: number;
+  /** How many dancers split studio costs, if the leader said. */
+  castSize?: number;
   deposit: number;
   coLeaderIds: string[];
   supportingLeaderId?: string;
@@ -139,10 +142,7 @@ export function checkNewDance(
   const bare = input.name.trim().replace(/^test-/i, "");
   if (!bare) return { ok: false, reason: "The dance needs a name." };
   if (bare.length > 60) return { ok: false, reason: "That name is too long; keep it under 60 characters." };
-  if (!(DANCE_SUBUNITS as readonly string[]).includes(input.subunit)) {
-    return { ok: false, reason: `Subunit must be one of ${DANCE_SUBUNITS.join(", ")}.` };
-  }
-  if (!parseMessageLink(input.dumpUrl)) {
+  if (input.dumpUrl && !parseMessageLink(input.dumpUrl)) {
     return {
       ok: false,
       reason:
@@ -155,7 +155,7 @@ export function checkNewDance(
   if (input.supportingLeaderId === opts.leaderId || input.coLeaderIds.includes(opts.leaderId)) {
     return { ok: false, reason: "You're already the leader, so leave yourself out of the co-leaders." };
   }
-  if (!Number.isInteger(input.castSize) || input.castSize < 1 || input.castSize > CAST_MAX) {
+  if (input.castSize !== undefined && (!Number.isInteger(input.castSize) || input.castSize < 1 || input.castSize > CAST_MAX)) {
     return { ok: false, reason: `How many dancers split costs should be 1 to ${CAST_MAX}.` };
   }
   if (!Number.isInteger(input.deposit) || input.deposit < 0 || input.deposit > DEPOSIT_MAX) {
@@ -210,12 +210,24 @@ export function practicesCovered(deposit: number, castSize: number): { low: numb
   return { low, high };
 }
 
+function practiceRange(low: number, high: number): string {
+  if (high === 0) return "less than one practice";
+  return low === high ? `about ${low} practice${low === 1 ? "" : "s"}` : `about ${low} to ${high} practices`;
+}
+
 export function depositLine(dance: Pick<DanceRecord, "deposit" | "castSize">): string {
   if (dance.deposit === 0) return "No deposit (free studios only).";
+  if (!dance.castSize) {
+    // The leader didn't say how many will pay, so show the usual sizes.
+    const rough = [6, 8, 10].map((n) => {
+      const { low, high } = practicesCovered(dance.deposit, n);
+      return `${n} dancers: $${dance.deposit * n}, ${practiceRange(low, high)}`;
+    });
+    return `$${dance.deposit} per dancer covers roughly (a practice is 2.5 hours at $24 to $58 an hour): ${rough.join("; ")}.`;
+  }
   const { low, high } = practicesCovered(dance.deposit, dance.castSize);
   const total = dance.deposit * dance.castSize;
-  const range =
-    high === 0 ? "less than one practice" : low === high ? `about ${low} practice${low === 1 ? "" : "s"}` : `about ${low} to ${high} practices`;
+  const range = practiceRange(low, high);
   return `$${dance.deposit} per dancer × ${dance.castSize} = $${total}, which covers ${range} (a practice is 2.5 hours at $24 to $58 an hour).`;
 }
 
@@ -334,7 +346,7 @@ export function cardPayload(dance: DanceRecord, signedUp: number, now: Date): Me
     : `Next: waiting for sign-ups until ${dayLabel(dance.deadline)} (${signedUp} signed up so far).`;
   return {
     content: [
-      `**${title(dance)}** · ${dance.subunit} · ${leadersLine(dance)}${dance.test ? " · 🧪 test dance" : ""}`,
+      `**${title(dance)}**${dance.subunit ? ` · ${dance.subunit}` : ""} · ${leadersLine(dance)}${dance.test ? " · 🧪 test dance" : ""}`,
       "",
       progressLine("Sign-ups"),
       "",
@@ -354,7 +366,7 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date)
   const todo = views.filter((v) => !isReady(dance, v));
   const todoLines = todo.map((v) => `• <@${v.signup.userId}>: ${missing(dance, v).join(", ")}`);
   const build = (shown: string[]) => [
-    `**${dance.name} · Sign-ups** · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""} · ${dance.castSize} paying dancers · ${dance.deposit ? `$${dance.deposit} deposit` : "no deposit"}`,
+    `**${dance.name} · Sign-ups** · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""}${dance.castSize ? ` · ${dance.castSize} paying dancers` : ""} · ${dance.deposit ? `$${dance.deposit} deposit` : "no deposit"}`,
     `Rehearsals ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`,
     "",
     `**Done (${ready.length})**`,

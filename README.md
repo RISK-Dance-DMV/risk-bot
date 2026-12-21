@@ -343,10 +343,14 @@ is starting a dance and sign-ups; later steps (lineup, lock, calendar,
 automatic when2dance and Venmo checks, money) build on it.
 
 - `/dance new` (Dance Leaders, Trial Leaders, directors; in #dance-leader-bot)
-  shows a preview with the deposit range. **Post** puts the card in
+  needs only the name, deadline, dates and deposit; co-leaders, a supporting
+  leader (required for trial leaders), the dump link (to tag who reacted) and
+  paying dancers (the lineup's spots, and the deposit range) are optional. It
+  shows a preview first, with how far the deposit goes (for 6, 8 and 10
+  dancers if paying dancers isn't given). **Post** puts the card in
   #dance-leader-bot, opens a private thread for the leader(s) and the AD with
   a pinned panel, and posts the sign-up message in #dance-coordination with a
-  thread that tags whoever reacted 🔥 or 🤍 on the dump post.
+  thread that tags whoever reacted 🔥 or 🤍 on the dump post, if given.
 - **Sign up** (anyone) shows that dancer the dates to fill in and their two
   to-dos. Until steps 5 and 6, they tick when2dance and Venmo themselves;
   **Paid by Zelle** takes a screenshot. Every payment goes to the private
