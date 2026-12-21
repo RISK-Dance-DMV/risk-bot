@@ -21,6 +21,7 @@ import {
 import type { Env } from "../env";
 import {
   checkNewDance,
+  danceCustomId,
   depositChoices,
   parseDanceCustomId,
   previewPayload,
@@ -31,6 +32,16 @@ import {
   type DanceRecord,
 } from "./dance";
 import { canApprove, canCreateChannel, canPick, canTalk, leaderIds, type LineupRole } from "./lineup";
+import {
+  addPickerPayload,
+  adjustModal,
+  adjustPickerPayload,
+  cancelConfirmPayload,
+  parseDollars,
+  PAY_INPUT_ID,
+  type LockAction,
+} from "./lock";
+import { addToCast, cancelDance, currentCast, lockLineup, saveFinal, setPays } from "./lockFlow";
 import { approveLineup, createDanceChannel, pickerFor, redrawOpenDances, savePicks, talkToAd } from "./lineupFlow";
 import {
   claimForPosting,
@@ -99,6 +110,8 @@ export async function handleDanceCommand(
     const adIds = [o.get("artistic_director"), o.get("artistic_director_2")].filter((v): v is string => !!v);
     const link = o.get("when2dance_link");
     if (link && !/^https:\/\//.test(link)) return json(ephemeral("The when2dance link should start with https://."));
+    const booking = o.get("booking_sheet_link");
+    if (booking && !/^https:\/\//.test(booking)) return json(ephemeral("The booking sheet link should start with https://."));
     ctx.waitUntil(
       (async () => {
         let payload: MessagePayload;
@@ -109,6 +122,7 @@ export async function handleDanceCommand(
             ...(o.get("trial_leader_role") ? { trialLeaderRoleId: o.get("trial_leader_role")! } : {}),
             ...(adIds.length ? { adIds } : {}),
             ...(link ? { when2danceUrl: link } : {}),
+            ...(booking ? { bookingUrl: booking } : {}),
           });
           // The same switch as `config:features.dances` in Cloudflare, so a
           // director can flip it from Discord. Saved last, so a failed save
@@ -116,12 +130,14 @@ export async function handleDanceCommand(
           if (o.has("switched_on")) {
             await env.KV.put("config:features.dances", o.get("switched_on") === "true" ? "true" : "false");
           }
-          if (o.has("lineup_switched_on")) {
-            const on = o.get("lineup_switched_on") === "true";
-            await env.KV.put("config:features.dance_lineup", on ? "true" : "false");
-            // Dances already posted get (or lose) the lineup buttons now, not
-            // at their next sign-up.
-            await redrawOpenDances(env, on);
+          if (o.has("lineup_switched_on") || o.has("lock_switched_on")) {
+            const lineupOn = o.has("lineup_switched_on") ? o.get("lineup_switched_on") === "true" : await isEnabled(env, "dance_lineup");
+            const lockOn = o.has("lock_switched_on") ? o.get("lock_switched_on") === "true" : await isEnabled(env, "dance_lock");
+            if (o.has("lineup_switched_on")) await env.KV.put("config:features.dance_lineup", lineupOn ? "true" : "false");
+            if (o.has("lock_switched_on")) await env.KV.put("config:features.dance_lock", lockOn ? "true" : "false");
+            // Dances already posted get (or lose) the new buttons now, not at
+            // their next sign-up.
+            await redrawOpenDances(env, lineupOn, lockOn);
           }
           // Read straight back from what was just written: the flag read is
           // cached for a minute.
@@ -129,9 +145,13 @@ export async function handleDanceCommand(
           const lineupOn = o.has("lineup_switched_on")
             ? o.get("lineup_switched_on") === "true"
             : await isEnabled(env, "dance_lineup");
+          const lockOn = o.has("lock_switched_on") ? o.get("lock_switched_on") === "true" : await isEnabled(env, "dance_lock");
+          const settings2 = await getDanceSettings(env);
           const lines = [
             ...(await setupChecklist(env, flagOn)),
             ...(lineupOn || o.has("lineup_switched_on") ? [{ ok: true, line: `Picking the lineup (step 2) is ${lineupOn ? "on" : "off"}.` }] : []),
+            ...(lockOn || o.has("lock_switched_on") ? [{ ok: true, line: `Locking the lineup (step 3) is ${lockOn ? "on" : "off"}.` }] : []),
+            ...(lockOn ? [{ ok: !!settings2.bookingUrl, line: settings2.bookingUrl ? `Booking sheet link: ${settings2.bookingUrl}` : "No booking sheet link yet: set booking_sheet_link so the panel can link it." }] : []),
           ];
           payload = {
             content: ["**Dance tools setup**", ...lines.map((l) => `${l.ok ? "✅" : "⚠️"} ${l.line}`)].join("\n"),
@@ -313,6 +333,132 @@ async function handleLineup(
 }
 
 /* -------------------------------------------------------------------------- */
+/* Step 3: scheduling, lock and the dance role                                 */
+/* -------------------------------------------------------------------------- */
+
+const LOCK_ACTIONS: readonly LockAction[] = ["lock", "final", "add", "addsel", "adjust", "adjsel", "adjsave", "cancel", "cancelyes"];
+
+async function handleLock(
+  env: Env,
+  interaction: Interaction,
+  ctx: ExecutionContext,
+  action: LockAction,
+  dance: DanceRecord,
+  who: { id: string; name: string },
+  targetUserId?: string,
+): Promise<Response> {
+  if (!(await isEnabled(env, "dance_lineup")) || !(await isEnabled(env, "dance_lock"))) {
+    return json(ephemeral("Locking the lineup is switched off for now."));
+  }
+  const directorIds = await getDirectorIds(env);
+  if (!leaderIds(dance).includes(who.id) && !isDirector(directorIds, who.id)) {
+    return json(ephemeral("Only this dance's leaders and directors can use the panel."));
+  }
+  const lineup = await getLineup(env, dance.id);
+  if (!lineup?.channel) return json(ephemeral("Create the channel first."));
+
+  /** Runs `work` after a deferred reply, then shows its outcome to the presser. */
+  const later = (work: () => Promise<{ ok: boolean; message?: string; reason?: string }>, update: boolean) => {
+    ctx.waitUntil(
+      (async () => {
+        let content: string;
+        try {
+          const res = await work();
+          content = (res.ok ? res.message : res.reason) ?? "Done.";
+        } catch (err) {
+          content = errorText(err);
+        }
+        if (update) {
+          await followUp(env, interaction.application_id, interaction.token, {
+            content,
+            flags: MessageFlags.EPHEMERAL,
+            allowed_mentions: { parse: [] },
+          }).catch(() => {});
+        } else {
+          await editOriginalResponse(env, interaction.application_id, interaction.token, {
+            content,
+            components: [],
+            allowed_mentions: { parse: [] },
+          }).catch(() => {});
+        }
+      })(),
+    );
+  };
+
+  switch (action) {
+    case "lock":
+      // The panel's buttons come off at once, so a second tap (or a second
+      // person) can't start another Lock; the panel is redrawn when it's done.
+      later(async () => {
+        const res = await lockLineup(env, dance, who.id);
+        await refreshDance(env, dance);
+        return res;
+      }, true);
+      return json({
+        type: InteractionResponseType.UPDATE_MESSAGE,
+        data: { content: `${interaction.message?.content ?? ""}\n\n🔒 Locking…`.slice(0, 2000), components: [], allowed_mentions: { parse: [] } },
+      });
+    case "final": {
+      // A dropdown on the pinned panel: the panel redraws itself; problems come privately.
+      const ticked = interaction.data?.values ?? [];
+      ctx.waitUntil(
+        (async () => {
+          try {
+            const res = await saveFinal(env, dance, ticked, who.id);
+            if (!res.ok) {
+              await followUp(env, interaction.application_id, interaction.token, { content: res.reason, flags: MessageFlags.EPHEMERAL, allowed_mentions: { parse: [] } });
+            }
+          } catch (err) {
+            await followUp(env, interaction.application_id, interaction.token, { content: errorText(err), flags: MessageFlags.EPHEMERAL }).catch(() => {});
+          }
+        })(),
+      );
+      return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+    }
+    case "add":
+      return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: addPickerPayload(danceCustomId("addsel", dance.id)) });
+    case "addsel": {
+      const ids = interaction.data?.values ?? [];
+      const users = interaction.data?.resolved?.users ?? {};
+      const members = interaction.data?.resolved?.members ?? {};
+      const people = ids
+        .filter((id) => !users[id]?.bot)
+        .map((id) => ({ id, name: members[id]?.nick || users[id]?.global_name || users[id]?.username || id }));
+      if (people.length === 0) return json(ephemeral("Pick a person, not a bot."));
+      later(() => addToCast(env, dance, people, who.id), false);
+      return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+    }
+    case "adjust": {
+      const cast = await currentCast(env, dance);
+      if (!cast) return json(ephemeral("Couldn't read the lineup."));
+      return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: adjustPickerPayload(cast, danceCustomId("adjsel", dance.id)) });
+    }
+    case "adjsel": {
+      const userId = interaction.data?.values?.[0];
+      if (!userId) return json(ephemeral("Pick a dancer."));
+      const cast = await currentCast(env, dance);
+      const name = cast?.names[userId] ?? "this dancer";
+      return json(adjustModal(dance, name, danceCustomId("adjsave", dance.id, userId), cast?.pays[userId]));
+    }
+    case "adjsave": {
+      if (!targetUserId) return json(ephemeral("That form is missing who it's for."));
+      const raw = (interaction.data?.components ?? [])
+        .flatMap((r) => [...(r.components ?? []), ...(r.component ? [r.component] : [])])
+        .find((c) => c.custom_id === PAY_INPUT_ID)?.value;
+      const dollars = parseDollars(raw ?? "");
+      if (dollars === null) return json(ephemeral("Type an amount in dollars, like 0, 10 or 12.50."));
+      later(() => setPays(env, dance, targetUserId, dollars, who.id), false);
+      return deferred();
+    }
+    case "cancel":
+      return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: cancelConfirmPayload(dance, danceCustomId("cancelyes", dance.id)) });
+    case "cancelyes":
+      later(() => cancelDance(env, dance, who.id), false);
+      return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+  }
+}
+
+/* -------------------------------------------------------------------------- */
 /* Buttons and forms                                                           */
 /* -------------------------------------------------------------------------- */
 
@@ -386,6 +532,9 @@ async function handle(
 
   if (action === "pick" || action === "picksel" || action === "talk" || action === "approve" || action === "channel") {
     return handleLineup(env, interaction, ctx, action, dance, who);
+  }
+  if (LOCK_ACTIONS.includes(action as LockAction)) {
+    return handleLock(env, interaction, ctx, action as LockAction, dance, who, targetUserId);
   }
   const settings = await getDanceSettings(env);
   const viewOpts = { now: new Date(), ...(settings.when2danceUrl ? { when2danceUrl: settings.when2danceUrl } : {}) };

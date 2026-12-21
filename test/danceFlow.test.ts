@@ -42,6 +42,8 @@ const rest = vi.hoisted(() => {
       { id: "1", name: "🤖dance-leader-bot", type: 0 },
       { id: "3", name: "test・dance・coordination", type: 0 },
       { id: "4", name: "✅ Confirming・Dances", type: 4 },
+      { id: "5", name: "🔒 Confirmed・Dances", type: 4 },
+      { id: "8", name: "🏁 Finished・Dances", type: 4 },
     ]),
     editOriginalResponse: vi.fn(async (_e: unknown, _a: string, _t: string, payload: { content?: string }) => {
       rest.originals.push(payload);
@@ -55,6 +57,16 @@ const rest = vi.hoisted(() => {
         : [{ id: "200", name: "Dancer", bot: false }],
     ),
     created: [] as { name: string; parent: string }[],
+    roles: [] as string[],
+    roleOps: [] as string[],
+    moves: [] as string[],
+    createRole: vi.fn(async (_e: unknown, _g: string, name: string) => {
+      rest.roles.push(name);
+      return "role-1";
+    }),
+    addRole: vi.fn(async (_e: unknown, _g: string, user: string) => void rest.roleOps.push(`+${user}`)),
+    removeRole: vi.fn(async (_e: unknown, _g: string, user: string) => void rest.roleOps.push(`-${user}`)),
+    moveChannel: vi.fn(async (_e: unknown, channel: string, parent: string) => void rest.moves.push(`${channel}>${parent}`)),
     createTextChannel: vi.fn(async (_e: unknown, _g: string, name: string, parent: string) => {
       rest.created.push({ name, parent });
       return { id: `new-${name}`, name };
@@ -188,6 +200,9 @@ beforeEach(() => {
   rest.pins.length = 0;
   rest.files.length = 0;
   rest.created.length = 0;
+  rest.roles.length = 0;
+  rest.roleOps.length = 0;
+  rest.moves.length = 0;
 });
 
 describe("/dance setup", () => {
@@ -203,7 +218,7 @@ describe("/dance setup", () => {
     expect(report).toContain("✅ #dance-leader-bot found (#🤖dance-leader-bot).");
     expect(report).toContain("✅ #member-deposits found in RISK Community (#💰member-deposits).");
     expect(report).toContain("✅ #test-dance-coordination found (#test・dance・coordination).");
-    expect(report).toContain("⚠️ Categories not found: Confirmed Dances");
+    expect(report).toContain("⚠️ Categories not found: Active Dances");
     expect(report).not.toMatch(/not found: Confirming/);
     expect(env.store.get("config:role.dance_leader")).toBe(ROLE_LEADER);
   });
@@ -717,5 +732,216 @@ describe("step 2: the lineup", () => {
     await setUp(env);
     await startDance(env);
     expect(await runDancesDaily(env, new Date("2099-01-08T13:40:00Z"))).toEqual({ skipped: "switched off" });
+  });
+});
+
+describe("step 3: scheduling and lock", () => {
+  /** A dance with its channel made and an approved lineup of 200 and 201. */
+  async function scheduled(test = true) {
+    const env = makeEnv();
+    env.store.set("config:features.dance_lineup", "true");
+    env.store.set("config:features.dance_lock", "true");
+    await setUp(env, test);
+    const id = await startDance(env);
+    const { ctx, settle } = makeCtx();
+    for (const d of ["200", "201", "202"]) {
+      await routeDanceInteraction(env, press(danceCustomId("signup", id), member(d)), ctx);
+      await settle();
+    }
+    // 202 paid and was received but isn't picked.
+    await routeDanceInteraction(env, press(danceCustomId("venmo", id), member("202")), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("recv", id, "202"), member(DIRECTOR)), ctx);
+    await settle();
+    env.store.set(
+      `dance-lineup:${id}`,
+      JSON.stringify({
+        danceId: id, picked: ["200", "201"], names: { "200": "Ann", "201": "Bo" }, updatedAt: "", updatedBy: LEADER,
+        approved: { by: DIRECTOR, at: "", picked: ["200", "201"] },
+      }),
+    );
+    await routeDanceInteraction(env, press(danceCustomId("channel", id), member(LEADER)), ctx);
+    await settle();
+    return { env, id, ctx, settle, dance: (await getDance(env, id))! };
+  }
+
+  const panelOf = (dance: { panel?: { channelId: string; messageId: string } }) =>
+    rest.edits.get(`${dance.panel!.channelId}/${dance.panel!.messageId}`)! as { content?: string; components?: unknown[] };
+
+  it("the panel becomes the scheduling panel once the channel is made", async () => {
+    const { dance } = await scheduled();
+    const panel = panelOf(dance);
+    expect(panel.content).toContain("Scheduling** in <#new-test-genie>");
+    expect(panel.content).toContain("**What to do now:**");
+    expect(panel.content).toContain("**Final dancers (2)**: <@200>, <@201>");
+    const ids = JSON.stringify(panel.components);
+    for (const a of ["lock", "final", "add", "adjust", "cancel"]) expect(ids).toContain(`dance|${a}|`);
+  });
+
+  it("only leaders and directors can use it", async () => {
+    const { env, id, ctx } = await scheduled();
+    const res = await body((await routeDanceInteraction(env, press(danceCustomId("lock", id), member("200")), ctx))!);
+    expect(res.data?.content).toContain("Only this dance's leaders and directors");
+  });
+
+  it("untick, add a replacement, adjust a payment, then lock: role, move, post and deposits owed", async () => {
+    const { env, id, ctx, settle, dance } = await scheduled();
+    // Untick 201.
+    await routeDanceInteraction(env, press(danceCustomId("final", id), member(LEADER), { values: ["200"] }), ctx);
+    await settle();
+    expect(rest.posts.filter((p) => p.channel === dance.threadId).at(-1)!.payload.content).toContain("Bo removed");
+    // Add 300 from anywhere in the server.
+    await routeDanceInteraction(
+      env,
+      press(danceCustomId("addsel", id), member(LEADER), {
+        values: ["300"],
+        resolved: { users: { "300": { id: "300", username: "cy" } }, members: { "300": { nick: "Cy" } } },
+      }),
+      ctx,
+    );
+    await settle();
+    // 300 pays $0.
+    const modal = await body((await routeDanceInteraction(env, press(danceCustomId("adjsel", id), member(LEADER), { values: ["300"] }), ctx))!);
+    expect(modal.type).toBe(9);
+    const bad = await body((await routeDanceInteraction(env, press(danceCustomId("adjsave", id, "300"), member(LEADER), { components: [{ components: [{ custom_id: "amount", value: "lots" }] }] }), ctx))!);
+    expect(bad.data?.content).toContain("Type an amount");
+    await routeDanceInteraction(env, press(danceCustomId("adjsave", id, "300"), member(LEADER), { components: [{ components: [{ custom_id: "amount", value: "0" }] }] }), ctx);
+    await settle();
+    expect(panelOf(dance).content).toContain("Pays differently: <@300> $0");
+    // No role changes before the lock.
+    expect(rest.roleOps).toEqual([]);
+
+    await routeDanceInteraction(env, press(danceCustomId("lock", id), member(LEADER)), ctx);
+    await settle();
+    expect(rest.roles).toEqual(["test-Genie"]);
+    expect(rest.roleOps.sort()).toEqual(["+200", "+300"]);
+    expect(rest.moves).toEqual(["new-test-genie>5"]);
+    const locked = rest.posts.find((p) => p.channel === "new-test-genie" && p.payload.content?.includes("lineup locked"))!;
+    expect((locked.payload as { allowed_mentions?: unknown }).allowed_mentions).toEqual({ parse: [] });
+    const owed = rest.posts.filter((p) => p.channel === "ch-member-deposits").at(-1)!;
+    expect(owed.payload.content).toContain("weren't picked");
+    expect(owed.payload.content).toContain("<@202>): $25, received");
+    expect(owed.payload.content).not.toContain("<@201>");
+    expect(panelOf(dance).content).toContain("Locked** 🔒");
+    expect(JSON.stringify(panelOf(dance).components)).not.toContain("dance|lock|");
+    const card = rest.edits.get(`${dance.card!.channelId}/${dance.card!.messageId}`)!;
+    expect(card.content).toContain("**👉 ✅ Final check**");
+
+    // A second Lock is refused; no second role.
+    await routeDanceInteraction(env, press(danceCustomId("lock", id), member(LEADER)), ctx);
+    await settle();
+    expect(rest.originals.at(-1)!.content).toContain("already locked");
+    expect(rest.roles).toHaveLength(1);
+
+    // After the lock, the role follows Final dancers at once.
+    rest.roleOps.length = 0;
+    await routeDanceInteraction(env, press(danceCustomId("final", id), member(LEADER), { values: ["200", "201"] }), ctx);
+    await settle();
+    expect(rest.roleOps.sort()).toEqual(["+201", "-300"]);
+
+    // Cancel is refused after the lock.
+    await routeDanceInteraction(env, press(danceCustomId("cancelyes", id), member(LEADER)), ctx);
+    await settle();
+    expect(rest.originals.at(-1)!.content).toContain("can't be cancelled");
+  });
+
+  it("two Lock presses at the same moment make one role and one post", async () => {
+    const { env, id, ctx, settle } = await scheduled();
+    const first = await body((await routeDanceInteraction(env, press(danceCustomId("lock", id), member(LEADER)), ctx))!);
+    // The panel's buttons come off at once.
+    expect(first.type).toBe(7);
+    expect(first.data?.components).toEqual([]);
+    await routeDanceInteraction(env, press(danceCustomId("lock", id), member(DIRECTOR)), ctx);
+    await settle();
+    expect(rest.roles).toHaveLength(1);
+    expect(rest.posts.filter((p) => p.payload.content?.includes("lineup locked"))).toHaveLength(1);
+  });
+
+  it("an untick while Lock is running is refused, and Cancel waits too", async () => {
+    const { env, id, ctx, settle } = await scheduled();
+    const raw = JSON.parse(env.store.get(`dance-cast:${id}`) ?? "null") ?? {
+      danceId: id, pool: ["200", "201"], final: ["200", "201"], names: {}, pays: {}, updatedAt: "",
+    };
+    env.store.set(`dance-cast:${id}`, JSON.stringify({ ...raw, lockingAt: new Date().toISOString() }));
+    await routeDanceInteraction(env, press(danceCustomId("final", id), member(LEADER), { values: ["200"] }), ctx);
+    await settle();
+    expect(rest.originals.at(-1)!.content).toContain("being locked right now");
+    await routeDanceInteraction(env, press(danceCustomId("cancelyes", id), member(LEADER)), ctx);
+    await settle();
+    expect(rest.originals.at(-1)!.content).toContain("being locked right now");
+    expect(JSON.parse(env.store.get(`dance-cast:${id}`)!).final).toEqual(["200", "201"]);
+  });
+
+  it("cancel before the lock: channel to Finished Dances, every deposit owed back, no role", async () => {
+    const { env, id, ctx, settle, dance } = await scheduled();
+    const confirm = await body((await routeDanceInteraction(env, press(danceCustomId("cancel", id), member(DIRECTOR)), ctx))!);
+    expect(JSON.stringify(confirm.data?.components)).toContain(`dance|cancelyes|${id}`);
+    await routeDanceInteraction(env, press(danceCustomId("cancelyes", id), member(DIRECTOR)), ctx);
+    await settle();
+    expect(rest.moves).toEqual(["new-test-genie>8"]);
+    expect(rest.posts.filter((p) => p.channel === "ch-member-deposits").at(-1)!.payload.content).toContain("was cancelled");
+    expect(rest.roles).toEqual([]);
+    expect(panelOf(dance).content).toContain("Cancelled");
+    expect(panelOf(dance).components).toEqual([]);
+  });
+
+  it("leaders and directors in any order: once locked, the role is on exactly the final dancers", async () => {
+    for (let seed = 1; seed <= 25; seed++) {
+      let x = seed;
+      const rand = () => ((x = (x * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+      const { env, id, ctx, settle } = await scheduled(seed % 2 === 0);
+      rest.roleOps.length = 0;
+      const holders = new Set<string>();
+      for (let step = 0; step < 14; step++) {
+        const r = Math.floor(rand() * 5);
+        const who = member(rand() < 0.5 ? LEADER : DIRECTOR);
+        if (r === 0 || r === 1) {
+          const values = ["200", "201", "300"].filter(() => rand() < 0.6);
+          await routeDanceInteraction(env, press(danceCustomId("final", id), who, { values }), ctx);
+        } else if (r === 2) {
+          await routeDanceInteraction(
+            env,
+            press(danceCustomId("addsel", id), who, { values: ["300"], resolved: { users: { "300": { id: "300", username: "cy" } } } }),
+            ctx,
+          );
+        } else if (r === 3) {
+          await routeDanceInteraction(env, press(danceCustomId("lock", id), who), ctx);
+        } else if (rand() < 0.2) {
+          await routeDanceInteraction(env, press(danceCustomId("cancelyes", id), who), ctx);
+        }
+        await settle();
+      }
+      for (const op of rest.roleOps) (op[0] === "+" ? holders.add(op.slice(1)) : holders.delete(op.slice(1)));
+      const raw = env.store.get(`dance-cast:${id}`);
+      const cast = raw ? JSON.parse(raw) : null;
+      if (process.env.LOCK_STATS) console.log("locked", seed, !!cast?.locked, !!cast?.cancelled);
+      if (cast?.locked) expect([...holders].sort(), `seed ${seed}`).toEqual([...cast.final].sort());
+      else expect(holders.size, `seed ${seed}`).toBe(0);
+      expect(rest.roles.length, `seed ${seed}`).toBeLessThanOrEqual(1);
+      rest.roles.length = 0;
+    }
+  });
+
+  it("the morning job: schedule reminder two days after the channel, then lock nudges, the AD from day 3", async () => {
+    const { env, dance } = await scheduled(false);
+    const thread = () => rest.posts.filter((p) => p.channel === dance.threadId).map((p) => p.payload.content ?? "");
+    const lineup = (await getLineup(env, dance.id))!;
+    const madeOn = lineup.channel!.at.slice(0, 10);
+    const day = (iso: string, n: number) => {
+      const d = new Date(`${iso}T13:40:00Z`);
+      d.setUTCDate(d.getUTCDate() + n);
+      return d;
+    };
+    expect(await runDancesDaily(env, day(madeOn, 1))).toMatchObject({ scheduleReminders: 0 });
+    expect(await runDancesDaily(env, day(madeOn, 2))).toMatchObject({ scheduleReminders: 1 });
+    expect(thread().at(-1)).toContain("how's scheduling going");
+    expect(await runDancesDaily(env, day(madeOn, 3))).toMatchObject({ scheduleReminders: 0 });
+
+    // Rehearsals start 2099-01-10 (the dance's start date until the booking sheet is read).
+    expect(await runDancesDaily(env, new Date("2099-01-10T13:40:00Z"))).toMatchObject({ lockNudges: 1 });
+    expect(thread().at(-1)).toContain("lineup isn't locked yet");
+    expect(thread().at(-1)).not.toContain(`<@${AD}>`);
+    expect(await runDancesDaily(env, new Date("2099-01-10T18:00:00Z"))).toMatchObject({ lockNudges: 0 });
+    expect(await runDancesDaily(env, new Date("2099-01-12T13:40:00Z"))).toMatchObject({ lockNudges: 1 });
+    expect(thread().at(-1)).toContain(`(and <@${AD}>)`);
   });
 });

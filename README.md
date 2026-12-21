@@ -372,6 +372,22 @@ automatic when2dance and Venmo checks, money) build on it.
   once a day after Talk if it isn't approved. On a **test dance** nobody is
   pinged by any dance message, the AD isn't added to the leader thread, and a
   placeholder (**@Artistic Director**) stands where the AD would be tagged.
+- **Lock (build step 3)**, behind `config:features.dance_lock`
+  (`/dance setup lock_switched_on`, and `booking_sheet_link` for the panel's
+  link). Once the channel is made, the pinned panel becomes the scheduling
+  panel: "What to do now", the green **Lock lineup & create dance role**, and
+  under "Only if the lineup needs to change" **Final dancers** (a dropdown that
+  saves at once), **Add a dancer not on the list** (anyone in the server),
+  **Manually adjust payment** (what one dancer pays; used when money is
+  settled) and **Cancel dance** (before the lock only; channel to Finished
+  Dances). Lock makes a role named after the dance, gives it to the final
+  dancers, moves the channel to Confirmed Dances, posts "Lineup locked", and
+  lists unpicked people's deposits in #member-deposits to pay back by hand.
+  After the lock the role follows Final dancers, with a note in the thread.
+  The cast lives in `dance-cast:<id>`. The morning job adds a reminder two
+  days after the channel and, from the first rehearsal day (the dance's start
+  date until the booking sheet is read) while not locked, a daily nudge to the
+  leaders, with the AD from the third day.
 - `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the
   Artistic Director(s), the when2dance link and test mode, and checks the
   channels. Test mode names new dances `test-…`, sends sign-ups to

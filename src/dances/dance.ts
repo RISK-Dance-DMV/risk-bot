@@ -14,6 +14,7 @@
  */
 import { readDate } from "../cycles/cycle";
 import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
+import { castFromLineup, castStage, schedulingPanel, type CastRecord, type LockAction } from "./lock";
 import { lineupButtonRow, lineupButtons, lineupStage, panelLineupLines, pings, type LineupButton, type LineupRecord } from "./lineup";
 
 /* -------------------------------------------------------------------------- */
@@ -325,7 +326,8 @@ export type DanceAction =
   | "picksel" // step 2: one dropdown's ticks (the user slot holds the dropdown's number)
   | "talk" // step 2: Talk lineup over with the AD
   | "approve" // step 2: Approve lineup (directors)
-  | "channel"; // step 2: Create channel & post lineup
+  | "channel" // step 2: Create channel & post lineup
+  | LockAction; // step 3: see lock.ts
 
 const ACTIONS: readonly DanceAction[] = [
   "post",
@@ -341,12 +343,23 @@ const ACTIONS: readonly DanceAction[] = [
   "talk",
   "approve",
   "channel",
+  "lock",
+  "final",
+  "add",
+  "addsel",
+  "adjust",
+  "adjsel",
+  "adjsave",
+  "cancel",
+  "cancelyes",
 ];
 
 /** The step 2 lineup state a card or panel is drawn with; absent while step 2 is off. */
 export interface LineupView {
   lineup: LineupRecord | null;
   adIds: string[];
+  /** Step 3, once the channel exists: absent while step 3 is off. */
+  lock?: { cast: CastRecord | null; bookingUrl: string | null };
 }
 
 const LINEUP_ACTION: Record<LineupButton, DanceAction> = { pick: "pick", talk: "talk", approve: "approve", channel: "channel" };
@@ -420,7 +433,13 @@ export function progressLine(current: (typeof STAGES)[number]): string {
 
 /** The card in #dance-leader-bot: where the dance is, and what's next. */
 export function cardPayload(dance: DanceRecord, signedUp: number, now: Date, lineup?: LineupView): MessagePayload {
-  const fromLineup = lineup ? lineupStage(dance, lineup.lineup, lineup.adIds) : null;
+  const channel = lineup?.lineup?.channel;
+  const fromLineup =
+    channel && lineup?.lock
+      ? castStage(dance, lineup.lock.cast, channel.id, lineup.adIds)
+      : lineup
+        ? lineupStage(dance, lineup.lineup, lineup.adIds)
+        : null;
   const stage = fromLineup?.stage ?? (lineup && deadlinePassed(dance, now) ? "Lineup" : "Sign-ups");
   const next =
     fromLineup?.next ??
@@ -447,6 +466,13 @@ export function cardPayload(dance: DanceRecord, signedUp: number, now: Date, lin
  * where everyone is; the lineup buttons come with step 2.
  */
 export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date, lineup?: LineupView): MessagePayload {
+  // Step 3: from the channel on, the panel is the scheduling panel.
+  const channel = lineup?.lineup?.channel;
+  if (channel && lineup?.lock) {
+    const cast = lineup.lock.cast ?? castFromLineup(lineup.lineup!, now);
+    const p = schedulingPanel(dance, cast, channel.id, lineup.lock.bookingUrl, (a) => danceCustomId(a, dance.id));
+    return { ...p, content: (p.content ?? "").slice(0, 2000) };
+  }
   const ready = views.filter((v) => isReady(dance, v));
   const todo = views.filter((v) => !isReady(dance, v));
   const todoLines = todo.map((v) => `• <@${v.signup.userId}>: ${missing(dance, v).join(", ")}`);

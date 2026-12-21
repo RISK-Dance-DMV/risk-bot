@@ -1,0 +1,339 @@
+/**
+ * Dance leader tools, build step 3: scheduling, locking and the dance role.
+ * Does things (KV, Discord). Rules and words are in lock.ts; who may press
+ * what is checked in danceHandlers.ts.
+ *
+ * The cast (`dance-cast:<id>`) starts as the approved lineup the first time
+ * anything here touches it. Role changes follow Final dancers only once the
+ * lineup is locked.
+ */
+import { matchChannel } from "../discord/channelName";
+import {
+  addRole,
+  createRole,
+  deleteRole,
+  listGuildChannels,
+  moveChannel,
+  postMessage,
+  removeRole,
+  resolveChannelId,
+} from "../discord/rest";
+import { splitPayload } from "../discord/split";
+import type { Env } from "../env";
+import type { DanceRecord } from "./dance";
+import {
+  getCast,
+  getDanceSettings,
+  getJobMarks,
+  getLineup,
+  listSignups,
+  putJobMarks,
+  refreshDance,
+  updateCast,
+} from "./danceFlow";
+import {
+  addDancers,
+  castChangeNote,
+  castDiff,
+  depositsOwedPayload,
+  isClosed,
+  isLocking,
+  castFromLineup,
+  money,
+  lockedPostPayload,
+  lockMorningActions,
+  lockNudgePayload,
+  scheduleReminderPayload,
+  setFinal,
+  type CastRecord,
+} from "./lock";
+
+export const CONFIRMED_CATEGORY = "Confirmed Dances";
+export const FINISHED_CATEGORY = "Finished Dances";
+
+type Outcome = { ok: true; message: string } | { ok: false; reason: string };
+
+/** The cast as it stands, starting from the approved lineup. Read only. */
+export async function currentCast(env: Env, dance: DanceRecord, now = new Date()): Promise<CastRecord | null> {
+  const cast = await getCast(env, dance.id);
+  if (cast) return cast;
+  const lineup = await getLineup(env, dance.id);
+  return lineup?.channel ? castFromLineup(lineup, now) : null;
+}
+
+const LOCKING = "The lineup is being locked right now. Try again in a minute.";
+
+/** Puts the role on the added and takes it off the removed. Returns what failed. */
+async function followRole(env: Env, roleId: string, diff: { added: string[]; removed: string[] }): Promise<string[]> {
+  const failed: string[] = [];
+  for (const id of diff.added) await addRole(env, env.GUILD_DANCE_ID, id, roleId).catch(() => failed.push(`couldn't give <@${id}> the role`));
+  for (const id of diff.removed) await removeRole(env, env.GUILD_DANCE_ID, id, roleId).catch(() => failed.push(`couldn't take the role off <@${id}>`));
+  return failed;
+}
+
+/** After a change to Final dancers: the role follows (if locked), and a note goes in the thread. */
+async function afterCastChange(env: Env, dance: DanceRecord, before: CastRecord, after: CastRecord, by: string, now: Date): Promise<string[]> {
+  const diff = castDiff(before.final, after.final);
+  const failed = after.locked && after.roleId ? await followRole(env, after.roleId, diff) : [];
+  const note = castChangeNote(after.names, diff, by);
+  if (note && dance.threadId) await postMessage(env, dance.threadId, note).catch(() => {});
+  await refreshDance(env, dance, { cast: after }, now);
+  return failed;
+}
+
+/** The Final dancers dropdown on the panel. */
+export async function saveFinal(env: Env, dance: DanceRecord, ticked: string[], by: string, now = new Date()): Promise<Outcome> {
+  let before: CastRecord | null = null;
+  let refusal = "This dance was cancelled.";
+  const after = await updateCast(env, dance.id, (cur) => {
+    if (cur.cancelled) return null;
+    if (isLocking(cur, now)) {
+      refusal = LOCKING;
+      return null;
+    }
+    before = cur;
+    return setFinal(cur, ticked, now);
+  }, now);
+  if (!after || !before) {
+    await refreshDance(env, dance, {}, now); // puts the dropdown back as it was
+    return { ok: false, reason: refusal };
+  }
+  const failed = await afterCastChange(env, dance, before, after, by, now);
+  return failed.length ? { ok: false, reason: `Saved, but ${failed.join("; ")}.` } : { ok: true, message: "Saved." };
+}
+
+/** Add a dancer not on the list. */
+export async function addToCast(
+  env: Env,
+  dance: DanceRecord,
+  people: { id: string; name: string }[],
+  by: string,
+  now = new Date(),
+): Promise<Outcome> {
+  let before: CastRecord | null = null;
+  let refusal = "This dance was cancelled.";
+  const after = await updateCast(env, dance.id, (cur) => {
+    if (cur.cancelled) return null;
+    if (isLocking(cur, now)) {
+      refusal = LOCKING;
+      return null;
+    }
+    before = cur;
+    return addDancers(cur, people, now);
+  }, now);
+  if (!after || !before) return { ok: false, reason: refusal };
+  const failed = await afterCastChange(env, dance, before, after, by, now);
+  const who = people.map((p) => p.name).join(", ");
+  return failed.length ? { ok: false, reason: `Added ${who}, but ${failed.join("; ")}.` } : { ok: true, message: `Added ${who} to Final dancers.` };
+}
+
+/** Manually adjust payment. */
+export async function setPays(env: Env, dance: DanceRecord, userId: string, dollars: number, by: string, now = new Date()): Promise<Outcome> {
+  let refusal = "The channel isn't made yet.";
+  const after = await updateCast(env, dance.id, (cur) => {
+    if (cur.cancelled) refusal = "This dance was cancelled.";
+    else if (isLocking(cur, now)) refusal = LOCKING;
+    else return { ...cur, pays: { ...cur.pays, [userId]: dollars }, updatedAt: now.toISOString() };
+    return null;
+  }, now);
+  if (!after) return { ok: false, reason: refusal };
+  const name = after.names[userId] ?? `<@${userId}>`;
+  if (dance.threadId) {
+    await postMessage(env, dance.threadId, { content: `${name} now pays ${money(dollars)} (set by <@${by}>).`, allowed_mentions: { parse: [] } }).catch(() => {});
+  }
+  await refreshDance(env, dance, { cast: after }, now);
+  return { ok: true, message: `${name} pays ${money(dollars)}. Everyone else splits the rest evenly.` };
+}
+
+/** People whose deposits are owed back: paid or received, and not dancing. */
+async function owedDeposits(env: Env, dance: DanceRecord, dancing: string[]) {
+  if (!dance.deposit) return [];
+  const views = await listSignups(env, dance.id);
+  return views
+    .filter((v) => !dancing.includes(v.signup.userId) && (v.receipt || v.signup.paid))
+    .map((v) => ({
+      id: v.signup.userId,
+      name: v.signup.name,
+      amount: dance.deposit,
+      how: v.receipt ? "received" : `they said they paid by ${v.signup.paid!.method === "zelle" ? "Zelle" : "Venmo"} (not confirmed yet)`,
+    }));
+}
+
+async function postOwed(env: Env, dance: DanceRecord, reason: "locked" | "cancelled", dancing: string[]): Promise<string[]> {
+  const msg = depositsOwedPayload(dance, reason, await owedDeposits(env, dance, dancing));
+  if (!msg) return [];
+  try {
+    const channelId = await resolveChannelId(env, env.GUILD_COMMUNITY_ID, env.CH_MEMBER_DEPOSITS);
+    for (const part of splitPayload(msg)) await postMessage(env, channelId, part);
+    return [];
+  } catch (err) {
+    return [`couldn't list the deposits owed back in #${env.CH_MEMBER_DEPOSITS} (${err instanceof Error ? err.message : String(err)})`];
+  }
+}
+
+async function categoryId(env: Env, name: string): Promise<string | null> {
+  const channels = await listGuildChannels(env, env.GUILD_DANCE_ID);
+  const m = matchChannel(
+    channels.filter((c) => c.type === 4),
+    name,
+  );
+  return m.ok ? m.id : null;
+}
+
+/** Lock lineup & create dance role. */
+export async function lockLineup(env: Env, dance: DanceRecord, by: string, now = new Date()): Promise<Outcome> {
+  const lineup = await getLineup(env, dance.id);
+  if (!lineup?.channel) return { ok: false, reason: "Create the channel first." };
+  const cast = await currentCast(env, dance, now);
+  if (!cast) return { ok: false, reason: "Couldn't read the lineup." };
+  if (cast.cancelled) return { ok: false, reason: "This dance was cancelled." };
+  if (cast.locked) return { ok: false, reason: "The lineup is already locked." };
+  if (cast.final.length === 0) return { ok: false, reason: "Tick at least one dancer in Final dancers first." };
+  if (isLocking(cast, now)) return { ok: false, reason: "The lineup is being locked already. Give it a minute." };
+  await updateCast(env, dance.id, (cur) => ({ ...cur, lockingAt: now.toISOString() }), now);
+  const release = () =>
+    updateCast(env, dance.id, (cur) => {
+      const out = { ...cur };
+      delete out.lockingAt;
+      return out;
+    }, now).catch(() => null);
+
+  // The role, saved the moment it exists, so a retry or a second press reuses it.
+  let roleId = cast.roleId;
+  if (!roleId) {
+    let made: string;
+    try {
+      made = await createRole(env, env.GUILD_DANCE_ID, dance.name);
+    } catch (err) {
+      await release();
+      return { ok: false, reason: `Couldn't make the dance role (${err instanceof Error ? err.message : String(err)}). The bot needs Manage Roles.` };
+    }
+    let kept = made;
+    try {
+      await updateCast(env, dance.id, (cur) => {
+        kept = cur.roleId ?? made;
+        return cur.roleId ? null : { ...cur, roleId: made };
+      }, now);
+    } catch (err) {
+      return {
+        ok: false,
+        reason: `Made the role <@&${made}> but couldn't save it (${err instanceof Error ? err.message : String(err)}). Tell a director before pressing Lock again.`,
+      };
+    }
+    // Another press made one first: keep theirs, take ours away again.
+    if (kept !== made) await deleteRole(env, env.GUILD_DANCE_ID, made).catch(() => {});
+    roleId = kept;
+  }
+
+  // Locked from here: what follows is reported, not undone. Refused if a
+  // second press or a Cancel got there first.
+  let refusal: string | null = null;
+  const locked = await updateCast(env, dance.id, (cur) => {
+    if (cur.locked) refusal = "The lineup is already locked.";
+    else if (cur.cancelled) refusal = "This dance was cancelled.";
+    if (refusal) return null;
+    const out: CastRecord = { ...cur, roleId: roleId!, locked: { by, at: now.toISOString() }, updatedAt: now.toISOString() };
+    delete out.lockingAt;
+    return out;
+  }, now);
+  if (!locked) return { ok: false, reason: refusal ?? "Couldn't save the lock." };
+
+  const problems: string[] = [];
+  const given = [...locked.final];
+  problems.push(...(await followRole(env, roleId!, { added: given, removed: [] })));
+  // Final dancers may have changed while the roles went on: match them up.
+  const fresh = await getCast(env, dance.id);
+  if (fresh) problems.push(...(await followRole(env, roleId!, castDiff(given, fresh.final))));
+  try {
+    const confirmed = await categoryId(env, CONFIRMED_CATEGORY);
+    if (confirmed) await moveChannel(env, lineup.channel.id, confirmed);
+    else problems.push(`couldn't find the ${CONFIRMED_CATEGORY} category, so the channel stayed where it was`);
+  } catch (err) {
+    problems.push(`couldn't move the channel (${err instanceof Error ? err.message : String(err)})`);
+  }
+  const final = fresh ?? locked;
+  try {
+    for (const part of splitPayload(lockedPostPayload(dance, final, roleId!))) await postMessage(env, lineup.channel.id, part);
+  } catch (err) {
+    problems.push(`couldn't post "Lineup locked" (${err instanceof Error ? err.message : String(err)})`);
+  }
+  problems.push(...(await postOwed(env, dance, "locked", final.final)));
+  await refreshDance(env, dance, { cast: final }, now);
+  return {
+    ok: true,
+    message: `Locked! ${final.final.length} dancers have the <@&${roleId}> role.${problems.length ? ` But: ${problems.join("; ")}.` : ""}`,
+  };
+}
+
+/** Cancel dance: before Lock only. */
+export async function cancelDance(env: Env, dance: DanceRecord, by: string, now = new Date()): Promise<Outcome> {
+  const lineup = await getLineup(env, dance.id);
+  let refusal: string | null = null;
+  const cancelled = await updateCast(env, dance.id, (cur) => {
+    if (cur.locked) refusal = "The lineup is locked, so the dance can't be cancelled from the bot. Ask a director.";
+    else if (cur.cancelled) refusal = "This dance is already cancelled.";
+    else if (isLocking(cur, now)) refusal = LOCKING;
+    if (refusal) return null;
+    return { ...cur, cancelled: { by, at: now.toISOString() }, updatedAt: now.toISOString() };
+  }, now);
+  if (!cancelled) return { ok: false, reason: refusal ?? "Create the channel first." };
+  const problems: string[] = [];
+  if (lineup?.channel) {
+    try {
+      const finished = await categoryId(env, FINISHED_CATEGORY);
+      if (finished) await moveChannel(env, lineup.channel.id, finished);
+      else problems.push(`couldn't find the ${FINISHED_CATEGORY} category`);
+    } catch (err) {
+      problems.push(`couldn't move the channel (${err instanceof Error ? err.message : String(err)})`);
+    }
+  }
+  if (dance.threadId) {
+    await postMessage(env, dance.threadId, { content: `**${dance.name}** was cancelled by <@${by}>.`, allowed_mentions: { parse: [] } }).catch(() => {});
+  }
+  problems.push(...(await postOwed(env, dance, "cancelled", [])));
+  await refreshDance(env, dance, { cast: cancelled }, now);
+  return { ok: true, message: `Cancelled.${problems.length ? ` But: ${problems.join("; ")}.` : ""}` };
+}
+
+/** A link straight to the pinned panel. */
+export function panelUrl(env: Env, dance: DanceRecord): string {
+  return dance.panel ? `https://discord.com/channels/${env.GUILD_DANCE_ID}/${dance.panel.channelId}/${dance.panel.messageId}` : "";
+}
+
+/**
+ * Step 3's part of the morning job: the 2-day schedule reminder and the lock
+ * nudges. Called from runDancesDaily for each open dance.
+ */
+export async function lockMorning(env: Env, dance: DanceRecord, now: Date): Promise<{ reminders: number; nudges: number }> {
+  const out = { reminders: 0, nudges: 0 };
+  if (!dance.threadId) return out;
+  const [lineup, cast, marks, settings] = await Promise.all([
+    getLineup(env, dance.id),
+    getCast(env, dance.id),
+    getJobMarks(env, dance.id),
+    getDanceSettings(env),
+  ]);
+  if (isClosed(cast)) return out;
+  const actions = lockMorningActions(dance, lineup, cast, marks, now);
+  if (actions.length === 0) return out;
+  const next = { ...marks };
+  if (actions.includes("schedule-reminder") && lineup?.channel) {
+    await postMessage(env, dance.threadId, scheduleReminderPayload(dance, lineup.channel.id, panelUrl(env, dance)));
+    next.scheduleReminderAt = now.toISOString();
+    out.reminders++;
+  }
+  const nudge = actions.find((a) => a === "lock-nudge" || a === "lock-nudge-ad");
+  if (nudge) {
+    await postMessage(env, dance.threadId, lockNudgePayload(dance, nudge === "lock-nudge-ad", settings.adIds, panelUrl(env, dance)));
+    next.lockNudgeDay = now.toISOString().slice(0, 10);
+    out.nudges++;
+  }
+  // Re-read before writing, so the lineup job's marks written today survive.
+  const fresh = await getJobMarks(env, dance.id);
+  await putJobMarks(env, dance.id, {
+    ...fresh,
+    ...(next.scheduleReminderAt ? { scheduleReminderAt: next.scheduleReminderAt } : {}),
+    ...(next.lockNudgeDay ? { lockNudgeDay: next.lockNudgeDay } : {}),
+  });
+  return out;
+}

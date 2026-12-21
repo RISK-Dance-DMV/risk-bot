@@ -914,6 +914,8 @@ export const DANCE_COMMAND = {
         { type: ApplicationCommandOptionType.USER, name: "artistic_director_2", description: "A second Artistic Director, if there are two", required: false },
         { type: ApplicationCommandOptionType.STRING, name: "when2dance_link", description: "Link to the when2dance sheet", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "lineup_switched_on", description: "Turn picking the lineup with the AD on or off (build step 2)", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "lock_switched_on", description: "Turn locking the lineup and the dance role on or off (build step 3)", required: false },
+        { type: ApplicationCommandOptionType.STRING, name: "booking_sheet_link", description: "Link to the studio booking sheet, shown on the scheduling panel", required: false },
       ],
     },
   ],
