@@ -12,6 +12,14 @@
  *   dance-paid:<id>:<user>       "I paid by Zelle/Venmo". Only that dancer writes it.
  *   dance-receipt:<id>:<user>    a director confirming the money. Only directors write it.
  *
+ * Step 5 (when2dance) adds:
+ *   w2d-tab:<user>               which when2dance tab is theirs. Only that dancer writes it.
+ *   w2d-tabs                     every tab's name, as last read. Only the 15-minute check (and setup) writes it.
+ *   dance-w2d-base:<id>:<tab>    what a tab looked like for the dance's dates. Only the bot writes it.
+ * and the 15-minute check writes dance-dates:<id>:<user> for a dancer whose
+ * tab changed. That's the same "done" the dancer's own press writes, so the
+ * two can't undo each other.
+ *
  * Dates and payment are separate keys so a quick "dates" then "Venmo" can't
  * have the second write erase the first. KV also refuses more than about one
  * write a second to a key, so writes retry once after a pause.
@@ -53,6 +61,7 @@ import {
 import type { BookingSnapshot, Rehearsal } from "./bookings";
 import { emptyLineup, type DanceJobMarks, type LineupRecord } from "./lineup";
 import { castFromLineup, type CastRecord } from "./lock";
+import type { Baseline } from "./when2dance";
 
 /* -------------------------------------------------------------------------- */
 /* Settings                                                                    */
@@ -395,6 +404,43 @@ export async function getJobMarks(env: Env, danceId: string): Promise<DanceJobMa
 
 export async function putJobMarks(env: Env, danceId: string, marks: DanceJobMarks): Promise<void> {
   await put(env, jobMarksKey(danceId), JSON.stringify(marks));
+}
+
+/* ------------------------------------------------- step 5: when2dance */
+
+const w2dTabKey = (user: string) => `w2d-tab:${user}`;
+const W2D_TABS = "w2d-tabs";
+const w2dBaseKey = (id: string, tab: string) => `dance-w2d-base:${id}:${encodeURIComponent(tab).slice(0, 300)}`;
+
+export async function getW2dTab(env: Env, userId: string): Promise<string | null> {
+  const got = (await env.KV.get(w2dTabKey(userId), "json")) as { tab: string } | null;
+  return got?.tab ?? null;
+}
+
+export async function putW2dTab(env: Env, userId: string, tab: string, now = new Date()): Promise<void> {
+  await put(env, w2dTabKey(userId), JSON.stringify({ tab, at: now.toISOString() }));
+}
+
+export async function getW2dTabs(env: Env): Promise<{ tabs: string[]; at: string } | null> {
+  return (await env.KV.get(W2D_TABS, "json")) as { tabs: string[]; at: string } | null;
+}
+
+export async function putW2dTabs(env: Env, tabs: string[], now = new Date()): Promise<void> {
+  await put(env, W2D_TABS, JSON.stringify({ tabs, at: now.toISOString() }));
+}
+
+export async function getW2dBaseline(env: Env, danceId: string, tab: string): Promise<Baseline | null> {
+  return (await env.KV.get(w2dBaseKey(danceId, tab), "json")) as Baseline | null;
+}
+
+export async function putW2dBaseline(env: Env, danceId: string, tab: string, base: Baseline): Promise<void> {
+  // Gone a while after the dance is: a baseline is only read while sign-ups run.
+  await put(env, w2dBaseKey(danceId, tab), JSON.stringify(base), { expirationTtl: 200 * 24 * 60 * 60 });
+}
+
+/** The 15-minute check saw their tab change: the same "done" as their own press. */
+export async function markDatesByBot(env: Env, danceId: string, userId: string, now = new Date()): Promise<void> {
+  await put(env, datesKey(danceId, userId), JSON.stringify({ at: now.toISOString(), by: "bot" }));
 }
 
 /** Every posted dance, for the morning job. */

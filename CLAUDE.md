@@ -33,8 +33,8 @@ the process works.
   `wrangler deploy` (`.github/workflows/deploy.yml`). Daily jobs: applications
   and trainees 13:20 UTC, Diamonds and drafts 13:40 UTC (GitHub often runs
   them late). One Cloudflare timer runs every 15 minutes (`[triggers]` in
-  `wrangler.toml`, `scheduled` in `src/index.ts`): only the attendance
-  checklist, which must follow a session's end closely. The dance booking
+  `wrangler.toml`, `scheduled` in `src/index.ts`): the attendance checklist,
+  which must follow a session's end closely, and the dance when2dance check. The dance booking
   sheet has its own 15-minute timer in Apps Script, which calls
   `/hooks/dance-bookings`.
 - **Slash commands are GUILD commands, never global.** After changing a
@@ -56,7 +56,8 @@ the process works.
 | Dance leader tools (`/dance`, the dance card, sign-ups, deposits): rules · flow · buttons and commands. Spec: "One process" and "Build plan" tabs of the Majors Claude Doc | `src/dances/dance.ts` · `danceFlow.ts` · `danceHandlers.ts` |
 | Dance lineup (step 2: Pick dancers, AD approval, the dance channel, the morning job) | `src/dances/lineup.ts` (rules) · `lineupFlow.ts` |
 | Dance lock (step 3: scheduling panel, Lock lineup & dance role, Final dancers, Cancel, lock nudges) | `src/dances/lock.ts` (rules) · `lockFlow.ts` |
-| Dance booking sheet (step 4: RISK Dances calendar, running cost, rehearsal-change posts) | `src/dances/bookings.ts` (rules) · `bookingsFlow.ts` · Apps Script `readBookings`, `syncDanceCalendar`, `danceBookingsTick` |
+| Dance booking sheet (step 4: RISK Calendar, running cost, rehearsal-change posts) | `src/dances/bookings.ts` (rules) · `bookingsFlow.ts` · Apps Script `readBookings`, `syncDanceCalendar`, `danceBookingsTick` |
+| Dance when2dance check (step 5: which tab is theirs, ticking on a change) | `src/dances/when2dance.ts` (rules) · `when2danceFlow.ts` · Apps Script `readWhen2dance` |
 | Shared by trainees and Diamonds: asking for time, read-back digest and one-send-at-a-time, the Review & send form | `src/auditions/extensions.ts`, `send.ts`, `sendForm.ts` |
 | A card with a thread under it | `src/discord/cards.ts` |
 | Long messages split for Discord | `src/discord/split.ts` |

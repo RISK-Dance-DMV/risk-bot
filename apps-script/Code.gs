@@ -176,6 +176,8 @@ function doPost(e) {
         return reply_({ ok: true, data: readBookings_(params) });
       case "syncDanceCalendar":
         return reply_({ ok: true, data: syncDanceCalendar_(params) });
+      case "readWhen2dance":
+        return reply_({ ok: true, data: readWhen2dance_(params) });
       default:
         return reply_({ ok: false, error: "unknown action: " + body.action });
     }
@@ -751,4 +753,88 @@ function installDanceCalendarTrigger() {
   }
   ScriptApp.newTrigger("danceBookingsTick").timeBased().everyMinutes(15).create();
   console.log("Booking sheet check runs every 15 minutes.");
+}
+
+// ------------------------------------- dance leader tools, step 5: when2dance
+
+/** Tabs that aren't a person's: the instructions, the blank copy, and the leaders' compare tabs. */
+var WHEN2DANCE_SKIP = /^(read ?me|template)$|compar|select/i;
+var WHEN2DANCE_MAX_ROWS = 80;
+/** The Worker gives up after 25 seconds; this stops well before. */
+var WHEN2DANCE_BUDGET_MS = 15000;
+
+/**
+ * The when2dance sheet, for the Worker's check. Each person's tab has one
+ * column per day, headed like "Sun 3/21" on row 2, and one row per half
+ * hour from row 3; free times are coloured in.
+ *
+ * params.dates: the days wanted, as "M/D". params.tabs: which tabs to read
+ * (omit for every tab; [] for just the list of names). For each tab read,
+ * gives each wanted day found on it with its column and the rows that are
+ * coloured (any fill but white). Only reads: nothing is changed.
+ *
+ * Stops after about 15 seconds with more: true; tabs not reached are left out.
+ */
+function readWhen2dance_(params) {
+  var started = Date.now();
+  var id = spreadsheetIdFrom_(params.spreadsheet);
+  if (!id) fail_("no when2dance sheet given");
+  var ss = SpreadsheetApp.openById(id);
+  var wanted = {};
+  (params.dates || []).forEach(function (d) {
+    wanted[String(d)] = true;
+  });
+  var only = null;
+  if (params.tabs) {
+    only = {};
+    params.tabs.forEach(function (t) {
+      only[String(t)] = true;
+    });
+  }
+  var names = [];
+  var tabs = [];
+  var more = false;
+  var sheets = ss.getSheets();
+  for (var i = 0; i < sheets.length; i++) {
+    var sheet = sheets[i];
+    var name = sheet.getName();
+    if (WHEN2DANCE_SKIP.test(name.trim())) continue;
+    var lastCol = sheet.getLastColumn();
+    var lastRow = Math.min(sheet.getLastRow(), WHEN2DANCE_MAX_ROWS);
+    if (lastCol < 2 || lastRow < 3) continue;
+    names.push(name);
+    if (only && !only[name]) continue;
+    if (Date.now() - started > WHEN2DANCE_BUDGET_MS) {
+      more = true;
+      continue;
+    }
+    var header = sheet.getRange(2, 1, 1, lastCol).getDisplayValues()[0];
+    var cols = {};
+    var first = 0;
+    var last = 0;
+    for (var c = 0; c < header.length; c++) {
+      var m = String(header[c]).match(/(\d{1,2})\/(\d{1,2})/);
+      if (!m) continue;
+      var label = Number(m[1]) + "/" + Number(m[2]);
+      if (!wanted[label] || cols[label]) continue;
+      cols[label] = c + 1;
+      if (!first || c + 1 < first) first = c + 1;
+      if (c + 1 > last) last = c + 1;
+    }
+    var days = {};
+    if (first) {
+      var bg = sheet.getRange(3, first, lastRow - 2, last - first + 1).getBackgrounds();
+      Object.keys(cols).forEach(function (label) {
+        var col = cols[label] - first;
+        var rows = [];
+        for (var r = 0; r < bg.length; r++) {
+          var colour = String(bg[r][col] || "").toLowerCase();
+          if (colour && colour !== "#ffffff" && colour !== "white") rows.push(r + 3);
+        }
+        days[label] = { c: cols[label], r: rows.join(",") };
+      });
+    }
+    tabs.push({ tab: name, days: days });
+  }
+  return { names: names, tabs: tabs, more: more };
 }

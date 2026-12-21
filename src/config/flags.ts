@@ -26,7 +26,8 @@ export type Flag =
   | "dances"
   | "dance_lineup"
   | "dance_lock"
-  | "dance_calendar";
+  | "dance_calendar"
+  | "dance_when2dance";
 
 const DEFAULTS: Record<Flag, boolean> = {
   applications: false,
@@ -127,6 +128,14 @@ const DEFAULTS: Record<Flag, boolean> = {
    * Needs `dances`.
    */
   dance_calendar: false,
+  /**
+   * Dance tools build step 5: the bot checks each signed-up dancer's
+   * when2dance tab every 15 minutes (the Cloudflare timer) and ticks their
+   * box once something in the dance's dates changes. Dancers tell the bot
+   * which tab is theirs once. Off, dancers tick it themselves, as in step 1.
+   * Needs `dances`.
+   */
+  dance_when2dance: false,
 };
 
 export async function isEnabled(env: Env, flag: Flag): Promise<boolean> {

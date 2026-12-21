@@ -75,6 +75,7 @@ import {
 } from "./dances/danceHandlers";
 import { runDancesDaily } from "./dances/lineupFlow";
 import { bookingsMorning, runBookingsTick } from "./dances/bookingsFlow";
+import { runWhen2danceTick } from "./dances/when2danceFlow";
 import { runAttendanceTick } from "./cycles/attendanceFlow";
 import { runCloseoutCheck } from "./cycles/closeoutFlow";
 import {
@@ -784,10 +785,11 @@ async function runJobs(
 
 export default {
   /**
-   * Cloudflare's 15-minute timer (wrangler.toml [triggers]). Only the
-   * attendance checklist runs on it, because "right when a session ends" is
-   * the one thing the daily GitHub jobs can't do. Does nothing while the
-   * `attendance` switch is off.
+   * Cloudflare's 15-minute timer (wrangler.toml [triggers]): the attendance
+   * checklist, because "right when a session ends" is the one thing the daily
+   * GitHub jobs can't do, and the when2dance check (dance tools step 5), so a
+   * dancer's tick follows their edit closely. Each does nothing while its
+   * switch is off.
    */
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(
@@ -796,6 +798,15 @@ export default {
           if (result.posted || result.reminded) console.log("attendance tick", result);
         },
         (err) => console.error("attendance tick failed", err),
+      ),
+    );
+    // Dance tools step 5: tick dancers whose when2dance tab changed. Off while dance_when2dance is off.
+    ctx.waitUntil(
+      runWhen2danceTick(env).then(
+        (result) => {
+          if (result.ticked || result.baselines || result.moved) console.log("when2dance tick", result);
+        },
+        (err) => console.error("when2dance tick failed", err),
       ),
     );
   },
