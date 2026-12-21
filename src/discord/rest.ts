@@ -507,7 +507,8 @@ export async function pinMessage(env: Env, channelId: string, messageId: string)
 }
 
 /**
- * Who reacted to a message with one emoji, up to 100 people. Bots are left out.
+ * Who reacted to a message with one emoji, one page of up to 100. Bots come
+ * back as "bot:<id>" so paging still works; callers drop them.
  * Needs READ_MESSAGE_HISTORY where the message is.
  */
 export async function reactors(
@@ -515,14 +516,16 @@ export async function reactors(
   channelId: string,
   messageId: string,
   emoji: string,
+  after?: string,
 ): Promise<string[]> {
   const res = await discordFetch(
     env,
-    `/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent(emoji)}?limit=100`,
+    `/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent(emoji)}?limit=100${after ? `&after=${after}` : ""}`,
   );
   if (!res.ok) throw new DiscordError(res.status, await res.text());
+  // Bots are dropped after paging, so a page of 100 still means "maybe more".
   const users = (await res.json()) as { id: string; bot?: boolean }[];
-  return users.filter((u) => !u.bot).map((u) => u.id);
+  return users.map((u) => (u.bot ? `bot:${u.id}` : u.id));
 }
 
 /** Every channel and category in a guild, by name and type. */

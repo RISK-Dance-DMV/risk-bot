@@ -51,8 +51,8 @@ export interface DanceRecord {
   /** Dollars per dancer; 0 means free studios only. */
   deposit: number;
   createdAt: string;
-  /** "draft" until the leader presses Post. */
-  stage: "draft" | "signups";
+  /** "draft" until the leader presses Post; "posting" while it's being posted. */
+  stage: "draft" | "posting" | "signups";
   postedAt?: string;
   card?: { channelId: string; messageId: string };
   threadId?: string;
@@ -318,6 +318,8 @@ function leadersLine(dance: DanceRecord): string {
   return parts.join(" · ");
 }
 
+const PANEL_LIMIT = 1950;
+
 export const STAGES = ["Sign-ups", "Lineup", "Scheduling", "Lock", "Final check", "Done"] as const;
 
 /** "Sign-ups ●  →  Lineup  →  …", with the ● after the current stage. */
@@ -350,7 +352,8 @@ export function cardPayload(dance: DanceRecord, signedUp: number, now: Date): Me
 export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date): MessagePayload {
   const ready = views.filter((v) => isReady(dance, v));
   const todo = views.filter((v) => !isReady(dance, v));
-  const lines = [
+  const todoLines = todo.map((v) => `• <@${v.signup.userId}>: ${missing(dance, v).join(", ")}`);
+  const build = (shown: string[]) => [
     `**${dance.name} · Sign-ups** · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""} · ${dance.castSize} paying dancers · ${dance.deposit ? `$${dance.deposit} deposit` : "no deposit"}`,
     `Rehearsals ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`,
     "",
@@ -358,13 +361,20 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date)
     ready.length ? ready.map((v) => `<@${v.signup.userId}>`).join(", ") : "Nobody yet.",
     "",
     `**Signed up, still to do (${todo.length})**`,
-    ...(todo.length
-      ? todo.map((v) => `• <@${v.signup.userId}>: ${missing(dance, v).join(", ")}`)
-      : ["Nobody."]),
+    ...(todo.length ? shown : ["Nobody."]),
+    ...(shown.length < todoLines.length ? [`…and ${todoLines.length - shown.length} more`] : []),
     "",
     "-# This list updates by itself. Picking the lineup with the AD comes in the next bot update.",
-  ];
-  return { content: lines.join("\n"), allowed_mentions: NO_PINGS };
+  ].join("\n");
+  // Discord refuses a message over 2000 characters, and a refused edit would
+  // freeze the panel, so the to-do list is cut short to fit.
+  let shown = todoLines;
+  let content = build(shown);
+  while (content.length > PANEL_LIMIT && shown.length > 0) {
+    shown = shown.slice(0, -1);
+    content = build(shown);
+  }
+  return { content: content.slice(0, 2000), allowed_mentions: NO_PINGS };
 }
 
 /** The first message in the private thread, under the panel. */

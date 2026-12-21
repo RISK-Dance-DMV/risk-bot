@@ -236,6 +236,30 @@ describe("/dance new", () => {
     expect(rest.posts.filter((p) => p.channel === "dance-coordination")).toHaveLength(1);
   });
 
+  it("the sign-ups go where the preview said, even if test mode changes before Post", async () => {
+    const env = makeEnv();
+    await setUp(env, true);
+    const { ctx, settle } = makeCtx();
+    const preview = await body(await handleDanceCommand(env, command("new", NEW), ctx));
+    const id = JSON.stringify(preview.data?.components).match(/dance\|post\|([a-z0-9-]+)/)![1]!;
+    env.store.set("config:dances.test", "false");
+    await routeDanceInteraction(env, press(danceCustomId("post", id), member(LEADER)), ctx);
+    await settle();
+    expect(rest.posts.some((p) => p.channel === "test-dance-coordination")).toBe(true);
+    expect(rest.posts.some((p) => p.channel === "dance-coordination")).toBe(false);
+  });
+
+  it("a second Post while the first is still posting is refused", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    const { ctx } = makeCtx();
+    const preview = await body(await handleDanceCommand(env, command("new", NEW), ctx));
+    const id = JSON.stringify(preview.data?.components).match(/dance\|post\|([a-z0-9-]+)/)![1]!;
+    await routeDanceInteraction(env, press(danceCustomId("post", id), member(LEADER)), ctx);
+    const second = await body((await routeDanceInteraction(env, press(danceCustomId("post", id), member(LEADER)), ctx))!);
+    expect(second.data?.content).toContain("being posted already");
+  });
+
   it("only the leader or a director can post the draft", async () => {
     const env = makeEnv();
     await setUp(env);

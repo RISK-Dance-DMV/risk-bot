@@ -7,8 +7,14 @@
  * writers:
  *
  *   dance:<id>                   the dance. Only the leader's own presses write it.
- *   dance-signup:<id>:<user>     one dancer's sign-up. Only that dancer writes it.
+ *   dance-signup:<id>:<user>     one dancer signing up. Written once, when they first press Sign up.
+ *   dance-dates:<id>:<user>      "I've filled in when2dance". Only that dancer writes it.
+ *   dance-paid:<id>:<user>       "I paid by Zelle/Venmo". Only that dancer writes it.
  *   dance-receipt:<id>:<user>    a director confirming the money. Only directors write it.
+ *
+ * Dates and payment are separate keys so a quick "dates" then "Venmo" can't
+ * have the second write erase the first. KV also refuses more than about one
+ * write a second to a key, so writes retry once after a pause.
  */
 import { getDirectorIds } from "../config/directors";
 import { normalizeChannelName } from "../discord/channelName";
@@ -25,6 +31,7 @@ import {
   reactors,
   resolveChannelId,
 } from "../discord/rest";
+import { splitPayload } from "../discord/split";
 import type { Env } from "../env";
 import {
   cardPayload,
@@ -189,7 +196,25 @@ export async function setupChecklist(
 
 const danceKey = (id: string) => `dance:${id}`;
 const signupPrefix = (id: string) => `dance-signup:${id}:`;
+const datesKey = (id: string, user: string) => `dance-dates:${id}:${user}`;
+const paidKey = (id: string, user: string) => `dance-paid:${id}:${user}`;
 const receiptPrefix = (id: string) => `dance-receipt:${id}:`;
+
+/**
+ * A KV write, tried again after a pause if it's refused: KV allows about one
+ * write a second to the same key.
+ */
+async function put(env: Env, key: string, value: string, options?: KVNamespacePutOptions): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await env.KV.put(key, value, options);
+      return;
+    } catch (err) {
+      if (attempt >= 2) throw err;
+      await new Promise((r) => setTimeout(r, 1100));
+    }
+  }
+}
 
 export async function getDance(env: Env, id: string): Promise<DanceRecord | null> {
   return (await env.KV.get(danceKey(id), "json")) as DanceRecord | null;
@@ -197,19 +222,30 @@ export async function getDance(env: Env, id: string): Promise<DanceRecord | null
 
 async function putDance(env: Env, dance: DanceRecord): Promise<void> {
   // A draft nobody posts goes away by itself after a day.
-  await env.KV.put(
+  await put(
+    env,
     danceKey(dance.id),
     JSON.stringify(dance),
-    dance.stage === "draft" ? { expirationTtl: 24 * 60 * 60 } : undefined,
+    dance.stage === "signups" ? undefined : { expirationTtl: 24 * 60 * 60 },
   );
 }
 
+/** One dancer's sign-up, with their when2dance and payment ticks laid on. */
 export async function getSignup(env: Env, danceId: string, userId: string): Promise<SignupRecord | null> {
-  return (await env.KV.get(`${signupPrefix(danceId)}${userId}`, "json")) as SignupRecord | null;
-}
-
-async function putSignup(env: Env, signup: SignupRecord): Promise<void> {
-  await env.KV.put(`${signupPrefix(signup.danceId)}${signup.userId}`, JSON.stringify(signup));
+  const [base, dates, paid] = await Promise.all([
+    env.KV.get(`${signupPrefix(danceId)}${userId}`, "json") as Promise<SignupRecord | null>,
+    env.KV.get(datesKey(danceId, userId), "json") as Promise<{ at: string } | null>,
+    env.KV.get(paidKey(danceId, userId), "json") as Promise<SignupRecord["paid"] | null>,
+  ]);
+  if (!base) return null;
+  return {
+    danceId: base.danceId,
+    userId: base.userId,
+    name: base.name,
+    signedUpAt: base.signedUpAt,
+    ...(dates ? { datesAt: dates.at } : {}),
+    ...(paid ? { paid } : {}),
+  };
 }
 
 export async function getReceipt(env: Env, danceId: string, userId: string): Promise<ReceiptRecord | null> {
@@ -291,18 +327,22 @@ export async function publishDance(
 ): Promise<{ dance: DanceRecord; problems: string[] }> {
   const problems: string[] = [];
   const settings = await getDanceSettings(env);
-  let dance: DanceRecord = { ...draft, stage: "signups", postedAt: now.toISOString() };
+  // Everything is written once, at the end: KV refuses rapid writes to one key.
+  const dance: DanceRecord = { ...draft, stage: "signups", postedAt: now.toISOString() };
 
   const card = await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_DANCE_LEADER_BOT, cardPayload(dance, 0, now));
   dance.card = { channelId: card.channelId, messageId: card.id };
-  await putDance(env, dance);
 
   const members = [
     ...new Set([dance.leaderId, ...dance.coLeaderIds, ...(dance.supportingLeaderId ? [dance.supportingLeaderId] : []), ...settings.adIds]),
   ];
   try {
-    const threadId = await createPrivateThread(env, card.channelId, `${dance.name} · leader thread`);
-    dance.threadId = threadId;
+    dance.threadId = await createPrivateThread(env, card.channelId, `${dance.name} · leader thread`);
+  } catch (err) {
+    problems.push(`Couldn't open the private thread (${String(err)}). The bot may need Create Private Threads in #${env.CH_DANCE_LEADER_BOT}.`);
+  }
+  if (dance.threadId) {
+    const threadId = dance.threadId;
     for (const id of members) {
       try {
         await addThreadMember(env, threadId, id);
@@ -310,51 +350,72 @@ export async function publishDance(
         problems.push(`Couldn't add <@${id}> to the thread (${String(err)}).`);
       }
     }
-    const panel = await postMessage(env, threadId, panelPayload(dance, [], now));
-    dance.panel = { channelId: threadId, messageId: panel.id };
     try {
-      await pinMessage(env, threadId, panel.id);
+      const panel = await postMessage(env, threadId, panelPayload(dance, [], now));
+      dance.panel = { channelId: threadId, messageId: panel.id };
+      try {
+        await pinMessage(env, threadId, panel.id);
+      } catch (err) {
+        problems.push(`Couldn't pin the panel (${String(err)}). The bot may need Pin Messages.`);
+      }
+      await postMessage(env, threadId, threadWelcome(dance, members));
+      await editMessage(env, card.channelId, card.id, cardPayload(dance, 0, now));
     } catch (err) {
-      problems.push(`Couldn't pin the panel (${String(err)}). The bot may need Pin Messages.`);
+      problems.push(`Couldn't post the panel in the thread (${String(err)}).`);
     }
-    await postMessage(env, threadId, threadWelcome(dance, members));
-    await putDance(env, dance);
-    await editMessage(env, card.channelId, card.id, cardPayload(dance, 0, now));
-  } catch (err) {
-    problems.push(`Couldn't open the private thread (${String(err)}). The bot may need Create Private Threads in #${env.CH_DANCE_LEADER_BOT}.`);
   }
 
-  const channel = signupChannel(env, settings);
+  // The test mark the leader saw in the preview decides, not today's setting.
+  const channel = signupChannel(env, { test: dance.test });
   try {
     const post = await postToChannelByName(env, env.GUILD_DANCE_ID, channel, signupPostPayload(dance));
     dance.signupPost = { channelId: post.channelId, messageId: post.id };
-    await putDance(env, dance);
-    try {
-      const threadId = await createThreadOnMessage(env, post.channelId, post.id, `${dance.name} sign-ups`);
-      dance.signupPost.threadId = threadId;
-      await putDance(env, dance);
-      const reacted = await dumpReactors(env, dance.dumpUrl);
-      const tag = reactorsPayload(dance, reacted);
-      if (tag) await postMessage(env, threadId, tag);
-    } catch (err) {
-      problems.push(`Couldn't start the sign-up thread or tag the dump reactions (${String(err)}).`);
-    }
   } catch (err) {
     problems.push(`Couldn't post the sign-up message in #${channel} (${String(err)}).`);
   }
+  if (dance.signupPost) {
+    try {
+      const threadId = await createThreadOnMessage(env, dance.signupPost.channelId, dance.signupPost.messageId, `${dance.name} sign-ups`);
+      dance.signupPost.threadId = threadId;
+      const tag = reactorsPayload(dance, await dumpReactors(env, dance.dumpUrl));
+      if (tag) for (const part of splitPayload(tag)) await postMessage(env, threadId, part);
+    } catch (err) {
+      problems.push(`Couldn't start the sign-up thread or tag the dump reactions (${String(err)}).`);
+    }
+  }
 
-  await putDance(env, dance);
+  try {
+    await putDance(env, dance);
+  } catch (err) {
+    problems.push(`Everything was posted, but the bot couldn't save it (${String(err)}), so Sign up won't work. Tell a director.`);
+  }
   return { dance, problems };
 }
 
-/** Everyone who reacted 🔥 (Majors) or 🤍 (trainees) on the dump post. */
+/**
+ * Marks a draft as being posted, so a second press of Post (a double tap, or
+ * another device) is refused instead of posting everything twice. KV can't
+ * make this airtight, but it closes the realistic window.
+ */
+export async function claimForPosting(env: Env, draft: DanceRecord): Promise<void> {
+  await putDance(env, { ...draft, stage: "posting" });
+}
+
+/** Everyone who reacted 🔥 (Majors) or 🤍 (trainees) on the dump post, all pages. */
 async function dumpReactors(env: Env, dumpUrl: string): Promise<string[]> {
   const link = parseMessageLink(dumpUrl);
   if (!link) return [];
-  const lists = await Promise.all(
-    ["🔥", "🤍"].map((emoji) => reactors(env, link.channelId, link.messageId, emoji).catch(() => [] as string[])),
-  );
-  return [...new Set(lists.flat())];
+  const all = new Set<string>();
+  for (const emoji of ["🔥", "🤍"]) {
+    let after: string | undefined;
+    for (let page = 0; page < 10; page++) {
+      const got = await reactors(env, link.channelId, link.messageId, emoji, after).catch(() => [] as string[]);
+      got.forEach((id) => all.add(id));
+      if (got.length < 100) break;
+      after = got[got.length - 1]!.replace(/^bot:/, "");
+    }
+  }
+  return [...all].filter((id) => !id.startsWith("bot:"));
 }
 
 /* -------------------------------------------------------------------------- */
@@ -377,7 +438,7 @@ export async function signUp(
     name: user.name,
     signedUpAt: now.toISOString(),
   };
-  await putSignup(env, signup);
+  await put(env, `${signupPrefix(dance.id)}${user.id}`, JSON.stringify(signup));
   return { view: { signup, ...(receipt ? { receipt } : {}) }, created: true };
 }
 
@@ -388,9 +449,10 @@ export async function markDates(
   now = new Date(),
 ): Promise<SignupView> {
   const { view } = await signUp(env, dance, user, now);
-  const signup: SignupRecord = { ...view.signup, datesAt: view.signup.datesAt ?? now.toISOString() };
-  await putSignup(env, signup);
-  return { ...view, signup };
+  if (view.signup.datesAt) return view;
+  const at = now.toISOString();
+  await put(env, datesKey(dance.id, user.id), JSON.stringify({ at }));
+  return { ...view, signup: { ...view.signup, datesAt: at } };
 }
 
 /**
@@ -415,9 +477,9 @@ export async function markPaid(
   } else {
     await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_MEMBER_DEPOSITS, payload);
   }
-  const signup: SignupRecord = { ...view.signup, paid: { method, at: now.toISOString() } };
-  await putSignup(env, signup);
-  return { ...view, signup };
+  const paid = { method, at: now.toISOString() };
+  await put(env, paidKey(dance.id, user.id), JSON.stringify(paid));
+  return { ...view, signup: { ...view.signup, paid } };
 }
 
 /** A director confirming a deposit arrived. Directors only; checked here too. */
@@ -436,7 +498,7 @@ export async function receive(
   const existing = await getReceipt(env, dance.id, userId);
   const signup = await getSignup(env, dance.id, userId);
   const receipt: ReceiptRecord = existing ?? { danceId: dance.id, userId, by, at: now.toISOString() };
-  if (!existing) await env.KV.put(`${receiptPrefix(dance.id)}${userId}`, JSON.stringify(receipt));
+  if (!existing) await put(env, `${receiptPrefix(dance.id)}${userId}`, JSON.stringify(receipt));
   return {
     ok: true,
     receipt,

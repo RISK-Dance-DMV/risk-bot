@@ -11,7 +11,7 @@ import { getDirectorIds, isDirector } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import { subcommandOf } from "../commands/options";
 import { ephemeral, json } from "../discord/respond";
-import { editOriginalResponse, resolveChannelId } from "../discord/rest";
+import { editOriginalResponse, followUp, resolveChannelId } from "../discord/rest";
 import {
   InteractionResponseType,
   MessageFlags,
@@ -29,6 +29,7 @@ import {
   type DanceAction,
 } from "./dance";
 import {
+  claimForPosting,
   discardDraft,
   getDance,
   getDanceSettings,
@@ -212,12 +213,15 @@ async function handle(
     if (who.id !== dance.leaderId && !isDirector(directorIds, who.id)) {
       return json(ephemeral("Only the leader who started this can post it."));
     }
-    if (dance.stage !== "draft") return json(ephemeral("This dance has already been posted."));
+    if (dance.stage !== "draft") {
+      return json(ephemeral(dance.stage === "posting" ? "This dance is being posted already." : "This dance has already been posted."));
+    }
     if (action === "discard") {
       await discardDraft(env, dance);
       return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: { content: "Discarded. Nothing was posted.", components: [] } });
     }
-    // Take the buttons away first, so a second press can't post twice.
+    // Mark it and take the buttons away first, so a second press can't post twice.
+    await claimForPosting(env, dance);
     ctx.waitUntil(
       (async () => {
         let content: string;
@@ -242,7 +246,7 @@ async function handle(
     return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: { content: "Posting…", components: [] } });
   }
 
-  if (dance.stage === "draft") return json(ephemeral("This dance hasn't been posted yet."));
+  if (dance.stage !== "signups") return json(ephemeral("This dance hasn't been posted yet."));
   const settings = await getDanceSettings(env);
   const viewOpts = { now: new Date(), ...(settings.when2danceUrl ? { when2danceUrl: settings.when2danceUrl } : {}) };
 
@@ -274,15 +278,17 @@ async function handle(
     }
     ctx.waitUntil(
       (async () => {
-        let payload: MessagePayload;
         try {
           const view = await markPaid(env, dance, who, action === "venmo" ? "venmo" : "zelle", screenshot);
+          await editOriginalResponse(env, interaction.application_id, interaction.token, asEdit(signupViewPayload(dance, view, viewOpts)));
           await refreshDance(env, dance, { signup: view.signup });
-          payload = asEdit(signupViewPayload(dance, view, viewOpts));
         } catch (err) {
-          payload = { content: errorText(err), components: [] };
+          // Their sign-up message keeps its buttons; the error comes separately.
+          await followUp(env, interaction.application_id, interaction.token, {
+            content: `${errorText(err)} Please try again, and tell your leader if it keeps happening.`,
+            flags: MessageFlags.EPHEMERAL,
+          }).catch(() => {});
         }
-        await editOriginalResponse(env, interaction.application_id, interaction.token, payload);
       })(),
     );
     return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });

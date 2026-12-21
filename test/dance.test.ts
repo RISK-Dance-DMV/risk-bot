@@ -200,4 +200,14 @@ describe("messages", () => {
     expect(reactorsPayload(dance(), ["5"])!.allowed_mentions).toEqual({ parse: [], users: ["5"] });
     expect(reactorsPayload(dance(), [])).toBeNull();
   });
+
+  it("the panel stays under Discord's limit with a big sign-up", () => {
+    const many = Array.from({ length: 80 }, (_, i) => ({
+      ...view(),
+      signup: { ...view().signup, userId: `${100000000000000000 + i}` },
+    }));
+    const content = panelPayload(dance(), many, TODAY).content!;
+    expect(content.length).toBeLessThanOrEqual(2000);
+    expect(content).toMatch(/…and \d+ more/);
+  });
 });
