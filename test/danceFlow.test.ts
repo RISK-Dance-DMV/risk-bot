@@ -75,10 +75,23 @@ const rest = vi.hoisted(() => {
 });
 vi.mock("../src/discord/rest", () => rest);
 
+/** Step 4: the booking sheet and the calendar, through Apps Script. */
+const apps = vi.hoisted(() => ({
+  tabs: [] as { tab: string; rows: string[][] }[],
+  syncs: [] as { calendarName: string; from: string; until: string; events: { key: string; title: string; startsAt: string; colorId: string }[] }[],
+  readBookings: vi.fn(async () => ({ tabs: apps.tabs })),
+  syncDanceCalendar: vi.fn(async (_e: unknown, params: never) => {
+    apps.syncs.push(params);
+    return { created: 1, updated: 0, deleted: 0, more: false };
+  }),
+}));
+vi.mock("../src/appsScript", () => apps);
+
 import { handleDanceAutocomplete, handleDanceCommand, routeDanceInteraction } from "../src/dances/danceHandlers";
 import { danceCustomId, ZELLE_UPLOAD_ID } from "../src/dances/dance";
 import { getDance, getLineup, listSignups } from "../src/dances/danceFlow";
 import { runDancesDaily } from "../src/dances/lineupFlow";
+import { bookingsMorning, runBookingsTick } from "../src/dances/bookingsFlow";
 import type { Env } from "../src/env";
 import type { Interaction } from "../src/discord/types";
 
@@ -203,6 +216,8 @@ beforeEach(() => {
   rest.roles.length = 0;
   rest.roleOps.length = 0;
   rest.moves.length = 0;
+  apps.tabs = [];
+  apps.syncs.length = 0;
 });
 
 describe("/dance setup", () => {
@@ -943,5 +958,244 @@ describe("step 3: scheduling and lock", () => {
     expect(await runDancesDaily(env, new Date("2099-01-10T18:00:00Z"))).toMatchObject({ lockNudges: 0 });
     expect(await runDancesDaily(env, new Date("2099-01-12T13:40:00Z"))).toMatchObject({ lockNudges: 1 });
     expect(thread().at(-1)).toContain(`(and <@${AD}>)`);
+  });
+  describe("step 4: the booking sheet", () => {
+    const HEADER = ["Paid", "Dance", "Leader", "Date", "Start Time", "End Time", "Studio & Room", "Cost"];
+    const sheet = (rows: string[][]) => {
+      apps.tabs = [{ tab: "Studio Bookings - Winter 2099", rows: [HEADER, ...rows] }];
+    };
+    const NOW = new Date("2099-01-05T13:40:00Z");
+
+    async function withSheet(test = true) {
+      const s = await scheduled(test);
+      s.env.store.set("config:features.dance_calendar", "true");
+      s.env.store.set("config:dances.booking_url", "https://docs.google.com/spreadsheets/d/abc/edit");
+      return s;
+    }
+
+    it("is off until switched on: no sheet read, no cost on the panel", async () => {
+      const { env, dance } = await scheduled();
+      sheet([["", dance.name, "Mia", "1/12/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "60"]]);
+      expect(await runBookingsTick(env, NOW)).toEqual({ skipped: "switched off" });
+      expect(await bookingsMorning(env, NOW)).toMatchObject({ posted: 0, baselines: 0 });
+      expect(apps.readBookings).not.toHaveBeenCalledWith(expect.anything(), "https://docs.google.com/spreadsheets/d/abc/edit");
+      expect(panelOf(dance).content).not.toContain("Cost");
+    });
+
+    it("the 15-minute check: the cost on the panel, one over-budget tag, and the calendar", async () => {
+      const { env, dance } = await withSheet();
+      sheet([
+        ["", dance.name, "Mia", "1/12/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "60"],
+        ["", "Loco", "Lianna", "1/13/2099", "7:30", "9:30", "DX - DX Lab 3", "48"],
+      ]);
+      const r = await runBookingsTick(env, NOW);
+      expect(r).toMatchObject({ rows: 2, changed: 1, overBudget: 1 });
+      // Two final dancers × $25 = $50.
+      expect(panelOf(dance).content).toContain("· Cost $60 of $50 ⚠");
+      const thread = rest.posts.filter((p) => p.channel === dance.threadId).map((p) => p.payload.content ?? "");
+      expect(thread.at(-1)).toContain("now cost **$60**, more than the **$50**");
+      const sync = apps.syncs.at(-1)!;
+      expect(sync.calendarName).toBe("RISK Dances");
+      expect(sync.events.map((e) => e.title)).toEqual([`${dance.name} rehearsal · Dance Loft (test)`, "Loco rehearsal · Dance Exchange"]);
+      expect(new Set(sync.events.map((e) => e.colorId)).size).toBe(2);
+      // 7 PM in New York is midnight UTC.
+      expect(sync.events[0]!.startsAt).toBe("2099-01-13T00:00:00.000Z");
+      // A second check with nothing new tags nobody again.
+      rest.posts.length = 0;
+      expect(await runBookingsTick(env, NOW)).toMatchObject({ changed: 0, overBudget: 0 });
+      expect(rest.posts).toEqual([]);
+    });
+
+    it("a sheet that reads as empty changes nothing: panels, calendar and dancers are left alone", async () => {
+      const { env, dance } = await withSheet(false);
+      sheet([["", dance.name, "Mia", "1/12/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"]]);
+      await runBookingsTick(env, NOW);
+      await bookingsMorning(env, NOW);
+      apps.syncs.length = 0;
+      rest.posts.length = 0;
+      sheet([]);
+      expect(await runBookingsTick(env, NOW)).toMatchObject({ rows: 0 });
+      expect(apps.syncs).toEqual([]);
+      expect(panelOf(dance).content).toContain("· Cost $30 of $50");
+      await expect(bookingsMorning(env, new Date("2099-01-06T13:40:00Z"))).rejects.toThrow("read as empty");
+      expect(rest.posts).toEqual([]);
+    });
+
+    it("a renamed header stops everything until it's back", async () => {
+      const { env, dance } = await withSheet(false);
+      sheet([["", dance.name, "Mia", "1/12/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"]]);
+      await runBookingsTick(env, NOW);
+      apps.tabs = [
+        ...apps.tabs,
+        { tab: "Spring 2099", rows: [["Dance", "Date", "Time"], [dance.name, "2/1/2099", "7pm"]] },
+      ];
+      apps.syncs.length = 0;
+      await expect(runBookingsTick(env, NOW)).rejects.toThrow('"Spring 2099"');
+      expect(apps.syncs).toEqual([]);
+    });
+
+    it("rows too far ahead aren't sent to the calendar (they'd be made again every run)", async () => {
+      const { env, dance } = await withSheet();
+      sheet([
+        ["", dance.name, "Mia", "1/12/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"],
+        ["", dance.name, "Mia", "1/12/2101", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"],
+      ]);
+      await runBookingsTick(env, NOW);
+      expect(apps.syncs.at(-1)!.events).toHaveLength(1);
+    });
+
+    it("a dance whose channel is made after step 4 is on gets its first rehearsals posted", async () => {
+      const env = makeEnv();
+      env.store.set("config:features.dance_lineup", "true");
+      env.store.set("config:features.dance_lock", "true");
+      env.store.set("config:features.dance_calendar", "true");
+      env.store.set("config:dances.calendar_on_at", "2000-01-01T00:00:00.000Z");
+      env.store.set("config:dances.booking_url", "https://docs.google.com/spreadsheets/d/abc/edit");
+      await setUp(env, false);
+      const id = await startDance(env);
+      env.store.set(
+        `dance-lineup:${id}`,
+        JSON.stringify({ danceId: id, picked: ["200"], names: { "200": "Ann" }, updatedAt: "", updatedBy: LEADER, approved: { by: DIRECTOR, at: "", picked: ["200"] } }),
+      );
+      const { ctx, settle } = makeCtx();
+      await routeDanceInteraction(env, press(danceCustomId("channel", id), member(LEADER)), ctx);
+      await settle();
+      const dance = (await getDance(env, id))!;
+      sheet([["", dance.name, "Mia", "1/12/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"]]);
+      expect(await bookingsMorning(env, NOW)).toMatchObject({ posted: 1, baselines: 0 });
+      const channel = (await getLineup(env, id))!.channel!.id;
+      expect(rest.posts.filter((p) => p.channel === channel).at(-1)!.payload.content).toContain("New rehearsal: **Mon Jan 12 7-9pm Dance Loft Studio 4**");
+    });
+
+    it("while a row of the dance can't be read, its changes wait", async () => {
+      const { env, dance } = await withSheet(false);
+      const good = ["", dance.name, "Mia", "1/12/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"];
+      sheet([good, ["", dance.name, "Mia", "1/14/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"]]);
+      await bookingsMorning(env, NOW);
+      rest.posts.length = 0;
+      sheet([good, ["", dance.name, "Mia", "Someday", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"]]);
+      expect(await bookingsMorning(env, new Date("2099-01-06T13:40:00Z"))).toMatchObject({ posted: 0, waiting: 1 });
+      expect(rest.posts).toEqual([]);
+      sheet([good, ["", dance.name, "Mia", "1/14/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"]]);
+      expect(await bookingsMorning(env, new Date("2099-01-07T13:40:00Z"))).toMatchObject({ posted: 0, waiting: 0 });
+    });
+
+    it("an unreadable row of this dance is pointed out on the panel", async () => {
+      const { env, dance } = await withSheet();
+      sheet([
+        ["", dance.name, "Mia", "Someday", "7:00 PM", "9:00 PM", "DL - Studio 4", "60"],
+        ["", "Loco", "Lianna", "1/13/2099", "7:30", "9:30", "DX - DX Lab 3", "48"],
+      ]);
+      await runBookingsTick(env, NOW);
+      expect(panelOf(dance).content).toContain("couldn't read the date or time in booking sheet Studio Bookings - Winter 2099 row 2 (date)");
+    });
+
+    it("the morning: notes the schedule first, then posts a move, and never one that was undone", async () => {
+      const { env, dance } = await withSheet(false);
+      const channel = (await getLineup(env, dance.id))!.channel!.id;
+      const inChannel = () => rest.posts.filter((p) => p.channel === channel);
+      rest.posts.length = 0;
+      const jan12 = ["", dance.name, "Mia", "1/12/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "20"];
+      sheet([jan12]);
+      expect(await bookingsMorning(env, NOW)).toMatchObject({ posted: 0, baselines: 1 });
+      expect(inChannel()).toEqual([]);
+
+      // Moved and moved back before the morning: nothing to say.
+      sheet([["", dance.name, "Mia", "1/14/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "20"]]);
+      await runBookingsTick(env, NOW);
+      sheet([jan12]);
+      expect(await bookingsMorning(env, new Date("2099-01-06T13:40:00Z"))).toMatchObject({ posted: 0, baselines: 0 });
+
+      // Moved for real: posted once, tagging the final dancers.
+      sheet([["", dance.name, "Mia", "1/14/2099", "6:00 PM", "8:30 PM", "DX - DX Lab 3", "20"]]);
+      expect(await bookingsMorning(env, new Date("2099-01-07T13:40:00Z"))).toMatchObject({ posted: 1, baselines: 0 });
+      const post = inChannel().at(-1)!.payload as { content: string; allowed_mentions: unknown };
+      expect(post.content).toContain("<@200> <@201>");
+      expect(post.content).toContain("Rehearsal moved: Mon Jan 12 7-9pm Dance Loft Studio 4 → **Wed Jan 14 6-8:30pm Dance Exchange DX Lab 3**");
+      expect(post.allowed_mentions).toEqual({ parse: [], users: ["200", "201"] });
+      expect(await bookingsMorning(env, new Date("2099-01-08T13:40:00Z"))).toMatchObject({ posted: 0, baselines: 0 });
+    });
+
+    it("after the lock, changes tag the dance role; the lock nudges start on the first booked rehearsal", async () => {
+      const { env, id, ctx, settle, dance } = await withSheet(false);
+      const thread = () => rest.posts.filter((p) => p.channel === dance.threadId).map((p) => p.payload.content ?? "");
+      // Booked before the dance's own start date (2099-01-10).
+      sheet([["", dance.name, "Mia", "1/8/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "20"]]);
+      await bookingsMorning(env, NOW);
+      expect(await runDancesDaily(env, new Date("2099-01-08T13:40:00Z"))).toMatchObject({ lockNudges: 1 });
+      expect(thread().at(-1)).toContain("lineup isn't locked yet");
+
+      await routeDanceInteraction(env, press(danceCustomId("lock", id), member(LEADER)), ctx);
+      await settle();
+      expect(panelOf(dance).content).toContain("Locked** 🔒");
+      expect(panelOf(dance).content).toContain("· Cost $20 of $50");
+      sheet([
+        ["", dance.name, "Mia", "1/8/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "20"],
+        ["", dance.name, "Mia", "1/15/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "20"],
+      ]);
+      expect(await bookingsMorning(env, new Date("2099-01-09T13:40:00Z"))).toMatchObject({ posted: 1, baselines: 0 });
+      const channel = (await getLineup(env, dance.id))!.channel!.id;
+      const post = rest.posts.filter((p) => p.channel === channel).at(-1)!.payload as { content: string; allowed_mentions: unknown };
+      expect(post.content).toContain("<@&role-1>");
+      expect(post.content).toContain("New rehearsal: **Thu Jan 15 7-9pm Dance Loft Studio 4**");
+      expect(post.allowed_mentions).toEqual({ parse: [], roles: ["role-1"] });
+    });
+
+    it("sheet edits, checks and mornings in any order: a morning posts exactly when the schedule differs from what dancers were told", async () => {
+      for (let seed = 1; seed <= 20; seed++) {
+        let x = seed;
+        const rand = () => ((x = (x * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+        const { env, dance } = await withSheet(false);
+        const channel = (await getLineup(env, dance.id))!.channel!.id;
+        const days = ["1/20/2099", "1/21/2099", "1/22/2099", "1/23/2099"];
+        let current: string[][] = [];
+        // Another dance's row, so the sheet never reads as empty.
+        const other = ["", "Loco", "Lianna", "1/13/2099", "7:30", "9:30", "DX - DX Lab 3", "48"];
+        sheet([other]);
+        let told: string | null = null;
+        let day = 5;
+        for (let step = 0; step < 25; step++) {
+          const r = rand();
+          if (r < 0.5) {
+            // A leader edits the sheet: add, remove or move a row.
+            const k = Math.floor(rand() * 3);
+            if (k === 0 || current.length === 0) current = [...current, ["", dance.name, "Mia", days[Math.floor(rand() * 4)]!, "7:00 PM", "9:00 PM", "DL - Studio 4", "20"]];
+            else if (k === 1) current = current.slice(1);
+            else current = [["", dance.name, "Mia", days[Math.floor(rand() * 4)]!, "6:00 PM", "8:00 PM", "DX - DX Lab 3", "20"], ...current.slice(1)];
+            sheet([other, ...current]);
+          } else if (r < 0.7) {
+            await runBookingsTick(env, new Date(`2099-01-${String(day).padStart(2, "0")}T15:00:00Z`));
+          } else {
+            const before = rest.posts.filter((p) => p.channel === channel).length;
+            day++;
+            const res = await bookingsMorning(env, new Date(`2099-01-${String(day).padStart(2, "0")}T13:40:00Z`));
+            const posted = rest.posts.filter((p) => p.channel === channel).length - before;
+            const now = JSON.stringify([...current].map((c) => `${c[3]}${c[4]}${c[6]}`).sort());
+            if (told === null) {
+              // Scheduling before step 4 came on: the first morning only notes where things stand.
+              expect(res.baselines).toBe(1);
+              expect(posted).toBe(0);
+            } else {
+              expect(posted).toBe(now === told ? 0 : 1);
+            }
+            told = now;
+          }
+        }
+      }
+    });
+
+    it("switching it on from /dance setup reads the sheet and shows the cost", async () => {
+      const { env, dance } = await scheduled();
+      env.store.set("config:dances.booking_url", "https://docs.google.com/spreadsheets/d/abc/edit");
+      sheet([["", dance.name, "Mia", "1/12/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"]]);
+      const { ctx, settle } = makeCtx();
+      await handleDanceCommand(env, command("setup", [{ name: "calendar_switched_on", type: 5, value: true }], member(DIRECTOR), "anywhere"), ctx);
+      await settle();
+      expect(rest.originals.at(-1)!.content).toContain("Read 1 booked rehearsal from the booking sheet");
+      expect(panelOf(dance).content).toContain("· Cost $30 of $50");
+      await handleDanceCommand(env, command("setup", [{ name: "calendar_switched_on", type: 5, value: false }], member(DIRECTOR), "anywhere"), ctx);
+      await settle();
+      expect(panelOf(dance).content).not.toContain("Cost");
+    });
   });
 });
