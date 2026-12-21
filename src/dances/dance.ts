@@ -215,6 +215,27 @@ function practiceRange(low: number, high: number): string {
   return low === high ? `about ${low} practice${low === 1 ? "" : "s"}` : `about ${low} to ${high} practices`;
 }
 
+/**
+ * What the deposit box suggests while the leader types, each with what it
+ * covers for their paying dancers: "$25 each · $200 total · about 1 to 3
+ * practices". Whatever they've typed comes first.
+ */
+export function depositChoices(
+  castSize: number | undefined,
+  typed: string,
+): { name: string; value: number }[] {
+  const n = castSize && castSize >= 1 && castSize <= CAST_MAX ? castSize : 8;
+  const label = (d: number) => {
+    if (d === 0) return "$0 · no deposit (free studios only)";
+    const { low, high } = practicesCovered(d, n);
+    return `$${d} each · $${d * n} total for ${n} dancers · ${practiceRange(low, high)}`;
+  };
+  const amounts = [0, 5, 10, 15, 20, 25, 30, 35];
+  const wanted = Number.parseInt(typed.replace(/[^0-9]/g, ""), 10);
+  const first = Number.isInteger(wanted) && wanted >= 0 && wanted <= DEPOSIT_MAX ? [wanted] : [];
+  return [...new Set([...first, ...amounts])].map((d) => ({ name: label(d), value: d }));
+}
+
 export function depositLine(dance: Pick<DanceRecord, "deposit" | "castSize">): string {
   if (dance.deposit === 0) return "No deposit (free studios only).";
   if (!dance.castSize) {

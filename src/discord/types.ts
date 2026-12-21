@@ -12,6 +12,7 @@ export const InteractionResponseType = {
   DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE: 5,
   DEFERRED_UPDATE_MESSAGE: 6,
   UPDATE_MESSAGE: 7,
+  APPLICATION_COMMAND_AUTOCOMPLETE_RESULT: 8,
   MODAL: 9,
 } as const;
 
@@ -50,6 +51,8 @@ export interface InteractionOption {
   type: number;
   value?: string | number | boolean;
   options?: InteractionOption[];
+  /** Autocomplete: the option the person is typing in right now. */
+  focused?: boolean;
 }
 
 export interface Interaction {
