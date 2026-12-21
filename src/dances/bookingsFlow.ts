@@ -63,7 +63,8 @@ import {
 } from "./danceFlow";
 import { isClosed } from "./lock";
 
-export const CALENDAR_NAME = "RISK Dances";
+/** The shared calendar in the RISK Google account (found by name unless DANCE_CALENDAR_ID is set in Apps Script). */
+export const CALENDAR_NAME = "RISK Calendar";
 
 /** How far ahead the calendar is kept in step with the sheet. */
 const CALENDAR_DAYS_AHEAD = 400;
