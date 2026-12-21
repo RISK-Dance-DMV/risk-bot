@@ -24,6 +24,7 @@ import {
   askableRound,
   requestPending,
   isPractice,
+  feedbackOnlyRoundZero,
   roundOf,
   runDaysLeft,
   runEndsAt,
@@ -237,10 +238,13 @@ export interface PanelContext {
 export function feedbackArrived(document: string, windowDays: number, returning = false): MessagePayload {
   return {
     content:
-      `**Round 0 — your result**\n\n` +
-      // Returning Diamonds sent nothing; they're judged on their season.
-      `${returning ? "Thanks for this season." : "Thanks for sending this in."} ` +
-      `**You're through to Round 1** — nicely done.\n\n` +
+      // Returning Diamonds sent nothing, and their Round 0 is feedback only:
+      // no pass or fail, so no "you're through".
+      (returning
+        ? `**Round 0 — your feedback**\n\nThanks for this season. Here's our ` +
+          `feedback on where you are now.\n\n`
+        : `**Round 0 — your result**\n\nThanks for sending this in. ` +
+          `**You're through to Round 1** — nicely done.\n\n`) +
       `${document}\n\n` +
       `**Round 1 is Director's Choice** — a piece we've picked for you, based ` +
       `on your feedback. It's an opportunity to push yourself.\n` +
@@ -409,9 +413,8 @@ function roundZeroPanel(
     const doc = record.document?.deliveredAt
       ? `Your feedback went out ${day(record.document.deliveredAt)}, so Round 1 ` +
         `is open — the start button is on that message.`
-      : `The directors are writing up your season and deciding whether to take ` +
-        `you through. It arrives as one message, with your Round 1 piece behind ` +
-        `the button on it.`;
+      : `The directors are writing up your feedback on this season. It arrives ` +
+        `as one message, with your Round 1 piece behind the button on it.`;
     // A renewal and a first-time returning Diamond are in the same state but
     // not in the same conversation: one of them is being told how this works
     // and the other already knows.
@@ -1381,7 +1384,8 @@ function reviewRows(
   // Round 0 is a decision with two values, which is what a pair of buttons is.
   // No modal, no ladder, nothing to type.
   // Practice is the same round with no call to make: feedback only.
-  const practising = round === 0 && isPractice(record, 0);
+  // Returning members' Round 0 is feedback only, like practice: no calls.
+  const practising = round === 0 && (isPractice(record, 0) || feedbackOnlyRoundZero(record));
   const buttons: unknown[] =
     round === 0
       ? [
@@ -1459,7 +1463,8 @@ function reviewRows(
   const second: unknown[] = [];
   if (round === 0) {
     const counted = tally(roundOf(record, 0), minScores);
-    if ((counted.complete || isPractice(record, 0)) && Object.keys(roundZeroDocs(record)).length > 0) {
+    const returning = feedbackOnlyRoundZero(record);
+    if (!returning && (counted.complete || isPractice(record, 0)) && Object.keys(roundZeroDocs(record)).length > 0) {
       second.push({
         type: ComponentType.BUTTON,
         style: ButtonStyle.SECONDARY,
@@ -1478,7 +1483,7 @@ function reviewRows(
         custom_id: diamondsCustomId("piece", id),
       });
     }
-    if (counted.complete && counted.verdict === "split") {
+    if (!returning && counted.complete && counted.verdict === "split") {
       second.push(
         {
           type: ComponentType.BUTTON,
@@ -1509,6 +1514,20 @@ function reviewAsk(
   opts: ReviewOptions,
 ): string {
   if (sentAt(record, round)) return "";
+
+  // A returning member's Round 0: feedback, then their Round 1 piece, then send.
+  if (round === 0 && feedbackOnlyRoundZero(record)) {
+    const writers = Object.keys(roundZeroDocs(record));
+    const head = `**Returning Diamond — feedback only, no pass or fail.** They go through to Round 1.`;
+    if (writers.length === 0) {
+      return `${head}\n**Feedback:** none yet — *Your feedback* below. One of you is enough; both is fine.`;
+    }
+    const written = `**Feedback:** written by ${writers.map((id) => `<@${id}>`).join(", ")}.`;
+    return roundOf(record, 1).assignedPiece
+      ? `${head}\n${written}\n✅ **Ready** — *Review & send* below.`
+      : `${head}\n${written}\n**Put their Round 1 piece up next** — *Put Round 1 piece up* below. ` +
+          `It goes out inside this message, so Review & send waits for it. Putting it up doesn't send anything.`;
+  }
 
   // Practice still wants both reads — they're what the feedback is built from —
   // but it's worth saying out loud that there's no decision at the end of them,

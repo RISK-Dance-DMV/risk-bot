@@ -47,6 +47,7 @@ import { renderProposalCard, renderReviewCard } from "../src/trainees/auditionCa
 import { runningCycle } from "../src/cycles/cycle";
 import { auditionsForCycle, proposeAudition } from "../src/trainees/auditionFlow";
 import type { Env } from "../src/env";
+import { DEFAULT_TIME_ZONE } from "../src/config/settings";
 
 const ID = "2027-01-09";
 
@@ -83,7 +84,10 @@ function makeEnv() {
 
 /** A running cycle ending `daysAhead` from today, so today's place in the window is known. */
 async function running(env: Env, daysAhead: number): Promise<CycleRecord> {
-  const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+  // On the crew's clock, as the bot counts it: a UTC date is already tomorrow
+  // every evening in New York, and this test failed whenever it ran then.
+  const day = (n: number) =>
+    new Intl.DateTimeFormat("en-CA", { timeZone: DEFAULT_TIME_ZONE }).format(new Date(Date.now() + n * 86_400_000));
   const cycle: CycleRecord = {
     cycleId: ID,
     name: "JAN–MAR 2027",

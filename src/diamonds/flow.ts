@@ -77,6 +77,7 @@ import {
   roundZeroDocs,
   waitEndsAt,
   isPractice,
+  feedbackOnlyRoundZero,
   feedbackRevealed,
   feedbackReady,
   feedbackSentOut,
@@ -2720,6 +2721,14 @@ export async function scoreRound(
     };
   }
 
+  // A returning member's Round 0 has no call either: they always go through.
+  if (round === 0 && feedbackOnlyRoundZero(record)) {
+    return {
+      ok: false,
+      reason: "Returning Diamonds' Round 0 is feedback only — no pass or fail, they go through. Use *Your feedback* on the card.",
+    };
+  }
+
   // Practice Round 0 has no call: it's feedback only.
   if (round === 0 && isPractice(record, 0)) {
     return {
@@ -2795,6 +2804,9 @@ export async function setFinalCall(
   if (!record) return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
   if (roundToScore(record, policy.minScores) !== 0) {
     return { ok: false, reason: `<@${discordId}> has no Round 0 waiting on a decision.` };
+  }
+  if (feedbackOnlyRoundZero(record)) {
+    return { ok: false, reason: "Returning Diamonds' Round 0 has no call to make — they go through." };
   }
   const entry = roundOf(record, 0);
   const counted = tally(entry, policy.minScores);

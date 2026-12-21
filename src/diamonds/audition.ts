@@ -519,6 +519,15 @@ export function isPractice(record: DiamondsRecord, round: Round): boolean {
   return record.practiceFrom !== undefined && round >= record.practiceFrom;
 }
 
+/**
+ * A returning Diamond's judged Round 0: feedback only, no pass or fail. They
+ * always go through, once one of you has written their feedback. Votes cast
+ * before this rule are ignored. Practice keeps its own rule.
+ */
+export function feedbackOnlyRoundZero(record: DiamondsRecord): boolean {
+  return record.cohort === "returning" && !isPractice(record, 0);
+}
+
 /** Whether any part of this audition is practice. */
 export function anyPractice(record: DiamondsRecord): boolean {
   return record.practiceFrom !== undefined;
@@ -1920,6 +1929,7 @@ export function feedbackOwed(record: DiamondsRecord): string[] {
 
 /** Round 0's call: agreed, or the final call recorded on a split. */
 export function roundZeroVerdict(record: DiamondsRecord, minScores: number): Verdict | "split" | undefined {
+  if (feedbackOnlyRoundZero(record)) return composeRoundZero(record) ? "pass" : undefined;
   const counted = tally(roundOf(record, 0), minScores);
   if (!counted.complete) return undefined;
   if (counted.verdict === "split") return roundOf(record, 0).finalCall?.verdict ?? "split";
@@ -2022,6 +2032,11 @@ export function settleRound(
   if (isPractice(record, round)) {
     if (round === 0) return composeRoundZero(record) ? { outcome: "practice" } : undefined;
     return tally(entry, policy.minScores).complete ? { outcome: "practice" } : undefined;
+  }
+
+  // Returning: through once there's feedback, whatever votes are on file.
+  if (round === 0 && feedbackOnlyRoundZero(record)) {
+    return composeRoundZero(record) ? { outcome: "passed" } : undefined;
   }
 
   const counted = tally(entry, policy.minScores);
