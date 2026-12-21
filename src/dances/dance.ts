@@ -54,6 +54,11 @@ export interface DanceRecord {
   castSize?: number;
   /** Dollars per dancer; 0 means free studios only. */
   deposit: number;
+  /**
+   * Set when the leader isn't using when2dance for this dance: no when2dance
+   * step for dancers. Absent (older records too) means when2dance is used.
+   */
+  noWhen2dance?: boolean;
   createdAt: string;
   /** "draft" until the leader presses Post; "posting" while it's being posted. */
   stage: "draft" | "posting" | "signups";
@@ -107,6 +112,8 @@ export interface NewDanceInput {
   deposit: number;
   coLeaderIds: string[];
   supportingLeaderId?: string;
+  /** false when the leader isn't using when2dance. Default true. */
+  usesWhen2dance?: boolean;
 }
 
 export type NewDanceCheck =
@@ -283,9 +290,9 @@ export function title(dance: Pick<DanceRecord, "name" | "artist">): string {
 export type SignupStatus = "ready" | "todo";
 
 /** What's still missing for one dancer, in words, or [] when they're done. */
-export function missing(dance: Pick<DanceRecord, "deposit">, view: SignupView): string[] {
+export function missing(dance: Pick<DanceRecord, "deposit" | "noWhen2dance">, view: SignupView): string[] {
   const out: string[] = [];
-  if (!view.signup.datesAt) out.push("when2dance");
+  if (!dance.noWhen2dance && !view.signup.datesAt) out.push("when2dance");
   if (dance.deposit > 0 && !view.receipt) {
     out.push(
       view.signup.paid
@@ -296,7 +303,7 @@ export function missing(dance: Pick<DanceRecord, "deposit">, view: SignupView): 
   return out;
 }
 
-export function isReady(dance: Pick<DanceRecord, "deposit">, view: SignupView): boolean {
+export function isReady(dance: Pick<DanceRecord, "deposit" | "noWhen2dance">, view: SignupView): boolean {
   return missing(dance, view).length === 0;
 }
 
@@ -424,28 +431,37 @@ export function threadWelcome(dance: DanceRecord, memberIds: string[]): MessageP
 /**
  * The sign-up message in #dance-coordination. Step 1 wording: until the bot
  * checks when2dance and Venmo itself, dancers tick those off with Sign up.
+ * A dance with no when2dance and no deposit needs only the Sign up press.
  */
-export function signupPostPayload(dance: DanceRecord): MessagePayload {
+export function signupPostPayload(dance: DanceRecord, when2danceUrl?: string | null): MessagePayload {
+  const range = `${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`;
+  const steps: string[] = [];
+  if (!dance.noWhen2dance) {
+    const w2d = when2danceUrl ? `[when2dance](${when2danceUrl})` : "when2dance";
+    steps.push(`Fill out ${w2d} for ${range}.`);
+  }
+  if (dance.deposit) {
+    steps.push(`Pay the $${dance.deposit} deposit: Venmo ${VENMO_HANDLE}, or Zelle ${ZELLE_HANDLE}.\n   **Use the note "${dance.name}" on Venmo.**`);
+  }
+  const how: string[] =
+    steps.length === 0
+      ? ["Press **Sign up** to join. That's all it takes."]
+      : [
+          steps.length === 2 ? "To sign up, do both of these:" : "To sign up:",
+          ...steps.map((t, i) => `${i + 1}. ${t}`),
+          "",
+          `Then press **Sign up**: it shows what you still have left.${dance.deposit ? " Paying by Zelle? Pay first, then press Sign up → Paid by Zelle and upload a screenshot." : ""}`,
+        ];
   const lines = [
     `**${title(dance)}** sign-ups are open until **${dayLabel(dance.deadline)}**!${dance.test ? " 🧪 (test dance)" : ""}`,
-    `Rehearsals are planned for ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}. ${leadersLine(dance)}`,
+    `Rehearsals are planned for ${range}. ${leadersLine(dance)}`,
     "",
-    dance.deposit ? "To sign up, do both of these:" : "To sign up:",
-    `1. Fill out when2dance for ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}.`,
-    ...(dance.deposit
-      ? [
-          `2. Pay the $${dance.deposit} deposit: Venmo ${VENMO_HANDLE}, or Zelle ${ZELLE_HANDLE}.`,
-          `   **Use the note "${dance.name}" on Venmo.**`,
-        ]
-      : []),
-    "",
-    dance.deposit
-      ? "Then press **Sign up** and tick off what you've done. Paying by Zelle? Pay first, then press Sign up → Paid by Zelle and upload a screenshot."
-      : "Then press **Sign up** and tick off when2dance.",
+    ...how,
   ];
   return {
     content: lines.join("\n"),
     components: [row(button("Sign up", danceCustomId("signup", dance.id), ButtonStyle.PRIMARY))],
+    flags: MessageFlags.SUPPRESS_EMBEDS,
     allowed_mentions: { parse: [], users: [dance.leaderId, ...dance.coLeaderIds, ...(dance.supportingLeaderId ? [dance.supportingLeaderId] : [])] },
   };
 }
@@ -477,9 +493,15 @@ export function signupViewPayload(
   if (deadlinePassed(dance, opts.now)) {
     lines.push(`${dance.name} has passed the deadline, but you can still sign up here and talk to the leader.`, "");
   }
-  lines.push(`**${title(dance)}**: you're signed up.${isReady(dance, view) ? " You've done everything! 🎉" : " Here's what's left:"}`, "");
-  const w2d = opts.when2danceUrl ? `[when2dance](${opts.when2danceUrl})` : "when2dance";
-  lines.push(`${tick(!!s.datesAt)} Fill in ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)} on your ${w2d} tab.`);
+  const nothingToDo = !!dance.noWhen2dance && !dance.deposit;
+  lines.push(
+    `**${title(dance)}**: you're signed up.${nothingToDo ? " That's all!" : isReady(dance, view) ? " You've done everything! 🎉" : " Here's what's left:"}`,
+  );
+  if (!nothingToDo) lines.push("");
+  if (!dance.noWhen2dance) {
+    const w2d = opts.when2danceUrl ? `[when2dance](${opts.when2danceUrl})` : "when2dance";
+    lines.push(`${tick(!!s.datesAt)} Fill in ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)} on your ${w2d} tab.`);
+  }
   if (dance.deposit) {
     const depositState = view.receipt
       ? "received ✔"
@@ -488,21 +510,23 @@ export function signupViewPayload(
         : `Venmo ${VENMO_HANDLE} (note **"${dance.name}"**) or Zelle ${ZELLE_HANDLE}`;
     lines.push(`${tick(!!view.receipt)} Pay the $${dance.deposit} deposit: ${depositState}.`);
   }
-  const buttons = [
-    button(
-      s.datesAt ? "when2dance filled in ✔" : "I've filled in when2dance",
-      danceCustomId("dates", dance.id),
-      s.datesAt ? ButtonStyle.SECONDARY : ButtonStyle.PRIMARY,
-      !!s.datesAt,
-    ),
-  ];
+  const buttons = dance.noWhen2dance
+    ? []
+    : [
+        button(
+          s.datesAt ? "when2dance filled in ✔" : "I've filled in when2dance",
+          danceCustomId("dates", dance.id),
+          s.datesAt ? ButtonStyle.SECONDARY : ButtonStyle.PRIMARY,
+          !!s.datesAt,
+        ),
+      ];
   if (dance.deposit && !view.receipt) {
     buttons.push(button("Paid by Venmo", danceCustomId("venmo", dance.id), ButtonStyle.SECONDARY, s.paid?.method === "venmo"));
     buttons.push(button("Paid by Zelle", danceCustomId("zelle", dance.id), ButtonStyle.SECONDARY));
   }
   return {
     content: lines.join("\n"),
-    components: [row(...buttons)],
+    components: buttons.length ? [row(...buttons)] : [],
     flags: MessageFlags.EPHEMERAL | MessageFlags.SUPPRESS_EMBEDS,
     allowed_mentions: NO_PINGS,
   };
@@ -564,13 +588,14 @@ export function depositReceivedPayload(
 }
 
 /** The preview a leader sees before anything is posted. */
-export function previewPayload(dance: DanceRecord): MessagePayload {
-  const post = signupPostPayload(dance).content ?? "";
+export function previewPayload(dance: DanceRecord, when2danceUrl?: string | null): MessagePayload {
+  const post = signupPostPayload(dance, when2danceUrl).content ?? "";
   return {
     content: [
       `Here's **${title(dance)}** before anything is posted.${dance.test ? " 🧪 Test mode is on, so this is a test dance." : ""}`,
       "",
       `**Deposit:** ${depositLine(dance)}`,
+      `**when2dance:** ${dance.noWhen2dance ? "not used for this dance" : "dancers fill it in"}`,
       "",
       `**The sign-up message${dance.test ? " (goes to the test channel)" : ""}:**`,
       ...post.split("\n").map((l) => `> ${l}`),

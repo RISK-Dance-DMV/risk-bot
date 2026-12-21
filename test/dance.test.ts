@@ -10,6 +10,7 @@ import {
   isReady,
   missing,
   panelPayload,
+  previewPayload,
   parseDanceCustomId,
   parseMessageLink,
   practicesCovered,
@@ -180,6 +181,12 @@ describe("what's missing", () => {
   it("a no-deposit dance only needs when2dance", () => {
     expect(isReady(dance({ deposit: 0 }), view({ datesAt: "x" }))).toBe(true);
   });
+
+  it("a dance without when2dance never asks for it, so older records still do", () => {
+    expect(missing(dance({ noWhen2dance: true }), view())).toEqual(["deposit"]);
+    expect(isReady(dance({ noWhen2dance: true, deposit: 0 }), view())).toBe(true);
+    expect(missing(dance({ deposit: 0 }), view())).toEqual(["when2dance"]);
+  });
 });
 
 describe("messages", () => {
@@ -200,6 +207,45 @@ describe("messages", () => {
 
   it("a no-deposit post doesn't ask for money", () => {
     expect(signupPostPayload(dance({ deposit: 0 })).content).not.toContain("Venmo");
+  });
+
+  it("the sign-up post links when2dance and doesn't promise ticking", () => {
+    const post = signupPostPayload(dance(), "https://w2d").content!;
+    expect(post).toContain("1. Fill out [when2dance](https://w2d) for Jan 10 to Feb 22.");
+    expect(post).toContain("2. Pay the $25 deposit");
+    expect(post).toContain("Then press **Sign up**: it shows what you still have left.");
+    expect(post).not.toContain("tick");
+    expect(signupPostPayload(dance()).content).toContain("1. Fill out when2dance for");
+  });
+
+  it("without when2dance the post asks only for the deposit, and with $0 too, only Sign up", () => {
+    const noW2d = signupPostPayload(dance({ noWhen2dance: true }), "https://w2d").content!;
+    expect(noW2d).not.toContain("when2dance");
+    expect(noW2d).toContain("To sign up:\n1. Pay the $25 deposit");
+    const nothing = signupPostPayload(dance({ noWhen2dance: true, deposit: 0 })).content!;
+    expect(nothing).toContain("Press **Sign up** to join. That's all it takes.");
+    expect(nothing).not.toContain("when2dance");
+    expect(nothing).not.toContain("Venmo");
+  });
+
+  it("Sign up without when2dance shows no when2dance line or button", () => {
+    const pay = signupViewPayload(dance({ noWhen2dance: true }), view(), { now: TODAY, when2danceUrl: "https://w2d" });
+    expect(pay.content).not.toContain("when2dance");
+    expect(JSON.stringify(pay.components)).not.toContain("dance|dates");
+    expect(JSON.stringify(pay.components)).toContain("dance|venmo");
+    const free = signupViewPayload(dance({ noWhen2dance: true, deposit: 0 }), view(), { now: TODAY });
+    expect(free.content).toContain("you're signed up. That's all!");
+    expect(free.components).toEqual([]);
+  });
+
+  it("the panel counts a no-when2dance, no-deposit sign-up as done", () => {
+    const panel = panelPayload(dance({ noWhen2dance: true, deposit: 0 }), [view()], TODAY).content!;
+    expect(panel).toContain("**Done (1)**\n<@200>");
+  });
+
+  it("the preview says whether when2dance is used", () => {
+    expect(previewPayload(dance({ noWhen2dance: true })).content).toContain("**when2dance:** not used for this dance");
+    expect(previewPayload(dance()).content).toContain("**when2dance:** dancers fill it in");
   });
 
   it("Sign up says which dates to fill in, and the late note after the deadline", () => {

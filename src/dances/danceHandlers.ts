@@ -157,6 +157,7 @@ export async function handleDanceCommand(
       deposit: Number(o.get("deposit")),
       coLeaderIds: [...new Set([o.get("co_leader"), o.get("co_leader_2")].filter((v): v is string => !!v))],
       ...(o.get("supporting_leader") ? { supportingLeaderId: o.get("supporting_leader")! } : {}),
+      usesWhen2dance: o.get("uses_when2dance") !== "false",
     };
     const trial = trialLeader && !leader && !director;
     const check = checkNewDance(input, { trial, test: settings.test, leaderId: who.id });
@@ -175,8 +176,9 @@ export async function handleDanceCommand(
       startsOn: check.startsOn,
       endsOn: check.endsOn,
       deposit: input.deposit,
+      ...(input.usesWhen2dance ? {} : { noWhen2dance: true }),
     });
-    return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: previewPayload(draft) });
+    return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: previewPayload(draft, settings.when2danceUrl) });
   }
 
   return json(ephemeral("Unknown /dance subcommand."));

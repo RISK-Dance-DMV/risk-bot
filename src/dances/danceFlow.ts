@@ -395,7 +395,7 @@ export async function publishDance(
   // The test mark the leader saw in the preview decides, not today's setting.
   const channel = signupChannel(env, { test: dance.test });
   try {
-    const post = await postToChannelByName(env, env.GUILD_DANCE_ID, channel, signupPostPayload(dance));
+    const post = await postToChannelByName(env, env.GUILD_DANCE_ID, channel, signupPostPayload(dance, settings.when2danceUrl));
     dance.signupPost = { channelId: post.channelId, messageId: post.id };
   } catch (err) {
     problems.push(`Couldn't post the sign-up message in #${channel} (${String(err)}).`);
