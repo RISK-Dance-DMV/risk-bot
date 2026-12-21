@@ -2342,8 +2342,9 @@ function feedbackModal(
 ): unknown {
   const against =
     cohort === "returning" ? "this season" : "the cover they sent";
-  const filled = (text: string | undefined) =>
-    text ? { value: text.slice(0, MODAL_TEXT_LIMIT) } : {};
+  // Feedback written the old way opens with its lists folded into the box, so
+  // saving it again keeps every word.
+  const existing = current ? feedbackMessage(current.content, current.strengths, current.growthAreas) : undefined;
   return {
     type: InteractionResponseType.MODAL,
     data: {
@@ -2357,41 +2358,11 @@ function feedbackModal(
               type: ComponentType.TEXT_INPUT,
               custom_id: DOC_CONTENT,
               style: TextInputStyle.PARAGRAPH,
-              label: "The feedback — they read this as written",
-              placeholder: `What you saw in ${against}. Specific beats general.`,
+              label: "Feedback — they read this as written",
+              placeholder: `What you saw in ${against}: strengths, and what to grow. Specific beats general.`,
               max_length: MODAL_TEXT_LIMIT,
               required: true,
-              ...filled(current?.content),
-            },
-          ],
-        },
-        {
-          type: ComponentType.ACTION_ROW,
-          components: [
-            {
-              type: ComponentType.TEXT_INPUT,
-              custom_id: DOC_STRENGTHS,
-              style: TextInputStyle.PARAGRAPH,
-              label: `Evident strengths, one per line (${MIN_STRENGTHS}+)`,
-              placeholder: `What stood out in ${against}.`,
-              max_length: MODAL_TEXT_LIMIT,
-              required: true,
-              ...filled(current?.strengths.join("\n")),
-            },
-          ],
-        },
-        {
-          type: ComponentType.ACTION_ROW,
-          components: [
-            {
-              type: ComponentType.TEXT_INPUT,
-              custom_id: DOC_GROWTH,
-              style: TextInputStyle.PARAGRAPH,
-              label: "Opportunities to grow, one per line",
-              placeholder: `Keep it to what one piece in ${windowDays} days could show movement on.`,
-              max_length: MODAL_TEXT_LIMIT,
-              required: true,
-              ...filled(current?.growthAreas.join("\n")),
+              ...(existing ? { value: existing.slice(0, MODAL_TEXT_LIMIT) } : {}),
             },
           ],
         },

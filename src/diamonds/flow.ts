@@ -1754,12 +1754,16 @@ export function feedbackMessage(
   strengths: readonly string[],
   growthAreas: readonly string[],
 ): string {
+  // Feedback written in the one open box has no lists, so it goes out as
+  // written. Older feedback keeps its two sections.
   const list = (items: readonly string[]) => items.map((one) => `· ${one}`).join("\n");
-  return (
-    `${content}\n\n` +
-    `**What you brought**\n${list(strengths)}\n\n` +
-    `**Where to grow**\n${list(growthAreas)}`
-  );
+  return [
+    content,
+    strengths.length ? `**What you brought**\n${list(strengths)}` : "",
+    growthAreas.length ? `**Where to grow**\n${list(growthAreas)}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 /**

@@ -2245,22 +2245,11 @@ export function validateDocument(input: DocumentInput): DocumentResult {
   const growthAreas = input.growthAreas.map((one) => one.trim()).filter(Boolean);
   const content = input.content.trim();
 
+  // One open box now: the feedback is whatever the director wrote. Strengths
+  // and growth lists still come through from forms opened before the change,
+  // and from feedback written the old way, but nothing requires them.
   if (!content) {
-    return { ok: false, reason: "The document needs a link or some text." };
-  }
-  if (strengths.length < MIN_STRENGTHS) {
-    return {
-      ok: false,
-      reason:
-        `At least ${MIN_STRENGTHS} strengths — you've given ${strengths.length}. ` +
-        "The promise was three evident strengths that contributed to the team.",
-    };
-  }
-  if (growthAreas.length === 0) {
-    return {
-      ok: false,
-      reason: "At least one opportunity to grow — otherwise there's no Round 1 target.",
-    };
+    return { ok: false, reason: "Write the feedback first — the box can't be empty." };
   }
   return { ok: true, strengths, growthAreas, content };
 }

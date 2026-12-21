@@ -143,6 +143,7 @@ import {
   nextSweepUnix,
   resendFeedback,
   fileFeedback,
+  feedbackMessage,
   getRecord,
   grantExtension,
   grantMembership,
@@ -5808,3 +5809,23 @@ describe("resetting a round", () => {
     expect(!n.ok && n.reason).toMatch(/nothing to reset/);
   });
 });
+
+describe("Round 0 feedback is one open box", () => {
+  it("sends the box as written, with no empty headings", () => {
+    expect(feedbackMessage("Strong lines. Work on your arms.", [], [])).toBe("Strong lines. Work on your arms.");
+    // Feedback written the old way keeps its two lists.
+    expect(feedbackMessage("Text.", ["a"], ["b"])).toMatch(/What you brought[\s\S]*Where to grow/);
+  });
+
+  it("saves feedback with no lists, and it goes out as written", async () => {
+    const { env } = envWith(Object.fromEntries([seed(dancer({ rounds: { 0: { ...bothPass() }, 1: { assignedPiece: "https://piece" } }, ...sealed }))]));
+    const box = { content: "You were sharp all season. Next: finish your arms.", strengths: [], growthAreas: [] };
+    expect((await fileFeedback(env, "100", box, "d1", TIMELINE, POLICY, OPEN)).ok).toBe(true);
+    sendDirectMessage.mockClear();
+    expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(true);
+    const dm = sendDirectMessage.mock.calls.at(-1)![2].content!;
+    expect(dm).toContain("You were sharp all season. Next: finish your arms.");
+    expect(dm).not.toMatch(/What you brought|Where to grow/);
+  });
+});
+
