@@ -16,7 +16,16 @@ import { readDate } from "../cycles/cycle";
 import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
 import { panelCost, type BookingSnapshot } from "./bookings";
 import { castFromLineup, castStage, schedulingPanel, type CastRecord, type LockAction } from "./lock";
+import { tabMenus, TAB_MENUS_MAX, TABS_PER_MENU, type When2danceView } from "./when2dance";
 import { lineupButtonRow, lineupButtons, lineupStage, panelLineupLines, pings, type LineupButton, type LineupRecord } from "./lineup";
+
+const TABS_SHOWN = TAB_MENUS_MAX * TABS_PER_MENU;
+
+/** "Yes, Mimi is my tab", carrying the tab when it fits a custom id (else the press guesses again). */
+function w2dYesId(danceId: string, tab: string): string {
+  const withTab = danceCustomId("w2dyes", danceId, tab);
+  return tab.includes("|") || withTab.length > 100 ? danceCustomId("w2dyes", danceId) : withTab;
+}
 
 /* -------------------------------------------------------------------------- */
 /* Records                                                                     */
@@ -328,6 +337,10 @@ export type DanceAction =
   | "talk" // step 2: Talk lineup over with the AD
   | "approve" // step 2: Approve lineup (directors)
   | "channel" // step 2: Create channel & post lineup
+  | "w2dyes" // step 5, dancer: "Yes, that's my tab" (the bot's guess)
+  | "w2dtab" // step 5, dancer: picked their tab from a dropdown (the user slot holds the dropdown's number)
+  | "w2dchange" // step 5, dancer: "Not my tab", shows the dropdowns
+  | "w2dmake" // step 5, dancer: "Make my tab", copies TEMPLATE
   | LockAction; // step 3: see lock.ts
 
 const ACTIONS: readonly DanceAction[] = [
@@ -344,6 +357,10 @@ const ACTIONS: readonly DanceAction[] = [
   "talk",
   "approve",
   "channel",
+  "w2dyes",
+  "w2dtab",
+  "w2dchange",
+  "w2dmake",
   "lock",
   "final",
   "add",
@@ -581,7 +598,7 @@ export function reactorsPayload(dance: DanceRecord, ids: string[]): MessagePaylo
 export function signupViewPayload(
   dance: DanceRecord,
   view: SignupView,
-  opts: { now: Date; when2danceUrl?: string },
+  opts: { now: Date; when2danceUrl?: string; w2d?: When2danceView },
 ): MessagePayload {
   const s = view.signup;
   const tick = (done: boolean) => (done ? "✅" : "⬜");
@@ -594,9 +611,31 @@ export function signupViewPayload(
     `**${title(dance)}**: you're signed up.${nothingToDo ? " That's all!" : isReady(dance, view) ? " You've done everything! 🎉" : " Here's what's left:"}`,
   );
   if (!nothingToDo) lines.push("");
+  // Step 5: the bot checks their tab itself, once it knows which tab is theirs.
+  const auto = !dance.noWhen2dance && opts.w2d && opts.w2d.tabs.length ? opts.w2d : null;
+  const choosing = !!auto && !s.datesAt && (!auto.tab || !!auto.choosing);
   if (!dance.noWhen2dance) {
     const w2d = opts.when2danceUrl ? `[when2dance](${opts.when2danceUrl})` : "when2dance";
-    lines.push(`${tick(!!s.datesAt)} Fill in ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)} on your ${w2d} tab.`);
+    const range = `${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`;
+    if (!auto) {
+      lines.push(`${tick(!!s.datesAt)} Fill in ${range} on your ${w2d} tab.`);
+    } else if (s.datesAt) {
+      lines.push(`${tick(true)} Fill in ${range} on your ${w2d} tab${auto.tab ? ` (**${auto.tab}**)` : ""}.`);
+    } else if (choosing) {
+      lines.push(
+        `${tick(false)} Fill in ${range} on your ${w2d} tab.`,
+        ...(auto.lost ? [`   Your tab **${auto.lost}** isn't on the sheet any more (renamed?).`] : []),
+        auto.guess && !auto.choosing
+          ? `   Is **${auto.guess}** your tab? Press the button below, or pick yours from the list. The bot then ticks this by itself once you've made your changes.`
+          : "   Which tab is yours? Pick it from the list below, or press **Make my tab** if you don't have one yet. The bot then ticks this by itself once you've made your changes.",
+        ...(auto.tabs.length > TABS_SHOWN ? [`   Only the first ${TABS_SHOWN} tabs fit here, A to Z. If yours isn't listed, tell a director.`] : []),
+      );
+    } else {
+      lines.push(
+        `${tick(false)} Fill in ${range} on your ${w2d} tab (**${auto.tab}**).`,
+        "   This ticks by itself within about 15 minutes of your change. Already right, or filled in before you picked your tab? Press **My when2dance is already up to date**.",
+      );
+    }
   }
   if (dance.deposit) {
     const depositState = view.receipt
@@ -608,21 +647,36 @@ export function signupViewPayload(
   }
   const buttons = dance.noWhen2dance
     ? []
-    : [
-        button(
-          s.datesAt ? "when2dance filled in ✔" : "I've filled in when2dance",
-          danceCustomId("dates", dance.id),
-          s.datesAt ? ButtonStyle.SECONDARY : ButtonStyle.PRIMARY,
-          !!s.datesAt,
-        ),
-      ];
+    : !auto
+      ? [
+          button(
+            s.datesAt ? "when2dance filled in ✔" : "I've filled in when2dance",
+            danceCustomId("dates", dance.id),
+            s.datesAt ? ButtonStyle.SECONDARY : ButtonStyle.PRIMARY,
+            !!s.datesAt,
+          ),
+        ]
+      : s.datesAt
+        ? [button("when2dance ✔", danceCustomId("dates", dance.id), ButtonStyle.SECONDARY, true)]
+        : [
+            ...(choosing && auto.guess && !auto.choosing
+              ? [button(`Yes, ${auto.guess} is my tab`.slice(0, 80), w2dYesId(dance.id, auto.guess), ButtonStyle.SUCCESS)]
+              : []),
+            ...(!choosing ? [button("Not my tab", danceCustomId("w2dchange", dance.id), ButtonStyle.SECONDARY)] : []),
+            // Not while the bot has found a tab with their name: that's most likely theirs.
+            ...(choosing && (!auto.guess || auto.choosing) ? [button("Make my tab", danceCustomId("w2dmake", dance.id), ButtonStyle.SECONDARY)] : []),
+            button("My when2dance is already up to date", danceCustomId("dates", dance.id), choosing ? ButtonStyle.SECONDARY : ButtonStyle.PRIMARY),
+          ];
   if (dance.deposit && !view.receipt) {
     buttons.push(button("Paid by Venmo", danceCustomId("venmo", dance.id), ButtonStyle.SECONDARY, s.paid?.method === "venmo"));
     buttons.push(button("Paid by Zelle", danceCustomId("zelle", dance.id), ButtonStyle.SECONDARY));
   }
   return {
     content: lines.join("\n"),
-    components: buttons.length ? [row(...buttons)] : [],
+    components: [
+      ...(buttons.length ? [row(...buttons)] : []),
+      ...(choosing && auto ? tabMenus(auto.tabs, (i) => danceCustomId("w2dtab", dance.id, String(i)), auto.tab) : []),
+    ],
     flags: MessageFlags.EPHEMERAL | MessageFlags.SUPPRESS_EMBEDS,
     allowed_mentions: NO_PINGS,
   };

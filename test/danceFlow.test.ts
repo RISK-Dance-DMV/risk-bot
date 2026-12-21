@@ -84,6 +84,30 @@ const apps = vi.hoisted(() => ({
     apps.syncs.push(params);
     return { created: 1, updated: 0, deleted: 0, more: false };
   }),
+  /** Step 5: when2dance, tab → "M/D" → column and coloured rows. */
+  w2d: new Map<string, Record<string, { c: number; r: string }>>(),
+  w2dReads: [] as { dates: string[]; tabs?: string[] }[],
+  owners: new Map<string, string>(),
+  createWhen2danceTab: vi.fn(async (_e: unknown, params: { names: string[]; userId: string }) => {
+    const mine = [...apps.owners].find(([, u]) => u === params.userId)?.[0];
+    if (mine) return { tab: mine, gid: 77, made: false, names: [...apps.w2d.keys()] };
+    const name = params.names.find((n) => ![...apps.w2d.keys()].some((t) => t.toLowerCase() === n.toLowerCase()));
+    if (!name) return { tab: null, gid: 0, made: false, names: [...apps.w2d.keys()] };
+    apps.w2d.set(name, {});
+    apps.owners.set(name, params.userId);
+    return { tab: name, gid: 77, made: true, names: [...apps.w2d.keys()] };
+  }),
+  readWhen2dance: vi.fn(async (_e: unknown, params: { dates: string[]; tabs?: string[] }) => {
+    apps.w2dReads.push(params);
+    const names = [...apps.w2d.keys()];
+    const tabs = names
+      .filter((t) => !params.tabs || params.tabs.includes(t))
+      .map((t) => ({
+        tab: t,
+        days: Object.fromEntries(Object.entries(apps.w2d.get(t)!).filter(([d]) => params.dates.includes(d))),
+      }));
+    return { names, tabs, more: false };
+  }),
 }));
 vi.mock("../src/appsScript", () => apps);
 
@@ -92,6 +116,7 @@ import { danceCustomId, ZELLE_UPLOAD_ID } from "../src/dances/dance";
 import { getDance, getLineup, listSignups, refreshDance } from "../src/dances/danceFlow";
 import { runDancesDaily } from "../src/dances/lineupFlow";
 import { bookingsMorning, runBookingsTick } from "../src/dances/bookingsFlow";
+import { runWhen2danceTick } from "../src/dances/when2danceFlow";
 import type { Env } from "../src/env";
 import type { Interaction } from "../src/discord/types";
 
@@ -218,6 +243,9 @@ beforeEach(() => {
   rest.moves.length = 0;
   apps.tabs = [];
   apps.syncs.length = 0;
+  apps.w2d.clear();
+  apps.w2dReads.length = 0;
+  apps.owners.clear();
 });
 
 describe("/dance setup", () => {
@@ -1216,5 +1244,277 @@ describe("step 3: scheduling and lock", () => {
       await settle();
       expect(panelOf(dance).content).not.toContain("Cost");
     });
+  });
+});
+
+describe("step 5: the automatic when2dance check", () => {
+  /** A tab with every day of Jan and Feb 2099 in its own column, nothing coloured. */
+  function blankTab(): Record<string, { c: number; r: string }> {
+    const days: Record<string, { c: number; r: string }> = {};
+    let c = 2;
+    for (const [m, n] of [[1, 31], [2, 28]] as const) for (let d = 1; d <= n; d++) days[`${m}/${d}`] = { c: c++, r: "" };
+    return days;
+  }
+  const MIMI = "201";
+  const mimi = () => ({ ...member(MIMI), nick: "Mimi Glass" });
+
+  async function switchOn(env: Env & { store: Map<string, string> }) {
+    const { ctx, settle } = makeCtx();
+    await handleDanceCommand(env, command("setup", [{ name: "when2dance_switched_on", type: 5, value: true }], member(DIRECTOR), "anywhere"), ctx);
+    await settle();
+    return rest.originals.at(-1)!.content!;
+  }
+
+  async function view(env: Env, id: string, who = mimi()) {
+    const { ctx, settle } = makeCtx();
+    const res = await body((await routeDanceInteraction(env, press(danceCustomId("signup", id), who as never), ctx))!);
+    await settle();
+    return res;
+  }
+
+  async function tap(env: Env, customId: string, who = mimi(), extra: Partial<Interaction["data"]> = {}) {
+    const { ctx, settle } = makeCtx();
+    const res = await body((await routeDanceInteraction(env, press(customId, who as never, extra), ctx))!);
+    await settle();
+    return res;
+  }
+
+  const dates = async (env: Env & { store: Map<string, string> }, id: string, user = MIMI) => env.store.get(`dance-dates:${id}:${user}`);
+
+  it("changes nothing while switched off", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    apps.w2d.set("Mimi", blankTab());
+    const id = await startDance(env);
+    expect(apps.readWhen2dance).not.toHaveBeenCalled();
+    const v = await view(env, id);
+    expect(JSON.stringify(v.data?.components)).toContain("I've filled in when2dance");
+    expect(JSON.stringify(v.data?.components)).not.toContain("w2dtab");
+    expect(await runWhen2danceTick(env)).toEqual({ skipped: "switched off" });
+  });
+
+  it("ticks a dancer once their tab changes in the dance's dates, not for old highlights", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    const tab = blankTab();
+    tab["1/15"] = { c: tab["1/15"]!.c, r: "4,5,6" }; // filled in long ago
+    apps.w2d.set("Mimi", tab);
+    apps.w2d.set("Mimi Old", blankTab());
+    apps.w2d.set("Carter", blankTab());
+    const report = await switchOn(env);
+    expect(report).toContain("✅ The automatic when2dance check (step 5) is on. Found 3 people's tabs");
+
+    const id = await startDance(env);
+    expect([...env.store.keys()].filter((k) => k.startsWith(`dance-w2d-base:${id}:`))).toHaveLength(3);
+
+    // The bot guesses the tab from their name; they confirm it.
+    const first = await view(env, id);
+    expect(first.data?.content).toContain("Is **Mimi** your tab?");
+    expect(JSON.stringify(first.data?.components)).toContain("Yes, Mimi is my tab");
+    expect(JSON.stringify(first.data?.components)).toContain("Carter");
+    const saved = await tap(env, danceCustomId("w2dyes", id));
+    expect(saved.data?.content).toContain("on your [when2dance](https://docs.google.com/w2d) tab (**Mimi**)");
+    expect(saved.data?.content).toContain("ticks by itself");
+    expect(env.store.get(`w2d-tab:${MIMI}`)).toContain('"Mimi"');
+
+    // Nothing changed: no tick. The old highlight on 1/15 doesn't count.
+    expect(await runWhen2danceTick(env)).toMatchObject({ waiting: 1, ticked: 0 });
+    expect(await dates(env, id)).toBeUndefined();
+
+    // A change outside the dance's dates doesn't count either.
+    tab["1/2"] = { c: tab["1/2"]!.c, r: "7" };
+    expect(await runWhen2danceTick(env)).toMatchObject({ ticked: 0 });
+
+    // A change inside does, and the panel shows it.
+    tab["2/3"] = { c: tab["2/3"]!.c, r: "8,9" };
+    expect(await runWhen2danceTick(env)).toMatchObject({ ticked: 1 });
+    expect(await dates(env, id)).toContain('"by":"bot"');
+    const after = await view(env, id);
+    expect(after.data?.content).toContain("✅ Fill in Jan 10 to Feb 22");
+    expect(JSON.stringify(after.data?.components)).not.toContain("w2dtab");
+
+    // Once ticked, the tab isn't read again for this dance.
+    apps.w2dReads.length = 0;
+    expect(await runWhen2danceTick(env)).toMatchObject({ waiting: 0 });
+    expect(apps.w2dReads.at(-1)?.tabs).toEqual([]);
+  });
+
+  it("starts again without ticking when the sheet rolls over to a new month", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    const tab = blankTab();
+    apps.w2d.set("Mimi", tab);
+    await switchOn(env);
+    const id = await startDance(env);
+    await tap(env, danceCustomId("w2dyes", id));
+    // Every date moves one column left, and its highlights with it.
+    for (const d of Object.keys(tab)) tab[d] = { c: tab[d]!.c - 1, r: d === "2/1" ? "3" : "" };
+    expect(await runWhen2danceTick(env)).toMatchObject({ moved: 1, ticked: 0 });
+    tab["2/2"] = { c: tab["2/2"]!.c, r: "5" };
+    expect(await runWhen2danceTick(env)).toMatchObject({ ticked: 1 });
+  });
+
+  it("lets a dancer pick another tab, press already up to date, or wait for a tab made later", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    apps.w2d.set("Mimi", blankTab());
+    await switchOn(env);
+    const id = await startDance(env);
+
+    // Not my tab → the dropdown; picking a tab nobody has is refused.
+    await tap(env, danceCustomId("w2dyes", id));
+    const choosing = await tap(env, danceCustomId("w2dchange", id));
+    expect(choosing.data?.content).toContain("Which tab is yours?");
+    expect(JSON.stringify(choosing.data?.components)).toContain(danceCustomId("w2dtab", id, "0"));
+    const refused = await tap(env, danceCustomId("w2dtab", id, "0"), mimi(), { values: ["Nobody"] });
+    expect(refused.data?.content).toContain("Couldn't find that tab");
+
+    // A tab made after the dance was posted: the list picks it up at the next
+    // check, and it has no old highlights, so what she filled in counts.
+    apps.w2d.set("Mimi G", blankTab());
+    apps.w2d.get("Mimi G")!["1/20"] = { c: 21, r: "4" };
+    await runWhen2danceTick(env);
+    await tap(env, danceCustomId("w2dtab", id, "0"), mimi(), { values: ["Mimi G"] });
+    expect(env.store.get(`w2d-tab:${MIMI}`)).toContain('"Mimi G"');
+    expect(await runWhen2danceTick(env)).toMatchObject({ ticked: 1 });
+    expect(await dates(env, id)).toBeDefined();
+  });
+
+  it("asks again when a saved tab is renamed, and counts from the first look at a tab missed at posting", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    apps.w2d.set("Mimi", blankTab());
+    await switchOn(env);
+    const id = await startDance(env);
+    const yes = await view(env, id);
+    const yesId = JSON.stringify(yes.data?.components).match(/dance\|w2dyes\|[^"]+/)![0];
+    expect(yesId).toBe(danceCustomId("w2dyes", id, "Mimi"));
+    await tap(env, yesId);
+
+    // Renamed: her saved tab is gone, so she's asked to pick again.
+    apps.w2d.set("Mimi G", apps.w2d.get("Mimi")!);
+    apps.w2d.delete("Mimi");
+    await runWhen2danceTick(env);
+    const again = await view(env, id);
+    expect(again.data?.content).toContain("Your tab **Mimi** isn't on the sheet any more");
+    expect(JSON.stringify(again.data?.components)).toContain("w2dtab");
+
+    // "Mimi G" existed (as Mimi) when the dance was posted but under another
+    // name, so the bot hadn't noted it: changes count from its first look.
+    apps.w2d.get("Mimi G")!["1/12"] = { c: 13, r: "5" };
+    await tap(env, danceCustomId("w2dtab", id, "0"), mimi(), { values: ["Mimi G"] });
+    env.store.set(`dance-w2d-names:${id}`, JSON.stringify(["Mimi G"])); // as if it had been there under this name
+    expect(await runWhen2danceTick(env)).toMatchObject({ baselines: 1, ticked: 0 });
+    apps.w2d.get("Mimi G")!["1/13"] = { c: 14, r: "5" };
+    expect(await runWhen2danceTick(env)).toMatchObject({ ticked: 1 });
+
+    // The panel shows the tick straight away.
+    const panel = [...rest.edits.entries()].filter(([k]) => k.startsWith("leader-thread/")).at(-1)![1].content!;
+    expect(panel).toContain(`<@${MIMI}>: deposit`);
+    expect(panel).not.toContain(`<@${MIMI}>: when2dance`);
+  });
+
+  it("notes a month that appears on the sheet as it is, then counts colouring in it", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    const tab = blankTab();
+    for (const d of Object.keys(tab)) if (d.startsWith("2/")) delete tab[d]; // February isn't on the sheet yet
+    apps.w2d.set("Mimi", tab);
+    await switchOn(env);
+    const id = await startDance(env);
+    await tap(env, danceCustomId("w2dyes", id, "Mimi"));
+    // February appears, with colours carried over: not her doing.
+    for (let d = 1; d <= 28; d++) tab[`2/${d}`] = { c: 40 + d, r: d === 3 ? "9" : "" };
+    expect(await runWhen2danceTick(env)).toMatchObject({ ticked: 0 });
+    tab["2/4"] = { c: 44, r: "6" };
+    expect(await runWhen2danceTick(env)).toMatchObject({ ticked: 1 });
+  });
+
+  it("dancers confirming tabs, editing, pressing and the check in any order: ticks exactly when they should", async () => {
+    const seeds = Number(process.env.FUZZ_SEEDS ?? 30);
+    for (let seed = 1; seed <= seeds; seed++) {
+      let x = seed;
+      const rand = () => ((x = (x * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+      const env = makeEnv();
+      await setUp(env, seed % 2 === 0);
+      const names = { "201": "Ann", "202": "Bo", "203": "Cy" } as Record<string, string>;
+      for (const n of Object.values(names)) apps.w2d.set(n, blankTab());
+      await switchOn(env);
+      const id = await startDance(env);
+      const model = new Map(Object.keys(names).map((d) => [d, { signed: false, tab: false, changed: false, done: false }]));
+      for (let step = 0; step < 25; step++) {
+        const d = Object.keys(names)[Math.floor(rand() * 3)]!;
+        const who = { ...member(d), nick: names[d]! };
+        const m = model.get(d)!;
+        const pick = Math.floor(rand() * 6);
+        if (pick === 0) {
+          await view(env, id, who);
+          m.signed = true;
+        } else if (pick === 1) {
+          await tap(env, danceCustomId("w2dyes", id), who);
+          m.signed = m.tab = true;
+        } else if (pick === 2) {
+          // An edit in the dance's dates: a new row coloured each time, so it always differs.
+          const day = apps.w2d.get(names[d]!)!["1/" + (10 + Math.floor(rand() * 20))]!;
+          day.r = day.r ? `${day.r},${step + 3}` : String(step + 3);
+          m.changed = true;
+        } else if (pick === 3) {
+          // Outside the dates: never counts.
+          const day = apps.w2d.get(names[d]!)!["1/" + (1 + Math.floor(rand() * 8))]!;
+          day.r = day.r ? `${day.r},${step + 3}` : String(step + 3);
+        } else if (pick === 4) {
+          await tap(env, danceCustomId("dates", id), who);
+          m.signed = m.done = true;
+        } else {
+          await runWhen2danceTick(env);
+          for (const mm of model.values()) if (mm.signed && mm.tab && mm.changed) mm.done = true;
+        }
+      }
+      const views = await listSignups(env, id);
+      for (const [d, m] of model) {
+        const v = views.find((y) => y.signup.userId === d);
+        expect(!!v, `seed ${seed} ${d} signed`).toBe(m.signed);
+        if (v) expect(!!v.signup.datesAt, `seed ${seed} ${d} ticked`).toBe(m.done);
+      }
+    }
+  });
+
+  it("works for someone whose name matches no tab, and for a dance with no when2dance", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    apps.w2d.set("Carter", blankTab());
+    await switchOn(env);
+    const id = await startDance(env);
+    const v = await view(env, id, { ...member("202"), nick: "Zed" } as never);
+    expect(v.data?.content).toContain("Which tab is yours?");
+    expect(JSON.stringify(v.data?.components)).not.toContain("w2dyes");
+
+    // No tab yet: Make my tab copies TEMPLATE under her first name and links it.
+    expect(JSON.stringify(v.data?.components)).toContain(danceCustomId("w2dmake", id));
+    const zed = { ...member("202"), nick: "Zed Q" } as never;
+    const made = await tap(env, danceCustomId("w2dmake", id), zed);
+    expect(made.type).toBe(6);
+    expect(apps.createWhen2danceTab).toHaveBeenLastCalledWith(expect.anything(), { spreadsheet: "https://docs.google.com/w2d", names: ["Zed", "Zed Q"], userId: "202" });
+    expect(env.store.get("w2d-tab:202")).toContain('"Zed"');
+    expect(rest.originals.at(-1)!.content).toContain("Made your when2dance tab, **Zed**: [open it](https://docs.google.com/w2d#gid=77)");
+    // Made after posting, so anything she colours in counts.
+    apps.w2d.get("Zed")!["1/15"] = { c: 16, r: "4" };
+    expect(await runWhen2danceTick(env)).toMatchObject({ ticked: 1 });
+    // Someone else whose first name is already a tab gets their whole name; a third Zed with no other name is told.
+    await tap(env, danceCustomId("w2dmake", id), { ...member("203"), nick: "Zed Two" } as never);
+    expect(env.store.get("w2d-tab:203")).toContain('"Zed Two"');
+    await tap(env, danceCustomId("w2dmake", id), { ...member("204"), nick: "zed" } as never);
+    expect(rest.originals.at(-1)!.content).toContain("There are already tabs called **zed**");
+    expect(env.store.get("w2d-tab:204")).toBeUndefined();
+    // Pressing again after a press the bot gave up waiting on gives back the same tab.
+    env.store.delete("w2d-tab:202");
+    await tap(env, danceCustomId("w2dmake", id), zed);
+    expect(rest.originals.at(-1)!.content).toContain("Found the tab made for you, **Zed**");
+    const emoji = await tap(env, danceCustomId("w2dmake", id), { ...member("205"), nick: "🌸" } as never);
+    expect(emoji.data?.content).toContain("can't be used as a tab name");
+
+    const noW2d = await startDance(env, [...NEW.filter((o) => o.name !== "name"), { name: "name", type: 3, value: "Loco" }, { name: "uses_when2dance", type: 5, value: false }]);
+    const v2 = await view(env, noW2d);
+    expect(JSON.stringify(v2.data?.components ?? [])).not.toContain("w2d");
   });
 });

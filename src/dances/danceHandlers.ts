@@ -62,7 +62,12 @@ import {
   saveDraft,
   setupChecklist,
   signUp,
+  putW2dTab,
+  putW2dTabs,
 } from "./danceFlow";
+import { baselineDance, when2danceView } from "./when2danceFlow";
+import { createWhen2danceTab, readWhen2dance } from "../appsScript";
+import { guessTab } from "./when2dance";
 
 const OFF = "The dance tools are switched off.";
 
@@ -170,6 +175,31 @@ export async function handleDanceCommand(
             // Panels show (or drop) the running cost now.
             await redrawCosts(env, on);
           }
+          let w2dLine: { ok: boolean; line: string } | null = null;
+          if (o.has("when2dance_switched_on")) {
+            const on = o.get("when2dance_switched_on") === "true";
+            await env.KV.put("config:features.dance_when2dance", on ? "true" : "false");
+            w2dLine = { ok: true, line: `The automatic when2dance check (step 5) is ${on ? "on" : "off"}.` };
+            if (on) {
+              // Read the tab names now, so a wrong link or a missing Apps Script
+              // update shows up here, and dancers can pick their tab straight away.
+              const url = (await getDanceSettings(env)).when2danceUrl;
+              if (!url) {
+                w2dLine = { ok: false, line: "The automatic when2dance check (step 5) is on, but there's no when2dance link: set when2dance_link." };
+              } else {
+                try {
+                  const read = await readWhen2dance(env, { spreadsheet: url, dates: [], tabs: [] });
+                  if (read.names.length) await putW2dTabs(env, read.names);
+                  w2dLine = {
+                    ok: read.names.length > 0,
+                    line: `The automatic when2dance check (step 5) is on. Found ${read.names.length} people's tabs in when2dance. It checks every 15 minutes, for dances posted from now on (and from its first check for dances already open).`,
+                  };
+                } catch (err) {
+                  w2dLine = { ok: false, line: `The automatic when2dance check (step 5) is on, but reading when2dance failed: ${err instanceof Error ? err.message : String(err)}` };
+                }
+              }
+            }
+          }
           // Read straight back from what was just written: the flag read is
           // cached for a minute.
           const flagOn = o.has("switched_on") ? o.get("switched_on") === "true" : await isEnabled(env, "dances");
@@ -183,6 +213,7 @@ export async function handleDanceCommand(
             ...(lineupOn || o.has("lineup_switched_on") ? [{ ok: true, line: `Picking the lineup (step 2) is ${lineupOn ? "on" : "off"}.` }] : []),
             ...(lockOn || o.has("lock_switched_on") ? [{ ok: true, line: `Locking the lineup (step 3) is ${lockOn ? "on" : "off"}.` }] : []),
             ...(calendarLine ? [calendarLine] : []),
+            ...(w2dLine ? [w2dLine] : []),
             ...(lockOn ? [{ ok: !!settings2.bookingUrl, line: settings2.bookingUrl ? `Booking sheet link: ${settings2.bookingUrl}` : "No booking sheet link yet: set booking_sheet_link so the panel can link it." }] : []),
           ];
           payload = {
@@ -547,6 +578,10 @@ async function handle(
     await claimForPosting(env, dance);
     ctx.waitUntil(
       (async () => {
+        // Step 5: what every when2dance tab looks like now, so old highlights
+        // don't count. Read alongside posting (it never throws), to keep the
+        // whole press inside the time Cloudflare allows.
+        const baseline = baselineDance(env, { ...dance, stage: "signups" });
         let content: string;
         try {
           const { dance: posted, problems } = await publishDance(env, dance);
@@ -564,6 +599,7 @@ async function handle(
           components: [],
           allowed_mentions: { parse: [] },
         });
+        await baseline;
       })(),
     );
     return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: { content: "Posting…", components: [] } });
@@ -578,21 +614,93 @@ async function handle(
     return handleLock(env, interaction, ctx, action as LockAction, dance, who, targetUserId);
   }
   const settings = await getDanceSettings(env);
-  const viewOpts = { now: new Date(), ...(settings.when2danceUrl ? { when2danceUrl: settings.when2danceUrl } : {}) };
+  const baseOpts = { now: new Date(), ...(settings.when2danceUrl ? { when2danceUrl: settings.when2danceUrl } : {}) };
+  // Step 5's part of the view (their tab, the list, a guess), or nothing while it's off.
+  const optsFor = async (choosing = false) => {
+    const w2d = await when2danceView(env, dance, who, choosing);
+    return w2d ? { ...baseOpts, w2d } : baseOpts;
+  };
 
   // Dancer: open their view. A new message, only for them.
   if (action === "signup") {
     const { view, created } = await signUp(env, dance, who);
     if (created) ctx.waitUntil(refreshDance(env, dance, { signup: view.signup }));
-    return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: signupViewPayload(dance, view, viewOpts) });
+    return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: signupViewPayload(dance, view, await optsFor()) });
   }
 
-  // Dancer: tick when2dance. Updates their view in place.
+  // Dancer: tick when2dance ("I've filled in", or with step 5 "already up to date"). Updates their view in place.
   if (action === "dates") {
     if (dance.noWhen2dance) return json(ephemeral("This dance doesn't use when2dance."));
     const view = await markDates(env, dance, who);
     ctx.waitUntil(refreshDance(env, dance, { signup: view.signup }));
-    return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: asEdit(signupViewPayload(dance, view, viewOpts)) });
+    return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: asEdit(signupViewPayload(dance, view, await optsFor())) });
+  }
+
+  // Step 5, dancer: which when2dance tab is theirs. Saved for every dance.
+  if (action === "w2dyes" || action === "w2dtab" || action === "w2dchange" || action === "w2dmake") {
+    if (dance.noWhen2dance) return json(ephemeral("This dance doesn't use when2dance."));
+    const w2d = await when2danceView(env, dance, who);
+    if (!w2d || !w2d.tabs.length) return json(ephemeral("The when2dance check is switched off for now. Use the other button instead."));
+    const { view } = await signUp(env, dance, who);
+    if (action === "w2dmake") {
+      // Their first name, or their whole server name if that's taken (Apps Script decides, under its lock).
+      const clean = (n: string) => n.replace(/[^\p{L}\p{N} .-]/gu, "").replace(/\s+/g, " ").trim().slice(0, 40);
+      const names = [...new Set([clean(who.name.trim().split(/\s+/)[0] ?? ""), clean(who.name)].filter((n) => n))];
+      if (!names.length) return json(ephemeral("Your server name can't be used as a tab name. Ask a director to make your when2dance tab."));
+      ctx.waitUntil(
+        (async () => {
+          let made: Awaited<ReturnType<typeof createWhen2danceTab>>;
+          try {
+            made = await createWhen2danceTab(env, { spreadsheet: settings.when2danceUrl!, names, userId: who.id });
+            if (made.names.length) await putW2dTabs(env, made.names);
+            if (!made.tab) {
+              await followUp(env, interaction.application_id, interaction.token, {
+                content: `There are already tabs called ${names.map((n) => `**${n}**`).join(" and ")}. Pick yours from the list if one is yours, or ask a director to make yours.`,
+                flags: MessageFlags.EPHEMERAL,
+                allowed_mentions: { parse: [] },
+              });
+              return;
+            }
+            await putW2dTab(env, who.id, made.tab);
+          } catch (err) {
+            await followUp(env, interaction.application_id, interaction.token, {
+              content: `Couldn't make your tab: ${err instanceof Error ? err.message : String(err)}`,
+              flags: MessageFlags.EPHEMERAL,
+            }).catch(() => {});
+            return;
+          }
+          // Made and saved: the rest only shows it.
+          try {
+            const tabs = made.names.length ? made.names : [...w2d.tabs, made.tab];
+            const { lost: _l, ...rest } = w2d;
+            await editOriginalResponse(
+              env,
+              interaction.application_id,
+              interaction.token,
+              asEdit(signupViewPayload(dance, view, { ...baseOpts, w2d: { ...rest, tabs, tab: made.tab, guess: null } })),
+            );
+            const link = `${settings.when2danceUrl!.replace(/#.*$/, "")}#gid=${made.gid}`;
+            await followUp(env, interaction.application_id, interaction.token, {
+              content: `${made.made ? "Made your when2dance tab" : "Found the tab made for you"}, **${made.tab}**: [open it](${link}) and colour in the times you're free. Your sign-up ticks itself within about 15 minutes.`,
+              flags: MessageFlags.EPHEMERAL | MessageFlags.SUPPRESS_EMBEDS,
+              allowed_mentions: { parse: [] },
+            });
+          } catch (err) {
+            console.error("when2dance make-tab view failed", err);
+          }
+        })(),
+      );
+      return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+    }
+    if (action === "w2dchange") {
+      return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: asEdit(signupViewPayload(dance, view, await optsFor(true))) });
+    }
+    // "Yes" carries the tab its button named, so a list that changed since can't save another one.
+    const tab = action === "w2dyes" ? (targetUserId ?? guessTab(who.name, w2d.tabs)) : (interaction.data?.values ?? [])[0];
+    if (!tab || !w2d.tabs.includes(tab)) return json(ephemeral("Couldn't find that tab. Press Sign up again and pick it from the list."));
+    await putW2dTab(env, who.id, tab);
+    const { lost: _lost, ...rest } = w2d;
+    return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: asEdit(signupViewPayload(dance, view, { ...baseOpts, w2d: { ...rest, tab, guess: null } })) });
   }
 
   if (action === "zelle") return json(zelleModal(dance));
@@ -611,7 +719,7 @@ async function handle(
       (async () => {
         try {
           const view = await markPaid(env, dance, who, action === "venmo" ? "venmo" : "zelle", screenshot);
-          await editOriginalResponse(env, interaction.application_id, interaction.token, asEdit(signupViewPayload(dance, view, viewOpts)));
+          await editOriginalResponse(env, interaction.application_id, interaction.token, asEdit(signupViewPayload(dance, view, await optsFor())));
           await refreshDance(env, dance, { signup: view.signup });
         } catch (err) {
           // Their sign-up message keeps its buttons; the error comes separately.

@@ -176,6 +176,10 @@ function doPost(e) {
         return reply_({ ok: true, data: readBookings_(params) });
       case "syncDanceCalendar":
         return reply_({ ok: true, data: syncDanceCalendar_(params) });
+      case "readWhen2dance":
+        return reply_({ ok: true, data: readWhen2dance_(params) });
+      case "createWhen2danceTab":
+        return reply_({ ok: true, data: createWhen2danceTab_(params) });
       default:
         return reply_({ ok: false, error: "unknown action: " + body.action });
     }
@@ -751,4 +755,233 @@ function installDanceCalendarTrigger() {
   }
   ScriptApp.newTrigger("danceBookingsTick").timeBased().everyMinutes(15).create();
   console.log("Booking sheet check runs every 15 minutes.");
+}
+
+// ------------------------------------- dance leader tools, step 5: when2dance
+
+/** Tabs that aren't a person's: the instructions, the blank copy, and the leaders' compare tabs. */
+var WHEN2DANCE_SKIP = /^(read ?me|template)$|compar|select/i;
+var WHEN2DANCE_MAX_ROWS = 80;
+/** The Worker gives up after 25 seconds; this stops well before. */
+var WHEN2DANCE_BUDGET_MS = 15000;
+
+/**
+ * The when2dance sheet, for the Worker's check. Each person's tab has one
+ * column per day, headed like "Sun 3/21" on row 2, and one row per half
+ * hour from row 3; free times are coloured in.
+ *
+ * params.dates: the days wanted, as "M/D". params.tabs: which tabs to read
+ * (omit for every tab; [] for just the list of names). For each tab read,
+ * gives each wanted day found on it with its column and the rows that are
+ * coloured. "Coloured" is any fill but white and but the fills the TEMPLATE
+ * tab already has on that row (shaded night hours and the like). Hidden tabs
+ * are left out. Only reads: nothing is changed.
+ *
+ * Stops after about 15 seconds with more: true; tabs not reached are left out.
+ */
+function readWhen2dance_(params) {
+  var started = Date.now();
+  var id = spreadsheetIdFrom_(params.spreadsheet);
+  if (!id) fail_("no when2dance sheet given");
+  var ss = SpreadsheetApp.openById(id);
+  var wanted = {};
+  (params.dates || []).forEach(function (d) {
+    wanted[String(d)] = true;
+  });
+  var only = null;
+  if (params.tabs) {
+    only = {};
+    params.tabs.forEach(function (t) {
+      only[String(t)] = true;
+    });
+  }
+  var names = [];
+  var people = [];
+  var template = null;
+  var sheets = ss.getSheets();
+  for (var i = 0; i < sheets.length; i++) {
+    var name = sheets[i].getName();
+    if (/^template$/i.test(name.trim())) template = sheets[i];
+    if (WHEN2DANCE_SKIP.test(name.trim()) || sheets[i].isSheetHidden()) continue;
+    names.push(name);
+    if (!only || only[name]) people.push(sheets[i]);
+  }
+  var tabs = [];
+  var more = false;
+  if (!people.length || !Object.keys(wanted).length) return { names: names, tabs: tabs, more: more };
+
+  // The template's own fills, row by row: not a person's colouring.
+  var plain = {};
+  if (template && template.getLastColumn() > 1 && template.getLastRow() >= 3) {
+    var tRows = Math.min(template.getLastRow(), WHEN2DANCE_MAX_ROWS) - 2;
+    var tBg = template.getRange(3, 2, tRows, template.getLastColumn() - 1).getBackgrounds();
+    for (var tr = 0; tr < tBg.length; tr++) {
+      plain[tr + 3] = {};
+      for (var tc = 0; tc < tBg[tr].length; tc++) plain[tr + 3][String(tBg[tr][tc]).toLowerCase()] = true;
+    }
+  }
+
+  for (var p = 0; p < people.length; p++) {
+    var sheet = people[p];
+    if (Date.now() - started > WHEN2DANCE_BUDGET_MS) {
+      more = true;
+      break;
+    }
+    var lastCol = sheet.getLastColumn();
+    var lastRow = Math.min(sheet.getLastRow(), WHEN2DANCE_MAX_ROWS);
+    var days = {};
+    if (lastCol >= 2 && lastRow >= 3) {
+      var header = sheet.getRange(2, 1, 1, lastCol).getDisplayValues()[0];
+      var cols = {};
+      var first = 0;
+      var last = 0;
+      for (var c = 0; c < header.length; c++) {
+        var m = String(header[c]).match(/(\d{1,2})\/(\d{1,2})/);
+        if (!m) continue;
+        var label = Number(m[1]) + "/" + Number(m[2]);
+        if (!wanted[label] || cols[label]) continue;
+        cols[label] = c + 1;
+        if (!first || c + 1 < first) first = c + 1;
+        if (c + 1 > last) last = c + 1;
+      }
+      if (first) {
+        var bg = sheet.getRange(3, first, lastRow - 2, last - first + 1).getBackgrounds();
+        Object.keys(cols).forEach(function (label) {
+          var col = cols[label] - first;
+          var rows = [];
+          for (var r = 0; r < bg.length; r++) {
+            var colour = String(bg[r][col] || "").toLowerCase();
+            if (!colour || colour === "#ffffff" || colour === "white") continue;
+            if (plain[r + 3] && plain[r + 3][colour]) continue;
+            rows.push(r + 3);
+          }
+          days[label] = { c: cols[label], r: rows.join(",") };
+        });
+      }
+    }
+    tabs.push({ tab: sheet.getName(), days: days });
+  }
+  return { names: names, tabs: tabs, more: more };
+}
+
+/**
+ * Makes a dancer's when2dance tab: a copy of TEMPLATE named with the first
+ * of params.names no tab has yet (Sheets ignores case), placed among the
+ * people's tabs A to Z, and marked with params.userId. A tab already marked
+ * with that user (made by an earlier press the Worker gave up waiting for)
+ * is given back instead of making another. Also adds them to "Select
+ * People". The only things the bot ever changes in when2dance. Gives back
+ * every person's tab name too.
+ */
+function createWhen2danceTab_(params) {
+  var userId = String(params.userId || "");
+  if (!/^\d{5,25}$/.test(userId)) fail_("no user given");
+  var wanted = (params.names || []).map(function (n) {
+    return String(n || "").trim();
+  }).filter(function (n) {
+    return n && n.length <= 50 && !WHEN2DANCE_SKIP.test(n) && n.charAt(0) !== "'";
+  });
+  if (!wanted.length) fail_("that name can't be a tab");
+  var id = spreadsheetIdFrom_(params.spreadsheet);
+  if (!id) fail_("no when2dance sheet given");
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) fail_("the bot is busy with the sheets right now; press Make my tab again in a minute");
+  try {
+    var ss = SpreadsheetApp.openById(id);
+    var sheets = ss.getSheets();
+    var template = null;
+    var taken = {};
+    for (var i = 0; i < sheets.length; i++) {
+      var sh = sheets[i];
+      if (/^template$/i.test(sh.getName().trim())) template = sh;
+      taken[sh.getName().toLowerCase()] = true;
+      var marks = sh.getDeveloperMetadata();
+      for (var k = 0; k < marks.length; k++) {
+        if (marks[k].getKey() === "w2dOwner" && marks[k].getValue() === userId) {
+          addToSelectPeople_(ss, sh.getName());
+          return { tab: sh.getName(), gid: sh.getSheetId(), made: false, names: when2danceNames_(ss) };
+        }
+      }
+    }
+    if (!template) fail_("when2dance has no TEMPLATE tab to copy");
+    var name = null;
+    for (var w = 0; w < wanted.length; w++) {
+      if (!taken[wanted[w].toLowerCase()]) {
+        name = wanted[w];
+        break;
+      }
+    }
+    if (!name) return { tab: null, gid: 0, made: false, names: when2danceNames_(ss) };
+    var sheet = template.copyTo(ss);
+    try {
+      sheet.setName(name);
+      sheet.showSheet();
+      sheet.addDeveloperMetadata("w2dOwner", userId);
+      // A to Z among the people's tabs: before the first one that sorts after
+      // it, or else just after the last person (before Comparing Schedules
+      // and Select People).
+      var all = ss.getSheets();
+      var position = 0;
+      var lastPerson = -1;
+      for (var j = 0; j < all.length; j++) {
+        var other = all[j];
+        if (other.getSheetId() === sheet.getSheetId() || other.isSheetHidden() || WHEN2DANCE_SKIP.test(other.getName().trim())) continue;
+        lastPerson = j;
+        if (!position && other.getName().toLowerCase() > name.toLowerCase()) position = j + 1;
+      }
+      if (!position && lastPerson >= 0) position = lastPerson + 2;
+      if (position) {
+        ss.setActiveSheet(sheet);
+        ss.moveActiveSheet(position);
+      }
+    } catch (err) {
+      ss.deleteSheet(sheet);
+      throw err;
+    }
+    addToSelectPeople_(ss, name);
+    return { tab: name, gid: sheet.getSheetId(), made: true, names: when2danceNames_(ss) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Every person's tab, as readWhen2dance_ lists them. */
+function when2danceNames_(ss) {
+  return ss.getSheets().filter(function (sh) {
+    return !WHEN2DANCE_SKIP.test(sh.getName().trim()) && !sh.isSheetHidden();
+  }).map(function (sh) {
+    return sh.getName();
+  });
+}
+
+/**
+ * Adds a name to the "Select People" tab, A to Z: a checkbox in column A and
+ * the name in column B. Only columns A and B move down, so the Compare
+ * Schedules controls beside them stay where they are. Best-effort: the tab
+ * is already made, so a problem here is only logged.
+ */
+function addToSelectPeople_(ss, name) {
+  try {
+    var sheet = null;
+    var sheets = ss.getSheets();
+    for (var i = 0; i < sheets.length; i++) if (/^select people$/i.test(sheets[i].getName().trim())) sheet = sheets[i];
+    if (!sheet) return;
+    var last = Math.max(sheet.getLastRow(), 1);
+    var names = sheet.getRange(1, 2, last, 1).getDisplayValues();
+    var end = 0;
+    while (end < names.length && String(names[end][0]).trim() !== "") end++;
+    for (var r = 0; r < end; r++) if (String(names[r][0]).trim().toLowerCase() === name.toLowerCase()) return;
+    var row = end + 1;
+    for (var k = 0; k < end; k++) {
+      if (String(names[k][0]).trim().toLowerCase() > name.toLowerCase()) {
+        row = k + 1;
+        break;
+      }
+    }
+    if (row <= end) sheet.getRange(row, 1, 1, 2).insertCells(SpreadsheetApp.Dimension.ROWS);
+    sheet.getRange(row, 1).insertCheckboxes().setValue(false);
+    sheet.getRange(row, 2).setValue(name);
+  } catch (err) {
+    console.error("couldn't add " + name + " to Select People: " + err);
+  }
 }

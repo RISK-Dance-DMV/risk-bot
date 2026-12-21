@@ -230,3 +230,38 @@ export function syncDanceCalendar(
 ): Promise<CalendarSyncResult> {
   return call<CalendarSyncResult>(env, "syncDanceCalendar", params);
 }
+
+// ------------------------------------------- dance leader tools, step 5
+
+export interface When2danceRead {
+  /** Every person's tab (not READ ME, TEMPLATE or the compare tabs). */
+  names: string[];
+  tabs: { tab: string; days: Record<string, { c: number; r: string }> }[];
+  /** True when it stopped early to stay inside the time limit: the tabs not reached are left out. */
+  more: boolean;
+}
+
+/**
+ * The when2dance sheet: for each tab asked for (all of them if `tabs` is
+ * left out, none if it's []), each of `dates` ("M/D") found on it, with its
+ * column and which rows are coloured in. Only reads.
+ */
+export function readWhen2dance(
+  env: Env,
+  params: { spreadsheet: string; dates: string[]; tabs?: string[] },
+): Promise<When2danceRead> {
+  return call<When2danceRead>(env, "readWhen2dance", params);
+}
+
+/**
+ * Makes a dancer's when2dance tab from TEMPLATE, named with the first of
+ * `names` that's free, and marked as theirs. If an earlier press already made
+ * them one, gives that back (made: false). tab is null when every name is
+ * taken. names: every person's tab, after.
+ */
+export function createWhen2danceTab(
+  env: Env,
+  params: { spreadsheet: string; names: string[]; userId: string },
+): Promise<{ tab: string | null; gid: number; made: boolean; names: string[] }> {
+  return call(env, "createWhen2danceTab", params);
+}

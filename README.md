@@ -414,6 +414,33 @@ automatic when2dance and Venmo checks, money) build on it.
   bot can't read, its post waits. A sheet that reads as empty changes
   nothing. Lock nudges start on the first booked rehearsal. "Today" is the
   crew's date (`config:timezone`).
+- **Automatic when2dance check (build step 5)**, behind
+  `config:features.dance_when2dance` (`/dance setup when2dance_switched_on`;
+  needs `when2dance_link`). when2dance has one tab per person, a column per
+  day ("Sun 3/21" on row 2) and a row per half hour; free times are coloured
+  in. When a dance is posted the bot notes what every tab looks like for the
+  dance's dates (`dance-w2d-base:<id>:<tab>`, via Apps Script
+  `readWhen2dance`), so old highlights don't count. A dancer says which tab is
+  theirs once, at Sign up ("Is **Mimi** your tab?", guessed from their server
+  name, or a dropdown of every tab), kept in `w2d-tab:<user>` for every dance;
+  "Not my tab" changes it. The Cloudflare 15-minute timer reads the tabs of
+  dancers still waiting and ticks `dance-dates:<id>:<user>` once something in
+  the dance's dates changed. Fills the TEMPLATE tab already has on a row
+  (shading) don't count as coloured, and hidden tabs are left out. A date
+  that moved column (the sheet rolling over a month) starts again from what's
+  there instead of ticking; dates that newly appear are noted as they are. A
+  tab made after the dance was posted (`dance-w2d-names:<id>`) counts from
+  blank; one that was there but missed at posting counts from the bot's first
+  look. A saved tab that's renamed or deleted makes Sign up ask again.
+  **Make my tab** copies TEMPLATE under the dancer's first name (or whole
+  server name if that's taken), places it A to Z, marks it with their
+  Discord id (a second press gives the same tab back), saves it as theirs and
+  links it, and adds them A to Z to "Select People" (a checkbox in column A,
+  the name in column B; only those two columns move down). Apps Script
+  `createWhen2danceTab` is the only write to when2dance. "My
+  when2dance is already up to date" ticks it by hand. The list of tab names
+  (`w2d-tabs`) is re-read every 15 minutes while any sign-ups are open. Off,
+  dancers tick it themselves as in step 1.
 - `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the
   Artistic Director(s), the when2dance link and test mode, and checks the
   channels. Test mode names new dances `test-…`, sends sign-ups to

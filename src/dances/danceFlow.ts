@@ -12,6 +12,16 @@
  *   dance-paid:<id>:<user>       "I paid by Zelle/Venmo". Only that dancer writes it.
  *   dance-receipt:<id>:<user>    a director confirming the money. Only directors write it.
  *
+ * Step 5 (when2dance) adds:
+ *   w2d-tab:<user>               which when2dance tab is theirs. Only that dancer writes it.
+ *   w2d-tabs                     every tab's name, as last read. The 15-minute check rewrites it from the sheet;
+ *                                setup and "Make my tab" add to it in between (a lost write heals at the next check).
+ *   dance-w2d-base:<id>:<tab>    what a tab looked like for the dance's dates. Only the bot writes it.
+ *   dance-w2d-names:<id>         the tabs that existed when the dance was posted. Written once, at posting.
+ * and the 15-minute check writes dance-dates:<id>:<user> for a dancer whose
+ * tab changed. That's the same "done" the dancer's own press writes, so the
+ * two can't undo each other.
+ *
  * Dates and payment are separate keys so a quick "dates" then "Venmo" can't
  * have the second write erase the first. KV also refuses more than about one
  * write a second to a key, so writes retry once after a pause.
@@ -53,6 +63,7 @@ import {
 import type { BookingSnapshot, Rehearsal } from "./bookings";
 import { emptyLineup, type DanceJobMarks, type LineupRecord } from "./lineup";
 import { castFromLineup, type CastRecord } from "./lock";
+import type { Baseline } from "./when2dance";
 
 /* -------------------------------------------------------------------------- */
 /* Settings                                                                    */
@@ -397,6 +408,54 @@ export async function putJobMarks(env: Env, danceId: string, marks: DanceJobMark
   await put(env, jobMarksKey(danceId), JSON.stringify(marks));
 }
 
+/* ------------------------------------------------- step 5: when2dance */
+
+const w2dTabKey = (user: string) => `w2d-tab:${user}`;
+const W2D_TABS = "w2d-tabs";
+const w2dBaseKey = (id: string, tab: string) => `dance-w2d-base:${id}:${encodeURIComponent(tab).slice(0, 300)}`;
+
+export async function getW2dTab(env: Env, userId: string): Promise<string | null> {
+  const got = (await env.KV.get(w2dTabKey(userId), "json")) as { tab: string } | null;
+  return got?.tab ?? null;
+}
+
+export async function putW2dTab(env: Env, userId: string, tab: string, now = new Date()): Promise<void> {
+  await put(env, w2dTabKey(userId), JSON.stringify({ tab, at: now.toISOString() }));
+}
+
+export async function getW2dTabs(env: Env): Promise<{ tabs: string[]; at: string } | null> {
+  return (await env.KV.get(W2D_TABS, "json")) as { tabs: string[]; at: string } | null;
+}
+
+export async function putW2dTabs(env: Env, tabs: string[], now = new Date()): Promise<void> {
+  await put(env, W2D_TABS, JSON.stringify({ tabs, at: now.toISOString() }));
+}
+
+export async function getW2dBaseline(env: Env, danceId: string, tab: string): Promise<Baseline | null> {
+  return (await env.KV.get(w2dBaseKey(danceId, tab), "json")) as Baseline | null;
+}
+
+export async function putW2dBaseline(env: Env, danceId: string, tab: string, base: Baseline): Promise<void> {
+  // Gone a while after the dance is: a baseline is only read while sign-ups run.
+  await put(env, w2dBaseKey(danceId, tab), JSON.stringify(base), { expirationTtl: 200 * 24 * 60 * 60 });
+}
+
+const w2dNamesKey = (id: string) => `dance-w2d-names:${id}`;
+
+/** The tabs that existed when the dance was posted, so a tab made later is known to be new. */
+export async function getW2dPostedNames(env: Env, danceId: string): Promise<string[] | null> {
+  return (await env.KV.get(w2dNamesKey(danceId), "json")) as string[] | null;
+}
+
+export async function putW2dPostedNames(env: Env, danceId: string, names: string[]): Promise<void> {
+  await put(env, w2dNamesKey(danceId), JSON.stringify(names), { expirationTtl: 200 * 24 * 60 * 60 });
+}
+
+/** The 15-minute check saw their tab change: the same "done" as their own press. */
+export async function markDatesByBot(env: Env, danceId: string, userId: string, now = new Date()): Promise<void> {
+  await put(env, datesKey(danceId, userId), JSON.stringify({ at: now.toISOString(), by: "bot" }));
+}
+
 /** Every posted dance, for the morning job. */
 export async function listDances(env: Env): Promise<DanceRecord[]> {
   const out: DanceRecord[] = [];
@@ -506,15 +565,16 @@ async function listKeys(env: Env, prefix: string): Promise<string[]> {
 export async function listSignups(
   env: Env,
   danceId: string,
-  fresh: { signup?: SignupRecord; receipt?: ReceiptRecord } = {},
+  fresh: { signup?: SignupRecord; receipt?: ReceiptRecord; signups?: SignupRecord[] } = {},
 ): Promise<SignupView[]> {
   const ids = new Set<string>();
   for (const key of await listKeys(env, signupPrefix(danceId))) ids.add(key.slice(signupPrefix(danceId).length));
-  if (fresh.signup) ids.add(fresh.signup.userId);
+  const freshSignups = new Map((fresh.signups ?? []).map((s) => [s.userId, s]));
+  if (fresh.signup) freshSignups.set(fresh.signup.userId, fresh.signup);
+  for (const id of freshSignups.keys()) ids.add(id);
   const views = await Promise.all(
     [...ids].map(async (userId) => {
-      const signup =
-        fresh.signup?.userId === userId ? fresh.signup : await getSignup(env, danceId, userId);
+      const signup = freshSignups.get(userId) ?? (await getSignup(env, danceId, userId));
       if (!signup) return null;
       const receipt =
         fresh.receipt?.userId === userId ? fresh.receipt : await getReceipt(env, danceId, userId);
@@ -754,6 +814,8 @@ export async function refreshDance(
   dance: DanceRecord,
   fresh: {
     signup?: SignupRecord;
+    /** Several just-written sign-ups at once (step 5's check ticks a few in one go). */
+    signups?: SignupRecord[];
     receipt?: ReceiptRecord;
     lineup?: LineupRecord;
     lineupOn?: boolean;
