@@ -131,9 +131,7 @@ const NEW = [
   { name: "deadline", type: 3, value: "2099-01-09" },
   { name: "starts", type: 3, value: "2099-01-10" },
   { name: "ends", type: 3, value: "2099-02-22" },
-  { name: "paying_dancers", type: 4, value: 8 },
   { name: "deposit", type: 4, value: 25 },
-  { name: "artist", type: 3, value: "SNSD" },
 ];
 
 async function setUp(env: Env, test = true) {
@@ -237,7 +235,7 @@ describe("/dance new", () => {
     expect(rest.threadMembers.sort()).toEqual([LEADER, AD].sort());
     expect(rest.pins).toEqual([dance.panel!.messageId]);
     const signup = rest.posts.find((p) => p.channel === "test-dance-coordination")!;
-    expect(signup.payload.content).toContain("test-Genie (SNSD)** sign-ups are open");
+    expect(signup.payload.content).toContain("test-Genie** sign-ups are open");
     // A test dance lists who reacted without pinging them.
     const tag = rest.posts.find((p) => p.channel === "signup-thread")!;
     expect(tag.payload.content).toContain("<@301> <@302> <@303>");

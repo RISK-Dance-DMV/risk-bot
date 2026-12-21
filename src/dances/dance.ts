@@ -25,12 +25,12 @@ export const ZELLE_HANDLE = "571-271-2663";
 
 /** The deposit a leader may ask for, per dancer, in dollars. 0 is "no deposit". */
 export const DEPOSIT_MAX = 35;
-export const CAST_MAX = 40;
 
 export interface DanceRecord {
   id: string;
   /** As people say it: "Genie". A test dance's name starts with "test-". */
   name: string;
+  /** Older records only. */
   artist?: string;
   /** Older records only: /dance new no longer asks. */
   subunit?: string;
@@ -46,7 +46,7 @@ export interface DanceRecord {
   deadline: string;
   startsOn: string;
   endsOn: string;
-  /** How many dancers split the studio costs, if the leader said. */
+  /** Older records only: how many dancers split the studio costs. */
   castSize?: number;
   /** Dollars per dancer; 0 means free studios only. */
   deposit: number;
@@ -94,12 +94,10 @@ export interface SignupView {
 
 export interface NewDanceInput {
   name: string;
-  artist?: string;
   dumpUrl?: string;
   deadline: string;
   starts: string;
   ends: string;
-  castSize?: number;
   deposit: number;
   coLeaderIds: string[];
   supportingLeaderId?: string;
@@ -150,9 +148,6 @@ export function checkNewDance(
   }
   if (input.supportingLeaderId === opts.leaderId || input.coLeaderIds.includes(opts.leaderId)) {
     return { ok: false, reason: "You're already the leader, so leave yourself out of the co-leaders." };
-  }
-  if (input.castSize !== undefined && (!Number.isInteger(input.castSize) || input.castSize < 1 || input.castSize > CAST_MAX)) {
-    return { ok: false, reason: `How many dancers split costs should be 1 to ${CAST_MAX}.` };
   }
   if (!Number.isInteger(input.deposit) || input.deposit < 0 || input.deposit > DEPOSIT_MAX) {
     return {
@@ -206,15 +201,24 @@ export function practicesCovered(deposit: number, castSize: number): { low: numb
   return { low, high };
 }
 
+function practiceRange(low: number, high: number): string {
+  if (high === 0) return "less than one practice";
+  return low === high ? `about ${low} practice${low === 1 ? "" : "s"}` : `about ${low} to ${high} practices`;
+}
+
 export function depositLine(dance: Pick<DanceRecord, "deposit" | "castSize">): string {
   if (dance.deposit === 0) return "No deposit (free studios only).";
   if (!dance.castSize) {
-    return `$${dance.deposit} per dancer. Add paying_dancers to see roughly how many practices that covers.`;
+    // /dance new doesn't ask how many will pay, so show the usual sizes.
+    const rough = [6, 8, 10].map((n) => {
+      const { low, high } = practicesCovered(dance.deposit, n);
+      return `${n} dancers: $${dance.deposit * n}, ${practiceRange(low, high)}`;
+    });
+    return `$${dance.deposit} per dancer covers roughly (a practice is 2.5 hours at $24 to $58 an hour): ${rough.join("; ")}.`;
   }
   const { low, high } = practicesCovered(dance.deposit, dance.castSize);
   const total = dance.deposit * dance.castSize;
-  const range =
-    high === 0 ? "less than one practice" : low === high ? `about ${low} practice${low === 1 ? "" : "s"}` : `about ${low} to ${high} practices`;
+  const range = practiceRange(low, high);
   return `$${dance.deposit} per dancer × ${dance.castSize} = $${total}, which covers ${range} (a practice is 2.5 hours at $24 to $58 an hour).`;
 }
 

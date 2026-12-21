@@ -30,7 +30,6 @@ const input = (over: Partial<NewDanceInput> = {}): NewDanceInput => ({
   deadline: "Jan 9",
   starts: "Jan 10",
   ends: "Feb 22",
-  castSize: 8,
   deposit: 25,
   coLeaderIds: [],
   ...over,
@@ -105,9 +104,9 @@ describe("/dance new checks", () => {
 });
 
 describe("only name, dates and deposit are required", () => {
-  it("works without a dump link or paying dancers", () => {
-    expect(checkNewDance(input({ dumpUrl: undefined, castSize: undefined }), opts, TODAY).ok).toBe(true);
-    expect(depositLine({ deposit: 25 })).toContain("Add paying_dancers");
+  it("works without a dump link", () => {
+    expect(checkNewDance(input({ dumpUrl: undefined }), opts, TODAY).ok).toBe(true);
+    expect(depositLine({ deposit: 25 })).toContain("8 dancers: $200, about 1 to 3 practices");
     expect(depositLine({ deposit: 25, castSize: 8 })).toContain("about 1 to 3 practices");
   });
 
