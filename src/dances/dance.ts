@@ -7,7 +7,7 @@
  * AD with a pinned panel, and posts the sign-up message in #dance-coordination.
  * Dancers press Sign up to see what's left: fill in when2dance, and pay the
  * deposit. Zelle and Venmo payments are confirmed by a director in the private
- * #member-deposits channel.
+ * #member-deposits channel, in the community server.
  *
  * Until build steps 5 and 6 land, the when2dance and Venmo ticks are the
  * dancer saying so (a button), not the bot checking.

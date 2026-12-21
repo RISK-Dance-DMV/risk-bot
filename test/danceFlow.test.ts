@@ -38,9 +38,8 @@ const rest = vi.hoisted(() => {
     addThreadMember: vi.fn(async (_e: unknown, _t: string, id: string) => void rest.threadMembers.push(id)),
     pinMessage: vi.fn(async (_e: unknown, _c: string, id: string) => void rest.pins.push(id)),
     reactors: vi.fn(async (_e: unknown, _c: string, _m: string, emoji: string) => (emoji === "🔥" ? ["301", "302"] : ["302", "303"])),
-    listGuildChannels: vi.fn(async () => [
+    listGuildChannels: vi.fn(async (_e: unknown, guild: string) => guild === "community" ? [{ id: "9", name: "💰member-deposits", type: 0 }] : [
       { id: "1", name: "🤖dance-leader-bot", type: 0 },
-      { id: "2", name: "member-deposits💰", type: 0 },
       { id: "3", name: "test・dance・coordination", type: 0 },
       { id: "4", name: "✅ Confirming・Dances", type: 4 },
     ]),
@@ -83,6 +82,8 @@ function makeEnv() {
       }),
     },
     GUILD_DANCE_ID: "g",
+    GUILD_COMMUNITY_ID: "community",
+    GUILD_COMMUNITY_NAME: "RISK Community",
     CH_DANCE_LEADER_BOT: "dance-leader-bot",
     CH_MEMBER_DEPOSITS: "member-deposits",
     CH_DANCE_COORDINATION: "dance-coordination",
@@ -187,7 +188,7 @@ describe("/dance setup", () => {
     const report = rest.originals.at(-1)!.content!;
     expect(report).toContain("🧪 Test mode is on");
     expect(report).toContain("✅ #dance-leader-bot found (#🤖dance-leader-bot).");
-    expect(report).toContain("✅ #member-deposits found (#member-deposits💰).");
+    expect(report).toContain("✅ #member-deposits found in RISK Community (#💰member-deposits).");
     expect(report).toContain("✅ #test-dance-coordination found (#test・dance・coordination).");
     expect(report).toContain("⚠️ Categories not found: Confirmed Dances");
     expect(report).not.toMatch(/not found: Confirming/);
@@ -314,6 +315,8 @@ describe("sign-ups and deposits", () => {
     );
     await settle();
     expect(rest.files).toEqual(["https://cdn/z.png"]);
+    // #member-deposits is in the community server.
+    expect(rest.resolveChannelId).toHaveBeenCalledWith(expect.anything(), "community", "member-deposits");
     const check = rest.posts.find((p) => p.channel === "ch-member-deposits")!;
     expect(check.payload.content).toContain("paid the **$25** deposit for **test-Genie** by Zelle");
 
@@ -362,6 +365,7 @@ describe("sign-ups and deposits", () => {
         } else if (pick === 2) {
           await routeDanceInteraction(env, press(danceCustomId("venmo", id), member(d)), ctx);
           e.signed = true;
+          // Venmo claims go to #member-deposits in the community server.
           if (!e.received) e.paid = true;
         } else {
           await routeDanceInteraction(env, press(danceCustomId("recv", id, d), member(DIRECTOR)), ctx);
