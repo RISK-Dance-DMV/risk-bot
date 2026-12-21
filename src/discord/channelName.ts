@@ -6,7 +6,8 @@
  * `🎭┃audition-review` — and change the decoration later. An exact match would
  * break on that, and because alertDirectors deliberately swallows resolution
  * errors (an alert that throws hides the failure it was reporting), the break
- * would be quiet. So leading and trailing decoration is ignored.
+ * would be quiet. So leading and trailing decoration is ignored, and, only
+ * when nothing closer matches, decoration in the middle too ("Confirming・Dances").
  */
 
 export interface ChannelLike {

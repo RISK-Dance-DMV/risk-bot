@@ -98,11 +98,6 @@ export async function handleDanceCommand(
       (async () => {
         let payload: MessagePayload;
         try {
-          // The same switch as `config:features.dances` in Cloudflare, so a
-          // director can flip it from Discord.
-          if (o.has("switched_on")) {
-            await env.KV.put("config:features.dances", o.get("switched_on") === "true" ? "true" : "false");
-          }
           await saveDanceSettings(env, {
             ...(o.has("test_mode") ? { test: o.get("test_mode") === "true" } : {}),
             ...(o.get("dance_leader_role") ? { danceLeaderRoleId: o.get("dance_leader_role")! } : {}),
@@ -110,6 +105,12 @@ export async function handleDanceCommand(
             ...(adIds.length ? { adIds } : {}),
             ...(link ? { when2danceUrl: link } : {}),
           });
+          // The same switch as `config:features.dances` in Cloudflare, so a
+          // director can flip it from Discord. Saved last, so a failed save
+          // above leaves it as it was.
+          if (o.has("switched_on")) {
+            await env.KV.put("config:features.dances", o.get("switched_on") === "true" ? "true" : "false");
+          }
           // Read straight back from what was just written: the flag read is
           // cached for a minute.
           const flagOn = o.has("switched_on") ? o.get("switched_on") === "true" : await isEnabled(env, "dances");

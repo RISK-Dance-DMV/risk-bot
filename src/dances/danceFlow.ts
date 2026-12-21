@@ -134,7 +134,7 @@ export async function setupChecklist(
     {
       ok: flagOn,
       line: flagOn
-        ? "Dance tools are switched on (`config:features.dances`)."
+        ? "Dance tools are switched on (`config:features.dances`). A change takes up to a minute to reach everyone."
         : "Dance tools are switched off. Run `/dance setup switched_on: True` to turn them on.",
     },
     {
@@ -172,7 +172,7 @@ export async function setupChecklist(
   try {
     const all = await listGuildChannels(env, env.GUILD_DANCE_ID);
     const categories = all.filter((c) => c.type === 4);
-    const channels = all.filter((c) => c.type !== 4);
+    const channels = all.filter((c) => c.type === 0 || c.type === 5);
     // The same matching the bot uses when it posts, so "found" here means it works.
     for (const name of [env.CH_DANCE_LEADER_BOT, env.CH_MEMBER_DEPOSITS, signupChannel(env, settings)]) {
       const match = matchChannel(channels, name);
