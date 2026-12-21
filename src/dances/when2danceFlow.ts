@@ -12,23 +12,27 @@
  */
 import { readWhen2dance, type When2danceRead } from "../appsScript";
 import { isEnabled } from "../config/flags";
+import { getTimeZone } from "../config/settings";
 import type { Env } from "../env";
-import type { DanceRecord } from "./dance";
+import { localToday } from "./bookings";
+import type { DanceRecord, SignupRecord } from "./dance";
 import {
   getCast,
   getDanceSettings,
   getW2dBaseline,
+  getW2dPostedNames,
   getW2dTab,
   getW2dTabs,
   listDances,
   listSignups,
   markDatesByBot,
   putW2dBaseline,
+  putW2dPostedNames,
   putW2dTabs,
   refreshDance,
 } from "./danceFlow";
 import { isClosed } from "./lock";
-import { baselineFrom, compare, guessTab, rangeLabels, type When2danceView } from "./when2dance";
+import { baselineFrom, compare, guessTab, rangeLabels, withNewDates, type When2danceView } from "./when2dance";
 
 /** Whether step 5 runs for this dance: switched on, a sheet link set, and the dance uses when2dance. */
 export async function checksWhen2dance(env: Env, dance: Pick<DanceRecord, "noWhen2dance">): Promise<string | null> {
@@ -45,26 +49,56 @@ export async function when2danceView(
   choosing = false,
 ): Promise<When2danceView | undefined> {
   if (!(await checksWhen2dance(env, dance))) return undefined;
-  const [tab, list] = await Promise.all([getW2dTab(env, who.id), getW2dTabs(env)]);
+  const [saved, list] = await Promise.all([getW2dTab(env, who.id), getW2dTabs(env)]);
   const tabs = list?.tabs ?? [];
-  return { tab, tabs, guess: tab ? null : guessTab(who.name, tabs), ...(choosing ? { choosing } : {}) };
+  // A saved tab that's gone (renamed or deleted) would never be checked: they pick again.
+  const lost = saved && tabs.length && !tabs.includes(saved) ? saved : null;
+  const tab = lost ? null : saved;
+  return {
+    tab,
+    tabs,
+    guess: tab ? null : guessTab(who.name, tabs),
+    ...(choosing ? { choosing } : {}),
+    ...(lost ? { lost } : {}),
+  };
+}
+
+/** Keeps the list of tab names, writing only when it changed. */
+async function saveNames(env: Env, names: string[], now: Date): Promise<void> {
+  if (!names.length) return;
+  const had = await getW2dTabs(env);
+  if (had && had.tabs.length === names.length && had.tabs.every((t, i) => t === names[i])) return;
+  await putW2dTabs(env, names, now);
 }
 
 /**
- * Notes what every tab looks like for the dance's dates. Best-effort: if the
- * sheet can't be read now, the 15-minute check notes each dancer's tab the
- * first time it reads it.
+ * Notes what every tab looks like for the dance's dates, and which tabs there
+ * are, so a tab made later is known to be new. Best-effort: a tab not noted
+ * here (the read failed or ran out of time) is noted by the 15-minute check
+ * the first time it reads it, and changes count from then.
+ *
+ * Runs alongside posting, so it's given the dance as it will be posted.
  */
 export async function baselineDance(env: Env, dance: DanceRecord, now = new Date()): Promise<void> {
-  const url = await checksWhen2dance(env, dance);
-  if (!url) return;
-  const labels = rangeLabels(dance.startsOn, dance.endsOn);
   try {
-    const read = await readWhen2dance(env, { spreadsheet: url, dates: labels });
-    if (read.names.length) await putW2dTabs(env, read.names, now);
-    for (const t of read.tabs) {
-      if (await getW2dBaseline(env, dance.id, t.tab)) continue;
-      await putW2dBaseline(env, dance.id, t.tab, baselineFrom(t, labels, now));
+    const url = await checksWhen2dance(env, dance);
+    if (!url) return;
+    const labels = rangeLabels(dance.startsOn, dance.endsOn);
+    let read = await readWhen2dance(env, { spreadsheet: url, dates: labels });
+    await putW2dPostedNames(env, dance.id, read.names);
+    await saveNames(env, read.names, now);
+    const done = new Set<string>();
+    for (let round = 0; ; round++) {
+      await Promise.all(
+        read.tabs.map(async (t) => {
+          done.add(t.tab);
+          if (await getW2dBaseline(env, dance.id, t.tab)) return;
+          await putW2dBaseline(env, dance.id, t.tab, baselineFrom(t, labels, now));
+        }),
+      );
+      const left = read.names.filter((n) => !done.has(n));
+      if (!read.more || !left.length || round >= 1) break;
+      read = await readWhen2dance(env, { spreadsheet: url, dates: labels, tabs: left });
     }
   } catch (err) {
     console.error("when2dance baseline failed", dance.id, err);
@@ -100,52 +134,66 @@ export async function runWhen2danceTick(env: Env, now = new Date()): Promise<Tic
   if (!(await isEnabled(env, "dances")) || !(await isEnabled(env, "dance_when2dance"))) return { skipped: "switched off" };
   const url = (await getDanceSettings(env)).when2danceUrl;
   if (!url) return { skipped: "no when2dance link" };
-  const today = now.toISOString().slice(0, 10);
+  const today = localToday(now, await getTimeZone(env)).toISOString().slice(0, 10);
   const dances = await openDances(env, today);
+  // No sign-ups open: nothing to read.
+  if (dances.length === 0) return { dances: 0, waiting: 0 };
 
   // Who's waiting, and on which tab.
-  const waiting: { dance: DanceRecord; userId: string; tab: string; labels: string[] }[] = [];
+  const waiting: { dance: DanceRecord; signup: SignupRecord; tab: string; labels: string[] }[] = [];
   for (const dance of dances) {
     const labels = rangeLabels(dance.startsOn, dance.endsOn);
     for (const v of await listSignups(env, dance.id)) {
       if (v.signup.datesAt) continue;
       const tab = await getW2dTab(env, v.signup.userId);
-      if (tab) waiting.push({ dance, userId: v.signup.userId, tab, labels });
+      if (tab) waiting.push({ dance, signup: v.signup, tab, labels });
     }
   }
 
-  // No sign-ups open: nothing to read. Otherwise the list of tabs is read even
-  // with nobody waiting, so a tab someone just made shows up in their list.
-  if (dances.length === 0) return { dances: 0, waiting: 0 };
-
+  // The list of tabs is read even with nobody waiting, so a tab someone just
+  // made shows up in their list.
   const tabs = [...new Set(waiting.map((w) => w.tab))];
   const dates = [...new Set(waiting.flatMap((w) => w.labels))];
   const read: When2danceRead = await readWhen2dance(env, { spreadsheet: url, dates, tabs });
-  if (read.names.length) await putW2dTabs(env, read.names, now);
+  await saveNames(env, read.names, now);
   const byTab = new Map(read.tabs.map((t) => [t.tab, t]));
 
   const out = { dances: dances.length, waiting: waiting.length, ticked: 0, baselines: 0, moved: 0, more: read.more };
-  const touched = new Map<string, DanceRecord>();
+  const ticked = new Map<string, { dance: DanceRecord; signups: SignupRecord[] }>();
+  const postedNames = new Map<string, string[] | null>();
   for (const w of waiting) {
     const tab = byTab.get(w.tab);
-    if (!tab) continue; // not reached this time, or the tab was renamed
-    const base = await getW2dBaseline(env, w.dance.id, w.tab);
+    if (!tab) continue; // not reached this time, or the tab was renamed (their view asks them to pick again)
+    let base = await getW2dBaseline(env, w.dance.id, w.tab);
     if (!base) {
-      // A tab the bot hadn't seen for this dance (new, or the first read failed): changes count from now.
-      await putW2dBaseline(env, w.dance.id, w.tab, baselineFrom(tab, w.labels, now));
-      out.baselines++;
-      continue;
+      if (!postedNames.has(w.dance.id)) postedNames.set(w.dance.id, await getW2dPostedNames(env, w.dance.id));
+      const names = postedNames.get(w.dance.id);
+      if (names && !names.includes(w.tab)) {
+        // Made after the dance was posted: no old highlights, so what's coloured in counts.
+        base = { at: now.toISOString(), days: {}, blank: true };
+        await putW2dBaseline(env, w.dance.id, w.tab, base);
+      } else {
+        // There when the dance was posted but not noted then: changes count from now.
+        await putW2dBaseline(env, w.dance.id, w.tab, baselineFrom(tab, w.labels, now));
+        out.baselines++;
+        continue;
+      }
     }
     const result = compare(base, tab, w.labels);
     if (result === "moved") {
       await putW2dBaseline(env, w.dance.id, w.tab, baselineFrom(tab, w.labels, now));
       out.moved++;
+    } else if (result === "grew") {
+      await putW2dBaseline(env, w.dance.id, w.tab, withNewDates(base, tab, w.labels));
     } else if (result === "changed") {
-      await markDatesByBot(env, w.dance.id, w.userId, now);
-      touched.set(w.dance.id, w.dance);
+      await markDatesByBot(env, w.dance.id, w.signup.userId, now);
+      const entry = ticked.get(w.dance.id) ?? { dance: w.dance, signups: [] };
+      entry.signups.push({ ...w.signup, datesAt: now.toISOString() });
+      ticked.set(w.dance.id, entry);
       out.ticked++;
     }
   }
-  for (const dance of touched.values()) await refreshDance(env, dance, {}, now);
+  // The card and panel are drawn with the new ticks given, not re-read: KV may still say "not done" for a minute.
+  for (const { dance, signups } of ticked.values()) await refreshDance(env, dance, { signups }, now);
   return out;
 }

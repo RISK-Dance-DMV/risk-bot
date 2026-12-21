@@ -578,6 +578,10 @@ async function handle(
     await claimForPosting(env, dance);
     ctx.waitUntil(
       (async () => {
+        // Step 5: what every when2dance tab looks like now, so old highlights
+        // don't count. Read alongside posting (it never throws), to keep the
+        // whole press inside the time Cloudflare allows.
+        const baseline = baselineDance(env, { ...dance, stage: "signups" });
         let content: string;
         try {
           const { dance: posted, problems } = await publishDance(env, dance);
@@ -595,9 +599,7 @@ async function handle(
           components: [],
           allowed_mentions: { parse: [] },
         });
-        // Step 5: what every when2dance tab looks like now, so old highlights don't count.
-        const posted = await getDance(env, dance.id);
-        if (posted?.stage === "signups") await baselineDance(env, posted);
+        await baseline;
       })(),
     );
     return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: { content: "Posting…", components: [] } });
@@ -643,10 +645,12 @@ async function handle(
     if (action === "w2dchange") {
       return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: asEdit(signupViewPayload(dance, view, await optsFor(true))) });
     }
-    const tab = action === "w2dyes" ? guessTab(who.name, w2d.tabs) : (interaction.data?.values ?? [])[0];
+    // "Yes" carries the tab its button named, so a list that changed since can't save another one.
+    const tab = action === "w2dyes" ? (targetUserId ?? guessTab(who.name, w2d.tabs)) : (interaction.data?.values ?? [])[0];
     if (!tab || !w2d.tabs.includes(tab)) return json(ephemeral("Couldn't find that tab. Press Sign up again and pick it from the list."));
     await putW2dTab(env, who.id, tab);
-    return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: asEdit(signupViewPayload(dance, view, { ...baseOpts, w2d: { ...w2d, tab, guess: null } })) });
+    const { lost: _lost, ...rest } = w2d;
+    return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: asEdit(signupViewPayload(dance, view, { ...baseOpts, w2d: { ...rest, tab, guess: null } })) });
   }
 
   if (action === "zelle") return json(zelleModal(dance));

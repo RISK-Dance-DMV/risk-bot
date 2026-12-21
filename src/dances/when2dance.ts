@@ -26,6 +26,11 @@ export interface TabRead {
 export interface Baseline {
   at: string;
   days: Record<string, { c: number; r: string }>;
+  /**
+   * A tab made after the dance was posted: it has no old highlights, so
+   * anything coloured in the dance's dates counts.
+   */
+  blank?: boolean;
 }
 
 /** The longest a dance's date range can be for the check: past this, only the first days are watched. */
@@ -63,22 +68,40 @@ export function baselineFrom(read: TabRead, labels: string[], now: Date): Baseli
  *   rolling over to a new month, not the dancer, so the bot starts again from
  *   what's there now instead of ticking.
  * - "changed": the coloured times on one of the dates differ.
+ * - "grew": nothing changed, but dates have appeared on the tab that weren't
+ *   there before (a new month). They're added to the baseline as they are,
+ *   so a template's shading or colours carried over by the roll-over don't
+ *   count; colouring them in afterwards does.
  * - "same": nothing to do.
  *
- * Dates not on the tab now (already scrolled off) are skipped. A date that
- * wasn't on the tab before but is now counts from blank, so filling in a
- * month that has just appeared counts.
+ * Dates not on the tab now (already scrolled off) are skipped. On a blank
+ * baseline (a tab made after the dance was posted) every date counts from
+ * nothing coloured.
  */
-export function compare(base: Baseline, read: TabRead, labels: string[]): "same" | "changed" | "moved" {
+export function compare(base: Baseline, read: TabRead, labels: string[]): "same" | "changed" | "moved" | "grew" {
   let changed = false;
+  let grew = false;
   for (const l of labels) {
     const now = read.days[l];
     if (!now) continue;
     const before = base.days[l];
     if (before && before.c !== now.c) return "moved";
-    if ((before?.r ?? "") !== now.r) changed = true;
+    if (before) {
+      if (before.r !== now.r) changed = true;
+    } else if (base.blank) {
+      if (now.r !== "") changed = true;
+    } else {
+      grew = true;
+    }
   }
-  return changed ? "changed" : "same";
+  return changed ? "changed" : grew ? "grew" : "same";
+}
+
+/** The baseline with the dates that have just appeared on the tab added, as they are. */
+export function withNewDates(base: Baseline, read: TabRead, labels: string[]): Baseline {
+  const days = { ...base.days };
+  for (const l of labels) if (!days[l] && read.days[l]) days[l] = read.days[l]!;
+  return { ...base, days };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -108,9 +131,9 @@ export function guessTab(name: string, tabs: string[]): string | null {
   return starts.length === 1 ? starts[0]! : null;
 }
 
-/** Discord allows 25 options a dropdown; three dropdowns fit beside the buttons. */
+/** Discord allows 25 options a dropdown; four dropdowns fit beside the row of buttons. */
 export const TABS_PER_MENU = 25;
-export const TAB_MENUS_MAX = 3;
+export const TAB_MENUS_MAX = 4;
 
 /** The tabs split into dropdowns, A to Z, each with a placeholder naming its range. */
 export function tabMenus(tabs: string[], customId: (i: number) => string, current?: string | null): unknown[] {
@@ -143,4 +166,6 @@ export interface When2danceView {
   guess: string | null;
   /** True after "Not my tab": show the dropdowns even though a tab is saved. */
   choosing?: boolean;
+  /** Their saved tab, when it's no longer on the sheet (renamed or deleted): they pick again. */
+  lost?: string;
 }

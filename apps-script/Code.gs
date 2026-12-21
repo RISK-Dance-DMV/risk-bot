@@ -771,7 +771,9 @@ var WHEN2DANCE_BUDGET_MS = 15000;
  * params.dates: the days wanted, as "M/D". params.tabs: which tabs to read
  * (omit for every tab; [] for just the list of names). For each tab read,
  * gives each wanted day found on it with its column and the rows that are
- * coloured (any fill but white). Only reads: nothing is changed.
+ * coloured. "Coloured" is any fill but white and but the fills the TEMPLATE
+ * tab already has on that row (shaded night hours and the like). Hidden tabs
+ * are left out. Only reads: nothing is changed.
  *
  * Stops after about 15 seconds with more: true; tabs not reached are left out.
  */
@@ -792,49 +794,70 @@ function readWhen2dance_(params) {
     });
   }
   var names = [];
-  var tabs = [];
-  var more = false;
+  var people = [];
+  var template = null;
   var sheets = ss.getSheets();
   for (var i = 0; i < sheets.length; i++) {
-    var sheet = sheets[i];
-    var name = sheet.getName();
-    if (WHEN2DANCE_SKIP.test(name.trim())) continue;
-    var lastCol = sheet.getLastColumn();
-    var lastRow = Math.min(sheet.getLastRow(), WHEN2DANCE_MAX_ROWS);
-    if (lastCol < 2 || lastRow < 3) continue;
+    var name = sheets[i].getName();
+    if (/^template$/i.test(name.trim())) template = sheets[i];
+    if (WHEN2DANCE_SKIP.test(name.trim()) || sheets[i].isSheetHidden()) continue;
     names.push(name);
-    if (only && !only[name]) continue;
+    if (!only || only[name]) people.push(sheets[i]);
+  }
+  var tabs = [];
+  var more = false;
+  if (!people.length || !Object.keys(wanted).length) return { names: names, tabs: tabs, more: more };
+
+  // The template's own fills, row by row: not a person's colouring.
+  var plain = {};
+  if (template && template.getLastColumn() > 1 && template.getLastRow() >= 3) {
+    var tRows = Math.min(template.getLastRow(), WHEN2DANCE_MAX_ROWS) - 2;
+    var tBg = template.getRange(3, 2, tRows, template.getLastColumn() - 1).getBackgrounds();
+    for (var tr = 0; tr < tBg.length; tr++) {
+      plain[tr + 3] = {};
+      for (var tc = 0; tc < tBg[tr].length; tc++) plain[tr + 3][String(tBg[tr][tc]).toLowerCase()] = true;
+    }
+  }
+
+  for (var p = 0; p < people.length; p++) {
+    var sheet = people[p];
     if (Date.now() - started > WHEN2DANCE_BUDGET_MS) {
       more = true;
-      continue;
+      break;
     }
-    var header = sheet.getRange(2, 1, 1, lastCol).getDisplayValues()[0];
-    var cols = {};
-    var first = 0;
-    var last = 0;
-    for (var c = 0; c < header.length; c++) {
-      var m = String(header[c]).match(/(\d{1,2})\/(\d{1,2})/);
-      if (!m) continue;
-      var label = Number(m[1]) + "/" + Number(m[2]);
-      if (!wanted[label] || cols[label]) continue;
-      cols[label] = c + 1;
-      if (!first || c + 1 < first) first = c + 1;
-      if (c + 1 > last) last = c + 1;
-    }
+    var lastCol = sheet.getLastColumn();
+    var lastRow = Math.min(sheet.getLastRow(), WHEN2DANCE_MAX_ROWS);
     var days = {};
-    if (first) {
-      var bg = sheet.getRange(3, first, lastRow - 2, last - first + 1).getBackgrounds();
-      Object.keys(cols).forEach(function (label) {
-        var col = cols[label] - first;
-        var rows = [];
-        for (var r = 0; r < bg.length; r++) {
-          var colour = String(bg[r][col] || "").toLowerCase();
-          if (colour && colour !== "#ffffff" && colour !== "white") rows.push(r + 3);
-        }
-        days[label] = { c: cols[label], r: rows.join(",") };
-      });
+    if (lastCol >= 2 && lastRow >= 3) {
+      var header = sheet.getRange(2, 1, 1, lastCol).getDisplayValues()[0];
+      var cols = {};
+      var first = 0;
+      var last = 0;
+      for (var c = 0; c < header.length; c++) {
+        var m = String(header[c]).match(/(\d{1,2})\/(\d{1,2})/);
+        if (!m) continue;
+        var label = Number(m[1]) + "/" + Number(m[2]);
+        if (!wanted[label] || cols[label]) continue;
+        cols[label] = c + 1;
+        if (!first || c + 1 < first) first = c + 1;
+        if (c + 1 > last) last = c + 1;
+      }
+      if (first) {
+        var bg = sheet.getRange(3, first, lastRow - 2, last - first + 1).getBackgrounds();
+        Object.keys(cols).forEach(function (label) {
+          var col = cols[label] - first;
+          var rows = [];
+          for (var r = 0; r < bg.length; r++) {
+            var colour = String(bg[r][col] || "").toLowerCase();
+            if (!colour || colour === "#ffffff" || colour === "white") continue;
+            if (plain[r + 3] && plain[r + 3][colour]) continue;
+            rows.push(r + 3);
+          }
+          days[label] = { c: cols[label], r: rows.join(",") };
+        });
+      }
     }
-    tabs.push({ tab: name, days: days });
+    tabs.push({ tab: sheet.getName(), days: days });
   }
   return { names: names, tabs: tabs, more: more };
 }

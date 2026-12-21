@@ -16,8 +16,16 @@ import { readDate } from "../cycles/cycle";
 import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
 import { panelCost, type BookingSnapshot } from "./bookings";
 import { castFromLineup, castStage, schedulingPanel, type CastRecord, type LockAction } from "./lock";
-import { tabMenus, type When2danceView } from "./when2dance";
+import { tabMenus, TAB_MENUS_MAX, TABS_PER_MENU, type When2danceView } from "./when2dance";
 import { lineupButtonRow, lineupButtons, lineupStage, panelLineupLines, pings, type LineupButton, type LineupRecord } from "./lineup";
+
+const TABS_SHOWN = TAB_MENUS_MAX * TABS_PER_MENU;
+
+/** "Yes, Mimi is my tab", carrying the tab when it fits a custom id (else the press guesses again). */
+function w2dYesId(danceId: string, tab: string): string {
+  const withTab = danceCustomId("w2dyes", danceId, tab);
+  return tab.includes("|") || withTab.length > 100 ? danceCustomId("w2dyes", danceId) : withTab;
+}
 
 /* -------------------------------------------------------------------------- */
 /* Records                                                                     */
@@ -614,14 +622,16 @@ export function signupViewPayload(
     } else if (choosing) {
       lines.push(
         `${tick(false)} Fill in ${range} on your ${w2d} tab.`,
+        ...(auto.lost ? [`   Your tab **${auto.lost}** isn't on the sheet any more (renamed?).`] : []),
         auto.guess && !auto.choosing
           ? `   Is **${auto.guess}** your tab? Press the button below, or pick yours from the list. The bot then ticks this by itself once you've made your changes.`
           : "   Which tab is yours? Pick it from the list below. The bot then ticks this by itself once you've made your changes.",
+        ...(auto.tabs.length > TABS_SHOWN ? [`   Only the first ${TABS_SHOWN} tabs fit here, A to Z. If yours isn't listed, tell a director.`] : []),
       );
     } else {
       lines.push(
         `${tick(false)} Fill in ${range} on your ${w2d} tab (**${auto.tab}**).`,
-        "   This ticks by itself within about 15 minutes of your change. Already right? Press **My when2dance is already up to date**.",
+        "   This ticks by itself within about 15 minutes of your change. Already right, or filled in before you picked your tab? Press **My when2dance is already up to date**.",
       );
     }
   }
@@ -648,7 +658,7 @@ export function signupViewPayload(
         ? [button("when2dance ✔", danceCustomId("dates", dance.id), ButtonStyle.SECONDARY, true)]
         : [
             ...(choosing && auto.guess && !auto.choosing
-              ? [button(`Yes, ${auto.guess} is my tab`.slice(0, 80), danceCustomId("w2dyes", dance.id), ButtonStyle.SUCCESS)]
+              ? [button(`Yes, ${auto.guess} is my tab`.slice(0, 80), w2dYesId(dance.id, auto.guess), ButtonStyle.SUCCESS)]
               : []),
             ...(!choosing ? [button("Not my tab", danceCustomId("w2dchange", dance.id), ButtonStyle.SECONDARY)] : []),
             button("My when2dance is already up to date", danceCustomId("dates", dance.id), choosing ? ButtonStyle.SECONDARY : ButtonStyle.PRIMARY),

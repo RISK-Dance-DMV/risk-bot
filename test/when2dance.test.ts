@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compare, guessTab, rangeLabels, tabMenus, MAX_DAYS } from "../src/dances/when2dance";
+import { compare, guessTab, rangeLabels, tabMenus, withNewDates, MAX_DAYS } from "../src/dances/when2dance";
 
 describe("when2dance rules", () => {
   it("lists a dance's dates as row 2 writes them, across months and years", () => {
@@ -26,19 +26,25 @@ describe("when2dance rules", () => {
     expect(compare(base, { tab: "A", days: { "1/10": { c: 5, r: "4,5" }, "1/11": { c: 6, r: "" } } }, labels)).toBe("same");
     expect(compare(base, { tab: "A", days: { "1/10": { c: 5, r: "4,5" }, "1/11": { c: 6, r: "7" } } }, labels)).toBe("changed");
     expect(compare(base, { tab: "A", days: { "1/10": { c: 4, r: "4,5" } } }, labels)).toBe("moved");
-    // A day scrolled off isn't a change; a day newly on the tab counts from blank.
+    // A day scrolled off isn't a change.
     expect(compare(base, { tab: "A", days: { "1/11": { c: 6, r: "" } } }, labels)).toBe("same");
-    expect(compare({ at: "x", days: {} }, { tab: "A", days: { "1/10": { c: 5, r: "" } } }, labels)).toBe("same");
-    expect(compare({ at: "x", days: {} }, { tab: "A", days: { "1/10": { c: 5, r: "3" } } }, labels)).toBe("changed");
+    // A day newly on the tab is noted as it is (colours carried over by a roll-over don't count)…
+    expect(compare({ at: "x", days: {} }, { tab: "A", days: { "1/10": { c: 5, r: "3" } } }, labels)).toBe("grew");
+    const grown = withNewDates({ at: "x", days: {} }, { tab: "A", days: { "1/10": { c: 5, r: "3" } } }, labels);
+    expect(grown.days["1/10"]).toEqual({ c: 5, r: "3" });
+    expect(compare(grown, { tab: "A", days: { "1/10": { c: 5, r: "3,4" } } }, labels)).toBe("changed");
+    // …except on a tab made after the dance was posted, where everything counts from blank.
+    expect(compare({ at: "x", days: {}, blank: true }, { tab: "A", days: { "1/10": { c: 5, r: "" } } }, labels)).toBe("same");
+    expect(compare({ at: "x", days: {}, blank: true }, { tab: "A", days: { "1/10": { c: 5, r: "3" } } }, labels)).toBe("changed");
   });
 
-  it("splits the tabs into dropdowns of 25, A to Z, at most three", () => {
-    const tabs = Array.from({ length: 80 }, (_, i) => `P${String(i).padStart(2, "0")}`).reverse();
-    const menus = tabMenus(tabs, (i) => `id${i}`, "P30") as { components: { options: { value: string; default?: boolean }[]; placeholder: string }[] }[];
-    expect(menus).toHaveLength(3);
-    expect(menus[0]!.components[0]!.options[0]!.value).toBe("P00");
-    expect(menus[0]!.components[0]!.placeholder).toBe("Pick your tab (P00 to P24)");
-    expect(menus[1]!.components[0]!.options.find((o) => o.value === "P30")?.default).toBe(true);
+  it("splits the tabs into dropdowns of 25, A to Z, at most four", () => {
+    const tabs = Array.from({ length: 110 }, (_, i) => `P${String(i).padStart(3, "0")}`).reverse();
+    const menus = tabMenus(tabs, (i) => `id${i}`, "P030") as { components: { options: { value: string; default?: boolean }[]; placeholder: string }[] }[];
+    expect(menus).toHaveLength(4);
+    expect(menus[0]!.components[0]!.options[0]!.value).toBe("P000");
+    expect(menus[0]!.components[0]!.placeholder).toBe("Pick your tab (P000 to P024)");
+    expect(menus[1]!.components[0]!.options.find((o) => o.value === "P030")?.default).toBe(true);
     expect(tabMenus(["A"], (i) => `id${i}`)).toHaveLength(1);
   });
 });

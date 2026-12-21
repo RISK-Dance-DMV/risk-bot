@@ -1358,19 +1358,65 @@ describe("step 5: the automatic when2dance check", () => {
     const refused = await tap(env, danceCustomId("w2dtab", id, "0"), mimi(), { values: ["Nobody"] });
     expect(refused.data?.content).toContain("Couldn't find that tab");
 
-    // A tab made after the dance was posted: the list picks it up at the next check.
+    // A tab made after the dance was posted: the list picks it up at the next
+    // check, and it has no old highlights, so what she filled in counts.
     apps.w2d.set("Mimi G", blankTab());
+    apps.w2d.get("Mimi G")!["1/20"] = { c: 21, r: "4" };
     await runWhen2danceTick(env);
     await tap(env, danceCustomId("w2dtab", id, "0"), mimi(), { values: ["Mimi G"] });
     expect(env.store.get(`w2d-tab:${MIMI}`)).toContain('"Mimi G"');
-    // No baseline for it yet: the first check takes one, so what's there already doesn't tick.
-    apps.w2d.get("Mimi G")!["1/20"] = { c: 21, r: "4" };
-    expect(await runWhen2danceTick(env)).toMatchObject({ baselines: 1, ticked: 0 });
-
-    // Already right: one press ticks it.
-    const done = await tap(env, danceCustomId("dates", id));
-    expect(done.data?.content).toContain("✅ Fill in");
+    expect(await runWhen2danceTick(env)).toMatchObject({ ticked: 1 });
     expect(await dates(env, id)).toBeDefined();
+  });
+
+  it("asks again when a saved tab is renamed, and counts from the first look at a tab missed at posting", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    apps.w2d.set("Mimi", blankTab());
+    await switchOn(env);
+    const id = await startDance(env);
+    const yes = await view(env, id);
+    const yesId = JSON.stringify(yes.data?.components).match(/dance\|w2dyes\|[^"]+/)![0];
+    expect(yesId).toBe(danceCustomId("w2dyes", id, "Mimi"));
+    await tap(env, yesId);
+
+    // Renamed: her saved tab is gone, so she's asked to pick again.
+    apps.w2d.set("Mimi G", apps.w2d.get("Mimi")!);
+    apps.w2d.delete("Mimi");
+    await runWhen2danceTick(env);
+    const again = await view(env, id);
+    expect(again.data?.content).toContain("Your tab **Mimi** isn't on the sheet any more");
+    expect(JSON.stringify(again.data?.components)).toContain("w2dtab");
+
+    // "Mimi G" existed (as Mimi) when the dance was posted but under another
+    // name, so the bot hadn't noted it: changes count from its first look.
+    apps.w2d.get("Mimi G")!["1/12"] = { c: 13, r: "5" };
+    await tap(env, danceCustomId("w2dtab", id, "0"), mimi(), { values: ["Mimi G"] });
+    env.store.set(`dance-w2d-names:${id}`, JSON.stringify(["Mimi G"])); // as if it had been there under this name
+    expect(await runWhen2danceTick(env)).toMatchObject({ baselines: 1, ticked: 0 });
+    apps.w2d.get("Mimi G")!["1/13"] = { c: 14, r: "5" };
+    expect(await runWhen2danceTick(env)).toMatchObject({ ticked: 1 });
+
+    // The panel shows the tick straight away.
+    const panel = [...rest.edits.entries()].filter(([k]) => k.startsWith("leader-thread/")).at(-1)![1].content!;
+    expect(panel).toContain(`<@${MIMI}>: deposit`);
+    expect(panel).not.toContain(`<@${MIMI}>: when2dance`);
+  });
+
+  it("notes a month that appears on the sheet as it is, then counts colouring in it", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    const tab = blankTab();
+    for (const d of Object.keys(tab)) if (d.startsWith("2/")) delete tab[d]; // February isn't on the sheet yet
+    apps.w2d.set("Mimi", tab);
+    await switchOn(env);
+    const id = await startDance(env);
+    await tap(env, danceCustomId("w2dyes", id, "Mimi"));
+    // February appears, with colours carried over: not her doing.
+    for (let d = 1; d <= 28; d++) tab[`2/${d}`] = { c: 40 + d, r: d === 3 ? "9" : "" };
+    expect(await runWhen2danceTick(env)).toMatchObject({ ticked: 0 });
+    tab["2/4"] = { c: 44, r: "6" };
+    expect(await runWhen2danceTick(env)).toMatchObject({ ticked: 1 });
   });
 
   it("dancers confirming tabs, editing, pressing and the check in any order: ticks exactly when they should", async () => {

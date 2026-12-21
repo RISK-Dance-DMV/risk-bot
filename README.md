@@ -425,9 +425,13 @@ automatic when2dance and Venmo checks, money) build on it.
   name, or a dropdown of every tab), kept in `w2d-tab:<user>` for every dance;
   "Not my tab" changes it. The Cloudflare 15-minute timer reads the tabs of
   dancers still waiting and ticks `dance-dates:<id>:<user>` once something in
-  the dance's dates changed. A date that moved column (the sheet rolling over
-  a month) starts again from what's there instead of ticking. A tab the bot
-  hadn't seen when the dance was posted counts from its first check. "My
+  the dance's dates changed. Fills the TEMPLATE tab already has on a row
+  (shading) don't count as coloured, and hidden tabs are left out. A date
+  that moved column (the sheet rolling over a month) starts again from what's
+  there instead of ticking; dates that newly appear are noted as they are. A
+  tab made after the dance was posted (`dance-w2d-names:<id>`) counts from
+  blank; one that was there but missed at posting counts from the bot's first
+  look. A saved tab that's renamed or deleted makes Sign up ask again. "My
   when2dance is already up to date" ticks it by hand. The list of tab names
   (`w2d-tabs`) is re-read every 15 minutes while any sign-ups are open. Off,
   dancers tick it themselves as in step 1.
