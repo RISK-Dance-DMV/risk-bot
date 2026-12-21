@@ -665,7 +665,10 @@ function syncDanceCalendar_(params) {
     for (var i = 0; i < events.length; i++) {
       var key = events[i].getTag(DANCE_EVENT_TAG);
       if (!key) {
-        handmade.push({ title: danceKey_(events[i].getTitle()), start: events[i].getStartTime().getTime(), end: events[i].getEndTime().getTime() });
+        // All-day events ("Loco filming day") aren't rehearsals.
+        if (!events[i].isAllDayEvent()) {
+          handmade.push({ title: " " + danceWords_(events[i].getTitle()) + " ", start: events[i].getStartTime().getTime(), end: events[i].getEndTime().getTime() });
+        }
         continue;
       }
       // Events that began before the window are the past: never touched.
@@ -683,11 +686,13 @@ function syncDanceCalendar_(params) {
       return false;
     };
 
-    // A rehearsal someone already put on by hand (the dance's name in its
-    // title, at an overlapping time) isn't added, and the bot's copy goes.
+    // A rehearsal someone already put on by hand (the dance's name, as whole
+    // words, in its title, at an overlapping time; not all-day) isn't added,
+    // and the bot's copy goes.
     var list = (params.events || []).filter(function (want) {
-      var name = danceKey_(want.dance || "");
-      if (!name) return true;
+      var name = danceWords_(want.dance || "");
+      if (name.replace(/ /g, "").length < 2) return true;
+      name = " " + name + " ";
       var s = new Date(want.startsAt).getTime();
       var e = new Date(want.endsAt).getTime();
       for (var h = 0; h < handmade.length; h++) {
@@ -756,9 +761,9 @@ function syncDanceCalendar_(params) {
   }
 }
 
-/** Letters and digits only, lower case: "Genie (SNSD)" and "genie snsd" match. */
-function danceKey_(text) {
-  return String(text || "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+/** Lower-case words, punctuation dropped: "Genie (SNSD)" → "genie snsd". Matched as whole words, so "Up" doesn't match "setup". */
+function danceWords_(text) {
+  return String(text || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
 /** Every 15 minutes: asks the Worker to read the booking sheet and update the calendar. */
