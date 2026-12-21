@@ -249,9 +249,14 @@ export interface ButtonMessage {
   action: "pick" | "approve" | "channel";
 }
 
+/** Cosmetic only, so it never throws: a failure just leaves an old button on. */
 export async function rememberButtons(env: Env, danceId: string, msg: ButtonMessage): Promise<void> {
-  const list = ((await env.KV.get(buttonsKey(danceId), "json")) as ButtonMessage[] | null) ?? [];
-  await put(env, buttonsKey(danceId), JSON.stringify([...list, msg].slice(-30)));
+  try {
+    const list = ((await env.KV.get(buttonsKey(danceId), "json")) as ButtonMessage[] | null) ?? [];
+    await env.KV.put(buttonsKey(danceId), JSON.stringify([...list, msg].slice(-30)));
+  } catch (err) {
+    console.error("rememberButtons failed", danceId, err);
+  }
 }
 
 /**
@@ -259,12 +264,16 @@ export async function rememberButtons(env: Env, danceId: string, msg: ButtonMess
  * read as history. A message that can't be edited (deleted) is just dropped.
  */
 export async function clearButtons(env: Env, danceId: string, actions: ButtonMessage["action"][]): Promise<void> {
-  const list = ((await env.KV.get(buttonsKey(danceId), "json")) as ButtonMessage[] | null) ?? [];
-  const done = list.filter((m) => actions.includes(m.action));
-  if (done.length === 0) return;
-  for (const m of done) await editMessage(env, m.channelId, m.messageId, { components: [] }).catch(() => {});
-  const fresh = ((await env.KV.get(buttonsKey(danceId), "json")) as ButtonMessage[] | null) ?? [];
-  await put(env, buttonsKey(danceId), JSON.stringify(fresh.filter((m) => !actions.includes(m.action))));
+  try {
+    const list = ((await env.KV.get(buttonsKey(danceId), "json")) as ButtonMessage[] | null) ?? [];
+    const done = list.filter((m) => actions.includes(m.action));
+    if (done.length === 0) return;
+    for (const m of done) await editMessage(env, m.channelId, m.messageId, { components: [] }).catch(() => {});
+    const fresh = ((await env.KV.get(buttonsKey(danceId), "json")) as ButtonMessage[] | null) ?? [];
+    await env.KV.put(buttonsKey(danceId), JSON.stringify(fresh.filter((m) => !actions.includes(m.action))));
+  } catch (err) {
+    console.error("clearButtons failed", danceId, err);
+  }
 }
 
 export async function getCast(env: Env, danceId: string): Promise<CastRecord | null> {

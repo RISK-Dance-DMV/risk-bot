@@ -363,21 +363,21 @@ async function handleLock(
   if (!lineup?.channel) return json(ephemeral("Create the channel first."));
 
   /** Runs `work` after a deferred reply, then shows its outcome to the presser. */
-  const later = (work: () => Promise<{ ok: boolean; message?: string; reason?: string }>, update: boolean) => {
+  const later = (work: () => Promise<{ ok: boolean; message?: string; reason?: string; notice?: boolean }>, update: boolean) => {
     ctx.waitUntil(
       (async () => {
         let content: string;
-        let ok = false;
+        let quiet = false;
         try {
           const res = await work();
-          ok = res.ok;
+          quiet = res.ok && !res.notice;
           content = (res.ok ? res.message : res.reason) ?? "Done.";
         } catch (err) {
           content = errorText(err);
         }
         if (update) {
           // On the pinned panel: it redraws itself, so only a problem is said.
-          if (ok && !/couldn't|but:/i.test(content)) return;
+          if (quiet) return;
           await followUp(env, interaction.application_id, interaction.token, {
             content,
             flags: MessageFlags.EPHEMERAL,

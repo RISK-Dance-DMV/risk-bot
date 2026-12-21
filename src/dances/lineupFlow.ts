@@ -129,12 +129,14 @@ export async function approveLineup(env: Env, dance: DanceRecord, by: string, no
     return { ...cur, approved: { by, at: now.toISOString(), picked: [...cur.picked] } };
   });
   if (!next) return { ok: false, reason: refusal ?? "There's no lineup to approve yet." };
-  await clearButtons(env, dance.id, ["approve"]);
   if (dance.threadId) {
     const posted = await postMessage(env, dance.threadId, approvedPayload(dance, next, by, lineupCustomId(dance, "channel")));
+    await refreshDance(env, dance, { lineup: next }, now);
+    await clearButtons(env, dance.id, ["approve"]);
     await rememberButtons(env, dance.id, { channelId: dance.threadId, messageId: posted.id, action: "channel" });
+  } else {
+    await refreshDance(env, dance, { lineup: next }, now);
   }
-  await refreshDance(env, dance, { lineup: next }, now);
   return { ok: true, message: `Approved the lineup (${next.picked.length}). The leader was tagged to create the channel.` };
 }
 
@@ -218,8 +220,8 @@ export async function createDanceChannel(env: Env, dance: DanceRecord, now = new
   } catch (err) {
     problems.push(` The lineup couldn't be posted there (${err instanceof Error ? err.message : String(err)}); post it by hand.`);
   }
-  await clearButtons(env, dance.id, ["pick", "approve", "channel"]);
   await refreshDance(env, dance, { lineup: done }, now);
+  await clearButtons(env, dance.id, ["pick", "approve", "channel"]);
   return { ok: true, message: `Made <#${channel.id}> in ${categoryName} and posted the lineup.${problems.join("")}`, notice: problems.length > 0 };
 }
 

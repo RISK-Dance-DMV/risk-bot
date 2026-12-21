@@ -51,7 +51,8 @@ import {
 export const CONFIRMED_CATEGORY = "Confirmed Dances";
 export const FINISHED_CATEGORY = "Finished Dances";
 
-type Outcome = { ok: true; message: string } | { ok: false; reason: string };
+/** `notice`: it worked, but the presser should hear about a part that didn't. */
+type Outcome = { ok: true; message: string; notice?: boolean } | { ok: false; reason: string };
 
 /** The cast as it stands, starting from the approved lineup. Read only. */
 export async function currentCast(env: Env, dance: DanceRecord, now = new Date()): Promise<CastRecord | null> {
@@ -262,6 +263,7 @@ export async function lockLineup(env: Env, dance: DanceRecord, by: string, now =
   return {
     ok: true,
     message: `Locked! ${final.final.length} dancers have the <@&${roleId}> role.${problems.length ? ` But: ${problems.join("; ")}.` : ""}`,
+    notice: problems.length > 0,
   };
 }
 
