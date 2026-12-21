@@ -149,12 +149,11 @@ export async function handleDanceCommand(
     const input = {
       name: o.get("name") ?? "",
       ...(o.get("artist") ? { artist: o.get("artist")!.trim() } : {}),
-      subunit: o.get("subunit") ?? "",
-      dumpUrl: o.get("dump_link") ?? "",
+      ...(o.get("dump_link") ? { dumpUrl: o.get("dump_link")!.trim() } : {}),
       deadline: o.get("deadline") ?? "",
       starts: o.get("starts") ?? "",
       ends: o.get("ends") ?? "",
-      castSize: Number(o.get("paying_dancers")),
+      ...(o.has("paying_dancers") ? { castSize: Number(o.get("paying_dancers")) } : {}),
       deposit: Number(o.get("deposit")),
       coLeaderIds: [...new Set([o.get("co_leader"), o.get("co_leader_2")].filter((v): v is string => !!v))],
       ...(o.get("supporting_leader") ? { supportingLeaderId: o.get("supporting_leader")! } : {}),
@@ -166,9 +165,8 @@ export async function handleDanceCommand(
     const draft = await saveDraft(env, {
       name: check.name,
       ...(input.artist ? { artist: input.artist } : {}),
-      subunit: input.subunit,
       test: settings.test,
-      dumpUrl: input.dumpUrl.trim(),
+      ...(input.dumpUrl ? { dumpUrl: input.dumpUrl } : {}),
       leaderId: who.id,
       coLeaderIds: input.coLeaderIds,
       ...(input.supportingLeaderId ? { supportingLeaderId: input.supportingLeaderId } : {}),
@@ -176,7 +174,7 @@ export async function handleDanceCommand(
       deadline: check.deadline,
       startsOn: check.startsOn,
       endsOn: check.endsOn,
-      castSize: input.castSize,
+      ...(input.castSize !== undefined ? { castSize: input.castSize } : {}),
       deposit: input.deposit,
     });
     return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: previewPayload(draft) });

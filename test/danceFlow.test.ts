@@ -127,7 +127,6 @@ async function body(res: Response) {
 
 const NEW = [
   { name: "name", type: 3, value: "Genie" },
-  { name: "subunit", type: 3, value: "Hearts" },
   { name: "dump_link", type: 3, value: "https://discord.com/channels/1/2/3" },
   { name: "deadline", type: 3, value: "2099-01-09" },
   { name: "starts", type: 3, value: "2099-01-10" },

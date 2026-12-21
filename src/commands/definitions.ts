@@ -873,25 +873,9 @@ export const DANCE_COMMAND = {
       description: "Start a dance: you'll see a preview before anything is posted",
       options: [
         { type: ApplicationCommandOptionType.STRING, name: "name", description: "The dance, e.g. Genie", required: true, max_length: 60 },
-        {
-          type: ApplicationCommandOptionType.STRING,
-          name: "subunit",
-          description: "Which subunit",
-          required: true,
-          choices: ["Hearts", "Spades", "Diamonds", "Clubs", "Mixed"].map((v) => ({ name: v, value: v })),
-        },
-        { type: ApplicationCommandOptionType.STRING, name: "dump_link", description: "Link to the dance dump post (Copy Message Link)", required: true },
         { type: ApplicationCommandOptionType.STRING, name: "deadline", description: "Sign-up deadline, e.g. Jan 9", required: true },
         { type: ApplicationCommandOptionType.STRING, name: "starts", description: "First rehearsal date (projected), e.g. Jan 10", required: true },
         { type: ApplicationCommandOptionType.STRING, name: "ends", description: "Last rehearsal or filming date (projected), e.g. Feb 22", required: true },
-        {
-          type: ApplicationCommandOptionType.INTEGER,
-          name: "paying_dancers",
-          description: "How many dancers split the studio costs (backups and helpers usually don't pay)",
-          required: true,
-          min_value: 1,
-          max_value: 40,
-        },
         {
           type: ApplicationCommandOptionType.INTEGER,
           name: "deposit",
@@ -904,6 +888,15 @@ export const DANCE_COMMAND = {
         { type: ApplicationCommandOptionType.USER, name: "co_leader", description: "A co-leader", required: false },
         { type: ApplicationCommandOptionType.USER, name: "co_leader_2", description: "A second co-leader", required: false },
         { type: ApplicationCommandOptionType.USER, name: "supporting_leader", description: "Supporting leader (needed for trial leaders)", required: false },
+        { type: ApplicationCommandOptionType.STRING, name: "dump_link", description: "Link to the dance dump post, to tag everyone who reacted", required: false },
+        {
+          type: ApplicationCommandOptionType.INTEGER,
+          name: "paying_dancers",
+          description: "How many dancers split studio costs, to show how far the deposit goes",
+          required: false,
+          min_value: 1,
+          max_value: 40,
+        },
       ],
     },
     {
