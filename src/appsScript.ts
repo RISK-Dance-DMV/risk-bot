@@ -202,6 +202,8 @@ export function readBookings(env: Env, spreadsheet: string): Promise<{ tabs: Boo
 
 export interface CalendarEventData {
   key: string;
+  /** The dance's name: a hand-made event with it in the title, at an overlapping time, stands in for this one. */
+  dance?: string;
   title: string;
   /** Absolute instants, resolved against config:timezone by the caller. */
   startsAt: string;
@@ -218,11 +220,15 @@ export interface CalendarSyncResult {
   /** True when it stopped early to stay inside the time limit (or another run was going); the next run carries on. */
   busy?: boolean;
   more: boolean;
+  /** Rehearsals left off because someone already put them on the calendar by hand. */
+  handmade?: number;
 }
 
 /**
- * Makes the bot's events on the RISK Dances calendar match `events`, from
- * `from` on. Only events the bot made (tagged with their key) are touched.
+ * Makes the bot's events on the RISK Calendar match `events`, from `from`
+ * on. Only events the bot made (tagged with their key) are touched. A
+ * rehearsal someone already put on by hand (the dance's name in the title, at
+ * an overlapping time) isn't added again, and the bot's own copy of it goes.
  */
 export function syncDanceCalendar(
   env: Env,

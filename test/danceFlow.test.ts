@@ -1045,6 +1045,8 @@ describe("step 3: scheduling and lock", () => {
       expect(sync.calendarName).toBe("RISK Calendar");
       expect(sync.events.map((e) => e.title)).toEqual([`${dance.name} rehearsal · Dance Loft (test)`, "Loco rehearsal · Dance Exchange"]);
       expect(new Set(sync.events.map((e) => e.colorId)).size).toBe(2);
+      // Each carries its dance's name, so Apps Script can leave off one already put on by hand.
+      expect(sync.events.map((e) => (e as { dance?: string }).dance)).toEqual([dance.name, "Loco"]);
       // 7 PM in New York is midnight UTC.
       expect(sync.events[0]!.startsAt).toBe("2099-01-13T00:00:00.000Z");
       // A second check with nothing new tags nobody again.

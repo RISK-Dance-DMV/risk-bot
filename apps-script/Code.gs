@@ -664,10 +664,17 @@ function syncDanceCalendar_(params) {
 
     var existing = {};
     var extras = [];
+    var handmade = [];
     var events = calendar.getEvents(from, until);
     for (var i = 0; i < events.length; i++) {
       var key = events[i].getTag(DANCE_EVENT_TAG);
-      if (!key) continue;
+      if (!key) {
+        // All-day events ("Loco filming day") aren't rehearsals.
+        if (!events[i].isAllDayEvent()) {
+          handmade.push({ title: " " + danceWords_(events[i].getTitle()) + " ", start: events[i].getStartTime().getTime(), end: events[i].getEndTime().getTime() });
+        }
+        continue;
+      }
       // Events that began before the window are the past: never touched.
       if (events[i].getStartTime().getTime() < from.getTime()) continue;
       if (existing[key]) extras.push(events[i]);
@@ -683,8 +690,24 @@ function syncDanceCalendar_(params) {
       return false;
     };
 
+    // A rehearsal someone already put on by hand (the dance's name, as whole
+    // words, in its title, at an overlapping time; not all-day) isn't added,
+    // and the bot's copy goes.
+    var list = (params.events || []).filter(function (want) {
+      var name = danceWords_(want.dance || "");
+      if (name.replace(/ /g, "").length < 2) return true;
+      name = " " + name + " ";
+      var s = new Date(want.startsAt).getTime();
+      var e = new Date(want.endsAt).getTime();
+      for (var h = 0; h < handmade.length; h++) {
+        if (handmade[h].title.indexOf(name) !== -1 && handmade[h].start < e && s < handmade[h].end) {
+          out.handmade = (out.handmade || 0) + 1;
+          return false;
+        }
+      }
+      return true;
+    });
     var wanted = {};
-    var list = params.events || [];
     for (var j = 0; j < list.length; j++) wanted[list[j].key] = true;
 
     for (var x = 0; x < extras.length; x++) {
@@ -740,6 +763,11 @@ function syncDanceCalendar_(params) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/** Lower-case words, punctuation dropped: "Genie (SNSD)" → "genie snsd". Matched as whole words, so "Up" doesn't match "setup". */
+function danceWords_(text) {
+  return String(text || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
 /** Every 15 minutes: asks the Worker to read the booking sheet and update the calendar. */
