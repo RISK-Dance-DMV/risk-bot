@@ -41,26 +41,28 @@ const cycle = (over: Partial<CycleRecord> = {}): CycleRecord => ({
 describe("guessNextDates", () => {
   const NOW = new Date("2026-12-09T15:00:00Z");
 
-  it("starts two weeks after the last cycle and runs two months", () => {
+  /** Cycles run nearly back to back: the next starts the first Saturday after. */
+  it("starts the first Saturday after the last cycle and runs two months", () => {
     expect(guessNextDates("2026-12-26", NOW)).toEqual({
-      startsOn: "2027-01-09",
-      endsOn: "2027-03-08",
+      startsOn: "2027-01-02",
+      endsOn: "2027-03-01",
     });
+    expect(guessNextDates("2027-03-04", NOW).startsOn).toBe("2027-03-06");
   });
 
   /** Asked again weeks after the last one ended, the guess mustn't be in the past. */
   it("never guesses a start in the past", () => {
-    expect(guessNextDates("2026-09-30", NOW).startsOn).toBe("2026-12-23");
+    expect(guessNextDates("2026-09-30", NOW).startsOn).toBe("2026-12-12");
   });
 
   it("guesses from today when nothing has run", () => {
-    expect(guessNextDates(undefined, NOW).startsOn).toBe("2026-12-23");
+    expect(guessNextDates(undefined, NOW).startsOn).toBe("2026-12-26");
   });
 
   it("doesn't roll the end past a short month", () => {
-    expect(guessNextDates("2027-12-17", new Date("2027-12-01T00:00:00Z"))).toEqual({
-      startsOn: "2027-12-31",
-      endsOn: "2028-02-28",
+    expect(guessNextDates("2022-12-30", new Date("2022-12-01T00:00:00Z"))).toEqual({
+      startsOn: "2022-12-31",
+      endsOn: "2023-02-27",
     });
   });
 });

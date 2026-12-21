@@ -56,6 +56,7 @@ import {
   splitPollOption,
   isCycleFocus,
   isOverdueToClose,
+  isDueToAskForNext,
   needsAskAgain,
   needsPlanReminder,
   planReminderOn,
@@ -286,8 +287,8 @@ export function nextPlanCard(plan: NextCyclePlan, promptDays: number, now = new 
 export const PLAN_ID = "plan";
 
 /**
- * "When does the next cycle run?" — posted when a cycle closes, and again every
- * week until somebody answers.
+ * "When does the next cycle run?" — posted from cycle_ask_days before the running
+ * cycle ends, when it closes, and again every week until somebody answers.
  */
 export function askForNextCard(closed: CycleRecord | null, again = false): MessagePayload {
   const head = closed && !again
@@ -321,7 +322,7 @@ export function askForNextCard(closed: CycleRecord | null, again = false): Messa
   };
 }
 
-/** The form's starting point: two weeks after the last cycle, two months long. */
+/** The form's starting point: the first Saturday after the last cycle, two months long. */
 export async function nextDatesGuess(
   env: Env,
   now = new Date(),
@@ -381,7 +382,8 @@ export interface CyclePromptResult {
 
 /**
  * Daily: reminds coaches to plan the next cycle, counted back from its start.
- * With no dates set and nothing running or in setup, asks for them once a week.
+ * With no dates set and nothing in setup, asks for them once a week, from
+ * cycle_ask_days before the running cycle ends (or once nothing is running).
  *
  * Posts rather than acts. Everything downstream — the poll, the dates, the
  * schedule — hangs off a coach clicking, which is what keeps a cycle from
@@ -412,11 +414,11 @@ export async function runCyclePrompt(env: Env, now = new Date()): Promise<CycleP
   const last = await currentCycle(env);
   if (!last) return { skipped: "no_cycle", prompted: false };
 
-  // Something being set up is the next cycle. One running will ask at close —
-  // unless its end has passed and nobody closed it, which is how a cycle left
-  // running by older code would otherwise go quiet for good.
+  // Something being set up is the next cycle. One running starts asking
+  // cycle_ask_days before its end (cycles run nearly back to back, so its close
+  // is too late to plan the next), and keeps asking weekly, past its end too.
   if (await cycleInSetup(env)) return { prompted: false, cycle: last.cycleId };
-  if (last.status === "active" && !isOverdueToClose(last, now)) {
+  if (last.status === "active" && !isDueToAskForNext(last, await getNumber(env, "cycle_ask_days"), now)) {
     return { prompted: false, cycle: last.cycleId };
   }
 
