@@ -355,9 +355,28 @@ const PANEL_LIMIT = 1950;
 
 export const STAGES = ["Sign-ups", "Lineup", "Scheduling", "Lock", "Final check", "Done"] as const;
 
-/** "Sign-ups ●  →  Lineup  →  …", with the ● after the current stage. */
+/** Each stage's emoji on the card, so the stages read at a glance. */
+export const STAGE_EMOJI: Record<(typeof STAGES)[number], string> = {
+  "Sign-ups": "📝",
+  Lineup: "👯",
+  Scheduling: "📅",
+  Lock: "🔒",
+  "Final check": "✅",
+  Done: "🎬",
+};
+
+/**
+ * "✔ 📝 Sign-ups → **👉 👯 Lineup** → 📅 Scheduling …": stages before the
+ * current one get a ✔, the current one is bold with 👉.
+ */
 export function progressLine(current: (typeof STAGES)[number]): string {
-  return STAGES.map((s) => (s === current ? `**${s} ●**` : s)).join("  →  ");
+  const at = STAGES.indexOf(current);
+  return STAGES.map((s, i) => {
+    const label = `${STAGE_EMOJI[s]} ${s}`;
+    if (i < at) return `~~${label}~~ ✔`;
+    if (i === at) return `**👉 ${label}**`;
+    return label;
+  }).join("  →  ");
 }
 
 /** The card in #dance-leader-bot: where the dance is, and what's next. */

@@ -186,6 +186,9 @@ describe("messages", () => {
   it("the card shows the progress line and the deadline", () => {
     const content = cardPayload(dance(), 6, TODAY).content!;
     expect(content).toContain(progressLine("Sign-ups"));
+    expect(content).toContain("**👉 📝 Sign-ups**  →  👯 Lineup  →  📅 Scheduling  →  🔒 Lock  →  ✅ Final check  →  🎬 Done");
+    expect(progressLine("Lock")).toContain("~~📝 Sign-ups~~ ✔");
+    expect(progressLine("Lock")).toContain("**👉 🔒 Lock**");
     expect(content).toContain("waiting for sign-ups until Sat Jan 9 (6 signed up so far)");
   });
 
