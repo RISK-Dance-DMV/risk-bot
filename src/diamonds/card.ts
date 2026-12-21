@@ -557,6 +557,11 @@ function targetLine(record: DiamondsRecord, round: Round): string {
  * one — the call, and the written feedback that carries it out.
  */
 function zeroNote(record: DiamondsRecord): string {
+  // Returning: feedback only, then their Round 1 piece. No call to make.
+  if (feedbackOnlyRoundZero(record)) {
+    if (Object.keys(roundZeroDocs(record)).length === 0) return "needs feedback written";
+    return roundOf(record, 1).assignedPiece ? "**ready — Review & send**" : "needs their Round 1 piece";
+  }
   return record.document ? "needs a pass/fail" : "needs a pass/fail + feedback written";
 }
 
@@ -703,7 +708,11 @@ export function statusPanel(
   // there is one. Before that, what's missing differs by cohort: a newcomer
   // owes a cover, a returning Diamond owes nothing and is only waiting.
   const zeroLine =
-    zero.outcome === "passed"
+    feedbackOnlyRoundZero(record) && zero.outcome !== "failed"
+      ? sentAt(record, 0)
+        ? "feedback sent"
+        : "waiting on your feedback"
+      : zero.outcome === "passed"
       ? "passed"
       : zero.outcome === "failed"
         ? "not through"
@@ -833,8 +842,8 @@ export function rosterReadout(
         record,
         round: scoring,
         note:
-          `${scoring === 0 ? zeroNote(record) : "needs review"}${since} · ` +
-          `${ballotNote(entry, ctx.minScores)}`,
+          `${scoring === 0 ? zeroNote(record) : "needs review"}${since}` +
+          (scoring === 0 && feedbackOnlyRoundZero(record) ? "" : ` · ${ballotNote(entry, ctx.minScores)}`),
         side: "ours",
       };
     }
@@ -1344,9 +1353,12 @@ export function reviewCard(
         description: blocks.join("\n\n").slice(0, 4000),
         fields,
         footer: {
-          text: `Round ${round} · ${counted.count} of ${opts.minScores} ballots · ${
-            sent ? "result sent" : settled ? "settled, not sent" : "open"
-          }`,
+          text:
+            round === 0 && feedbackOnlyRoundZero(record)
+              ? `Round 0 · feedback only · ${sent ? "sent" : settled ? "written, not sent" : "open"}`
+              : `Round ${round} · ${counted.count} of ${opts.minScores} ballots · ${
+                  sent ? "result sent" : settled ? "settled, not sent" : "open"
+                }`,
         },
       },
     ],
@@ -1620,6 +1632,8 @@ function reviewOutcome(
   if (settled.outcome === "practice" && !(round === 2 && counted.scores)) return practice;
 
   if (round === 0) {
+    // Returning: the Now line already says they go through.
+    if (feedbackOnlyRoundZero(record) && settled.outcome === "passed") return "";
     return settled.outcome === "passed" ? `🎉 **Through to Round 1.**` : `🚫 **Not through.**`;
   }
 

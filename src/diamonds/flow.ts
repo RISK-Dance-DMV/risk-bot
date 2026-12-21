@@ -832,7 +832,7 @@ async function postReviewCard(
     ...(await mentionDiamondDirectors(
       env,
       round === 0 && record.cohort === "returning"
-        ? `<@${record.discordId}> is renewing — Round 0 to call.`
+        ? `<@${record.discordId}> is renewing — Round 0 feedback to write.`
         : `new Round ${round} submission from <@${record.discordId}>.`,
     )),
   };
@@ -2535,7 +2535,7 @@ export async function runDiamondsSweep(
       .map((one) => `· <@${one.discordId}> — Round ${one.round}, **${one.days} days**`);
     await alertDirectors(
       env,
-      `⏰ **${overdue.length} waiting on a ballot longer than the ` +
+      `⏰ **${overdue.length} waiting on us longer than the ` +
         `${policy.reviewMaxDays} days we promise:**\n${lines.join("\n")}\n` +
         `Review time counts toward their ${policy.runDays} days, so a slow ` +
         `decision leaves them less time for the next round. ` +
@@ -3182,7 +3182,10 @@ export async function switchToReal(
       await postMessage(env, updated.reviewThreadId, {
         content:
           `🔁 <@${by}> switched <@${discordId}> from practice to a real audition. ` +
-          `Round 0 is now a normal call.\n> ${reason.trim()}`,
+          (updated.cohort === "returning"
+            ? `Round 0 is now their real feedback, with their Round 1 piece.`
+            : `Round 0 is now a normal call.`) +
+          `\n> ${reason.trim()}`,
         allowed_mentions: { parse: [] },
       });
     } catch (err) {

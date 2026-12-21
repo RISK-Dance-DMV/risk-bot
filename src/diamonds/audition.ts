@@ -2185,6 +2185,14 @@ export function documentReady(record: DiamondsRecord, minScores: number): Check 
   // everything on the other side of it is ready.
   //
   // A fail doesn't wait, because there is no piece coming.
+  if (counted.verdict === "pass" && !roundOf(record, 1).assignedPiece && feedbackOnlyRoundZero(record)) {
+    return {
+      ok: false,
+      reason:
+        "Written — held until their Round 1 piece is up, so the two arrive " +
+        "together. Press *Put Round 1 piece up* on their card, then *Review & send*.",
+    };
+  }
   if (counted.verdict === "pass" && !roundOf(record, 1).assignedPiece) {
     return {
       ok: false,

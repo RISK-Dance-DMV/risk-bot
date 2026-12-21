@@ -93,6 +93,7 @@ vi.mock("../src/discord/rest", () => ({
   },
 }));
 
+import { documentReady } from "../src/diamonds/audition";
 import { sendForm } from "../src/auditions/sendForm";
 import {
   activeRound,
@@ -2526,8 +2527,9 @@ describe("the director's readout", () => {
     );
     const readout = rosterReadout(await allRecords(env), CTX, now);
     expect(readout.content).toMatch(/1 waiting on you/);
-    // Both halves, because both are missing and either one blocks it.
-    expect(readout.content).toMatch(/needs a pass\/fail \+ feedback written/);
+    // Feedback only: no call to make, just the writing.
+    expect(readout.content).toMatch(/needs feedback written/);
+    expect(readout.content).not.toMatch(/pass\/fail|ballots/);
   });
 
   /** Written already: now the only thing left is the call itself. */
@@ -2544,8 +2546,9 @@ describe("the director's readout", () => {
       ]),
     );
     const readout = rosterReadout(await allRecords(env), CTX, now);
-    expect(readout.content).toMatch(/needs a pass\/fail/);
-    expect(readout.content).not.toMatch(/feedback written/);
+    // Written: now it's their Round 1 piece.
+    expect(readout.content).toMatch(/needs their Round 1 piece/);
+    expect(readout.content).not.toMatch(/feedback written|pass\/fail/);
   });
 
   /**
@@ -2602,7 +2605,7 @@ describe("the director's readout", () => {
     );
     const readout = rosterReadout(await allRecords(env), CTX, now);
     const [ours, theirs] = readout.content!.split("with them");
-    expect(ours).toMatch(/<@1>[^\n]*needs a pass\/fail/);
+    expect(ours).toMatch(/<@1>[^\n]*needs feedback written/);
     // The newcomer owes a cover, not a decision, and sits on the other side.
     expect(theirs).toMatch(/<@2>[^\n]*no Round 0 cover yet/);
   });
@@ -3699,7 +3702,7 @@ describe("whose time the clock is counting", () => {
     await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2026-11-28T12:00:00Z"));
 
     const alert = alertDirectors.mock.calls.at(-1)![1];
-    expect(alert).toMatch(/1 waiting on a ballot/);
+    expect(alert).toMatch(/1 waiting on us/);
     expect(alert).toContain("<@1>");
     expect(alert).not.toContain("<@2>");
     // Names the stake, because the dancer's clock is still running.
@@ -5838,7 +5841,16 @@ describe("a returning Diamond's Round 0 is feedback only", () => {
     expect(ready.buttons).not.toContain("dia|piece|");
   });
 
-  it("refuses a pass or fail vote", async () => {
+  it("never tells a director or the dancer about a call", () => {
+    const written = back({ docs: { d1: own } });
+    const held = documentReady(written, 2);
+    expect(!held.ok && held.reason).toMatch(/Put Round 1 piece up/);
+    expect(!held.ok && held.reason).not.toMatch(/called it/);
+    expect(statusPanel(written, 0, CTX, OPEN).content).not.toMatch(/the call|passed/);
+    expect(render(written).text).not.toMatch(/ballots|Through to Round 1/);
+  });
+
+    it("refuses a pass or fail vote", async () => {
     const { env } = envWith(Object.fromEntries([seed(back())]));
     const r = await scoreRound(env, "100", "d1", { verdict: "fail" }, POLICY, OPEN);
     expect(!r.ok && r.reason).toMatch(/feedback only/);
