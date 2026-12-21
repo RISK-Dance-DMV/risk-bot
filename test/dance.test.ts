@@ -200,7 +200,7 @@ describe("messages", () => {
     const post = signupPostPayload(dance());
     expect(post.content).toContain("@risky-aliners");
     expect(post.content).toContain("571-271-2663");
-    expect(post.content).toContain('**Use the note "Genie" on Venmo.**');
+    expect(post.content).toContain('**Use the note "Genie" on Venmo**, then press Sign up → Paid by Venmo.');
     expect(JSON.stringify(post.components)).toContain("dance|signup|genie-ab12");
     expect(post.allowed_mentions).toEqual({ parse: [], users: ["100"] });
   });

@@ -286,6 +286,7 @@ async function handle(
 
   // Dancer: tick when2dance. Updates their view in place.
   if (action === "dates") {
+    if (dance.noWhen2dance) return json(ephemeral("This dance doesn't use when2dance."));
     const view = await markDates(env, dance, who);
     ctx.waitUntil(refreshDance(env, dance, { signup: view.signup }));
     return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: asEdit(signupViewPayload(dance, view, viewOpts)) });

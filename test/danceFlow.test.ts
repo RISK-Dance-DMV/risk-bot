@@ -155,9 +155,9 @@ async function setUp(env: Env, test = true) {
   await settle();
 }
 
-async function startDance(env: Env): Promise<string> {
+async function startDance(env: Env, options: { name: string; type: number; value: unknown }[] = NEW): Promise<string> {
   const { ctx, settle } = makeCtx();
-  const preview = await body(await handleDanceCommand(env, command("new", NEW), ctx));
+  const preview = await body(await handleDanceCommand(env, command("new", options), ctx));
   expect(preview.data?.content).toContain("before anything is posted");
   const postId = JSON.stringify(preview.data?.components).match(/dance\|post\|([a-z0-9-]+)/)![1]!;
   const res = await body((await routeDanceInteraction(env, press(danceCustomId("post", postId), member(LEADER, [ROLE_LEADER])), ctx))!);
@@ -272,6 +272,21 @@ describe("/dance new", () => {
     expect(tag.payload.content).toContain("<@301> <@302> <@303>");
     expect((tag.payload as { allowed_mentions?: unknown }).allowed_mentions).toEqual({ parse: [] });
     expect(rest.originals.at(-1)!.content).toContain("Posted **test-Genie**");
+  });
+
+  it("uses_when2dance: no is saved on the dance and leaves when2dance out of the post; left out, it's used", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    const off = (await getDance(env, await startDance(env, [...NEW, { name: "uses_when2dance", type: 5, value: false }])))!;
+    expect(off.noWhen2dance).toBe(true);
+    const offPost = rest.posts.find((p) => p.channel === "test-dance-coordination")!;
+    expect(offPost.payload.content).not.toContain("when2dance");
+    expect(offPost.payload.content).toContain("1. Pay the $25 deposit");
+
+    rest.posts.length = 0;
+    const on = (await getDance(env, await startDance(env)))!;
+    expect(on.noWhen2dance).toBeUndefined();
+    expect(rest.posts.find((p) => p.channel === "test-dance-coordination")!.payload.content).toContain("1. Fill out");
   });
 
   it("a second Post press doesn't post twice", async () => {

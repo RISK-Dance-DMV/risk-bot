@@ -394,7 +394,7 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date)
   const todo = views.filter((v) => !isReady(dance, v));
   const todoLines = todo.map((v) => `• <@${v.signup.userId}>: ${missing(dance, v).join(", ")}`);
   const build = (shown: string[]) => [
-    `**${dance.name} · Sign-ups** · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""}${dance.castSize ? ` · ${dance.castSize} paying dancers` : ""} · ${dance.deposit ? `$${dance.deposit} deposit` : "no deposit"}`,
+    `**${dance.name} · Sign-ups** · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""}${dance.castSize ? ` · ${dance.castSize} paying dancers` : ""} · ${dance.deposit ? `$${dance.deposit} deposit` : "no deposit"}${dance.noWhen2dance ? " · no when2dance" : ""}`,
     `Rehearsals ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`,
     "",
     `**Done (${ready.length})**`,
@@ -441,7 +441,7 @@ export function signupPostPayload(dance: DanceRecord, when2danceUrl?: string | n
     steps.push(`Fill out ${w2d} for ${range}.`);
   }
   if (dance.deposit) {
-    steps.push(`Pay the $${dance.deposit} deposit: Venmo ${VENMO_HANDLE}, or Zelle ${ZELLE_HANDLE}.\n   **Use the note "${dance.name}" on Venmo.**`);
+    steps.push(`Pay the $${dance.deposit} deposit: Venmo ${VENMO_HANDLE}, or Zelle ${ZELLE_HANDLE}.\n   **Use the note "${dance.name}" on Venmo**, then press Sign up → Paid by Venmo.`);
   }
   const how: string[] =
     steps.length === 0
@@ -608,7 +608,7 @@ export function previewPayload(dance: DanceRecord, when2danceUrl?: string | null
         button("Discard", danceCustomId("discard", dance.id), ButtonStyle.DANGER),
       ),
     ],
-    flags: MessageFlags.EPHEMERAL,
+    flags: MessageFlags.EPHEMERAL | MessageFlags.SUPPRESS_EMBEDS,
     allowed_mentions: NO_PINGS,
   };
 }

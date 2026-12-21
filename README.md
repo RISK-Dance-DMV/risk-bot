@@ -355,7 +355,7 @@ automatic when2dance and Venmo checks, money) build on it.
   thread that tags whoever reacted 🔥 or 🤍 on the dump post, if given. The
   sign-up message links the when2dance sheet.
 - **Sign up** (anyone) shows that dancer the dates to fill in and their
-  to-dos (when2dance and the deposit, whichever the dance uses). Until steps 5 and 6, they tick when2dance and Venmo themselves;
+  to-dos (when2dance and the deposit, whichever the dance uses). Until steps 5 and 6, they tick when2dance and Venmo themselves (only what the dance uses);
   **Paid by Zelle** takes a screenshot. Every payment goes to the private
   #member-deposits (in the community server), where a director presses **Received**.
 - `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the
