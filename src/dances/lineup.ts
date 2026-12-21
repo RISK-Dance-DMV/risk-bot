@@ -10,7 +10,7 @@
  *                           lineup needn't match the paying-dancers number.
  *   Talk lineup over        leaders and directors, once anyone is picked: posts
  *     with the AD           the lineup in the thread and tags the AD.
- *   Approve lineup          the AD or a director, never one of this dance's leaders.
+ *   Approve lineup          the AD or a director, never one of this dance's leaders (except a director on a test dance).
  *                           Changing the picks afterwards needs a new approval.
  *   Create channel &        leaders and directors, once approved: the channel
  *     post lineup           in Confirming Dances, and the lineup posted there.
