@@ -353,7 +353,7 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date)
   const todo = views.filter((v) => !isReady(dance, v));
   const todoLines = todo.map((v) => `• <@${v.signup.userId}>: ${missing(dance, v).join(", ")}`);
   const build = (shown: string[]) => [
-    `**${dance.name} · Sign-ups** · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""} ${dance.castSize ? ` · ${dance.castSize} paying dancers` : ""} · ${dance.deposit ? `$${dance.deposit} deposit` : "no deposit"}`,
+    `**${dance.name} · Sign-ups** · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""}${dance.castSize ? ` · ${dance.castSize} paying dancers` : ""} · ${dance.deposit ? `$${dance.deposit} deposit` : "no deposit"}`,
     `Rehearsals ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`,
     "",
     `**Done (${ready.length})**`,

@@ -111,6 +111,11 @@ describe("only name, dates and deposit are required", () => {
     expect(depositLine({ deposit: 25, castSize: 8 })).toContain("about 1 to 3 practices");
   });
 
+  it("the panel header reads cleanly with or without paying dancers", () => {
+    expect(panelPayload(dance(), [], TODAY).content).toContain("deadline Sat Jan 9 · 8 paying dancers · $25 deposit");
+    expect(panelPayload(dance({ castSize: undefined }), [], TODAY).content).toContain("deadline Sat Jan 9 · $25 deposit");
+  });
+
   it("a dance started before subunit was dropped still shows it; a new one doesn't", () => {
     expect(cardPayload(dance({ subunit: "Hearts" }), 0, TODAY).content).toContain("· Hearts ·");
     expect(cardPayload(dance(), 0, TODAY).content).not.toContain("Hearts");
