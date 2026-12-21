@@ -844,6 +844,33 @@ describe("step 3: scheduling and lock", () => {
     expect(rest.originals.at(-1)!.content).toContain("can't be cancelled");
   });
 
+  it("two Lock presses at the same moment make one role and one post", async () => {
+    const { env, id, ctx, settle } = await scheduled();
+    const first = await body((await routeDanceInteraction(env, press(danceCustomId("lock", id), member(LEADER)), ctx))!);
+    // The panel's buttons come off at once.
+    expect(first.type).toBe(7);
+    expect(first.data?.components).toEqual([]);
+    await routeDanceInteraction(env, press(danceCustomId("lock", id), member(DIRECTOR)), ctx);
+    await settle();
+    expect(rest.roles).toHaveLength(1);
+    expect(rest.posts.filter((p) => p.payload.content?.includes("lineup locked"))).toHaveLength(1);
+  });
+
+  it("an untick while Lock is running is refused, and Cancel waits too", async () => {
+    const { env, id, ctx, settle } = await scheduled();
+    const raw = JSON.parse(env.store.get(`dance-cast:${id}`) ?? "null") ?? {
+      danceId: id, pool: ["200", "201"], final: ["200", "201"], names: {}, pays: {}, updatedAt: "",
+    };
+    env.store.set(`dance-cast:${id}`, JSON.stringify({ ...raw, lockingAt: new Date().toISOString() }));
+    await routeDanceInteraction(env, press(danceCustomId("final", id), member(LEADER), { values: ["200"] }), ctx);
+    await settle();
+    expect(rest.originals.at(-1)!.content).toContain("being locked right now");
+    await routeDanceInteraction(env, press(danceCustomId("cancelyes", id), member(LEADER)), ctx);
+    await settle();
+    expect(rest.originals.at(-1)!.content).toContain("being locked right now");
+    expect(JSON.parse(env.store.get(`dance-cast:${id}`)!).final).toEqual(["200", "201"]);
+  });
+
   it("cancel before the lock: channel to Finished Dances, every deposit owed back, no role", async () => {
     const { env, id, ctx, settle, dance } = await scheduled();
     const confirm = await body((await routeDanceInteraction(env, press(danceCustomId("cancel", id), member(DIRECTOR)), ctx))!);

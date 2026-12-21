@@ -32,6 +32,14 @@ describe("the cast", () => {
     expect(setFinal(c, ["a", "b"], NOW).final).toEqual(["a", "b"]);
   });
 
+  it("people past the dropdown's 25 aren't dropped by a change to the dropdown", () => {
+    const pool = Array.from({ length: 30 }, (_, i) => `p${i}`);
+    const c = setFinal(cast({ pool, final: [...pool] }), pool.slice(1, 25), NOW);
+    expect(c.final).toHaveLength(29);
+    expect(c.final).not.toContain("p0");
+    expect(c.final).toContain("p29");
+  });
+
   it("adding someone puts them in both, once", () => {
     const c = addDancers(cast(), [{ id: "z", name: "Zed" }, { id: "a", name: "Ann" }], NOW);
     expect(c.pool).toEqual(["a", "b", "z"]);
@@ -73,7 +81,7 @@ describe("the panel", () => {
 });
 
 describe("the morning job", () => {
-  const dance = { startsOn: "2027-01-10" };
+  const dance = { startsOn: "2027-01-10", endsOn: "2027-02-20" };
   it("reminds to schedule two days after the channel, once", () => {
     expect(lockMorningActions(dance, withChannel, null, {}, new Date("2027-01-02T13:40:00Z"))).toEqual([]);
     expect(lockMorningActions(dance, withChannel, null, {}, new Date("2027-01-03T13:40:00Z"))).toEqual(["schedule-reminder"]);
@@ -86,6 +94,11 @@ describe("the morning job", () => {
     expect(lockMorningActions(dance, withChannel, null, { ...m, lockNudgeDay: "2027-01-10" }, new Date("2027-01-10T20:00:00Z"))).toEqual([]);
     expect(lockMorningActions(dance, withChannel, null, m, new Date("2027-01-12T13:40:00Z"))).toEqual(["lock-nudge-ad"]);
     expect(lockMorningActions(dance, withChannel, null, m, new Date("2027-01-12T13:40:00Z"), "2027-01-11")).toEqual(["lock-nudge"]);
+  });
+
+  it("never reminds an old channel, and stops nudging after the dance's dates", () => {
+    expect(lockMorningActions(dance, withChannel, null, {}, new Date("2027-01-06T13:40:00Z"))).toEqual([]);
+    expect(lockMorningActions(dance, withChannel, null, { scheduleReminderAt: "x" }, new Date("2027-02-21T13:40:00Z"))).toEqual([]);
   });
 
   it("stops once locked or cancelled, and never before the channel", () => {

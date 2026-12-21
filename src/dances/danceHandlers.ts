@@ -387,8 +387,17 @@ async function handleLock(
 
   switch (action) {
     case "lock":
-      later(() => lockLineup(env, dance, who.id), false);
-      return deferred();
+      // The panel's buttons come off at once, so a second tap (or a second
+      // person) can't start another Lock; the panel is redrawn when it's done.
+      later(async () => {
+        const res = await lockLineup(env, dance, who.id);
+        await refreshDance(env, dance);
+        return res;
+      }, true);
+      return json({
+        type: InteractionResponseType.UPDATE_MESSAGE,
+        data: { content: `${interaction.message?.content ?? ""}\n\n🔒 Locking…`.slice(0, 2000), components: [], allowed_mentions: { parse: [] } },
+      });
     case "final": {
       // A dropdown on the pinned panel: the panel redraws itself; problems come privately.
       const ticked = interaction.data?.values ?? [];

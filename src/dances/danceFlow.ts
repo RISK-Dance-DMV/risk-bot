@@ -264,6 +264,12 @@ export async function updateCast(
   }
   const next = change(current);
   if (!next) return null;
+  // Lock, Cancel and the role are never undone by a write that started
+  // before them: carry them over from what's stored now.
+  const stored = await getCast(env, danceId);
+  for (const k of ["locked", "cancelled", "roleId"] as const) {
+    if (stored?.[k] && !next[k]) (next as unknown as Record<string, unknown>)[k] = stored[k];
+  }
   await put(env, castKey(danceId), JSON.stringify(next));
   return next;
 }

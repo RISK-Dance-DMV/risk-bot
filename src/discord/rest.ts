@@ -584,6 +584,12 @@ export async function createRole(env: Env, guildId: string, name: string): Promi
   return ((await res.json()) as { id: string }).id;
 }
 
+/** Deletes a role. A 404 means it's already gone, which is what was wanted. */
+export async function deleteRole(env: Env, guildId: string, roleId: string): Promise<void> {
+  const res = await discordFetch(env, `/guilds/${guildId}/roles/${roleId}`, { method: "DELETE" });
+  if (!res.ok && res.status !== 404) throw new DiscordError(res.status, await res.text());
+}
+
 /**
  * Moves a channel into another category. Its own permissions stay as they
  * are (nothing is synced), so moving never changes who can see it.

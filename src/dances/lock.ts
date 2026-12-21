@@ -34,7 +34,7 @@ export interface CastRecord {
   pays: Record<string, number>;
   /** The dance role, once made. Saved as soon as it exists, so a retry reuses it. */
   roleId?: string;
-  /** Set while Lock is running, so a double press can't run it twice. */
+  /** Set while Lock is running: a second Lock, Cancel and lineup changes wait. */
   lockingAt?: string;
   locked?: { by: string; at: string };
   cancelled?: { by: string; at: string };
@@ -70,9 +70,13 @@ export function castDiff(before: string[], after: string[]): { added: string[]; 
   };
 }
 
-/** One Final dancers dropdown's ticks: the pool stays, Final dancers becomes what's ticked. */
+/**
+ * One Final dancers dropdown's ticks: the pool stays, Final dancers becomes
+ * what's ticked. People past the dropdown's 25 aren't on it, so they stay as
+ * they were.
+ */
 export function setFinal(cast: CastRecord, ticked: string[], now: Date): CastRecord {
-  const final = cast.pool.filter((id) => ticked.includes(id));
+  const final = cast.pool.filter((id, i) => ticked.includes(id) || (i >= FINAL_MAX && cast.final.includes(id)));
   return { ...cast, final, updatedAt: now.toISOString() };
 }
 
@@ -98,6 +102,13 @@ export function parseDollars(raw: string): number | null {
 }
 
 export const money = (n: number) => (Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`);
+
+/** How long a Lock in progress holds off other changes. */
+export const LOCK_HOLD_MS = 2 * 60_000;
+
+export function isLocking(cast: CastRecord | null | undefined, now: Date): boolean {
+  return !!cast?.lockingAt && !cast.locked && now.getTime() - Date.parse(cast.lockingAt) < LOCK_HOLD_MS;
+}
 
 /* -------------------------------------------------------------------------- */
 /* Custom ids                                                                  */
@@ -382,8 +393,11 @@ function addDays(iso: string, days: number): string {
  * the third day. Until the booking sheet is read (step 4), the first rehearsal
  * day is the start of the dance's date range.
  */
+/** The schedule reminder is only for fresh channels, so switching step 3 on doesn't remind old dances. */
+export const SCHEDULE_REMINDER_DAYS = 4;
+
 export function lockMorningActions(
-  dance: Pick<DanceRecord, "startsOn">,
+  dance: Pick<DanceRecord, "startsOn" | "endsOn">,
   lineup: LineupRecord | null,
   cast: CastRecord | null,
   marks: LockMarks,
@@ -394,9 +408,13 @@ export function lockMorningActions(
   const today = now.toISOString().slice(0, 10);
   const out: LockMorningAction[] = [];
   const channelDay = lineup.channel.at.slice(0, 10);
-  if (!marks.scheduleReminderAt && today >= addDays(channelDay, 2)) out.push("schedule-reminder");
+  if (!marks.scheduleReminderAt && today >= addDays(channelDay, 2) && today <= addDays(channelDay, SCHEDULE_REMINDER_DAYS)) {
+    out.push("schedule-reminder");
+  }
   const first = firstRehearsal ?? dance.startsOn;
-  if (today >= first && marks.lockNudgeDay !== today) {
+  // Nudges stop once the dance's dates are over: a dance that never locked
+  // isn't chased forever.
+  if (today >= first && today <= dance.endsOn && marks.lockNudgeDay !== today) {
     out.push(today >= addDays(first, 2) ? "lock-nudge-ad" : "lock-nudge");
   }
   return out;
