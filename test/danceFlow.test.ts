@@ -50,7 +50,7 @@ const rest = vi.hoisted(() => {
 });
 vi.mock("../src/discord/rest", () => rest);
 
-import { handleDanceCommand, routeDanceInteraction } from "../src/dances/danceHandlers";
+import { handleDanceAutocomplete, handleDanceCommand, routeDanceInteraction } from "../src/dances/danceHandlers";
 import { danceCustomId, ZELLE_UPLOAD_ID } from "../src/dances/dance";
 import { getDance, listSignups } from "../src/dances/danceFlow";
 import type { Env } from "../src/env";
@@ -208,6 +208,36 @@ describe("/dance setup switched_on", () => {
     expect(env.store.get("config:features.dances")).toBe("false");
     const refused = await body(await handleDanceCommand(env, command("setup", [{ name: "switched_on", type: 5, value: true }], member(LEADER)), ctx));
     expect(refused.data?.content).toContain("for directors");
+  });
+});
+
+describe("/dance new deposit suggestions", () => {
+  it("answer with the estimate for the paying dancers typed so far", async () => {
+    const res = await body(
+      handleDanceAutocomplete({
+        id: "i",
+        type: 4,
+        token: "t",
+        application_id: "a",
+        data: {
+          name: "dance",
+          options: [
+            {
+              name: "new",
+              type: 1,
+              options: [
+                { name: "paying_dancers", type: 4, value: 6 },
+                { name: "deposit", type: 4, value: "15", focused: true },
+              ],
+            },
+          ],
+        },
+      } as Interaction),
+    );
+    expect(res.type).toBe(8);
+    expect((res.data as { choices: { name: string }[] }).choices[0]!.name).toBe(
+      "$15 each · $90 total for 6 dancers · about 1 practice",
+    );
   });
 });
 

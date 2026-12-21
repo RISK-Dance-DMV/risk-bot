@@ -68,7 +68,11 @@ import {
   runSessionReminders,
 } from "./cycles/cycleFlow";
 import { handleCycleCommand, routeCycleInteraction } from "./cycles/cycleHandlers";
-import { handleDanceCommand, routeDanceInteraction } from "./dances/danceHandlers";
+import {
+  handleDanceAutocomplete,
+  handleDanceCommand,
+  routeDanceInteraction,
+} from "./dances/danceHandlers";
 import { runAttendanceTick } from "./cycles/attendanceFlow";
 import { runCloseoutCheck } from "./cycles/closeoutFlow";
 import {
@@ -607,6 +611,11 @@ async function handleInteraction(
 
   if (interaction.type === InteractionType.APPLICATION_COMMAND) {
     return handleCommand(env, interaction, ctx);
+  }
+
+  if (interaction.type === InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE) {
+    if (interaction.data?.name === "dance") return handleDanceAutocomplete(interaction);
+    return json({ type: InteractionResponseType.APPLICATION_COMMAND_AUTOCOMPLETE_RESULT, data: { choices: [] } });
   }
 
   if (interaction.type === InteractionType.MESSAGE_COMPONENT) {
