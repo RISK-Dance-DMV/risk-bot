@@ -49,6 +49,8 @@ import {
 } from "../discord/rest";
 import type { MessagePayload } from "../discord/types";
 import type { Env } from "../env";
+import { splitPayload } from "../discord/split";
+import { getTimeZone } from "../config/settings";
 import {
   MAX_ASK_DAYS,
   ROUND_REVEAL,
@@ -2078,7 +2080,69 @@ async function judgesDiamonds(
   return !!roles?.includes(roleId);
 }
 
+/** Whole calendar days from `since` to `now`, both read as dates in `timeZone`. */
+export function calendarDaysBetween(since: string, now: Date, timeZone: string): number {
+  const start = new Date(since);
+  if (!Number.isFinite(start.getTime())) return 0;
+  const date = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone }).format(d);
+  const a = Date.parse(`${date(start)}T00:00:00Z`);
+  const b = Date.parse(`${date(now)}T00:00:00Z`);
+  return Number.isFinite(a) && Number.isFinite(b) ? Math.round((b - a) / (24 * 60 * 60 * 1000)) : 0;
+}
+
 /**
+ * The morning's review deadlines, as one message to the Diamond Directors.
+ * `days` is whole days since the submission (or registration, for a returning
+ * member's Round 0).
+ */
+export function reviewDeadlineMessage(
+  items: readonly { discordId: string; round: Round; days: number }[],
+  promiseDays: number,
+  runDays: number,
+): string {
+  const line = (one: { discordId: string; round: Round; days: number }) =>
+    `· <@${one.discordId}> — Round ${one.round}, **${one.days} days**`;
+  const sorted = [...items].sort((a, b) => b.days - a.days);
+  const late = sorted.filter((one) => one.days > promiseDays);
+  const today = sorted.filter((one) => one.days === promiseDays);
+  const tomorrow = sorted.filter((one) => one.days === promiseDays - 1);
+  const parts: string[] = [];
+  if (late.length) {
+    parts.push(`⏰ **Overdue — past the ${promiseDays} days we promise:**\n${late.map(line).join("\n")}`);
+  }
+  if (today.length) parts.push(`⏰ **Due today (${promiseDays}-day promise):**\n${today.map(line).join("\n")}`);
+  if (tomorrow.length) parts.push(`⏳ **Due tomorrow (${promiseDays}-day promise):**\n${tomorrow.map(line).join("\n")}`);
+  return (
+    parts.join("\n\n") +
+    `\nReview time counts toward their ${runDays} days. \`/diamonds roster\` has the rest.`
+  );
+}
+
+async function postReviewDeadlines(
+  env: Env,
+  items: readonly { discordId: string; round: Round; days: number }[],
+  policy: DiamondsPolicy,
+): Promise<void> {
+  const text = reviewDeadlineMessage(items, policy.reviewMaxDays, policy.runDays);
+  // A long list goes out in pieces rather than being refused whole by
+  // Discord's 2000-character limit. Only the first piece pings.
+  const parts = splitPayload(await mentionDiamondDirectors(env, text));
+  for (const [i, part] of parts.entries()) {
+    try {
+      await postToChannelByName(
+        env,
+        env.GUILD_COMMUNITY_ID,
+        env.CH_DIRECTORS_CONFIRMATION,
+        i === 0 ? part : { ...part, allowed_mentions: { parse: [] } },
+      );
+    } catch (err) {
+      // The ping failed; this piece still gets through, unpinged.
+      console.error("review deadline ping failed", err);
+      await alertDirectors(env, part.content ?? "");
+    }
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 /* The daily sweep                                                             */
 /* -------------------------------------------------------------------------- */
@@ -2197,6 +2261,7 @@ export async function runDiamondsSweep(
   let unread = 0;
   let warned = 0;
   let expired = 0;
+  const timeZone = await getTimeZone(env);
   const overdue: { discordId: string; round: Round; days: number }[] = [];
   let renewals = 0;
   let lapsed = 0;
@@ -2255,10 +2320,13 @@ export async function runDiamondsSweep(
       const owed = roundToScore(current, policy.minScores);
       if (owed !== undefined) {
         const since = roundOf(current, owed).submittedAt ?? current.registeredAt;
-        const waited = since
-          ? Math.floor((now.getTime() - new Date(since).getTime()) / (24 * 60 * 60 * 1000))
-          : 0;
-        if (waited > policy.reviewMaxDays) {
+        // Calendar days on the crew's clock, not 24-hour blocks: the job runs
+        // at a different time each day, so counting hours could skip "due
+        // tomorrow" or say it twice.
+        const waited = since ? calendarDaysBetween(since, now, timeZone) : 0;
+        // From the day before the promise runs out: day 4 is "due tomorrow",
+        // day 5 "due today", after that overdue.
+        if (waited >= policy.reviewMaxDays - 1) {
           overdue.push({ discordId: current.discordId, round: owed, days: waited });
         }
       }
@@ -2527,24 +2595,14 @@ export async function runDiamondsSweep(
     if (!auditionFinished(current)) await refreshCurrentCard(env, current, policy);
   }
 
-  // One message to the two of them, every morning there is anything late.
+  // One message to the Diamond Directors, every morning there is anything due
+  // or late, pinging them: due tomorrow (day 4), due today (day 5), and
+  // overdue after that.
   //
-  // No marker and no "once": unlike every dancer-facing message here, this one
-  // is about work that is still outstanding, so repeating it daily is the point
-  // and it stops the day the list empties. Sorted longest-waiting first, since
-  // that is the one that has to move.
+  // No marker and no "once": this is about work still outstanding, so it
+  // repeats daily while anything is late and stops the day the list empties.
   if (overdue.length > 0) {
-    const lines = overdue
-      .sort((a, b) => b.days - a.days)
-      .map((one) => `· <@${one.discordId}> — Round ${one.round}, **${one.days} days**`);
-    await alertDirectors(
-      env,
-      `⏰ **${overdue.length} waiting on us longer than the ` +
-        `${policy.reviewMaxDays} days we promise:**\n${lines.join("\n")}\n` +
-        `Review time counts toward their ${policy.runDays} days, so a slow ` +
-        `decision leaves them less time for the next round. ` +
-        `\`/diamonds roster\` has the rest.`,
-    );
+    await postReviewDeadlines(env, overdue, policy);
   }
 
   return {

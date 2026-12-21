@@ -145,6 +145,8 @@ import {
   nextSweepUnix,
   resendFeedback,
   fileFeedback,
+  reviewDeadlineMessage,
+  calendarDaysBetween,
   feedbackMessage,
   getRecord,
   grantExtension,
@@ -3703,12 +3705,87 @@ describe("whose time the clock is counting", () => {
     );
     await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2026-11-28T12:00:00Z"));
 
-    const alert = alertDirectors.mock.calls.at(-1)![1];
-    expect(alert).toMatch(/1 waiting on us/);
-    expect(alert).toContain("<@1>");
-    expect(alert).not.toContain("<@2>");
+    const posts = postToChannelByName.mock.calls.map((call) => call[3] as { content: string; allowed_mentions?: unknown });
+    const alert = posts.find((one) => /promise/.test(one.content))!;
+    expect(alert.content).toMatch(/Overdue — past the 5 days/);
+    expect(alert.content).toContain("<@1>");
+    expect(alert.content).not.toContain("<@2>");
     // Names the stake, because the dancer's clock is still running.
-    expect(alert).toMatch(/counts toward their 60 days/);
+    expect(alert.content).toMatch(/counts toward their 60 days/);
+  });
+
+  it("pings the directors, never the dancers it lists", async () => {
+    const { env } = envWith({
+      "config:director_ids": "900000000000000001,900000000000000002",
+      ...Object.fromEntries([seed(dancer({ discordId: "1", registeredAt: JOINED, rounds: { 0: { submittedAt: "2026-11-20T15:00:00.000Z" } } }))]),
+    });
+    postToChannelByName.mockClear();
+    await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2026-11-28T15:00:00Z"));
+    const alert = postToChannelByName.mock.calls
+      .map((call) => call[3] as { content: string; allowed_mentions: { users: string[] } })
+      .find((one) => /promise/.test(one.content))!;
+    expect(alert.allowed_mentions.users).toEqual(["900000000000000001", "900000000000000002"]);
+    expect(alert.content).toMatch(/^<@900000000000000001> <@900000000000000002> — /);
+  });
+
+  it("warns the day before and on the day the 5 days run out", async () => {
+    const { env } = envWith(
+      Object.fromEntries([
+        // Four and five calendar days ago, Eastern time — one submitted late
+        // at night, which is still that day there.
+        seed(dancer({ discordId: "4", registeredAt: JOINED, rounds: { 0: { submittedAt: "2026-11-25T03:30:00.000Z" } } })),
+        seed(dancer({ discordId: "5", registeredAt: JOINED, rounds: { 0: { submittedAt: "2026-11-23T15:00:00.000Z" } } })),
+      ]),
+    );
+    postToChannelByName.mockClear();
+    await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2026-11-28T12:00:00Z"));
+    const alert = postToChannelByName.mock.calls.map((call) => (call[3] as { content: string }).content).find((one) => /promise/.test(one))!;
+    expect(alert).toMatch(/Due today[^\n]*\n· <@5>/);
+    expect(alert).toMatch(/Due tomorrow[^\n]*\n· <@4>/);
+    expect(alert).not.toMatch(/Overdue/);
+  });
+
+  it("counts calendar days on the crew's clock, whatever time the job runs", () => {
+    // Submitted Monday 6:10pm Eastern. Friday is day 4 and Saturday day 5,
+    // whether the job runs in the morning or late afternoon.
+    const since = "2026-11-23T23:10:00.000Z";
+    for (const run of ["2026-11-27T13:40:00Z", "2026-11-27T22:55:00Z"]) {
+      expect(calendarDaysBetween(since, new Date(run), "America/New_York")).toBe(4);
+    }
+    for (const run of ["2026-11-28T13:40:00Z", "2026-11-28T23:30:00Z"]) {
+      expect(calendarDaysBetween(since, new Date(run), "America/New_York")).toBe(5);
+    }
+    expect(calendarDaysBetween("x", new Date(), "America/New_York")).toBe(0);
+  });
+
+  it("posts a long list in pieces, pinging only once", async () => {
+    const many = Array.from({ length: 60 }, (_, i) =>
+      seed(dancer({ discordId: `1000000000000000${100 + i}`, registeredAt: JOINED, rounds: { 0: { submittedAt: "2026-11-20T15:00:00.000Z" } } })),
+    );
+    const { env } = envWith(Object.fromEntries(many));
+    postToChannelByName.mockClear();
+    await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2026-11-28T15:00:00Z"));
+    const posts = postToChannelByName.mock.calls
+      .map((call) => call[3] as { content: string; allowed_mentions?: { users?: string[] } })
+      .filter((one) => /<@1000000000000000\d{3}>/.test(one.content));
+    expect(posts.length).toBeGreaterThan(1);
+    expect(posts.every((one) => one.content.length <= 2000)).toBe(true);
+    expect(posts.slice(1).every((one) => !one.allowed_mentions?.users?.length)).toBe(true);
+    for (let i = 0; i < 60; i += 1) expect(posts.some((one) => one.content.includes(`<@1000000000000000${100 + i}>`))).toBe(true);
+  });
+
+  it("lists overdue first, then due today, then due tomorrow", () => {
+    const text = reviewDeadlineMessage(
+      [
+        { discordId: "4", round: 1, days: 4 },
+        { discordId: "9", round: 0, days: 9 },
+        { discordId: "5", round: 2, days: 5 },
+      ],
+      5,
+      60,
+    );
+    expect(text.indexOf("<@9>")).toBeLessThan(text.indexOf("<@5>"));
+    expect(text.indexOf("<@5>")).toBeLessThan(text.indexOf("<@4>"));
   });
 
   it("says nothing on a morning when nothing is late", async () => {
@@ -3717,8 +3794,10 @@ describe("whose time the clock is counting", () => {
         seed(dancer({ registeredAt: JOINED, rounds: { 0: { submittedAt: "2026-11-27T00:00:00.000Z" } } })),
       ]),
     );
+    postToChannelByName.mockClear();
     await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2026-11-28T12:00:00Z"));
     expect(alertDirectors).not.toHaveBeenCalled();
+    expect(postToChannelByName.mock.calls.some((call) => /promise/.test((call[3] as { content: string }).content))).toBe(false);
   });
 });
 
