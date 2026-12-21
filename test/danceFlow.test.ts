@@ -41,8 +41,8 @@ const rest = vi.hoisted(() => {
     listGuildChannels: vi.fn(async () => [
       { id: "1", name: "🤖dance-leader-bot", type: 0 },
       { id: "2", name: "member-deposits💰", type: 0 },
-      { id: "3", name: "test-dance-coordination", type: 0 },
-      { id: "4", name: "Confirming Dances", type: 4 },
+      { id: "3", name: "test・dance・coordination", type: 0 },
+      { id: "4", name: "✅ Confirming・Dances", type: 4 },
     ]),
     editOriginalResponse: vi.fn(async (_e: unknown, _a: string, _t: string, payload: { content?: string }) => {
       rest.originals.push(payload);
@@ -186,10 +186,29 @@ describe("/dance setup", () => {
     await setUp(env);
     const report = rest.originals.at(-1)!.content!;
     expect(report).toContain("🧪 Test mode is on");
-    expect(report).toContain("✅ #dance-leader-bot found.");
-    expect(report).toContain("✅ #member-deposits found.");
+    expect(report).toContain("✅ #dance-leader-bot found (#🤖dance-leader-bot).");
+    expect(report).toContain("✅ #member-deposits found (#member-deposits💰).");
+    expect(report).toContain("✅ #test-dance-coordination found (#test・dance・coordination).");
     expect(report).toContain("⚠️ Categories not found: Confirmed Dances");
+    expect(report).not.toMatch(/not found: Confirming/);
     expect(env.store.get("config:role.dance_leader")).toBe(ROLE_LEADER);
+  });
+});
+
+describe("/dance setup switched_on", () => {
+  it("lets a director turn the tools on and off from Discord", async () => {
+    const env = makeEnv();
+    env.store.delete("config:features.dances");
+    const { ctx, settle } = makeCtx();
+    await handleDanceCommand(env, command("setup", [{ name: "switched_on", type: 5, value: true }], member(DIRECTOR), "x"), ctx);
+    await settle();
+    expect(env.store.get("config:features.dances")).toBe("true");
+    expect(rest.originals.at(-1)!.content).toContain("✅ Dance tools are switched on");
+    await handleDanceCommand(env, command("setup", [{ name: "switched_on", type: 5, value: false }], member(DIRECTOR), "x"), ctx);
+    await settle();
+    expect(env.store.get("config:features.dances")).toBe("false");
+    const refused = await body(await handleDanceCommand(env, command("setup", [{ name: "switched_on", type: 5, value: true }], member(LEADER)), ctx));
+    expect(refused.data?.content).toContain("for directors");
   });
 });
 

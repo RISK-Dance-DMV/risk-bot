@@ -17,7 +17,7 @@
  * write a second to a key, so writes retry once after a pause.
  */
 import { getDirectorIds } from "../config/directors";
-import { normalizeChannelName } from "../discord/channelName";
+import { matchChannel } from "../discord/channelName";
 import {
   addThreadMember,
   createPrivateThread,
@@ -135,7 +135,7 @@ export async function setupChecklist(
       ok: flagOn,
       line: flagOn
         ? "Dance tools are switched on (`config:features.dances`)."
-        : "Dance tools are switched off. Turn on `config:features.dances` in the bot's Cloudflare storage.",
+        : "Dance tools are switched off. Run `/dance setup switched_on: True` to turn them on.",
     },
     {
       ok: true,
@@ -170,24 +170,39 @@ export async function setupChecklist(
   ];
 
   try {
-    const channels = await listGuildChannels(env, env.GUILD_DANCE_ID);
-    const has = (name: string, type: number) =>
-      channels.some((c) => c.type === type && normalizeChannelName(c.name) === normalizeChannelName(name));
+    const all = await listGuildChannels(env, env.GUILD_DANCE_ID);
+    const categories = all.filter((c) => c.type === 4);
+    const channels = all.filter((c) => c.type !== 4);
+    // The same matching the bot uses when it posts, so "found" here means it works.
     for (const name of [env.CH_DANCE_LEADER_BOT, env.CH_MEMBER_DEPOSITS, signupChannel(env, settings)]) {
-      const found = has(name, 0);
-      out.push({ ok: found, line: found ? `#${name} found.` : `#${name} not found.` });
+      const match = matchChannel(channels, name);
+      out.push(
+        match.ok
+          ? { ok: true, line: `#${name} found (#${match.name}).` }
+          : { ok: false, line: `#${name} not found. ${similar(channels, name)}` },
+      );
     }
-    const missingCats = DANCE_CATEGORIES.filter((name) => !has(name, 4));
+    const missingCats = DANCE_CATEGORIES.filter((name) => !matchChannel(categories, name).ok);
     out.push({
       ok: missingCats.length === 0,
       line: missingCats.length
-        ? `Categories not found: ${missingCats.join(", ")}. (Not used until the next steps.)`
+        ? `Categories not found: ${missingCats.join(", ")}. (Not used until the next steps.) Categories the bot sees: ${categories.map((c) => c.name).join(", ") || "none"}.`
         : "All five dance categories found.",
     });
   } catch (err) {
     out.push({ ok: false, line: `Couldn't read the server's channels: ${err instanceof Error ? err.message : String(err)}` });
   }
   return out;
+}
+
+/** Channels whose names share a word with the one wanted, to spot a typo. */
+function similar(channels: { name: string }[], wanted: string): string {
+  const words = wanted.split(/[^a-z0-9]+/i).filter((w) => w.length > 3 && w !== "dance");
+  const hits = channels
+    .filter((c) => words.some((w) => c.name.toLowerCase().includes(w.toLowerCase())))
+    .map((c) => `#${c.name}`)
+    .slice(0, 5);
+  return hits.length ? `Closest the bot can see: ${hits.join(", ")}.` : "The bot can't see any channel with a similar name; check it can view the channel.";
 }
 
 /* -------------------------------------------------------------------------- */

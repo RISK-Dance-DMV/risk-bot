@@ -49,5 +49,21 @@ export function matchChannel(
         .join(", ")} all match. Put the exact name in config.`,
     };
   }
+  // Last, decoration in the middle too: "confirming・dances", "dance leader
+  // bot". Only letters and digits are compared.
+  const bare = bareChannelName(wanted);
+  const loose = bare ? channels.filter((c) => bareChannelName(c.name) === bare) : [];
+  if (loose.length === 1 && loose[0]) return { ok: true, id: loose[0].id, name: loose[0].name };
+  if (loose.length > 1) {
+    return {
+      ok: false,
+      reason: `#${wanted} is ambiguous — ${loose.map((c) => `#${c.name}`).join(", ")} all match. Put the exact name in config.`,
+    };
+  }
   return { ok: false, reason: `no channel matching #${wanted}` };
+}
+
+/** Only the letters and digits of a name, lowercased. */
+export function bareChannelName(name: string): string {
+  return name.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
 }

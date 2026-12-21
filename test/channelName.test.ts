@@ -85,3 +85,19 @@ describe("matchChannel", () => {
     if (!match.ok) expect(match.reason).toContain("usable channel name");
   });
 });
+
+describe("decoration in the middle of a name", () => {
+  it("matches on letters and digits when nothing closer does", async () => {
+    const { matchChannel } = await import("../src/discord/channelName");
+    expect(matchChannel([{ id: "1", name: "✅ Confirming・Dances" }], "Confirming Dances")).toMatchObject({ ok: true, id: "1" });
+    expect(matchChannel([{ id: "1", name: "dance leader bot" }], "dance-leader-bot")).toMatchObject({ ok: true, id: "1" });
+  });
+
+  it("still prefers a closer match, and refuses two loose ones", async () => {
+    const { matchChannel } = await import("../src/discord/channelName");
+    expect(
+      matchChannel([{ id: "1", name: "dance-leader-bot" }, { id: "2", name: "danceleader・bot" }], "dance-leader-bot"),
+    ).toMatchObject({ ok: true, id: "1" });
+    expect(matchChannel([{ id: "1", name: "a・b" }, { id: "2", name: "a b" }], "a-b").ok).toBe(false);
+  });
+});
