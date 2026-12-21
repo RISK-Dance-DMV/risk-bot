@@ -24,7 +24,8 @@ export type Flag =
   | "simulate_votes"
   | "diamonds"
   | "dances"
-  | "dance_lineup";
+  | "dance_lineup"
+  | "dance_lock";
 
 const DEFAULTS: Record<Flag, boolean> = {
   applications: false,
@@ -111,6 +112,13 @@ const DEFAULTS: Record<Flag, boolean> = {
    * morning job (deadline reminder, deadline tag, AD nudge). Needs `dances`.
    */
   dance_lineup: false,
+  /**
+   * Dance tools build step 3: the scheduling panel, Lock lineup & create
+   * dance role, Final dancers / Add a dancer / Manually adjust payment /
+   * Cancel dance, the 2-day schedule reminder and the lock nudges. Needs
+   * `dance_lineup`.
+   */
+  dance_lock: false,
 };
 
 export async function isEnabled(env: Env, flag: Flag): Promise<boolean> {

@@ -53,6 +53,7 @@ the process works.
 | Diamonds: rules (pure) · flow (does things) · cards/messages · buttons and commands | `src/diamonds/audition.ts` · `flow.ts` · `card.ts` · `handlers.ts` |
 | Dance leader tools (`/dance`, the dance card, sign-ups, deposits): rules · flow · buttons and commands. Spec: "One process" and "Build plan" tabs of the Majors Claude Doc | `src/dances/dance.ts` · `danceFlow.ts` · `danceHandlers.ts` |
 | Dance lineup (step 2: Pick dancers, AD approval, the dance channel, the morning job) | `src/dances/lineup.ts` (rules) · `lineupFlow.ts` |
+| Dance lock (step 3: scheduling panel, Lock lineup & dance role, Final dancers, Cancel, lock nudges) | `src/dances/lock.ts` (rules) · `lockFlow.ts` |
 | Shared by trainees and Diamonds: asking for time, read-back digest and one-send-at-a-time, the Review & send form | `src/auditions/extensions.ts`, `send.ts`, `sendForm.ts` |
 | A card with a thread under it | `src/discord/cards.ts` |
 | Long messages split for Discord | `src/discord/split.ts` |

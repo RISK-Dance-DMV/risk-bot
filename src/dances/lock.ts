@@ -1,0 +1,437 @@
+/**
+ * Dance leader tools, build step 3: scheduling, locking the lineup, and the
+ * dance role. Pure.
+ *
+ * The spec is "4. Schedule and confirm, by hand" and "5. Lock the lineup" in
+ * the "One process" tab of the Majors doc. Once the channel is made (step 2),
+ * the pinned panel becomes the scheduling panel: a "What to do now" list, the
+ * green Lock lineup & create dance role, and, under "Only if the lineup needs
+ * to change", Final dancers, Add a dancer not on the list, Manually adjust
+ * payment and Cancel dance. Everything there is for the dance's leaders and
+ * directors.
+ *
+ * Locking gives the final dancers the dance role, moves the channel to
+ * Confirmed Dances, posts "Lineup locked", and lists unpicked people's
+ * deposits for a director to pay back (settling money by itself is step 8).
+ * After locking, changing Final dancers moves the role at once.
+ *
+ * This file imports only types from dance.ts and plain helpers from
+ * lineup.ts, so dance.ts can use it.
+ */
+import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
+import type { DanceRecord } from "./dance";
+import { adName, leaderIds, pings, type DanceJobMarks, type LineupRecord } from "./lineup";
+
+/** Who's in the dance from the channel on, under its own key. */
+export interface CastRecord {
+  danceId: string;
+  /** Everyone who can be ticked in Final dancers: the approved lineup plus anyone added. */
+  pool: string[];
+  /** Who's dancing now. */
+  final: string[];
+  names: Record<string, string>;
+  /** Dollars a dancer pays instead of an even share (0 = nothing). Used when money is settled. */
+  pays: Record<string, number>;
+  /** The dance role, once made. Saved as soon as it exists, so a retry reuses it. */
+  roleId?: string;
+  /** Set while Lock is running, so a double press can't run it twice. */
+  lockingAt?: string;
+  locked?: { by: string; at: string };
+  cancelled?: { by: string; at: string };
+  updatedAt: string;
+}
+
+/** The cast as it starts: everyone in the approved lineup is in. */
+export function castFromLineup(lineup: LineupRecord, now: Date): CastRecord {
+  const picked = lineup.approved?.picked ?? lineup.picked;
+  return {
+    danceId: lineup.danceId,
+    pool: [...picked],
+    final: [...picked],
+    names: { ...lineup.names },
+    pays: {},
+    updatedAt: now.toISOString(),
+  };
+}
+
+export function isLocked(cast: CastRecord | null | undefined): boolean {
+  return !!cast?.locked;
+}
+
+export function isClosed(cast: CastRecord | null | undefined): boolean {
+  return !!cast?.locked || !!cast?.cancelled;
+}
+
+/** Who was added and removed between two Final dancers lists. */
+export function castDiff(before: string[], after: string[]): { added: string[]; removed: string[] } {
+  return {
+    added: after.filter((id) => !before.includes(id)),
+    removed: before.filter((id) => !after.includes(id)),
+  };
+}
+
+/** One Final dancers dropdown's ticks: the pool stays, Final dancers becomes what's ticked. */
+export function setFinal(cast: CastRecord, ticked: string[], now: Date): CastRecord {
+  const final = cast.pool.filter((id) => ticked.includes(id));
+  return { ...cast, final, updatedAt: now.toISOString() };
+}
+
+/** Add a dancer not on the list: into the pool and Final dancers. */
+export function addDancers(cast: CastRecord, people: { id: string; name: string }[], now: Date): CastRecord {
+  const pool = [...cast.pool];
+  const final = [...cast.final];
+  const names = { ...cast.names };
+  for (const p of people) {
+    if (!pool.includes(p.id)) pool.push(p.id);
+    if (!final.includes(p.id)) final.push(p.id);
+    names[p.id] = p.name;
+  }
+  return { ...cast, pool, final, names, updatedAt: now.toISOString() };
+}
+
+/** Reads "25", "$12.50", "0" as dollars; anything else (or over $1,000) is refused. */
+export function parseDollars(raw: string): number | null {
+  const m = raw.trim().replace(/^\$/, "").match(/^(\d{1,4})(?:\.(\d{1,2}))?$/);
+  if (!m) return null;
+  const n = Number(`${m[1]}.${m[2] ?? "0"}`);
+  return n <= 1000 ? n : null;
+}
+
+export const money = (n: number) => (Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`);
+
+/* -------------------------------------------------------------------------- */
+/* Custom ids                                                                  */
+/* -------------------------------------------------------------------------- */
+
+export type LockAction =
+  | "lock" // the green button
+  | "final" // the Final dancers dropdown on the panel
+  | "add" // opens the server-wide person picker
+  | "addsel" // the person picker
+  | "adjust" // opens the who-pays-differently dropdown
+  | "adjsel" // that dropdown: opens the amount form
+  | "adjsave" // the amount form (user slot = the dancer)
+  | "cancel" // asks to confirm
+  | "cancelyes"; // confirmed
+
+/* -------------------------------------------------------------------------- */
+/* The panel                                                                   */
+/* -------------------------------------------------------------------------- */
+
+const mention = (ids: string[]) => ids.map((id) => `<@${id}>`).join(", ");
+
+const btn = (label: string, custom_id: string, style: number) => ({ type: ComponentType.BUTTON, style, label, custom_id });
+const row = (...components: unknown[]) => ({ type: ComponentType.ACTION_ROW, components });
+
+/** Discord: 25 options in a dropdown. */
+export const FINAL_MAX = 25;
+
+function finalMenu(cast: CastRecord, customId: string): unknown {
+  const pool = cast.pool.slice(0, FINAL_MAX);
+  return row({
+    type: ComponentType.STRING_SELECT,
+    custom_id: customId,
+    placeholder: "Final dancers: untick anyone who dropped out",
+    min_values: 0,
+    max_values: Math.max(1, pool.length),
+    options: (pool.length ? pool : ["none"]).map((id) => ({
+      label: (cast.names[id] ?? id).slice(0, 100),
+      value: id,
+      ...(cast.final.includes(id) ? { default: true } : {}),
+    })),
+    ...(pool.length ? {} : { disabled: true }),
+  });
+}
+
+function bookingLine(dance: Pick<DanceRecord, "name">, bookingUrl: string | null): string {
+  const sheet = bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet";
+  return `Book studios. Log every booked studio in the ${sheet} with Dance = ${dance.name} (it goes on the calendar by itself).`;
+}
+
+function castLines(cast: CastRecord): string[] {
+  const differs = Object.entries(cast.pays).filter(([id]) => cast.final.includes(id));
+  return [
+    `**Final dancers (${cast.final.length})**: ${cast.final.length ? mention(cast.final) : "nobody"}`,
+    ...(differs.length ? [`Pays differently: ${differs.map(([id, n]) => `<@${id}> ${money(n)}`).join(", ")}`] : []),
+    ...(cast.pool.length > FINAL_MAX ? [`-# Only the first ${FINAL_MAX} fit in the Final dancers list.`] : []),
+  ];
+}
+
+/**
+ * The pinned panel once the channel exists. `customId` builds each control's
+ * id, so this file doesn't depend on dance.ts's custom-id helpers.
+ */
+export function schedulingPanel(
+  dance: Pick<DanceRecord, "name">,
+  cast: CastRecord,
+  channelId: string,
+  bookingUrl: string | null,
+  customId: (a: LockAction) => string,
+): MessagePayload {
+  if (cast.cancelled) {
+    return {
+      content: [`**${dance.name} · Cancelled** by <@${cast.cancelled.by}>.`, "", ...castLines(cast)].join("\n"),
+      components: [],
+      allowed_mentions: { parse: [] },
+    };
+  }
+  const changeList = [
+    "• **Final dancers**: untick anyone who dropped out. It saves right away.",
+    "• **Add a dancer not on the list**: for a replacement who never signed up.",
+    "• **Manually adjust payment**: for someone who pays less, or nothing (a backup dancer, a director helping out). Everyone else splits the rest evenly.",
+  ];
+  if (cast.locked) {
+    return {
+      content: [
+        `**${dance.name} · Locked** 🔒 by <@${cast.locked.by}>. The final dancers have the dance role.`,
+        "",
+        ...castLines(cast),
+        "",
+        "**What to do now:**",
+        "• Talk member assignments over with the AD here.",
+        `• ${bookingLine(dance, bookingUrl)}`,
+        "",
+        "**Only if the lineup changes** (the role follows right away):",
+        ...changeList,
+      ].join("\n"),
+      components: [
+        finalMenu(cast, customId("final")),
+        row(btn("Add a dancer not on the list", customId("add"), ButtonStyle.SECONDARY), btn("Manually adjust payment", customId("adjust"), ButtonStyle.SECONDARY)),
+      ],
+      allowed_mentions: { parse: [] },
+    };
+  }
+  return {
+    content: [
+      `**${dance.name} · Scheduling** in <#${channelId}>`,
+      "",
+      ...castLines(cast),
+      "",
+      "**What to do now:**",
+      `• Post your rehearsal times in <#${channelId}> and ask dancers to confirm.`,
+      `• ${bookingLine(dance, bookingUrl)}`,
+      "• **When every dancer has confirmed**, press the green button.",
+      "",
+      "**Only if the lineup needs to change:**",
+      ...changeList,
+      "• **Cancel dance**: if the dance isn't happening.",
+    ].join("\n"),
+    components: [
+      row(btn("Lock lineup & create dance role", customId("lock"), ButtonStyle.SUCCESS)),
+      finalMenu(cast, customId("final")),
+      row(btn("Add a dancer not on the list", customId("add"), ButtonStyle.SECONDARY), btn("Manually adjust payment", customId("adjust"), ButtonStyle.SECONDARY)),
+      row(btn("Cancel dance", customId("cancel"), ButtonStyle.DANGER)),
+    ],
+    allowed_mentions: { parse: [] },
+  };
+}
+
+/** The card's stage and Next line from the channel on. */
+export function castStage(
+  dance: Pick<DanceRecord, "leaderId" | "test">,
+  cast: CastRecord | null,
+  channelId: string,
+  adIds: string[],
+): { stage: "Scheduling" | "Final check" | "Done"; next: string } {
+  if (cast?.cancelled) return { stage: "Done", next: `Cancelled by <@${cast.cancelled.by}>.` };
+  if (cast?.locked) {
+    return {
+      stage: "Final check",
+      next: `Next: <@${dance.leaderId}>, talk member assignments over with ${adName(dance, adIds)} in the thread. The final check comes when the dance moves to Promoting.`,
+    };
+  }
+  return {
+    stage: "Scheduling",
+    next: `Next: <@${dance.leaderId}>, schedule in <#${channelId}> and log booked studios in the booking sheet. Lock the lineup once dancers confirm.`,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Messages                                                                    */
+/* -------------------------------------------------------------------------- */
+
+/** The ephemeral pickers behind the grey buttons. */
+export function addPickerPayload(customId: string): MessagePayload {
+  return {
+    content: "Start typing their name and pick them. They're added to Final dancers (and get the role at once if the lineup is locked).",
+    components: [row({ type: ComponentType.USER_SELECT, custom_id: customId, placeholder: "Anyone in the server", min_values: 1, max_values: 5 })],
+    flags: MessageFlags.EPHEMERAL,
+    allowed_mentions: { parse: [] },
+  };
+}
+
+export function adjustPickerPayload(cast: CastRecord, customId: string): MessagePayload {
+  const final = cast.final.slice(0, FINAL_MAX);
+  if (final.length === 0) return { content: "There are no final dancers yet.", flags: MessageFlags.EPHEMERAL, allowed_mentions: { parse: [] } };
+  return {
+    content: "Who pays differently? Pick them, then type what they pay. $0 means they aren't charged. Everyone else splits the rest of the cost evenly.",
+    components: [
+      row({
+        type: ComponentType.STRING_SELECT,
+        custom_id: customId,
+        placeholder: "Pick a dancer",
+        min_values: 1,
+        max_values: 1,
+        options: final.map((id) => ({
+          label: (cast.names[id] ?? id).slice(0, 100),
+          value: id,
+          ...(cast.pays[id] !== undefined ? { description: `Pays ${money(cast.pays[id]!)} now` } : {}),
+        })),
+      }),
+    ],
+    flags: MessageFlags.EPHEMERAL,
+    allowed_mentions: { parse: [] },
+  };
+}
+
+export const PAY_INPUT_ID = "amount";
+
+export function adjustModal(dance: Pick<DanceRecord, "name">, name: string, customId: string, current?: number): unknown {
+  return {
+    type: 9, // MODAL
+    data: {
+      custom_id: customId,
+      title: `What ${name} pays`.slice(0, 45),
+      components: [
+        {
+          type: ComponentType.ACTION_ROW,
+          components: [
+            {
+              type: ComponentType.TEXT_INPUT,
+              custom_id: PAY_INPUT_ID,
+              style: 1,
+              label: `Dollars for ${dance.name} (0 = not charged)`.slice(0, 45),
+              required: true,
+              max_length: 8,
+              ...(current !== undefined ? { value: String(current) } : {}),
+            },
+          ],
+        },
+      ],
+    },
+  };
+}
+
+export function cancelConfirmPayload(dance: Pick<DanceRecord, "name">, customId: string): MessagePayload {
+  return {
+    content: `Cancel **${dance.name}**? The channel moves to Finished Dances and the deposits are listed in #member-deposits to be given back. This can't be undone from the bot.`,
+    components: [row(btn("Yes, cancel the dance", customId, ButtonStyle.DANGER))],
+    flags: MessageFlags.EPHEMERAL,
+    allowed_mentions: { parse: [] },
+  };
+}
+
+/** "Lineup locked", in the dance channel. A test dance pings nobody. */
+export function lockedPostPayload(dance: Pick<DanceRecord, "name" | "test" | "leaderId" | "coLeaderIds" | "supportingLeaderId">, cast: CastRecord, roleId: string): MessagePayload {
+  return {
+    content: [
+      `${dance.test ? "🧪 Test dance, so nobody is pinged.\n" : ""}🔒 **${dance.name}** lineup locked!`,
+      mention(cast.final),
+      "",
+      `You now have the <@&${roleId}> role. Led by ${mention(leaderIds(dance))}.`,
+    ].join("\n"),
+    allowed_mentions: pings(dance, cast.final),
+  };
+}
+
+/** "Kim removed, Ivy added": a note in the thread so the AD sees changes. No pings. */
+export function castChangeNote(names: Record<string, string>, diff: { added: string[]; removed: string[] }, by: string): MessagePayload | null {
+  const parts = [
+    ...diff.removed.map((id) => `${names[id] ?? `<@${id}>`} removed`),
+    ...diff.added.map((id) => `${names[id] ?? `<@${id}>`} added`),
+  ];
+  if (parts.length === 0) return null;
+  return { content: `${parts.join(", ")} (by <@${by}>).`, allowed_mentions: { parse: [] } };
+}
+
+/** Deposits to give back, for a director in #member-deposits. Step 8 settles these by itself. */
+export function depositsOwedPayload(
+  dance: Pick<DanceRecord, "name" | "test">,
+  reason: "locked" | "cancelled",
+  owed: { id: string; name: string; amount: number; how: string }[],
+): MessagePayload | null {
+  if (owed.length === 0) return null;
+  return {
+    content: [
+      `${dance.test ? "🧪 Test dance. " : ""}**${dance.name}** ${reason === "locked" ? "lineup was locked. These people weren't picked" : "was cancelled"}, so their deposits are owed back (a refund, or credit if they'd rather):`,
+      ...owed.map((o) => `• ${o.name} (<@${o.id}>): ${money(o.amount)}, ${o.how}`),
+      "",
+      "-# Until the bot settles money by itself, send these by hand.",
+    ].join("\n"),
+    allowed_mentions: { parse: [] },
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* The morning job                                                             */
+/* -------------------------------------------------------------------------- */
+
+export type LockMarks = Pick<DanceJobMarks, "scheduleReminderAt" | "lockNudgeDay">;
+
+export type LockMorningAction = "schedule-reminder" | "lock-nudge" | "lock-nudge-ad";
+
+function addDays(iso: string, days: number): string {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Two days after the channel: remind the leader to schedule. From the first
+ * rehearsal day, while not locked: nudge the leader daily, and the AD too from
+ * the third day. Until the booking sheet is read (step 4), the first rehearsal
+ * day is the start of the dance's date range.
+ */
+export function lockMorningActions(
+  dance: Pick<DanceRecord, "startsOn">,
+  lineup: LineupRecord | null,
+  cast: CastRecord | null,
+  marks: LockMarks,
+  now: Date,
+  firstRehearsal?: string,
+): LockMorningAction[] {
+  if (!lineup?.channel || isClosed(cast)) return [];
+  const today = now.toISOString().slice(0, 10);
+  const out: LockMorningAction[] = [];
+  const channelDay = lineup.channel.at.slice(0, 10);
+  if (!marks.scheduleReminderAt && today >= addDays(channelDay, 2)) out.push("schedule-reminder");
+  const first = firstRehearsal ?? dance.startsOn;
+  if (today >= first && marks.lockNudgeDay !== today) {
+    out.push(today >= addDays(first, 2) ? "lock-nudge-ad" : "lock-nudge");
+  }
+  return out;
+}
+
+export function scheduleReminderPayload(
+  dance: Pick<DanceRecord, "name" | "test" | "leaderId" | "coLeaderIds" | "supportingLeaderId">,
+  channelId: string,
+  panelUrl: string,
+): MessagePayload {
+  const leaders = leaderIds(dance);
+  return {
+    content: [
+      `${mention(leaders)}: how's scheduling going for **${dance.name}**? What to do now:`,
+      `• Post your rehearsal times in <#${channelId}> and ask dancers to confirm.`,
+      "• Book studios and log every one in the booking sheet.",
+      "• When every dancer has confirmed, press **Lock lineup & create dance role**.",
+      `[Jump to your panel](${panelUrl})`,
+    ].join("\n"),
+    allowed_mentions: pings(dance, leaders),
+  };
+}
+
+export function lockNudgePayload(
+  dance: Pick<DanceRecord, "name" | "test" | "leaderId" | "coLeaderIds" | "supportingLeaderId">,
+  withAd: boolean,
+  adIds: string[],
+  panelUrl: string,
+): MessagePayload {
+  const leaders = leaderIds(dance);
+  return {
+    content: [
+      `${mention(leaders)}${withAd ? ` (and ${adName(dance, adIds)})` : ""}: rehearsals for **${dance.name}** have started, but the lineup isn't locked yet. Until it is, the dancers don't have the role, so the dance doesn't count toward staying active, and unpicked deposits are stuck.`,
+      `When every dancer has confirmed, press **Lock lineup & create dance role**. [Jump to your panel](${panelUrl})`,
+    ].join("\n"),
+    allowed_mentions: pings(dance, [...leaders, ...(withAd ? adIds : [])]),
+  };
+}

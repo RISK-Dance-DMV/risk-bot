@@ -12,6 +12,7 @@ import { matchChannel } from "../discord/channelName";
 import { createTextChannel, listGuildChannels, postMessage, reactionUsers } from "../discord/rest";
 import { splitPayload } from "../discord/split";
 import type { Env } from "../env";
+import { lockMorning } from "./lockFlow";
 import { danceCustomId, dayLabel, isReady, lineupCustomId, missing, parseMessageLink, type DanceRecord } from "./dance";
 import {
   getDanceSettings,
@@ -214,11 +215,11 @@ export async function createDanceChannel(env: Env, dance: DanceRecord, now = new
 }
 
 /** Redraws every open dance's card and panel, after step 2 is switched on or off. */
-export async function redrawOpenDances(env: Env, lineupOn: boolean, now = new Date()): Promise<number> {
+export async function redrawOpenDances(env: Env, lineupOn: boolean, lockOn?: boolean, now = new Date()): Promise<number> {
   let n = 0;
   for (const dance of await listDances(env)) {
     if (dance.stage !== "signups") continue;
-    await refreshDance(env, dance, { lineupOn }, now);
+    await refreshDance(env, dance, { lineupOn, ...(lockOn !== undefined ? { lockOn } : {}) }, now);
     n++;
   }
   return n;
@@ -232,14 +233,25 @@ export async function redrawOpenDances(env: Env, lineupOn: boolean, now = new Da
 export async function runDancesDaily(env: Env, now = new Date()): Promise<Record<string, number | string>> {
   if (!(await isEnabled(env, "dances")) || !(await isEnabled(env, "dance_lineup"))) return { skipped: "switched off" };
   const settings = await getDanceSettings(env);
-  const counts = { reminders: 0, deadlineTags: 0, nudges: 0 };
+  const lockOn = await isEnabled(env, "dance_lock");
+  const counts = { reminders: 0, deadlineTags: 0, nudges: 0, scheduleReminders: 0, lockNudges: 0 };
   const failed: string[] = [];
+  // Step 3's part runs after step 2's, and merges its own marks in.
+  const lockPart = async (dance: DanceRecord) => {
+    if (!lockOn) return;
+    const r = await lockMorning(env, dance, now);
+    counts.scheduleReminders += r.reminders;
+    counts.lockNudges += r.nudges;
+  };
   for (const dance of await listDances(env)) {
     if (dance.stage !== "signups") continue;
     try {
       const [lineup, marks] = await Promise.all([getLineup(env, dance.id), getJobMarks(env, dance.id)]);
       const actions = morningActions(dance, lineup, marks, now);
-      if (actions.length === 0) continue;
+      if (actions.length === 0) {
+        await lockPart(dance);
+        continue;
+      }
       const nextMarks = { ...marks };
       if (actions.includes("remind")) {
         const views = await listSignups(env, dance.id);
@@ -267,6 +279,7 @@ export async function runDancesDaily(env: Env, now = new Date()): Promise<Record
         await putJobMarks(env, dance.id, nextMarks);
       }
       if (actions.includes("deadline")) await refreshDance(env, dance, {}, now);
+      await lockPart(dance);
     } catch (err) {
       failed.push(`${dance.name}: ${err instanceof Error ? err.message : String(err)}`);
       console.error("dances daily failed", dance.id, err);

@@ -51,6 +51,7 @@ import {
   type LineupView,
 } from "./dance";
 import { emptyLineup, type DanceJobMarks, type LineupRecord } from "./lineup";
+import { castFromLineup, type CastRecord } from "./lock";
 
 /* -------------------------------------------------------------------------- */
 /* Settings                                                                    */
@@ -63,6 +64,8 @@ export interface DanceSettings {
   /** The Artistic Director(s), added to every leader thread. */
   adIds: string[];
   when2danceUrl: string | null;
+  /** The booking sheet, linked from the scheduling panel (step 3). */
+  bookingUrl: string | null;
 }
 
 const KEY = {
@@ -71,17 +74,19 @@ const KEY = {
   trialLeaderRole: "config:role.trial_leader",
   adIds: "config:dances.ad_ids",
   when2danceUrl: "config:dances.when2dance_url",
+  bookingUrl: "config:dances.booking_url",
 };
 
 const idOrNull = (raw: string | null) => (raw && /^\d{5,25}$/.test(raw.trim()) ? raw.trim() : null);
 
 export async function getDanceSettings(env: Env): Promise<DanceSettings> {
-  const [test, dl, tl, ads, w2d] = await Promise.all([
+  const [test, dl, tl, ads, w2d, booking] = await Promise.all([
     env.KV.get(KEY.test, { cacheTtl: 60 }),
     env.KV.get(KEY.danceLeaderRole),
     env.KV.get(KEY.trialLeaderRole),
     env.KV.get(KEY.adIds),
     env.KV.get(KEY.when2danceUrl),
+    env.KV.get(KEY.bookingUrl),
   ]);
   return {
     test: test === "true" || test === "1",
@@ -92,6 +97,7 @@ export async function getDanceSettings(env: Env): Promise<DanceSettings> {
       .map((s) => s.trim())
       .filter((s) => /^\d{5,25}$/.test(s)),
     when2danceUrl: w2d && /^https:\/\//.test(w2d.trim()) ? w2d.trim() : null,
+    bookingUrl: booking && /^https:\/\//.test(booking.trim()) ? booking.trim() : null,
   };
 }
 
@@ -104,6 +110,7 @@ export async function saveDanceSettings(
     trialLeaderRoleId?: string;
     adIds?: string[];
     when2danceUrl?: string;
+    bookingUrl?: string;
   },
 ): Promise<void> {
   const writes: Promise<void>[] = [];
@@ -112,6 +119,7 @@ export async function saveDanceSettings(
   if (changes.trialLeaderRoleId) writes.push(env.KV.put(KEY.trialLeaderRole, changes.trialLeaderRoleId));
   if (changes.adIds?.length) writes.push(env.KV.put(KEY.adIds, changes.adIds.join(",")));
   if (changes.when2danceUrl) writes.push(env.KV.put(KEY.when2danceUrl, changes.when2danceUrl));
+  if (changes.bookingUrl) writes.push(env.KV.put(KEY.bookingUrl, changes.bookingUrl));
   await Promise.all(writes);
 }
 
@@ -231,6 +239,34 @@ const paidKey = (id: string, user: string) => `dance-paid:${id}:${user}`;
 const receiptPrefix = (id: string) => `dance-receipt:${id}:`;
 const lineupKey = (id: string) => `dance-lineup:${id}`;
 const jobMarksKey = (id: string) => `dance-jobs:${id}`;
+const castKey = (id: string) => `dance-cast:${id}`;
+
+export async function getCast(env: Env, danceId: string): Promise<CastRecord | null> {
+  return (await env.KV.get(castKey(danceId), "json")) as CastRecord | null;
+}
+
+/**
+ * Changes the cast without undoing what someone else just did: re-reads it
+ * right before writing (starting from the approved lineup the first time),
+ * and `change` only touches the fields its action owns.
+ */
+export async function updateCast(
+  env: Env,
+  danceId: string,
+  change: (current: CastRecord) => CastRecord | null,
+  now = new Date(),
+): Promise<CastRecord | null> {
+  let current = await getCast(env, danceId);
+  if (!current) {
+    const lineup = await getLineup(env, danceId);
+    if (!lineup?.channel) return null;
+    current = castFromLineup(lineup, now);
+  }
+  const next = change(current);
+  if (!next) return null;
+  await put(env, castKey(danceId), JSON.stringify(next));
+  return next;
+}
 
 export async function getLineup(env: Env, danceId: string): Promise<LineupRecord | null> {
   return (await env.KV.get(lineupKey(danceId), "json")) as LineupRecord | null;
@@ -285,10 +321,18 @@ export async function lineupView(
   fresh?: LineupRecord | null,
   /** Set right after the switch changes: the flag read is cached for a minute. */
   on?: boolean,
+  freshCast?: CastRecord | null,
+  lockOn?: boolean,
 ): Promise<LineupView | undefined> {
   if (!(on ?? (await isEnabled(env, "dance_lineup")))) return undefined;
-  const [lineup, settings] = await Promise.all([fresh !== undefined ? fresh : getLineup(env, danceId), getDanceSettings(env)]);
-  return { lineup, adIds: settings.adIds };
+  const [lineup, settings, lock] = await Promise.all([
+    fresh !== undefined ? fresh : getLineup(env, danceId),
+    getDanceSettings(env),
+    lockOn ?? isEnabled(env, "dance_lock"),
+  ]);
+  if (!lock || !lineup?.channel) return { lineup, adIds: settings.adIds };
+  const cast = freshCast !== undefined ? freshCast : await getCast(env, danceId);
+  return { lineup, adIds: settings.adIds, lock: { cast, bookingUrl: settings.bookingUrl } };
 }
 
 /**
@@ -607,11 +651,18 @@ export async function receive(
 export async function refreshDance(
   env: Env,
   dance: DanceRecord,
-  fresh: { signup?: SignupRecord; receipt?: ReceiptRecord; lineup?: LineupRecord; lineupOn?: boolean } = {},
+  fresh: {
+    signup?: SignupRecord;
+    receipt?: ReceiptRecord;
+    lineup?: LineupRecord;
+    lineupOn?: boolean;
+    cast?: CastRecord;
+    lockOn?: boolean;
+  } = {},
   now = new Date(),
 ): Promise<void> {
   try {
-    const [views, lineup] = await Promise.all([listSignups(env, dance.id, fresh), lineupView(env, dance.id, fresh.lineup, fresh.lineupOn)]);
+    const [views, lineup] = await Promise.all([listSignups(env, dance.id, fresh), lineupView(env, dance.id, fresh.lineup, fresh.lineupOn, fresh.cast, fresh.lockOn)]);
     if (dance.card) await editMessage(env, dance.card.channelId, dance.card.messageId, cardPayload(dance, views.length, now, lineup));
     if (dance.panel) {
       await editMessage(env, dance.panel.channelId, dance.panel.messageId, panelPayload(dance, views, now, lineup));

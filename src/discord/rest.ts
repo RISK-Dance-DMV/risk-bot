@@ -574,6 +574,28 @@ export async function createTextChannel(
   return (await res.json()) as { id: string; name: string };
 }
 
+/** Creates a role (no permissions of its own). Returns its id. */
+export async function createRole(env: Env, guildId: string, name: string): Promise<string> {
+  const res = await discordFetch(env, `/guilds/${guildId}/roles`, {
+    method: "POST",
+    body: JSON.stringify({ name, permissions: "0", mentionable: true }),
+  });
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
+  return ((await res.json()) as { id: string }).id;
+}
+
+/**
+ * Moves a channel into another category. Its own permissions stay as they
+ * are (nothing is synced), so moving never changes who can see it.
+ */
+export async function moveChannel(env: Env, channelId: string, parentId: string): Promise<void> {
+  const res = await discordFetch(env, `/channels/${channelId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ parent_id: parentId }),
+  });
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
+}
+
 /** Every channel and category in a guild, by name and type. */
 export async function listGuildChannels(
   env: Env,

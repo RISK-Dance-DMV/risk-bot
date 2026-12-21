@@ -366,6 +366,10 @@ export function channelNameFor(name: string, taken: string[]): string {
 export interface DanceJobMarks {
   remindedAt?: string;
   deadlineTaggedAt?: string;
+  /** Step 3: the 2-day schedule reminder. */
+  scheduleReminderAt?: string;
+  /** Step 3: YYYY-MM-DD of the last lock nudge, so it's once a day. */
+  lockNudgeDay?: string;
 }
 
 export type MorningAction = "remind" | "deadline" | "nudge";
