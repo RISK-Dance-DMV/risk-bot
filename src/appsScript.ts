@@ -253,10 +253,15 @@ export function readWhen2dance(
   return call<When2danceRead>(env, "readWhen2dance", params);
 }
 
-/** Makes a dancer's when2dance tab from TEMPLATE (or gives back the one with that name). */
+/**
+ * Makes a dancer's when2dance tab from TEMPLATE, named with the first of
+ * `names` that's free, and marked as theirs. If an earlier press already made
+ * them one, gives that back (made: false). tab is null when every name is
+ * taken. names: every person's tab, after.
+ */
 export function createWhen2danceTab(
   env: Env,
-  params: { spreadsheet: string; name: string },
-): Promise<{ tab: string; gid: number; existed: boolean }> {
+  params: { spreadsheet: string; names: string[]; userId: string },
+): Promise<{ tab: string | null; gid: number; made: boolean; names: string[] }> {
   return call(env, "createWhen2danceTab", params);
 }

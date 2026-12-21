@@ -87,10 +87,15 @@ const apps = vi.hoisted(() => ({
   /** Step 5: when2dance, tab → "M/D" → column and coloured rows. */
   w2d: new Map<string, Record<string, { c: number; r: string }>>(),
   w2dReads: [] as { dates: string[]; tabs?: string[] }[],
-  createWhen2danceTab: vi.fn(async (_e: unknown, params: { name: string }) => {
-    const existed = apps.w2d.has(params.name);
-    if (!existed) apps.w2d.set(params.name, {});
-    return { tab: params.name, gid: 77, existed };
+  owners: new Map<string, string>(),
+  createWhen2danceTab: vi.fn(async (_e: unknown, params: { names: string[]; userId: string }) => {
+    const mine = [...apps.owners].find(([, u]) => u === params.userId)?.[0];
+    if (mine) return { tab: mine, gid: 77, made: false, names: [...apps.w2d.keys()] };
+    const name = params.names.find((n) => ![...apps.w2d.keys()].some((t) => t.toLowerCase() === n.toLowerCase()));
+    if (!name) return { tab: null, gid: 0, made: false, names: [...apps.w2d.keys()] };
+    apps.w2d.set(name, {});
+    apps.owners.set(name, params.userId);
+    return { tab: name, gid: 77, made: true, names: [...apps.w2d.keys()] };
   }),
   readWhen2dance: vi.fn(async (_e: unknown, params: { dates: string[]; tabs?: string[] }) => {
     apps.w2dReads.push(params);
@@ -240,6 +245,7 @@ beforeEach(() => {
   apps.syncs.length = 0;
   apps.w2d.clear();
   apps.w2dReads.length = 0;
+  apps.owners.clear();
 });
 
 describe("/dance setup", () => {
@@ -1488,15 +1494,24 @@ describe("step 5: the automatic when2dance check", () => {
     const zed = { ...member("202"), nick: "Zed Q" } as never;
     const made = await tap(env, danceCustomId("w2dmake", id), zed);
     expect(made.type).toBe(6);
-    expect(apps.createWhen2danceTab).toHaveBeenLastCalledWith(expect.anything(), { spreadsheet: "https://docs.google.com/w2d", name: "Zed" });
+    expect(apps.createWhen2danceTab).toHaveBeenLastCalledWith(expect.anything(), { spreadsheet: "https://docs.google.com/w2d", names: ["Zed", "Zed Q"], userId: "202" });
     expect(env.store.get("w2d-tab:202")).toContain('"Zed"');
-    expect(rest.originals.at(-1)!.content).toContain("[open it](https://docs.google.com/w2d#gid=77)");
+    expect(rest.originals.at(-1)!.content).toContain("Made your when2dance tab, **Zed**: [open it](https://docs.google.com/w2d#gid=77)");
     // Made after posting, so anything she colours in counts.
     apps.w2d.get("Zed")!["1/15"] = { c: 16, r: "4" };
     expect(await runWhen2danceTick(env)).toMatchObject({ ticked: 1 });
-    // Someone else whose first name is already a tab gets their whole name.
+    // Someone else whose first name is already a tab gets their whole name; a third Zed with no other name is told.
     await tap(env, danceCustomId("w2dmake", id), { ...member("203"), nick: "Zed Two" } as never);
-    expect(apps.createWhen2danceTab).toHaveBeenLastCalledWith(expect.anything(), { spreadsheet: "https://docs.google.com/w2d", name: "Zed Two" });
+    expect(env.store.get("w2d-tab:203")).toContain('"Zed Two"');
+    await tap(env, danceCustomId("w2dmake", id), { ...member("204"), nick: "zed" } as never);
+    expect(rest.originals.at(-1)!.content).toContain("There are already tabs called **zed**");
+    expect(env.store.get("w2d-tab:204")).toBeUndefined();
+    // Pressing again after a press the bot gave up waiting on gives back the same tab.
+    env.store.delete("w2d-tab:202");
+    await tap(env, danceCustomId("w2dmake", id), zed);
+    expect(rest.originals.at(-1)!.content).toContain("Found the tab made for you, **Zed**");
+    const emoji = await tap(env, danceCustomId("w2dmake", id), { ...member("205"), nick: "🌸" } as never);
+    expect(emoji.data?.content).toContain("can't be used as a tab name");
 
     const noW2d = await startDance(env, [...NEW.filter((o) => o.name !== "name"), { name: "name", type: 3, value: "Loco" }, { name: "uses_when2dance", type: 5, value: false }]);
     const v2 = await view(env, noW2d);

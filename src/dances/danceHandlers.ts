@@ -643,43 +643,50 @@ async function handle(
     if (!w2d || !w2d.tabs.length) return json(ephemeral("The when2dance check is switched off for now. Use the other button instead."));
     const { view } = await signUp(env, dance, who);
     if (action === "w2dmake") {
-      // Their first name, or their whole server name if someone already has that tab.
-      const first = who.name.trim().split(/\s+/)[0] ?? "";
-      const taken = (n: string) => w2d.tabs.some((t) => t.toLowerCase() === n.toLowerCase());
-      const name = [first, who.name.trim()].map((n) => n.replace(/[^\p{L}\p{N} .'-]/gu, "").trim().slice(0, 40)).find((n) => n && !taken(n));
-      if (!name) return json(ephemeral("There's already a tab with your name. Pick it from the list if it's yours, or ask a director to make yours."));
+      // Their first name, or their whole server name if that's taken (Apps Script decides, under its lock).
+      const clean = (n: string) => n.replace(/[^\p{L}\p{N} .-]/gu, "").replace(/\s+/g, " ").trim().slice(0, 40);
+      const names = [...new Set([clean(who.name.trim().split(/\s+/)[0] ?? ""), clean(who.name)].filter((n) => n))];
+      if (!names.length) return json(ephemeral("Your server name can't be used as a tab name. Ask a director to make your when2dance tab."));
       ctx.waitUntil(
         (async () => {
+          let made: Awaited<ReturnType<typeof createWhen2danceTab>>;
           try {
-            const made = await createWhen2danceTab(env, { spreadsheet: settings.when2danceUrl!, name });
-            if (made.existed) {
+            made = await createWhen2danceTab(env, { spreadsheet: settings.when2danceUrl!, names, userId: who.id });
+            if (made.names.length) await putW2dTabs(env, made.names);
+            if (!made.tab) {
               await followUp(env, interaction.application_id, interaction.token, {
-                content: `There's already a tab called **${made.tab}**. Pick it from the list if it's yours, or ask a director to make yours.`,
+                content: `There are already tabs called ${names.map((n) => `**${n}**`).join(" and ")}. Pick yours from the list if one is yours, or ask a director to make yours.`,
                 flags: MessageFlags.EPHEMERAL,
                 allowed_mentions: { parse: [] },
               });
               return;
             }
             await putW2dTab(env, who.id, made.tab);
-            await putW2dTabs(env, [...w2d.tabs, made.tab].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })));
+          } catch (err) {
+            await followUp(env, interaction.application_id, interaction.token, {
+              content: `Couldn't make your tab: ${err instanceof Error ? err.message : String(err)}`,
+              flags: MessageFlags.EPHEMERAL,
+            }).catch(() => {});
+            return;
+          }
+          // Made and saved: the rest only shows it.
+          try {
+            const tabs = made.names.length ? made.names : [...w2d.tabs, made.tab];
             const { lost: _l, ...rest } = w2d;
             await editOriginalResponse(
               env,
               interaction.application_id,
               interaction.token,
-              asEdit(signupViewPayload(dance, view, { ...baseOpts, w2d: { ...rest, tabs: [...w2d.tabs, made.tab], tab: made.tab, guess: null } })),
+              asEdit(signupViewPayload(dance, view, { ...baseOpts, w2d: { ...rest, tabs, tab: made.tab, guess: null } })),
             );
             const link = `${settings.when2danceUrl!.replace(/#.*$/, "")}#gid=${made.gid}`;
             await followUp(env, interaction.application_id, interaction.token, {
-              content: `Made your when2dance tab, **${made.tab}**: [open it](${link}) and colour in the times you're free. Your sign-up ticks itself within about 15 minutes.`,
+              content: `${made.made ? "Made your when2dance tab" : "Found the tab made for you"}, **${made.tab}**: [open it](${link}) and colour in the times you're free. Your sign-up ticks itself within about 15 minutes.`,
               flags: MessageFlags.EPHEMERAL | MessageFlags.SUPPRESS_EMBEDS,
               allowed_mentions: { parse: [] },
             });
           } catch (err) {
-            await followUp(env, interaction.application_id, interaction.token, {
-              content: `${errorText(err)} Pick your tab from the list instead, or ask a director.`,
-              flags: MessageFlags.EPHEMERAL,
-            }).catch(() => {});
+            console.error("when2dance make-tab view failed", err);
           }
         })(),
       );

@@ -626,8 +626,8 @@ export function signupViewPayload(
         `${tick(false)} Fill in ${range} on your ${w2d} tab.`,
         ...(auto.lost ? [`   Your tab **${auto.lost}** isn't on the sheet any more (renamed?).`] : []),
         auto.guess && !auto.choosing
-          ? `   Is **${auto.guess}** your tab? Press the button below, pick yours from the list, or press **Make my tab**. The bot then ticks this by itself once you've made your changes.`
-          : "   Which tab is yours? Pick it from the list below, or press **Make my tab** if you don't have one. The bot then ticks this by itself once you've made your changes.",
+          ? `   Is **${auto.guess}** your tab? Press the button below, or pick yours from the list. The bot then ticks this by itself once you've made your changes.`
+          : "   Which tab is yours? Pick it from the list below, or press **Make my tab** if you don't have one yet. The bot then ticks this by itself once you've made your changes.",
         ...(auto.tabs.length > TABS_SHOWN ? [`   Only the first ${TABS_SHOWN} tabs fit here, A to Z. If yours isn't listed, tell a director.`] : []),
       );
     } else {
@@ -663,7 +663,8 @@ export function signupViewPayload(
               ? [button(`Yes, ${auto.guess} is my tab`.slice(0, 80), w2dYesId(dance.id, auto.guess), ButtonStyle.SUCCESS)]
               : []),
             ...(!choosing ? [button("Not my tab", danceCustomId("w2dchange", dance.id), ButtonStyle.SECONDARY)] : []),
-            ...(choosing ? [button("Make my tab", danceCustomId("w2dmake", dance.id), ButtonStyle.SECONDARY)] : []),
+            // Not while the bot has found a tab with their name: that's most likely theirs.
+            ...(choosing && (!auto.guess || auto.choosing) ? [button("Make my tab", danceCustomId("w2dmake", dance.id), ButtonStyle.SECONDARY)] : []),
             button("My when2dance is already up to date", danceCustomId("dates", dance.id), choosing ? ButtonStyle.SECONDARY : ButtonStyle.PRIMARY),
           ];
   if (dance.deposit && !view.receipt) {

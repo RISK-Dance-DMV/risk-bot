@@ -865,45 +865,86 @@ function readWhen2dance_(params) {
 }
 
 /**
- * Makes a dancer's when2dance tab: a copy of TEMPLATE named params.name,
- * placed among the people's tabs A to Z. If a tab already has that name it's
- * left alone and given back (existed: true). The only thing the bot ever
- * changes in when2dance.
+ * Makes a dancer's when2dance tab: a copy of TEMPLATE named with the first
+ * of params.names no tab has yet (Sheets ignores case), placed among the
+ * people's tabs A to Z, and marked with params.userId. A tab already marked
+ * with that user (made by an earlier press the Worker gave up waiting for)
+ * is given back instead of making another. The only thing the bot ever
+ * changes in when2dance. Gives back every person's tab name too.
  */
 function createWhen2danceTab_(params) {
-  var name = String(params.name || "").trim();
-  if (!name || name.length > 50 || WHEN2DANCE_SKIP.test(name)) fail_("that name can't be a tab");
+  var userId = String(params.userId || "");
+  if (!/^\d{5,25}$/.test(userId)) fail_("no user given");
+  var wanted = (params.names || []).map(function (n) {
+    return String(n || "").trim();
+  }).filter(function (n) {
+    return n && n.length <= 50 && !WHEN2DANCE_SKIP.test(n) && n.charAt(0) !== "'";
+  });
+  if (!wanted.length) fail_("that name can't be a tab");
   var id = spreadsheetIdFrom_(params.spreadsheet);
   if (!id) fail_("no when2dance sheet given");
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(10000)) fail_("someone else is making a tab right now; try again in a moment");
+  if (!lock.tryLock(5000)) fail_("the bot is busy with the sheets right now; press Make my tab again in a minute");
   try {
     var ss = SpreadsheetApp.openById(id);
-    var existing = ss.getSheetByName(name);
-    if (existing) return { tab: name, gid: existing.getSheetId(), existed: true };
-    var template = null;
     var sheets = ss.getSheets();
-    for (var i = 0; i < sheets.length; i++) if (/^template$/i.test(sheets[i].getName().trim())) template = sheets[i];
-    if (!template) fail_('when2dance has no TEMPLATE tab to copy');
-    var sheet = template.copyTo(ss).setName(name);
-    sheet.showSheet();
-    // A to Z among the people's tabs: before the first one that sorts after it.
-    var position = 0;
-    var all = ss.getSheets();
-    for (var j = 0; j < all.length; j++) {
-      var other = all[j].getName();
-      if (all[j].getSheetId() === sheet.getSheetId() || WHEN2DANCE_SKIP.test(other.trim())) continue;
-      if (other.toLowerCase() > name.toLowerCase()) {
-        position = j + 1;
+    var template = null;
+    var taken = {};
+    for (var i = 0; i < sheets.length; i++) {
+      var sh = sheets[i];
+      if (/^template$/i.test(sh.getName().trim())) template = sh;
+      taken[sh.getName().toLowerCase()] = true;
+      var marks = sh.getDeveloperMetadata();
+      for (var k = 0; k < marks.length; k++) {
+        if (marks[k].getKey() === "w2dOwner" && marks[k].getValue() === userId) {
+          return { tab: sh.getName(), gid: sh.getSheetId(), made: false, names: when2danceNames_(ss) };
+        }
+      }
+    }
+    if (!template) fail_("when2dance has no TEMPLATE tab to copy");
+    var name = null;
+    for (var w = 0; w < wanted.length; w++) {
+      if (!taken[wanted[w].toLowerCase()]) {
+        name = wanted[w];
         break;
       }
     }
-    if (position) {
-      ss.setActiveSheet(sheet);
-      ss.moveActiveSheet(position);
+    if (!name) return { tab: null, gid: 0, made: false, names: when2danceNames_(ss) };
+    var sheet = template.copyTo(ss);
+    try {
+      sheet.setName(name);
+      sheet.showSheet();
+      sheet.addDeveloperMetadata("w2dOwner", userId);
+      // A to Z among the people's tabs: before the first one that sorts after it.
+      var all = ss.getSheets();
+      var position = 0;
+      for (var j = 0; j < all.length; j++) {
+        var other = all[j];
+        if (other.getSheetId() === sheet.getSheetId() || other.isSheetHidden() || WHEN2DANCE_SKIP.test(other.getName().trim())) continue;
+        if (other.getName().toLowerCase() > name.toLowerCase()) {
+          position = j + 1;
+          break;
+        }
+      }
+      if (position) {
+        ss.setActiveSheet(sheet);
+        ss.moveActiveSheet(position);
+      }
+    } catch (err) {
+      ss.deleteSheet(sheet);
+      throw err;
     }
-    return { tab: name, gid: sheet.getSheetId(), existed: false };
+    return { tab: name, gid: sheet.getSheetId(), made: true, names: when2danceNames_(ss) };
   } finally {
     lock.releaseLock();
   }
+}
+
+/** Every person's tab, as readWhen2dance_ lists them. */
+function when2danceNames_(ss) {
+  return ss.getSheets().filter(function (sh) {
+    return !WHEN2DANCE_SKIP.test(sh.getName().trim()) && !sh.isSheetHidden();
+  }).map(function (sh) {
+    return sh.getName();
+  });
 }
