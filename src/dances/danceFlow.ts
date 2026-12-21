@@ -14,7 +14,8 @@
  *
  * Step 5 (when2dance) adds:
  *   w2d-tab:<user>               which when2dance tab is theirs. Only that dancer writes it.
- *   w2d-tabs                     every tab's name, as last read. Only the 15-minute check (and setup) writes it.
+ *   w2d-tabs                     every tab's name, as last read. The 15-minute check rewrites it from the sheet;
+ *                                setup and "Make my tab" add to it in between (a lost write heals at the next check).
  *   dance-w2d-base:<id>:<tab>    what a tab looked like for the dance's dates. Only the bot writes it.
  *   dance-w2d-names:<id>         the tabs that existed when the dance was posted. Written once, at posting.
  * and the 15-minute check writes dance-dates:<id>:<user> for a dancer whose

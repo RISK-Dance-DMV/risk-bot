@@ -431,7 +431,10 @@ automatic when2dance and Venmo checks, money) build on it.
   there instead of ticking; dates that newly appear are noted as they are. A
   tab made after the dance was posted (`dance-w2d-names:<id>`) counts from
   blank; one that was there but missed at posting counts from the bot's first
-  look. A saved tab that's renamed or deleted makes Sign up ask again. "My
+  look. A saved tab that's renamed or deleted makes Sign up ask again.
+  **Make my tab** copies TEMPLATE under the dancer's first name (or whole
+  server name if that's taken), places it A to Z, saves it as theirs and
+  links it (Apps Script `createWhen2danceTab`, the only write to when2dance). "My
   when2dance is already up to date" ticks it by hand. The list of tab names
   (`w2d-tabs`) is re-read every 15 minutes while any sign-ups are open. Off,
   dancers tick it themselves as in step 1.

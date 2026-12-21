@@ -252,3 +252,11 @@ export function readWhen2dance(
 ): Promise<When2danceRead> {
   return call<When2danceRead>(env, "readWhen2dance", params);
 }
+
+/** Makes a dancer's when2dance tab from TEMPLATE (or gives back the one with that name). */
+export function createWhen2danceTab(
+  env: Env,
+  params: { spreadsheet: string; name: string },
+): Promise<{ tab: string; gid: number; existed: boolean }> {
+  return call(env, "createWhen2danceTab", params);
+}

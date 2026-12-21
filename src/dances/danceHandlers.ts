@@ -66,7 +66,7 @@ import {
   putW2dTabs,
 } from "./danceFlow";
 import { baselineDance, when2danceView } from "./when2danceFlow";
-import { readWhen2dance } from "../appsScript";
+import { createWhen2danceTab, readWhen2dance } from "../appsScript";
 import { guessTab } from "./when2dance";
 
 const OFF = "The dance tools are switched off.";
@@ -637,11 +637,54 @@ async function handle(
   }
 
   // Step 5, dancer: which when2dance tab is theirs. Saved for every dance.
-  if (action === "w2dyes" || action === "w2dtab" || action === "w2dchange") {
+  if (action === "w2dyes" || action === "w2dtab" || action === "w2dchange" || action === "w2dmake") {
     if (dance.noWhen2dance) return json(ephemeral("This dance doesn't use when2dance."));
     const w2d = await when2danceView(env, dance, who);
     if (!w2d || !w2d.tabs.length) return json(ephemeral("The when2dance check is switched off for now. Use the other button instead."));
     const { view } = await signUp(env, dance, who);
+    if (action === "w2dmake") {
+      // Their first name, or their whole server name if someone already has that tab.
+      const first = who.name.trim().split(/\s+/)[0] ?? "";
+      const taken = (n: string) => w2d.tabs.some((t) => t.toLowerCase() === n.toLowerCase());
+      const name = [first, who.name.trim()].map((n) => n.replace(/[^\p{L}\p{N} .'-]/gu, "").trim().slice(0, 40)).find((n) => n && !taken(n));
+      if (!name) return json(ephemeral("There's already a tab with your name. Pick it from the list if it's yours, or ask a director to make yours."));
+      ctx.waitUntil(
+        (async () => {
+          try {
+            const made = await createWhen2danceTab(env, { spreadsheet: settings.when2danceUrl!, name });
+            if (made.existed) {
+              await followUp(env, interaction.application_id, interaction.token, {
+                content: `There's already a tab called **${made.tab}**. Pick it from the list if it's yours, or ask a director to make yours.`,
+                flags: MessageFlags.EPHEMERAL,
+                allowed_mentions: { parse: [] },
+              });
+              return;
+            }
+            await putW2dTab(env, who.id, made.tab);
+            await putW2dTabs(env, [...w2d.tabs, made.tab].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })));
+            const { lost: _l, ...rest } = w2d;
+            await editOriginalResponse(
+              env,
+              interaction.application_id,
+              interaction.token,
+              asEdit(signupViewPayload(dance, view, { ...baseOpts, w2d: { ...rest, tabs: [...w2d.tabs, made.tab], tab: made.tab, guess: null } })),
+            );
+            const link = `${settings.when2danceUrl!.replace(/#.*$/, "")}#gid=${made.gid}`;
+            await followUp(env, interaction.application_id, interaction.token, {
+              content: `Made your when2dance tab, **${made.tab}**: [open it](${link}) and colour in the times you're free. Your sign-up ticks itself within about 15 minutes.`,
+              flags: MessageFlags.EPHEMERAL | MessageFlags.SUPPRESS_EMBEDS,
+              allowed_mentions: { parse: [] },
+            });
+          } catch (err) {
+            await followUp(env, interaction.application_id, interaction.token, {
+              content: `${errorText(err)} Pick your tab from the list instead, or ask a director.`,
+              flags: MessageFlags.EPHEMERAL,
+            }).catch(() => {});
+          }
+        })(),
+      );
+      return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+    }
     if (action === "w2dchange") {
       return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: asEdit(signupViewPayload(dance, view, await optsFor(true))) });
     }

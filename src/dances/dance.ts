@@ -340,6 +340,7 @@ export type DanceAction =
   | "w2dyes" // step 5, dancer: "Yes, that's my tab" (the bot's guess)
   | "w2dtab" // step 5, dancer: picked their tab from a dropdown (the user slot holds the dropdown's number)
   | "w2dchange" // step 5, dancer: "Not my tab", shows the dropdowns
+  | "w2dmake" // step 5, dancer: "Make my tab", copies TEMPLATE
   | LockAction; // step 3: see lock.ts
 
 const ACTIONS: readonly DanceAction[] = [
@@ -359,6 +360,7 @@ const ACTIONS: readonly DanceAction[] = [
   "w2dyes",
   "w2dtab",
   "w2dchange",
+  "w2dmake",
   "lock",
   "final",
   "add",
@@ -624,8 +626,8 @@ export function signupViewPayload(
         `${tick(false)} Fill in ${range} on your ${w2d} tab.`,
         ...(auto.lost ? [`   Your tab **${auto.lost}** isn't on the sheet any more (renamed?).`] : []),
         auto.guess && !auto.choosing
-          ? `   Is **${auto.guess}** your tab? Press the button below, or pick yours from the list. The bot then ticks this by itself once you've made your changes.`
-          : "   Which tab is yours? Pick it from the list below. The bot then ticks this by itself once you've made your changes.",
+          ? `   Is **${auto.guess}** your tab? Press the button below, pick yours from the list, or press **Make my tab**. The bot then ticks this by itself once you've made your changes.`
+          : "   Which tab is yours? Pick it from the list below, or press **Make my tab** if you don't have one. The bot then ticks this by itself once you've made your changes.",
         ...(auto.tabs.length > TABS_SHOWN ? [`   Only the first ${TABS_SHOWN} tabs fit here, A to Z. If yours isn't listed, tell a director.`] : []),
       );
     } else {
@@ -661,6 +663,7 @@ export function signupViewPayload(
               ? [button(`Yes, ${auto.guess} is my tab`.slice(0, 80), w2dYesId(dance.id, auto.guess), ButtonStyle.SUCCESS)]
               : []),
             ...(!choosing ? [button("Not my tab", danceCustomId("w2dchange", dance.id), ButtonStyle.SECONDARY)] : []),
+            ...(choosing ? [button("Make my tab", danceCustomId("w2dmake", dance.id), ButtonStyle.SECONDARY)] : []),
             button("My when2dance is already up to date", danceCustomId("dates", dance.id), choosing ? ButtonStyle.SECONDARY : ButtonStyle.PRIMARY),
           ];
   if (dance.deposit && !view.receipt) {

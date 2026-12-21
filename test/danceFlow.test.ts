@@ -87,6 +87,11 @@ const apps = vi.hoisted(() => ({
   /** Step 5: when2dance, tab → "M/D" → column and coloured rows. */
   w2d: new Map<string, Record<string, { c: number; r: string }>>(),
   w2dReads: [] as { dates: string[]; tabs?: string[] }[],
+  createWhen2danceTab: vi.fn(async (_e: unknown, params: { name: string }) => {
+    const existed = apps.w2d.has(params.name);
+    if (!existed) apps.w2d.set(params.name, {});
+    return { tab: params.name, gid: 77, existed };
+  }),
   readWhen2dance: vi.fn(async (_e: unknown, params: { dates: string[]; tabs?: string[] }) => {
     apps.w2dReads.push(params);
     const names = [...apps.w2d.keys()];
@@ -1477,6 +1482,21 @@ describe("step 5: the automatic when2dance check", () => {
     const v = await view(env, id, { ...member("202"), nick: "Zed" } as never);
     expect(v.data?.content).toContain("Which tab is yours?");
     expect(JSON.stringify(v.data?.components)).not.toContain("w2dyes");
+
+    // No tab yet: Make my tab copies TEMPLATE under her first name and links it.
+    expect(JSON.stringify(v.data?.components)).toContain(danceCustomId("w2dmake", id));
+    const zed = { ...member("202"), nick: "Zed Q" } as never;
+    const made = await tap(env, danceCustomId("w2dmake", id), zed);
+    expect(made.type).toBe(6);
+    expect(apps.createWhen2danceTab).toHaveBeenLastCalledWith(expect.anything(), { spreadsheet: "https://docs.google.com/w2d", name: "Zed" });
+    expect(env.store.get("w2d-tab:202")).toContain('"Zed"');
+    expect(rest.originals.at(-1)!.content).toContain("[open it](https://docs.google.com/w2d#gid=77)");
+    // Made after posting, so anything she colours in counts.
+    apps.w2d.get("Zed")!["1/15"] = { c: 16, r: "4" };
+    expect(await runWhen2danceTick(env)).toMatchObject({ ticked: 1 });
+    // Someone else whose first name is already a tab gets their whole name.
+    await tap(env, danceCustomId("w2dmake", id), { ...member("203"), nick: "Zed Two" } as never);
+    expect(apps.createWhen2danceTab).toHaveBeenLastCalledWith(expect.anything(), { spreadsheet: "https://docs.google.com/w2d", name: "Zed Two" });
 
     const noW2d = await startDance(env, [...NEW.filter((o) => o.name !== "name"), { name: "name", type: 3, value: "Loco" }, { name: "uses_when2dance", type: 5, value: false }]);
     const v2 = await view(env, noW2d);

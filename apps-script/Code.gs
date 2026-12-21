@@ -178,6 +178,8 @@ function doPost(e) {
         return reply_({ ok: true, data: syncDanceCalendar_(params) });
       case "readWhen2dance":
         return reply_({ ok: true, data: readWhen2dance_(params) });
+      case "createWhen2danceTab":
+        return reply_({ ok: true, data: createWhen2danceTab_(params) });
       default:
         return reply_({ ok: false, error: "unknown action: " + body.action });
     }
@@ -860,4 +862,48 @@ function readWhen2dance_(params) {
     tabs.push({ tab: sheet.getName(), days: days });
   }
   return { names: names, tabs: tabs, more: more };
+}
+
+/**
+ * Makes a dancer's when2dance tab: a copy of TEMPLATE named params.name,
+ * placed among the people's tabs A to Z. If a tab already has that name it's
+ * left alone and given back (existed: true). The only thing the bot ever
+ * changes in when2dance.
+ */
+function createWhen2danceTab_(params) {
+  var name = String(params.name || "").trim();
+  if (!name || name.length > 50 || WHEN2DANCE_SKIP.test(name)) fail_("that name can't be a tab");
+  var id = spreadsheetIdFrom_(params.spreadsheet);
+  if (!id) fail_("no when2dance sheet given");
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) fail_("someone else is making a tab right now; try again in a moment");
+  try {
+    var ss = SpreadsheetApp.openById(id);
+    var existing = ss.getSheetByName(name);
+    if (existing) return { tab: name, gid: existing.getSheetId(), existed: true };
+    var template = null;
+    var sheets = ss.getSheets();
+    for (var i = 0; i < sheets.length; i++) if (/^template$/i.test(sheets[i].getName().trim())) template = sheets[i];
+    if (!template) fail_('when2dance has no TEMPLATE tab to copy');
+    var sheet = template.copyTo(ss).setName(name);
+    sheet.showSheet();
+    // A to Z among the people's tabs: before the first one that sorts after it.
+    var position = 0;
+    var all = ss.getSheets();
+    for (var j = 0; j < all.length; j++) {
+      var other = all[j].getName();
+      if (all[j].getSheetId() === sheet.getSheetId() || WHEN2DANCE_SKIP.test(other.trim())) continue;
+      if (other.toLowerCase() > name.toLowerCase()) {
+        position = j + 1;
+        break;
+      }
+    }
+    if (position) {
+      ss.setActiveSheet(sheet);
+      ss.moveActiveSheet(position);
+    }
+    return { tab: name, gid: sheet.getSheetId(), existed: false };
+  } finally {
+    lock.releaseLock();
+  }
 }
