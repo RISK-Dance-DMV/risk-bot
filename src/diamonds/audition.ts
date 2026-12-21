@@ -340,10 +340,8 @@ export interface Ballot {
  * nothing. Either way **delivering it is what opens Round 1**, which is why
  * `activeRound` keys off `deliveredAt` rather than off the submission.
  *
- * The spec's shape: "at least 3 evident strengths that contributed to the team"
- * and "max 3 opportunities to grow in". Both bounds are enforced where the
- * document is written rather than trusted — a document with two strengths isn't
- * the thing that was promised, and nobody notices a missing one later.
+ * Written in one open box now. The strengths and growth lists are only on
+ * feedback written before that, and nothing requires them.
  *
  * Delivered as each one is written, which under rolling rounds is the only
  * option: there's no shared date to batch them against, and the person waiting
@@ -352,9 +350,9 @@ export interface Ballot {
 export interface FeedbackDocument {
   /** The document itself — a link, or the text. */
   content: string;
-  /** At least three. */
+  /** Only on feedback written before the one open box. */
   strengths: string[];
-  /** One to three. */
+  /** Only on feedback written before the one open box. */
   growthAreas: string[];
   writtenBy: string;
   submittedAt: string;
@@ -1897,12 +1895,18 @@ export function composeRoundZero(
 ): { content: string; strengths: string[]; growthAreas: string[] } | undefined {
   const all = Object.values(roundZeroDocs(record)).sort((a, b) => a.at.localeCompare(b.at));
   if (all.length === 0) return undefined;
-  const unique = (items: string[]) => [...new Set(items.map((one) => one.trim()).filter(Boolean))];
-  return {
-    content: all.map((one) => one.content.trim()).join("\n\n"),
-    strengths: unique(all.flatMap((one) => one.strengths)),
-    growthAreas: unique(all.flatMap((one) => one.growthAreas)),
-  };
+  // One director's feedback, old lists included, then the next director's —
+  // so lists written the old way stay with the words they belong to.
+  const list = (items: string[]) => items.map((one) => one.trim()).filter(Boolean).map((one) => `· ${one}`).join("\n");
+  const block = (one: { content: string; strengths: string[]; growthAreas: string[] }) =>
+    [
+      one.content.trim(),
+      list(one.strengths) ? `**What you brought**\n${list(one.strengths)}` : "",
+      list(one.growthAreas) ? `**Where to grow**\n${list(one.growthAreas)}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  return { content: all.map(block).join("\n\n"), strengths: [], growthAreas: [] };
 }
 
 /**

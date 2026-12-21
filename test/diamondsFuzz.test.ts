@@ -140,6 +140,8 @@ const DOC = {
   strengths: ["held the front line", "learned fast", "showed up"],
   growthAreas: ["arms"],
 };
+/** Written in the one open box: no lists. */
+const BOX = { content: "A good season. Next: your arms.", strengths: [], growthAreas: [] };
 
 /** mulberry32: small, fast, and the same sequence for the same seed everywhere. */
 function rng(seed: number) {
@@ -240,7 +242,7 @@ function progressStep(env: Env, r: Rand, now: Date, dancer: string, record: Diam
           : feedbackOwed(record);
     if (owed === 0 && (unwritten.length > 0 || !record.document)) {
       const writer = unwritten[0] ?? director;
-      return { name: "feedback", who: dancer, run: () => fileFeedback(env, dancer, DOC, writer, TIMELINE, POLICY, now) };
+      return { name: "feedback", who: dancer, run: () => fileFeedback(env, dancer, r.chance(0.5) ? BOX : DOC, writer, TIMELINE, POLICY, now) };
     }
     // A split gets talked through and called.
     if (owed === 0 && missing.length === 0 && roundZeroVerdict(record, POLICY.minScores) === "split") {
@@ -332,7 +334,7 @@ function chooseStep(env: Env, r: Rand, now: Date): Step {
       }, POLICY, now),
     }],
     [3, { name: "note", who: dancer, run: () => noteRound(env, dancer, director, "Clean lines.", POLICY, now) }],
-    [3, { name: "feedback", who: dancer, run: () => fileFeedback(env, dancer, DOC, director, TIMELINE, POLICY, now) }],
+    [3, { name: "feedback", who: dancer, run: () => fileFeedback(env, dancer, r.chance(0.5) ? BOX : DOC, director, TIMELINE, POLICY, now) }],
     [4, { name: "send", who: dancer, run: () => sendResult(env, dancer, DIRECTORS, CTX, POLICY, now, undefined, r.chance(0.3) ? "Edited in Review & send." : undefined) }],
     [1, { name: "final call", who: dancer, run: () => setFinalCall(env, dancer, director, r.chance(0.5) ? "pass" : "fail", POLICY, now) }],
     [1, { name: `reset ${round}`, who: dancer, run: () => resetRound(env, dancer, round, director, "try again", "Do it again.", POLICY, now) }],
