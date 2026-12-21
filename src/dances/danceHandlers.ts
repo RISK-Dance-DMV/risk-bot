@@ -246,7 +246,7 @@ async function handleLineup(
     if (posted) return json(ephemeral(`The lineup is already posted in <#${posted.id}>. To change it now, ask a director.`));
   }
   if (action === "talk" && !canTalk(role)) return json(ephemeral("Only this dance's leaders and directors can send the lineup to the AD."));
-  if (action === "approve" && !canApprove(role)) {
+  if (action === "approve" && !canApprove(role, dance.test)) {
     return json(
       ephemeral(role.leader ? "A leader can't approve their own lineup. Any other director can." : "Only the AD or a director can approve a lineup."),
     );

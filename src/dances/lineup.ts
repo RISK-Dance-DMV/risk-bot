@@ -10,7 +10,7 @@
  *                           lineup needn't match the paying-dancers number.
  *   Talk lineup over        leaders and directors, once anyone is picked: posts
  *     with the AD           the lineup in the thread and tags the AD.
- *   Approve lineup          the AD or a director, never one of this dance's leaders.
+ *   Approve lineup          the AD or a director, never one of this dance's leaders (except a director on a test dance).
  *                           Changing the picks afterwards needs a new approval.
  *   Create channel &        leaders and directors, once approved: the channel
  *     post lineup           in Confirming Dances, and the lineup posted there.
@@ -78,9 +78,13 @@ export function canTalk(r: LineupRole): boolean {
   return r.leader || r.director;
 }
 
-/** Only directors, and never the dance's own leaders: nobody approves themselves. */
-export function canApprove(r: LineupRole): boolean {
-  return (r.director || r.ad) && !r.leader;
+/**
+ * The AD or a director, and never the dance's own leaders: nobody approves
+ * themselves. On a test dance a director may approve their own, so one
+ * person can try the whole flow.
+ */
+export function canApprove(r: LineupRole, test = false): boolean {
+  return (r.director || r.ad) && (!r.leader || (test && r.director));
 }
 
 export function canCreateChannel(r: LineupRole): boolean {
