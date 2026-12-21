@@ -898,6 +898,7 @@ function createWhen2danceTab_(params) {
       var marks = sh.getDeveloperMetadata();
       for (var k = 0; k < marks.length; k++) {
         if (marks[k].getKey() === "w2dOwner" && marks[k].getValue() === userId) {
+          addToSelectPeople_(ss, sh.getName());
           return { tab: sh.getName(), gid: sh.getSheetId(), made: false, names: when2danceNames_(ss) };
         }
       }
