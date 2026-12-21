@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { feedbackModal } from "../src/diamonds/handlers";
 
 // Hoisted, because vi.mock's factory is lifted above the imports and cannot
 // reach a plain top-level const.
@@ -144,6 +145,7 @@ import {
   nextSweepUnix,
   resendFeedback,
   fileFeedback,
+  feedbackMessage,
   getRecord,
   grantExtension,
   grantMembership,
@@ -5221,8 +5223,9 @@ describe("Round 0, written by each director", () => {
     const sent = sendDirectMessage.mock.calls[0]![2].content!;
     expect(sent).toContain("From d1.");
     expect(sent).toContain("From d2.");
-    // One strengths list, not two copies of the same three.
-    expect(sent.match(/· a\n/g)).toHaveLength(1);
+    // Each director's lists (written the old way) stay with their own words.
+    expect(sent.indexOf("From d1.")).toBeLessThan(sent.indexOf("What you brought"));
+    expect(sent.indexOf("From d2.")).toBeGreaterThan(sent.indexOf("What you brought"));
   });
 
   it("rewriting your own leaves the other director's alone", async () => {
@@ -5816,6 +5819,62 @@ describe("resetting a round", () => {
   });
 });
 
+describe("Round 0 feedback is one open box", () => {
+  it("sends the box as written, with no empty headings", () => {
+    expect(feedbackMessage("Strong lines. Work on your arms.", [], [])).toBe("Strong lines. Work on your arms.");
+    // Feedback written the old way keeps its two lists.
+    expect(feedbackMessage("Text.", ["a"], ["b"])).toMatch(/What you brought[\s\S]*Where to grow/);
+  });
+
+  it("saves feedback with no lists, and it goes out as written", async () => {
+    const { env } = envWith(Object.fromEntries([seed(dancer({ rounds: { 0: { ...bothPass() }, 1: { assignedPiece: "https://piece" } }, ...sealed }))]));
+    const box = { content: "You were sharp all season. Next: finish your arms.", strengths: [], growthAreas: [] };
+    expect((await fileFeedback(env, "100", box, "d1", TIMELINE, POLICY, OPEN)).ok).toBe(true);
+    sendDirectMessage.mockClear();
+    expect((await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN)).ok).toBe(true);
+    const dm = sendDirectMessage.mock.calls.at(-1)![2].content!;
+    expect(dm).toContain("You were sharp all season. Next: finish your arms.");
+    expect(dm).not.toMatch(/What you brought|Where to grow/);
+  });
+});
+
+describe("the one-box form", () => {
+  const old = { content: "Old paragraph.", strengths: ["a", "b", "c"], growthAreas: ["arms"] };
+  const box = (modal: unknown) => (modal as { data: { custom_id: string; components: { components: { label: string; value?: string; custom_id: string }[] }[] } }).data;
+
+  it("has exactly one box", () => {
+    const data = box(feedbackModal("100000000000000001", "new"));
+    expect(data.components).toHaveLength(1);
+    expect(data.components[0]!.components[0]!.label.length).toBeLessThanOrEqual(45);
+  });
+
+  it("opens feedback written the old way with its lists folded in", () => {
+    const data = box(feedbackModal("100000000000000001", "returning", old));
+    const value = data.components[0]!.components[0]!.value!;
+    expect(value).toMatch(/Old paragraph\.[\s\S]*What you brought[\s\S]*· a[\s\S]*Where to grow[\s\S]*· arms/);
+    expect(data.custom_id).toBe("dia|doc-save|100000000000000001");
+  });
+
+  it("opens long old feedback as text alone, and marks the save to keep its lists", () => {
+    const long = { ...old, content: "x".repeat(3990) };
+    const data = box(feedbackModal("100000000000000001", "returning", long));
+    const input = data.components[0]!.components[0]!;
+    expect(input.value).toBe(long.content);
+    expect(input.label).toMatch(/lists are kept/);
+    expect(data.custom_id).toBe("dia|doc-save|100000000000000001:keep");
+  });
+
+  it("puts one director's old lists with their words, before the next director's box", async () => {
+    const { env } = envWith(Object.fromEntries([seed(dancer({ rounds: { 0: { ...bothPass() }, 1: { assignedPiece: "https://piece" } }, ...sealed }))]));
+    await fileFeedback(env, "100", old, "d1", TIMELINE, POLICY, OPEN);
+    await fileFeedback(env, "100", { content: "New box from d2.", strengths: [], growthAreas: [] }, "d2", TIMELINE, POLICY, new Date(OPEN.getTime() + 60_000));
+    sendDirectMessage.mockClear();
+    await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
+    const dm = sendDirectMessage.mock.calls.at(-1)![2].content!;
+    expect(dm.indexOf("Where to grow")).toBeLessThan(dm.indexOf("New box from d2."));
+  });
+});
+
 describe("a returning Diamond's Round 0 is feedback only", () => {
   const own = { content: "A strong season.", strengths: ["a", "b", "c"], growthAreas: ["arms"] };
   const opts = { minScores: 2, weights: DEFAULT_WEIGHTS, bar: 7.5, floor: 6, commandChannel: "diamonds-bot", windowDays: 3 };
@@ -5872,4 +5931,3 @@ describe("a returning Diamond's Round 0 is feedback only", () => {
     expect(roundOf((await getRecord(env, "100"))!, 0).outcome).toBe("passed");
   });
 });
-

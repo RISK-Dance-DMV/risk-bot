@@ -415,15 +415,11 @@ describe("the returning-member document", () => {
     expect(validateDocument(good).ok).toBe(true);
   });
 
-  it("refuses two strengths, naming the promise", () => {
-    const check = validateDocument({ ...good, strengths: ["a", "b"] });
-    expect(check.ok).toBe(false);
-    if (!check.ok) expect(check.reason).toContain("three evident strengths");
-  });
-
-  it("needs at least one growth area, with no upper limit", () => {
-    expect(validateDocument({ ...good, growthAreas: ["a", "b", "c", "d"] }).ok).toBe(true);
-    expect(validateDocument({ ...good, growthAreas: [] }).ok).toBe(false);
+  it("takes one open box: no strengths or growth list needed, only some text", () => {
+    expect(validateDocument({ content: "What we saw.", strengths: [], growthAreas: [] }).ok).toBe(true);
+    const empty = validateDocument({ content: "   ", strengths: ["a", "b", "c"], growthAreas: ["d"] });
+    expect(empty.ok).toBe(false);
+    if (!empty.ok) expect(empty.reason).toMatch(/can't be empty/);
   });
 
   it("ignores blank entries rather than counting them", () => {

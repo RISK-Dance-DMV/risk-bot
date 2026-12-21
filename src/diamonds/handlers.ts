@@ -30,7 +30,6 @@ import type { Env } from "../env";
 import {
   DIMENSIONS,
   DIMENSION_LABEL,
-  MIN_STRENGTHS,
   activeRound,
   parseScore,
   roundOf,
@@ -1818,8 +1817,10 @@ async function handleDiamondsComponentInner(
 
   // doc-save: the dancer's id, and nothing else. What Round 1 targets is set
   // later, with the piece — see `fixTarget`.
-  const dancer = arg;
-  if (!/^\d{15,}$/.test(dancer)) return json(ephemeral("That form has gone stale."));
+  // `<dancer>:keep` when the form opened the text alone (old feedback too long
+  // for one box): the lists already saved are kept.
+  const [dancer, keep] = arg.split(":");
+  if (!dancer || !/^\d{15,}$/.test(dancer)) return json(ephemeral("That form has gone stale."));
 
   ctx.waitUntil(
     (async () => {
@@ -1827,13 +1828,14 @@ async function handleDiamondsComponentInner(
       try {
         const now = new Date();
         const { timeline, policy } = await context(env);
+        const kept = keep === "keep" ? roundZeroDocs((await getRecord(env, dancer)) ?? { discordId: dancer, cohort: "new", rounds: {} })[userId] : undefined;
         const result = await fileFeedback(
           env,
           dancer,
           {
             content: modalValue(interaction, DOC_CONTENT),
-            strengths: lines(modalValue(interaction, DOC_STRENGTHS)),
-            growthAreas: lines(modalValue(interaction, DOC_GROWTH)),
+            strengths: kept ? kept.strengths : lines(modalValue(interaction, DOC_STRENGTHS)),
+            growthAreas: kept ? kept.growthAreas : lines(modalValue(interaction, DOC_GROWTH)),
           },
           userId,
           timeline,
@@ -2339,7 +2341,7 @@ function noteModal(dancer: string, round: Round, current?: string): unknown {
  * meant retyping all of it, and saving silently replaced the other director's
  * text. Now either of you edits the same words.
  */
-function feedbackModal(
+export function feedbackModal(
   dancer: string,
   cohort: "new" | "returning",
   current?: { content: string; strengths: string[]; growthAreas: string[] },
@@ -2347,12 +2349,17 @@ function feedbackModal(
 ): unknown {
   const against =
     cohort === "returning" ? "this season" : "the cover they sent";
-  const filled = (text: string | undefined) =>
-    text ? { value: text.slice(0, MODAL_TEXT_LIMIT) } : {};
+  // Feedback written the old way opens with its lists folded into the box, so
+  // saving it again keeps every word.
+  const folded = current ? feedbackMessage(current.content, current.strengths, current.growthAreas) : undefined;
+  // Too long to fold into one box without cutting the end off: open the text
+  // alone, and the save keeps the lists exactly as they are.
+  const keepLists = !!folded && folded.length > MODAL_TEXT_LIMIT;
+  const existing = keepLists ? current!.content : folded;
   return {
     type: InteractionResponseType.MODAL,
     data: {
-      custom_id: diamondsCustomId("doc-save", dancer),
+      custom_id: diamondsCustomId("doc-save", keepLists ? `${dancer}:keep` : dancer),
       title: current ? "Round 0 feedback — editing" : "Round 0 feedback",
       components: [
         {
@@ -2362,41 +2369,11 @@ function feedbackModal(
               type: ComponentType.TEXT_INPUT,
               custom_id: DOC_CONTENT,
               style: TextInputStyle.PARAGRAPH,
-              label: "The feedback — they read this as written",
-              placeholder: `What you saw in ${against}. Specific beats general.`,
+              label: keepLists ? "Feedback — your lists are kept as they are" : "Feedback — they read this as written",
+              placeholder: `What you saw in ${against}: strengths, and what to grow. Specific beats general.`,
               max_length: MODAL_TEXT_LIMIT,
               required: true,
-              ...filled(current?.content),
-            },
-          ],
-        },
-        {
-          type: ComponentType.ACTION_ROW,
-          components: [
-            {
-              type: ComponentType.TEXT_INPUT,
-              custom_id: DOC_STRENGTHS,
-              style: TextInputStyle.PARAGRAPH,
-              label: `Evident strengths, one per line (${MIN_STRENGTHS}+)`,
-              placeholder: `What stood out in ${against}.`,
-              max_length: MODAL_TEXT_LIMIT,
-              required: true,
-              ...filled(current?.strengths.join("\n")),
-            },
-          ],
-        },
-        {
-          type: ComponentType.ACTION_ROW,
-          components: [
-            {
-              type: ComponentType.TEXT_INPUT,
-              custom_id: DOC_GROWTH,
-              style: TextInputStyle.PARAGRAPH,
-              label: "Opportunities to grow, one per line",
-              placeholder: `Keep it to what one piece in ${windowDays} days could show movement on.`,
-              max_length: MODAL_TEXT_LIMIT,
-              required: true,
-              ...filled(current?.growthAreas.join("\n")),
+              ...(existing ? { value: existing.slice(0, MODAL_TEXT_LIMIT) } : {}),
             },
           ],
         },
