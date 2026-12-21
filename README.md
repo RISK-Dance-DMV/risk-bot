@@ -346,13 +346,16 @@ automatic when2dance and Venmo checks, money) build on it.
   needs the name, deadline, dates, paying dancers and deposit. While the
   leader picks the deposit, its suggestions show how many practices each amount
   covers for their paying dancers. Co-leaders, a supporting leader (required
-  for trial leaders) and the dump link (to tag who reacted) are optional. It
-  shows a preview before anything is posted. **Post** puts the card in
+  for trial leaders) and the dump link (to tag who reacted) are optional.
+  `uses_when2dance` (default yes) can be set to no: dancers then have no
+  when2dance step, and with no deposit too, pressing Sign up is all it takes.
+  It shows a preview before anything is posted. **Post** puts the card in
   #dance-leader-bot, opens a private thread for the leader(s) and the AD with
   a pinned panel, and posts the sign-up message in #dance-coordination with a
-  thread that tags whoever reacted 🔥 or 🤍 on the dump post, if given.
-- **Sign up** (anyone) shows that dancer the dates to fill in and their two
-  to-dos. Until steps 5 and 6, they tick when2dance and Venmo themselves;
+  thread that tags whoever reacted 🔥 or 🤍 on the dump post, if given. The
+  sign-up message links the when2dance sheet.
+- **Sign up** (anyone) shows that dancer the dates to fill in and their
+  to-dos (when2dance and the deposit, whichever the dance uses). Until steps 5 and 6, they tick when2dance and Venmo themselves (only what the dance uses);
   **Paid by Zelle** takes a screenshot. Every payment goes to the private
   #member-deposits (in the community server), where a director presses **Received**.
 - `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the

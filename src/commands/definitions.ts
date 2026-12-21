@@ -898,6 +898,7 @@ export const DANCE_COMMAND = {
         { type: ApplicationCommandOptionType.USER, name: "co_leader_2", description: "A second co-leader", required: false },
         { type: ApplicationCommandOptionType.USER, name: "supporting_leader", description: "Supporting leader (needed for trial leaders)", required: false },
         { type: ApplicationCommandOptionType.STRING, name: "dump_link", description: "Link to the dance dump post, to tag everyone who reacted", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "uses_when2dance", description: "Are dancers filling in when2dance for this dance? (default: yes)", required: false },
       ],
     },
     {
