@@ -240,6 +240,32 @@ const receiptPrefix = (id: string) => `dance-receipt:${id}:`;
 const lineupKey = (id: string) => `dance-lineup:${id}`;
 const jobMarksKey = (id: string) => `dance-jobs:${id}`;
 const castKey = (id: string) => `dance-cast:${id}`;
+const buttonsKey = (id: string) => `dance-buttons:${id}`;
+
+/** A message in the leader thread that carries a button, so the button can come off once it's done its job. */
+export interface ButtonMessage {
+  channelId: string;
+  messageId: string;
+  action: "pick" | "approve" | "channel";
+}
+
+export async function rememberButtons(env: Env, danceId: string, msg: ButtonMessage): Promise<void> {
+  const list = ((await env.KV.get(buttonsKey(danceId), "json")) as ButtonMessage[] | null) ?? [];
+  await put(env, buttonsKey(danceId), JSON.stringify([...list, msg].slice(-30)));
+}
+
+/**
+ * Takes the buttons off thread messages whose step is done, so old messages
+ * read as history. A message that can't be edited (deleted) is just dropped.
+ */
+export async function clearButtons(env: Env, danceId: string, actions: ButtonMessage["action"][]): Promise<void> {
+  const list = ((await env.KV.get(buttonsKey(danceId), "json")) as ButtonMessage[] | null) ?? [];
+  const done = list.filter((m) => actions.includes(m.action));
+  if (done.length === 0) return;
+  for (const m of done) await editMessage(env, m.channelId, m.messageId, { components: [] }).catch(() => {});
+  const fresh = ((await env.KV.get(buttonsKey(danceId), "json")) as ButtonMessage[] | null) ?? [];
+  await put(env, buttonsKey(danceId), JSON.stringify(fresh.filter((m) => !actions.includes(m.action))));
+}
 
 export async function getCast(env: Env, danceId: string): Promise<CastRecord | null> {
   return (await env.KV.get(castKey(danceId), "json")) as CastRecord | null;

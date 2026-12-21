@@ -314,22 +314,27 @@ async function handleLineup(
   }
 
   const run = action === "talk" ? talkToAd : action === "approve" ? approveLineup : (e: Env, d: DanceRecord) => createDanceChannel(e, d);
+  // Done quietly: the thread post or the panel shows what happened. Only a
+  // problem comes back, privately, to whoever pressed.
   ctx.waitUntil(
     (async () => {
-      let content: string;
+      let content: string | null;
       try {
         const res = await run(env, dance, who.id);
-        content = res.ok ? res.message : res.reason;
+        content = res.ok ? (res.notice ? res.message : null) : res.reason;
       } catch (err) {
         content = errorText(err);
       }
-      await editOriginalResponse(env, interaction.application_id, interaction.token, {
-        content,
-        allowed_mentions: { parse: [] },
-      }).catch(() => {});
+      if (content) {
+        await followUp(env, interaction.application_id, interaction.token, {
+          content,
+          flags: MessageFlags.EPHEMERAL,
+          allowed_mentions: { parse: [] },
+        }).catch(() => {});
+      }
     })(),
   );
-  return deferred();
+  return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -362,13 +367,17 @@ async function handleLock(
     ctx.waitUntil(
       (async () => {
         let content: string;
+        let ok = false;
         try {
           const res = await work();
+          ok = res.ok;
           content = (res.ok ? res.message : res.reason) ?? "Done.";
         } catch (err) {
           content = errorText(err);
         }
         if (update) {
+          // On the pinned panel: it redraws itself, so only a problem is said.
+          if (ok && !/couldn't|but:/i.test(content)) return;
           await followUp(env, interaction.application_id, interaction.token, {
             content,
             flags: MessageFlags.EPHEMERAL,

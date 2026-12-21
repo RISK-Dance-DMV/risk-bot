@@ -318,7 +318,7 @@ export async function lockMorning(env: Env, dance: DanceRecord, now: Date): Prom
   if (actions.length === 0) return out;
   const next = { ...marks };
   if (actions.includes("schedule-reminder") && lineup?.channel) {
-    await postMessage(env, dance.threadId, scheduleReminderPayload(dance, lineup.channel.id, panelUrl(env, dance)));
+    await postMessage(env, dance.threadId, scheduleReminderPayload(dance, lineup.channel.id, panelUrl(env, dance), settings.bookingUrl));
     next.scheduleReminderAt = now.toISOString();
     out.reminders++;
   }
