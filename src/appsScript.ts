@@ -187,3 +187,46 @@ export function createInterviewEvent(
 ): Promise<InterviewEvent> {
   return call<InterviewEvent>(env, "createInterviewEvent", params);
 }
+
+// ------------------------------------------- dance leader tools, step 4
+
+export interface BookingTabData {
+  tab: string;
+  rows: string[][];
+}
+
+/** Every tab of the studio booking sheet that has a Dance and a Date column, as display text. */
+export function readBookings(env: Env, spreadsheet: string): Promise<{ tabs: BookingTabData[] }> {
+  return call<{ tabs: BookingTabData[] }>(env, "readBookings", { spreadsheet });
+}
+
+export interface CalendarEventData {
+  key: string;
+  title: string;
+  /** Absolute instants, resolved against config:timezone by the caller. */
+  startsAt: string;
+  endsAt: string;
+  location: string;
+  description: string;
+  colorId: string;
+}
+
+export interface CalendarSyncResult {
+  created: number;
+  updated: number;
+  deleted: number;
+  /** True when it stopped early to stay inside the time limit (or another run was going); the next run carries on. */
+  busy?: boolean;
+  more: boolean;
+}
+
+/**
+ * Makes the bot's events on the RISK Dances calendar match `events`, from
+ * `from` on. Only events the bot made (tagged with their key) are touched.
+ */
+export function syncDanceCalendar(
+  env: Env,
+  params: { calendarName: string; from: string; until: string; events: CalendarEventData[] },
+): Promise<CalendarSyncResult> {
+  return call<CalendarSyncResult>(env, "syncDanceCalendar", params);
+}

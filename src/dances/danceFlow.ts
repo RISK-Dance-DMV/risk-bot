@@ -50,6 +50,7 @@ import {
   type SignupView,
   type LineupView,
 } from "./dance";
+import type { BookingSnapshot, Rehearsal } from "./bookings";
 import { emptyLineup, type DanceJobMarks, type LineupRecord } from "./lineup";
 import { castFromLineup, type CastRecord } from "./lock";
 
@@ -276,6 +277,60 @@ export async function clearButtons(env: Env, danceId: string, actions: ButtonMes
   }
 }
 
+const bookingsKey = (id: string) => `dance-bookings:${id}`;
+const COLOURS_KEY = "dance-calendar:colours";
+const toldKey = (id: string) => `dance-told:${id}`;
+const overBudgetKey = (id: string) => `dance-overbudget:${id}`;
+const CALENDAR_ON_AT = "config:dances.calendar_on_at";
+
+/**
+ * Step 4: the rehearsals as the dancers were last told. Its own key, written
+ * only by the morning job, so no other job's write can undo it.
+ */
+export async function getTold(env: Env, danceId: string): Promise<{ rehearsals: Rehearsal[]; at: string } | null> {
+  return (await env.KV.get(toldKey(danceId), "json")) as { rehearsals: Rehearsal[]; at: string } | null;
+}
+
+export async function putTold(env: Env, danceId: string, rehearsals: Rehearsal[], now: Date): Promise<void> {
+  await put(env, toldKey(danceId), JSON.stringify({ rehearsals, at: now.toISOString() }));
+}
+
+/** Step 4: when the leaders were tagged about going over budget. Its own key; written once. */
+export async function getOverBudgetTag(env: Env, danceId: string): Promise<string | null> {
+  return env.KV.get(overBudgetKey(danceId));
+}
+
+export async function putOverBudgetTag(env: Env, danceId: string, now: Date): Promise<void> {
+  await put(env, overBudgetKey(danceId), now.toISOString());
+}
+
+/** Step 4: when the booking sheet check was last switched on, so dances made after it get their first rehearsals posted. */
+export async function getCalendarOnAt(env: Env): Promise<string | null> {
+  return env.KV.get(CALENDAR_ON_AT);
+}
+
+export async function putCalendarOnAt(env: Env, now: Date): Promise<void> {
+  await env.KV.put(CALENDAR_ON_AT, now.toISOString());
+}
+
+/** Step 4: what the bot last read from the booking sheet for a dance. Only the booking sheet check writes it. */
+export async function getBookings(env: Env, danceId: string): Promise<BookingSnapshot | null> {
+  return (await env.KV.get(bookingsKey(danceId), "json")) as BookingSnapshot | null;
+}
+
+export async function putBookings(env: Env, snapshot: BookingSnapshot): Promise<void> {
+  await put(env, bookingsKey(snapshot.danceId), JSON.stringify(snapshot));
+}
+
+/** Step 4: each ongoing dance's calendar colour, by danceKey. */
+export async function getCalendarColours(env: Env): Promise<Record<string, string>> {
+  return ((await env.KV.get(COLOURS_KEY, "json")) as Record<string, string> | null) ?? {};
+}
+
+export async function putCalendarColours(env: Env, colours: Record<string, string>): Promise<void> {
+  await put(env, COLOURS_KEY, JSON.stringify(colours));
+}
+
 export async function getCast(env: Env, danceId: string): Promise<CastRecord | null> {
   return (await env.KV.get(castKey(danceId), "json")) as CastRecord | null;
 }
@@ -364,6 +419,7 @@ export async function lineupView(
   on?: boolean,
   freshCast?: CastRecord | null,
   lockOn?: boolean,
+  freshBookings?: BookingSnapshot | null,
 ): Promise<LineupView | undefined> {
   if (!(on ?? (await isEnabled(env, "dance_lineup")))) return undefined;
   const [lineup, settings, lock] = await Promise.all([
@@ -372,8 +428,12 @@ export async function lineupView(
     lockOn ?? isEnabled(env, "dance_lock"),
   ]);
   if (!lock || !lineup?.channel) return { lineup, adIds: settings.adIds };
-  const cast = freshCast !== undefined ? freshCast : await getCast(env, danceId);
-  return { lineup, adIds: settings.adIds, lock: { cast, bookingUrl: settings.bookingUrl } };
+  const [cast, bookings] = await Promise.all([
+    freshCast !== undefined ? freshCast : getCast(env, danceId),
+    // Step 4's running cost, only while it's switched on.
+    freshBookings !== undefined ? freshBookings : isEnabled(env, "dance_calendar").then((on) => (on ? getBookings(env, danceId) : null)),
+  ]);
+  return { lineup, adIds: settings.adIds, lock: { cast, bookingUrl: settings.bookingUrl, bookings } };
 }
 
 /**
@@ -699,11 +759,12 @@ export async function refreshDance(
     lineupOn?: boolean;
     cast?: CastRecord;
     lockOn?: boolean;
+    bookings?: BookingSnapshot | null;
   } = {},
   now = new Date(),
 ): Promise<void> {
   try {
-    const [views, lineup] = await Promise.all([listSignups(env, dance.id, fresh), lineupView(env, dance.id, fresh.lineup, fresh.lineupOn, fresh.cast, fresh.lockOn)]);
+    const [views, lineup] = await Promise.all([listSignups(env, dance.id, fresh), lineupView(env, dance.id, fresh.lineup, fresh.lineupOn, fresh.cast, fresh.lockOn, fresh.bookings)]);
     if (dance.card) await editMessage(env, dance.card.channelId, dance.card.messageId, cardPayload(dance, views.length, now, lineup));
     if (dance.panel) {
       await editMessage(env, dance.panel.channelId, dance.panel.messageId, panelPayload(dance, views, now, lineup));

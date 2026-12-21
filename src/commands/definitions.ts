@@ -916,6 +916,7 @@ export const DANCE_COMMAND = {
         { type: ApplicationCommandOptionType.BOOLEAN, name: "lineup_switched_on", description: "Turn picking the lineup with the AD on or off (build step 2)", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "lock_switched_on", description: "Turn locking the lineup and the dance role on or off (build step 3)", required: false },
         { type: ApplicationCommandOptionType.STRING, name: "booking_sheet_link", description: "Link to the studio booking sheet, shown on the scheduling panel", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "calendar_switched_on", description: "Turn the booking sheet to calendar, running cost and rehearsal-change posts on or off (step 4)", required: false },
       ],
     },
   ],

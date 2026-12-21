@@ -13,6 +13,7 @@
  *   TEMPLATES_SHEET_ID    - spreadsheet holding the email templates
  *   TEMPLATES_SHEET_NAME  - its tab name (default "Templates")
  *   INTERVIEW_CALENDAR_ID - optional; defaults to the RISK account's own calendar
+ *   DANCE_CALENDAR_ID     - optional; the RISK Dances calendar is otherwise found by its name
  *
  * The application form is addressed by that URL and wired up by running
  * installApplicationTrigger() once. The audition form rotates twice a year, so it
@@ -171,6 +172,10 @@ function doPost(e) {
         return reply_({ ok: true, data: sendEmail_(params) });
       case "createInterviewEvent":
         return reply_({ ok: true, data: createInterviewEvent_(params) });
+      case "readBookings":
+        return reply_({ ok: true, data: readBookings_(params) });
+      case "syncDanceCalendar":
+        return reply_({ ok: true, data: syncDanceCalendar_(params) });
       default:
         return reply_({ ok: false, error: "unknown action: " + body.action });
     }
@@ -587,4 +592,163 @@ function createInterviewEvent_(params) {
     timeZone: calendar.getTimeZone(),
     guests: invited,
   };
+}
+
+// ------------------------------------- dance leader tools, step 4: bookings
+
+/**
+ * Every tab of the studio booking sheet that has a "Dance" and a "Date"
+ * header, as display text. The Worker reads the dates and times: they're
+ * typed by hand ("Friday, 6/5", "7:30"), and its readers are tested there.
+ */
+function readBookings_(params) {
+  var id = spreadsheetIdFrom_(params.spreadsheet);
+  if (!id) fail_("no booking sheet given");
+  var ss = SpreadsheetApp.openById(id);
+  var tabs = [];
+  var sheets = ss.getSheets();
+  for (var i = 0; i < sheets.length; i++) {
+    var sheet = sheets[i];
+    var lastRow = Math.min(sheet.getLastRow(), MAX_BOOKING_ROWS);
+    var lastCol = Math.min(sheet.getLastColumn(), 26);
+    if (lastRow < 2 || lastCol < 1) continue;
+    var headers = sheet.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(function (h) {
+      return String(h).trim().toLowerCase();
+    });
+    // The same test as findColumns in the Worker.
+    if ((headers.indexOf("dance") === -1 && headers.indexOf("dance name") === -1) || headers.indexOf("date") === -1) continue;
+    if (sheet.getLastRow() > MAX_BOOKING_ROWS) fail_('The tab "' + sheet.getName() + '" has more than ' + MAX_BOOKING_ROWS + " rows; the bot reads only that many. Move old rows to another file.");
+    var rows = sheet.getRange(1, 1, lastRow, lastCol).getDisplayValues();
+    while (rows.length > 1 && rows[rows.length - 1].join("").trim() === "") rows.pop();
+    tabs.push({ tab: sheet.getName(), rows: rows });
+  }
+  return { tabs: tabs };
+}
+
+var DANCE_EVENT_TAG = "riskKey";
+var MAX_BOOKING_ROWS = 3000;
+/** The Worker gives up after 25 seconds; this stops well before. */
+var CALENDAR_BUDGET_MS = 15000;
+
+/**
+ * Makes the bot's events on the RISK Dances calendar match params.events,
+ * between params.from and params.until. Only events carrying the bot's tag
+ * are touched, so events people add by hand are left alone, and so are the
+ * bot's own events from before params.from (the past stays as it was).
+ *
+ * One run at a time (a script lock: a run that finds another going returns
+ * at once), and it stops after about 15 seconds with more: true; the next run
+ * carries on. The first run on a full sheet can take a few.
+ */
+function syncDanceCalendar_(params) {
+  var started = Date.now();
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(2000)) return { created: 0, updated: 0, deleted: 0, more: true, busy: true };
+  try {
+    var calendarId = props_().getProperty("DANCE_CALENDAR_ID");
+    var calendar = calendarId ? CalendarApp.getCalendarById(calendarId) : null;
+    if (!calendar) {
+      var byName = CalendarApp.getCalendarsByName(String(params.calendarName || "RISK Dances"));
+      calendar = byName.length ? byName[0] : null;
+    }
+    if (!calendar) {
+      fail_('No calendar called "' + params.calendarName + '" in the RISK Google account. Create it in Google Calendar first.');
+    }
+    var from = new Date(String(params.from));
+    var until = new Date(String(params.until));
+    if (isNaN(from.getTime()) || isNaN(until.getTime())) fail_("bad from/until");
+
+    var existing = {};
+    var extras = [];
+    var events = calendar.getEvents(from, until);
+    for (var i = 0; i < events.length; i++) {
+      var key = events[i].getTag(DANCE_EVENT_TAG);
+      if (!key) continue;
+      // Events that began before the window are the past: never touched.
+      if (events[i].getStartTime().getTime() < from.getTime()) continue;
+      if (existing[key]) extras.push(events[i]);
+      else existing[key] = events[i];
+    }
+
+    var out = { created: 0, updated: 0, deleted: 0, more: false };
+    var outOfTime = function () {
+      if (Date.now() - started > CALENDAR_BUDGET_MS) {
+        out.more = true;
+        return true;
+      }
+      return false;
+    };
+
+    var wanted = {};
+    var list = params.events || [];
+    for (var j = 0; j < list.length; j++) wanted[list[j].key] = true;
+
+    for (var x = 0; x < extras.length; x++) {
+      if (outOfTime()) return out;
+      extras[x].deleteEvent();
+      out.deleted++;
+    }
+    for (var k in existing) {
+      if (wanted[k]) continue;
+      if (outOfTime()) return out;
+      existing[k].deleteEvent();
+      out.deleted++;
+    }
+    for (var n = 0; n < list.length; n++) {
+      var want = list[n];
+      var start = new Date(want.startsAt);
+      var end = new Date(want.endsAt);
+      if (isNaN(start.getTime()) || isNaN(end.getTime())) continue;
+      // Outside the window it would never be found again, and be made anew every run.
+      if (start.getTime() < from.getTime() || start.getTime() >= until.getTime()) continue;
+      var have = existing[want.key];
+      if (have) {
+        var changed = false;
+        if (have.getTitle() !== want.title) { if (outOfTime()) return out; have.setTitle(want.title); changed = true; }
+        if (have.getLocation() !== want.location) { if (outOfTime()) return out; have.setLocation(want.location); changed = true; }
+        if (have.getDescription() !== want.description) { if (outOfTime()) return out; have.setDescription(want.description); changed = true; }
+        if (have.getStartTime().getTime() !== start.getTime() || have.getEndTime().getTime() !== end.getTime()) {
+          if (outOfTime()) return out;
+          have.setTime(start, end);
+          changed = true;
+        }
+        if (String(have.getColor()) !== String(want.colorId)) { if (outOfTime()) return out; have.setColor(String(want.colorId)); changed = true; }
+        if (changed) out.updated++;
+        continue;
+      }
+      if (outOfTime()) return out;
+      var made = calendar.createEvent(want.title, start, end, {
+        location: want.location,
+        description: want.description,
+      });
+      try {
+        made.setTag(DANCE_EVENT_TAG, want.key);
+        made.setColor(String(want.colorId));
+      } catch (err) {
+        // Untagged, the bot would never find it again and would make another
+        // every run: take it back out, and the next run tries again.
+        made.deleteEvent();
+        throw err;
+      }
+      out.created++;
+    }
+    return out;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Every 15 minutes: asks the Worker to read the booking sheet and update the calendar. */
+function danceBookingsTick() {
+  notifyWorker_("/hooks/dance-bookings", {});
+}
+
+/** Run once from the editor: starts the 15-minute booking sheet check. */
+function installDanceCalendarTrigger() {
+  var existing = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < existing.length; i++) {
+    if (existing[i].getHandlerFunction() === "danceBookingsTick") ScriptApp.deleteTrigger(existing[i]);
+  }
+  ScriptApp.newTrigger("danceBookingsTick").timeBased().everyMinutes(15).create();
+  console.log("Booking sheet check runs every 15 minutes.");
 }

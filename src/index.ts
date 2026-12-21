@@ -74,6 +74,7 @@ import {
   routeDanceInteraction,
 } from "./dances/danceHandlers";
 import { runDancesDaily } from "./dances/lineupFlow";
+import { bookingsMorning, runBookingsTick } from "./dances/bookingsFlow";
 import { runAttendanceTick } from "./cycles/attendanceFlow";
 import { runCloseoutCheck } from "./cycles/closeoutFlow";
 import {
@@ -882,7 +883,25 @@ export default {
         if (denied) return denied;
         // Dance leader tools step 2: the day-before-deadline reminder, the
         // deadline tag and the AD nudge. Does nothing while dance_lineup is off.
-        return runJobs(env, [["dances", () => runDancesDaily(env)]]);
+        return runJobs(env, [
+          ["dances", () => runDancesDaily(env)],
+          // Step 4: rehearsal changes from the booking sheet. Off while dance_calendar is off.
+          ["dance bookings", () => bookingsMorning(env)],
+        ]);
+      }
+
+      case "/hooks/dance-bookings": {
+        const denied = authorizeInbound(request, env);
+        if (denied) return denied;
+        // Every 15 minutes from the Apps Script timer: the booking sheet to the
+        // calendar and the panels. Answered when done (Apps Script waits), and
+        // a failure is only logged: the morning job reports a broken sheet.
+        try {
+          return json({ ok: true, ...(await runBookingsTick(env)) });
+        } catch (err) {
+          console.error("dance bookings tick failed", err);
+          return json({ ok: false, error: err instanceof Error ? err.message : String(err) }, 500);
+        }
       }
 
       case "/jobs/drafts-sweep": {

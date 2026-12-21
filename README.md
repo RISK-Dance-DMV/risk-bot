@@ -388,6 +388,32 @@ automatic when2dance and Venmo checks, money) build on it.
   days after the channel and, from the first rehearsal day (the dance's start
   date until the booking sheet is read) while not locked, a daily nudge to the
   leaders, with the AD from the third day.
+- **Booking sheet → calendar (build step 4)**, behind
+  `config:features.dance_calendar` (`/dance setup calendar_switched_on`; needs
+  `booking_sheet_link`). Every 15 minutes an Apps Script timer
+  (`installDanceCalendarTrigger()`, run once) calls `/hooks/dance-bookings`:
+  the Worker reads every tab with a Dance and a Date column (`readBookings`),
+  and puts each row from the last 3 months on as an event in the **RISK
+  Dances** Google Calendar (`syncDanceCalendar`; the calendar is found by
+  name, or by the `DANCE_CALENDAR_ID` script property). Events are titled
+  "Genie rehearsal · Dance Loft", "(test)" for test dances, and each ongoing
+  dance gets a colour no other ongoing dance has (`dance-calendar:colours`).
+  Only events the bot made are touched, never older than 3 months. Dates with
+  no year take the tab's year; a weekday that doesn't fit makes the row
+  unreadable, and a bot dance's unreadable rows are pointed out on its panel.
+  Times with no AM/PM are PM unless that ends before it starts. Each bot
+  dance's rows (by name, from a month before its dates) are kept in
+  `dance-bookings:<id>`: the panel's first line shows "Cost $230 of $200 ⚠"
+  (deposit × dancers who pay), and the leaders are tagged once in the thread
+  the first time it goes over (`dance-overbudget:<id>`). The morning job posts rehearsals that moved,
+  were added or were cancelled since the dancers were last told in the dance
+  channel (`dance-told:<id>`), tagging the role once locked and the final
+  dancers before. A dance that was already scheduling when step 4 came on
+  only has its schedule noted the first morning; one whose channel is made
+  after gets its first rehearsals posted as new. While a dance has a row the
+  bot can't read, its post waits. A sheet that reads as empty changes
+  nothing. Lock nudges start on the first booked rehearsal. "Today" is the
+  crew's date (`config:timezone`).
 - `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the
   Artistic Director(s), the when2dance link and test mode, and checks the
   channels. Test mode names new dances `test-…`, sends sign-ups to

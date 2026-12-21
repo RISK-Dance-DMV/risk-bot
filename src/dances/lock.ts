@@ -181,7 +181,11 @@ export function schedulingPanel(
   channelId: string,
   bookingUrl: string | null,
   customId: (a: LockAction) => string,
+  /** Step 4: "Cost $230 of $200 ⚠", once the booking sheet has been read. */
+  cost?: { line: string; warning?: string },
 ): MessagePayload {
+  const costPart = cost ? ` · ${cost.line}` : "";
+  const warning = cost?.warning ? [cost.warning] : [];
   if (cast.cancelled) {
     return {
       content: [`**${dance.name} · Cancelled** by <@${cast.cancelled.by}>.`, "", ...castLines(cast)].join("\n"),
@@ -197,7 +201,8 @@ export function schedulingPanel(
   if (cast.locked) {
     return {
       content: [
-        `**${dance.name} · Locked** 🔒 by <@${cast.locked.by}>. The final dancers have the dance role.`,
+        `**${dance.name} · Locked** 🔒 by <@${cast.locked.by}>${costPart}. The final dancers have the dance role.`,
+        ...warning,
         "",
         ...castLines(cast),
         "",
@@ -217,7 +222,8 @@ export function schedulingPanel(
   }
   return {
     content: [
-      `**${dance.name} · Scheduling** in <#${channelId}>`,
+      `**${dance.name} · Scheduling** in <#${channelId}>${costPart}`,
+      ...warning,
       "",
       ...castLines(cast),
       "",

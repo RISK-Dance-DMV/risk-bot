@@ -14,6 +14,7 @@
  */
 import { readDate } from "../cycles/cycle";
 import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
+import { panelCost, type BookingSnapshot } from "./bookings";
 import { castFromLineup, castStage, schedulingPanel, type CastRecord, type LockAction } from "./lock";
 import { lineupButtonRow, lineupButtons, lineupStage, panelLineupLines, pings, type LineupButton, type LineupRecord } from "./lineup";
 
@@ -359,7 +360,7 @@ export interface LineupView {
   lineup: LineupRecord | null;
   adIds: string[];
   /** Step 3, once the channel exists: absent while step 3 is off. */
-  lock?: { cast: CastRecord | null; bookingUrl: string | null };
+  lock?: { cast: CastRecord | null; bookingUrl: string | null; bookings?: BookingSnapshot | null };
 }
 
 const LINEUP_ACTION: Record<LineupButton, DanceAction> = { pick: "pick", talk: "talk", approve: "approve", channel: "channel" };
@@ -470,7 +471,8 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   const channel = lineup?.lineup?.channel;
   if (channel && lineup?.lock) {
     const cast = lineup.lock.cast ?? castFromLineup(lineup.lineup!, now);
-    const p = schedulingPanel(dance, cast, channel.id, lineup.lock.bookingUrl, (a) => danceCustomId(a, dance.id));
+    const cost = panelCost(dance, cast, lineup.lock.bookings);
+    const p = schedulingPanel(dance, cast, channel.id, lineup.lock.bookingUrl, (a) => danceCustomId(a, dance.id), cost);
     return { ...p, content: (p.content ?? "").slice(0, 2000) };
   }
   const ready = views.filter((v) => isReady(dance, v));

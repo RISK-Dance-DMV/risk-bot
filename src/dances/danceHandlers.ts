@@ -9,6 +9,7 @@
  */
 import { getDirectorIds, isDirector } from "../config/directors";
 import { isEnabled } from "../config/flags";
+import { getTimeZone } from "../config/settings";
 import { subcommandOf } from "../commands/options";
 import { ephemeral, json } from "../discord/respond";
 import { editOriginalResponse, followUp, resolveChannelId } from "../discord/rest";
@@ -42,12 +43,15 @@ import {
   type LockAction,
 } from "./lock";
 import { addToCast, cancelDance, currentCast, lockLineup, saveFinal, setPays } from "./lockFlow";
+import { localToday } from "./bookings";
+import { readSheet, redrawCosts, updateSnapshots } from "./bookingsFlow";
 import { approveLineup, createDanceChannel, pickerFor, redrawOpenDances, savePicks, talkToAd } from "./lineupFlow";
 import {
   claimForPosting,
   discardDraft,
   getDance,
   getDanceSettings,
+  putCalendarOnAt,
   getLineup,
   markDates,
   markPaid,
@@ -139,6 +143,33 @@ export async function handleDanceCommand(
             // their next sign-up.
             await redrawOpenDances(env, lineupOn, lockOn);
           }
+          let calendarLine: { ok: boolean; line: string } | null = null;
+          if (o.has("calendar_switched_on")) {
+            const on = o.get("calendar_switched_on") === "true";
+            const wasOn = (await env.KV.get("config:features.dance_calendar")) === "true";
+            await env.KV.put("config:features.dance_calendar", on ? "true" : "false");
+            calendarLine = { ok: true, line: `The booking sheet check (step 4) is ${on ? "on" : "off"}.` };
+            if (on) {
+              // Only when it actually comes on: running setup again to re-check must not move it.
+              if (!wasOn) await putCalendarOnAt(env, new Date());
+              // Read the sheet now, so a wrong link or a missing Apps Script
+              // update shows up here rather than in tomorrow's morning job.
+              try {
+                const sheet = await readSheet(env, localToday(new Date(), await getTimeZone(env)));
+                // Panels (and any over-budget tag) only while the dance tools are on, and never from an empty read.
+                if (sheet.rows.length && (await isEnabled(env, "dances"))) await updateSnapshots(env, sheet, new Date());
+                const n = sheet.rows.length;
+                calendarLine = {
+                  ok: n > 0,
+                  line: `The booking sheet check (step 4) is on. Read ${n} booked rehearsal${n === 1 ? "" : "s"} from the booking sheet. The calendar updates every 15 minutes once the Apps Script timer is installed.`,
+                };
+              } catch (err) {
+                calendarLine = { ok: false, line: `The booking sheet check (step 4) is on, but reading the sheet failed: ${err instanceof Error ? err.message : String(err)}` };
+              }
+            }
+            // Panels show (or drop) the running cost now.
+            await redrawCosts(env, on);
+          }
           // Read straight back from what was just written: the flag read is
           // cached for a minute.
           const flagOn = o.has("switched_on") ? o.get("switched_on") === "true" : await isEnabled(env, "dances");
@@ -151,6 +182,7 @@ export async function handleDanceCommand(
             ...(await setupChecklist(env, flagOn)),
             ...(lineupOn || o.has("lineup_switched_on") ? [{ ok: true, line: `Picking the lineup (step 2) is ${lineupOn ? "on" : "off"}.` }] : []),
             ...(lockOn || o.has("lock_switched_on") ? [{ ok: true, line: `Locking the lineup (step 3) is ${lockOn ? "on" : "off"}.` }] : []),
+            ...(calendarLine ? [calendarLine] : []),
             ...(lockOn ? [{ ok: !!settings2.bookingUrl, line: settings2.bookingUrl ? `Booking sheet link: ${settings2.bookingUrl}` : "No booking sheet link yet: set booking_sheet_link so the panel can link it." }] : []),
           ];
           payload = {

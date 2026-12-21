@@ -25,7 +25,8 @@ export type Flag =
   | "diamonds"
   | "dances"
   | "dance_lineup"
-  | "dance_lock";
+  | "dance_lock"
+  | "dance_calendar";
 
 const DEFAULTS: Record<Flag, boolean> = {
   applications: false,
@@ -119,6 +120,13 @@ const DEFAULTS: Record<Flag, boolean> = {
    * `dance_lineup`.
    */
   dance_lock: false,
+  /**
+   * Dance tools build step 4: the booking sheet read every 15 minutes (by an
+   * Apps Script timer), the RISK Dances calendar, the running cost on the
+   * panel and the over-budget tag, and rehearsal changes posted next morning.
+   * Needs `dances`.
+   */
+  dance_calendar: false,
 };
 
 export async function isEnabled(env: Env, flag: Flag): Promise<boolean> {

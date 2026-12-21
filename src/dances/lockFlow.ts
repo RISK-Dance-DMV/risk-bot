@@ -7,6 +7,7 @@
  * anything here touches it. Role changes follow Final dancers only once the
  * lineup is locked.
  */
+import { isEnabled } from "../config/flags";
 import { matchChannel } from "../discord/channelName";
 import {
   addRole,
@@ -20,8 +21,10 @@ import {
 } from "../discord/rest";
 import { splitPayload } from "../discord/split";
 import type { Env } from "../env";
+import { firstRehearsal } from "./bookings";
 import type { DanceRecord } from "./dance";
 import {
+  getBookings,
   getCast,
   getDanceSettings,
   getJobMarks,
@@ -316,7 +319,9 @@ export async function lockMorning(env: Env, dance: DanceRecord, now: Date): Prom
     getDanceSettings(env),
   ]);
   if (isClosed(cast)) return out;
-  const actions = lockMorningActions(dance, lineup, cast, marks, now);
+  // Step 4: the first rehearsal in the booking sheet, once it's read.
+  const first = (await isEnabled(env, "dance_calendar")) ? firstRehearsal(await getBookings(env, dance.id)) : undefined;
+  const actions = lockMorningActions(dance, lineup, cast, marks, now, first);
   if (actions.length === 0) return out;
   const next = { ...marks };
   if (actions.includes("schedule-reminder") && lineup?.channel) {
