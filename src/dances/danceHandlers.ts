@@ -31,12 +31,13 @@ import {
   type DanceRecord,
 } from "./dance";
 import { canApprove, canCreateChannel, canPick, canTalk, leaderIds, type LineupRole } from "./lineup";
-import { approveLineup, createDanceChannel, pickerFor, savePicks, talkToAd } from "./lineupFlow";
+import { approveLineup, createDanceChannel, pickerFor, redrawOpenDances, savePicks, talkToAd } from "./lineupFlow";
 import {
   claimForPosting,
   discardDraft,
   getDance,
   getDanceSettings,
+  getLineup,
   markDates,
   markPaid,
   publishDance,
@@ -116,7 +117,11 @@ export async function handleDanceCommand(
             await env.KV.put("config:features.dances", o.get("switched_on") === "true" ? "true" : "false");
           }
           if (o.has("lineup_switched_on")) {
-            await env.KV.put("config:features.dance_lineup", o.get("lineup_switched_on") === "true" ? "true" : "false");
+            const on = o.get("lineup_switched_on") === "true";
+            await env.KV.put("config:features.dance_lineup", on ? "true" : "false");
+            // Dances already posted get (or lose) the lineup buttons now, not
+            // at their next sign-up.
+            await redrawOpenDances(env, on);
           }
           // Read straight back from what was just written: the flag read is
           // cached for a minute.
@@ -126,7 +131,7 @@ export async function handleDanceCommand(
             : await isEnabled(env, "dance_lineup");
           const lines = [
             ...(await setupChecklist(env, flagOn)),
-            { ok: true, line: `Picking the lineup (step 2) is ${lineupOn ? "on" : "off"}.` },
+            ...(lineupOn || o.has("lineup_switched_on") ? [{ ok: true, line: `Picking the lineup (step 2) is ${lineupOn ? "on" : "off"}.` }] : []),
           ];
           payload = {
             content: ["**Dance tools setup**", ...lines.map((l) => `${l.ok ? "✅" : "⚠️"} ${l.line}`)].join("\n"),
@@ -237,11 +242,13 @@ async function handleLineup(
 
   if (action === "pick" || action === "picksel") {
     if (!canPick(role)) return json(ephemeral("Only this dance's leaders, the AD and directors can pick dancers."));
+    const posted = (await getLineup(env, dance.id))?.channel;
+    if (posted) return json(ephemeral(`The lineup is already posted in <#${posted.id}>. Changes after that come with Lock lineup.`));
   }
   if (action === "talk" && !canTalk(role)) return json(ephemeral("Only this dance's leaders and directors can send the lineup to the AD."));
   if (action === "approve" && !canApprove(role)) {
     return json(
-      ephemeral(role.leader ? "A leader can't approve their own lineup. Any other director can." : "Only directors can approve a lineup."),
+      ephemeral(role.leader ? "A leader can't approve their own lineup. Any other director can." : "Only the AD or a director can approve a lineup."),
     );
   }
   if (action === "channel" && !canCreateChannel(role)) {

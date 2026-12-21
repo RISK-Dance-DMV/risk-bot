@@ -14,7 +14,7 @@
  */
 import { readDate } from "../cycles/cycle";
 import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
-import { lineupButtonRow, lineupButtons, lineupStage, panelLineupLines, type LineupButton, type LineupRecord } from "./lineup";
+import { lineupButtonRow, lineupButtons, lineupStage, panelLineupLines, pings, type LineupButton, type LineupRecord } from "./lineup";
 
 /* -------------------------------------------------------------------------- */
 /* Records                                                                     */
@@ -450,18 +450,18 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   const ready = views.filter((v) => isReady(dance, v));
   const todo = views.filter((v) => !isReady(dance, v));
   const todoLines = todo.map((v) => `• <@${v.signup.userId}>: ${missing(dance, v).join(", ")}`);
-  const build = (shown: string[]) => [
+  const build = (shown: string[], compact = false) => [
     `**${dance.name} · Sign-ups** · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""}${dance.castSize ? ` · ${dance.castSize} paying dancers` : ""} · ${dance.deposit ? `$${dance.deposit} deposit` : "no deposit"}${dance.noWhen2dance ? " · no when2dance" : ""}`,
     `Rehearsals ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`,
     "",
     `**Done (${ready.length})**`,
-    ready.length ? ready.map((v) => `<@${v.signup.userId}>`).join(", ") : "Nobody yet.",
+    ready.length ? (compact ? "Too many to list here: see Pick dancers." : ready.map((v) => `<@${v.signup.userId}>`).join(", ")) : "Nobody yet.",
     "",
     `**Signed up, still to do (${todo.length})**`,
     ...(todo.length ? shown : ["Nobody."]),
     ...(shown.length < todoLines.length ? [`…and ${todoLines.length - shown.length} more`] : []),
     "",
-    ...(lineup ? [...panelLineupLines(lineup.lineup), ""] : []),
+    ...(lineup ? [...panelLineupLines(lineup.lineup).slice(0, compact ? 1 : undefined), ""] : []),
     lineup
       ? "-# This panel updates by itself."
       : "-# This list updates by itself. Picking the lineup with the AD comes in the next bot update.",
@@ -474,6 +474,9 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
     shown = shown.slice(0, -1);
     content = build(shown);
   }
+  // Still too long: a big Done list or lineup. Counts instead of names, so the
+  // lineup's status line always shows.
+  if (content.length > PANEL_LIMIT) content = build([], true);
   const buttons = lineup ? lineupButtons(lineup.lineup) : [];
   return {
     content: content.slice(0, 2000),
@@ -489,7 +492,7 @@ export function threadWelcome(dance: DanceRecord, memberIds: string[]): MessageP
       `This is the private thread for **${dance.name}**: ${memberIds.map((id) => `<@${id}>`).join(", ")}. Only the people here (and directors) can see it.`,
       "The pinned panel at the top always shows who has signed up and what they still need to do.",
     ].join("\n"),
-    allowed_mentions: { parse: [], users: memberIds },
+    allowed_mentions: pings(dance, memberIds),
   };
 }
 
@@ -527,7 +530,7 @@ export function signupPostPayload(dance: DanceRecord, when2danceUrl?: string | n
     content: lines.join("\n"),
     components: [row(button("Sign up", danceCustomId("signup", dance.id), ButtonStyle.PRIMARY))],
     flags: MessageFlags.SUPPRESS_EMBEDS,
-    allowed_mentions: { parse: [], users: [dance.leaderId, ...dance.coLeaderIds, ...(dance.supportingLeaderId ? [dance.supportingLeaderId] : [])] },
+    allowed_mentions: pings(dance, [dance.leaderId, ...dance.coLeaderIds, ...(dance.supportingLeaderId ? [dance.supportingLeaderId] : [])]),
   };
 }
 

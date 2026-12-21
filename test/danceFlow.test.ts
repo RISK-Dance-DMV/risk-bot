@@ -278,7 +278,8 @@ describe("/dance new", () => {
     const dance = (await getDance(env, id))!;
     expect(dance.name).toBe("test-Genie");
     expect(dance.stage).toBe("signups");
-    expect(rest.threadMembers.sort()).toEqual([LEADER, AD].sort());
+    // A test dance leaves the AD out of the thread.
+    expect(rest.threadMembers).toEqual([LEADER]);
     expect(rest.pins).toEqual([dance.panel!.messageId]);
     const signup = rest.posts.find((p) => p.channel === "test-dance-coordination")!;
     expect(signup.payload.content).toContain("test-Genie** sign-ups are open");
@@ -516,7 +517,9 @@ describe("step 2: the lineup", () => {
     await routeDanceInteraction(env, press(danceCustomId("talk", id), member(LEADER)), ctx);
     await settle();
     const talk = rest.posts.filter((p) => p.channel === "leader-thread").at(-1)!;
-    expect(talk.payload.content).toContain(`<@${AD}>: <@${LEADER}> would like to talk over`);
+    // A test dance: a placeholder instead of tagging the AD, and no pings.
+    expect(talk.payload.content).toContain(`**@Artistic Director** (not tagged on test dances): <@${LEADER}> would like to talk over`);
+    expect((talk.payload as { allowed_mentions?: unknown }).allowed_mentions).toEqual({ parse: [] });
     expect(JSON.stringify(talk.payload.components)).toContain(`dance|approve|${id}`);
 
     // The leader can't approve their own lineup, even as a director-ish role.
@@ -526,7 +529,7 @@ describe("step 2: the lineup", () => {
     // Create channel before approval: refused.
     await routeDanceInteraction(env, press(danceCustomId("channel", id), member(LEADER)), ctx);
     await settle();
-    expect(rest.originals.at(-1)!.content).toContain("needs a director's approval");
+    expect(rest.originals.at(-1)!.content).toContain("needs approving first");
 
     await routeDanceInteraction(env, press(danceCustomId("approve", id), member(DIRECTOR)), ctx);
     await settle();
@@ -539,7 +542,7 @@ describe("step 2: the lineup", () => {
     await settle();
     await routeDanceInteraction(env, press(danceCustomId("channel", id), member(LEADER)), ctx);
     await settle();
-    expect(rest.originals.at(-1)!.content).toContain("needs a director's approval");
+    expect(rest.originals.at(-1)!.content).toContain("needs approving first");
     await routeDanceInteraction(env, press(danceCustomId("approve", id), member(AD)), ctx);
     await settle();
 
@@ -552,10 +555,16 @@ describe("step 2: the lineup", () => {
     // A test dance pings nobody.
     expect((post.payload as { allowed_mentions?: unknown }).allowed_mentions).toEqual({ parse: [] });
 
+    expect(rest.createTextChannel).toHaveBeenLastCalledWith(expect.anything(), "g", "test-genie", "4", `RISK dance ${id}`);
+
     // A second press doesn't make a second channel.
     await routeDanceInteraction(env, press(danceCustomId("channel", id), member(LEADER)), ctx);
     await settle();
     expect(rest.created).toHaveLength(1);
+
+    // Pick after the channel: told, not silently ignored.
+    const late = await body((await routeDanceInteraction(env, press(danceCustomId("pick", id), member(LEADER)), ctx))!);
+    expect(late.data?.content).toContain("already posted in <#new-test-genie>");
 
     const dance = (await getDance(env, id))!;
     const card = rest.edits.get(`${dance.card!.channelId}/${dance.card!.messageId}`)!;
@@ -600,6 +609,107 @@ describe("step 2: the lineup", () => {
     expect(await runDancesDaily(env, new Date("2099-01-12T13:40:00Z"))).toMatchObject({ nudges: 1 });
     expect(rest.posts.filter((p) => p.channel === dance.threadId).at(-1)!.payload.content).toContain("waiting a day for approval");
     expect(await runDancesDaily(env, new Date("2099-01-13T13:40:00Z"))).toMatchObject({ nudges: 0 });
+  });
+
+  it("a second Create channel that got past the claim reuses the first channel, and the lineup is posted once", async () => {
+    const env = makeEnv();
+    lineupOn(env);
+    await setUp(env, false);
+    const id = await startDance(env);
+    env.store.set(
+      `dance-lineup:${id}`,
+      JSON.stringify({ danceId: id, picked: ["200"], names: {}, updatedAt: "", updatedBy: LEADER, approved: { by: DIRECTOR, at: "", picked: ["200"] } }),
+    );
+    // The first press made the channel but its save hasn't landed yet.
+    rest.listGuildChannels.mockResolvedValueOnce([
+      { id: "4", name: "✅ Confirming・Dances", type: 4 },
+      { id: "made", name: "genie", type: 0, topic: `RISK dance ${id}` } as never,
+    ]);
+    const { ctx, settle } = makeCtx();
+    await routeDanceInteraction(env, press(danceCustomId("channel", id), member(LEADER)), ctx);
+    await settle();
+    expect(rest.created).toHaveLength(0);
+    expect((await getLineup(env, id))!.channel!.id).toBe("made");
+    expect(rest.posts.filter((p) => p.channel === "made")).toHaveLength(1);
+    // A real dance pings the picked dancers and the leaders, and tags the AD.
+    expect((rest.posts.find((p) => p.channel === "made")!.payload as { allowed_mentions?: unknown }).allowed_mentions).toEqual({ parse: [], users: ["200"] });
+  });
+
+  it("switching step 2 on from /dance setup redraws dances already posted", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    const id = await startDance(env);
+    const { ctx, settle } = makeCtx();
+    await handleDanceCommand(env, command("setup", [{ name: "lineup_switched_on", type: 5, value: true }], member(DIRECTOR), "anywhere"), ctx);
+    await settle();
+    const dance = (await getDance(env, id))!;
+    const panel = rest.edits.get(`${dance.panel!.channelId}/${dance.panel!.messageId}`)! as { components?: unknown[] };
+    expect(JSON.stringify(panel.components)).toContain(`dance|pick|${id}`);
+    await handleDanceCommand(env, command("setup", [{ name: "lineup_switched_on", type: 5, value: false }], member(DIRECTOR), "anywhere"), ctx);
+    await settle();
+    expect((rest.edits.get(`${dance.panel!.channelId}/${dance.panel!.messageId}`)! as { components?: unknown[] }).components).toEqual([]);
+  });
+
+  it("approving keeps picks made since the approver's screen loaded", async () => {
+    const env = makeEnv();
+    lineupOn(env);
+    await setUp(env);
+    const id = await startDance(env);
+    env.store.set(
+      `dance-lineup:${id}`,
+      JSON.stringify({ danceId: id, picked: ["200", "201"], names: {}, updatedAt: "", updatedBy: LEADER, sentToAdAt: "x" }),
+    );
+    const { ctx, settle } = makeCtx();
+    await routeDanceInteraction(env, press(danceCustomId("approve", id), member(DIRECTOR)), ctx);
+    await settle();
+    const after = (await getLineup(env, id))!;
+    expect(after.picked).toEqual(["200", "201"]);
+    expect(after.approved!.picked).toEqual(["200", "201"]);
+  });
+
+  it("leaders, the AD and directors in any order: one channel at most, only for an approved lineup", async () => {
+    for (let seed = 1; seed <= 30; seed++) {
+      let x = seed;
+      const rand = () => ((x = (x * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+      const env = makeEnv();
+      lineupOn(env);
+      await setUp(env, seed % 2 === 0);
+      const id = await startDance(env);
+      rest.created.length = 0;
+      rest.posts.length = 0;
+      const { ctx, settle } = makeCtx();
+      await routeDanceInteraction(env, press(danceCustomId("signup", id), member("200")), ctx);
+      await settle();
+      const menu = [{ components: [{ custom_id: danceCustomId("picksel", id, "0"), options: [{ value: "200", label: "Dancer" }, { value: "301", label: "R" }] }] }];
+      let approvedWhenMade: boolean | null = null;
+      for (let step = 0; step < 15; step++) {
+        const r = Math.floor(rand() * 4);
+        const who = member([LEADER, AD, DIRECTOR][Math.floor(rand() * 3)]!);
+        if (r === 0) {
+          const values = ["200", "301"].filter(() => rand() < 0.6);
+          await routeDanceInteraction(env, { ...press(danceCustomId("picksel", id, "0"), who, { values }), message: { components: menu } } as Interaction, ctx);
+        } else if (r === 1) {
+          await routeDanceInteraction(env, press(danceCustomId("talk", id), who), ctx);
+        } else if (r === 2) {
+          await routeDanceInteraction(env, press(danceCustomId("approve", id), who), ctx);
+        } else {
+          const before = await getLineup(env, id);
+          const had = rest.created.length;
+          await routeDanceInteraction(env, press(danceCustomId("channel", id), who), ctx);
+          await settle();
+          if (rest.created.length > had) {
+            approvedWhenMade =
+              !!before?.approved && [...before.approved.picked].sort().join() === [...before.picked].sort().join() && before.picked.length > 0;
+          }
+        }
+        await settle();
+      }
+      if (process.env.LINEUP_STATS) console.log("made", seed, rest.created.length);
+      expect(rest.created.length, `seed ${seed}`).toBeLessThanOrEqual(1);
+      if (rest.created.length) expect(approvedWhenMade, `seed ${seed}`).toBe(true);
+      const final = await getLineup(env, id);
+      if (final?.channel) expect(rest.posts.filter((p) => p.channel === `new-${final.channel!.name}`), `seed ${seed}`).toHaveLength(1);
+    }
   });
 
   it("the morning job does nothing while step 2 is off", async () => {

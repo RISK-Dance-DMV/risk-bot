@@ -20,8 +20,8 @@ import {
   listDances,
   listSignups,
   putJobMarks,
-  putLineup,
   refreshDance,
+  updateLineup,
 } from "./danceFlow";
 import {
   applyMenu,
@@ -29,7 +29,6 @@ import {
   candidates,
   channelNameFor,
   deadlineTagPayload,
-  emptyLineup,
   isApproved,
   lineupPostPayload,
   morningActions,
@@ -84,13 +83,10 @@ export async function savePicks(
   ticked: string[],
   by: string,
   now = new Date(),
-): Promise<LineupRecord> {
-  const lineup = (await getLineup(env, dance.id)) ?? emptyLineup(dance.id);
-  if (lineup.channel) return lineup;
+): Promise<LineupRecord | null> {
   const asCands: Candidate[] = onMenu.map((p) => ({ ...p, signedUp: false, missing: [], interested: false }));
-  const next = applyMenu(lineup, asCands, ticked, by, now);
-  await putLineup(env, next);
-  await refreshDance(env, dance, { lineup: next }, now);
+  const next = await updateLineup(env, dance.id, (cur) => (cur.channel ? null : applyMenu(cur, asCands, ticked, by, now)));
+  if (next) await refreshDance(env, dance, { lineup: next }, now);
   return next;
 }
 
@@ -101,24 +97,33 @@ export async function talkToAd(env: Env, dance: DanceRecord, by: string, now = n
   const lineup = await getLineup(env, dance.id);
   if (!lineup || lineup.picked.length === 0) return { ok: false, reason: "Pick at least one dancer first." };
   if (lineup.channel) return { ok: false, reason: "The lineup has already been posted." };
+  if (isApproved(lineup)) return { ok: false, reason: "This lineup is already approved. Press Create channel & post lineup." };
   if (!dance.threadId) return { ok: false, reason: "This dance has no private thread to talk in." };
   const settings = await getDanceSettings(env);
-  await postMessage(env, dance.threadId, talkPayload(dance, lineup, settings.adIds, by, lineupCustomId(dance, "approve")));
-  const next: LineupRecord = { ...lineup, sentToAdAt: now.toISOString() };
-  delete next.nudgedAt;
-  await putLineup(env, next);
-  await refreshDance(env, dance, { lineup: next }, now);
-  return { ok: true, message: `Posted the lineup in <#${dance.threadId}> and tagged the AD.` };
+  for (const part of splitPayload(talkPayload(dance, lineup, settings.adIds, by, lineupCustomId(dance, "approve")))) {
+    await postMessage(env, dance.threadId, part);
+  }
+  const next = await updateLineup(env, dance.id, (cur) => {
+    const out: LineupRecord = { ...cur, sentToAdAt: now.toISOString() };
+    delete out.nudgedAt;
+    return out;
+  });
+  await refreshDance(env, dance, next ? { lineup: next } : {}, now);
+  return { ok: true, message: `Posted the lineup in <#${dance.threadId}>${dance.test ? "" : " and tagged the AD"}.` };
 }
 
 /** Approve lineup: records who approved this exact lineup and tags the leaders. */
 export async function approveLineup(env: Env, dance: DanceRecord, by: string, now = new Date()): Promise<Outcome> {
-  const lineup = await getLineup(env, dance.id);
-  if (!lineup || lineup.picked.length === 0) return { ok: false, reason: "There's no lineup to approve yet." };
-  if (lineup.channel) return { ok: false, reason: "The lineup has already been posted." };
-  if (isApproved(lineup)) return { ok: false, reason: `<@${lineup.approved!.by}> already approved this lineup.` };
-  const next: LineupRecord = { ...lineup, approved: { by, at: now.toISOString(), picked: [...lineup.picked] } };
-  await putLineup(env, next);
+  let refusal: string | null = null;
+  const next = await updateLineup(env, dance.id, (cur) => {
+    if (cur.picked.length === 0) refusal = "There's no lineup to approve yet.";
+    else if (cur.channel) refusal = "The lineup has already been posted.";
+    else if (isApproved(cur)) refusal = `<@${cur.approved!.by}> already approved this lineup.`;
+    if (refusal) return null;
+    // The lineup as it is right now is what gets approved.
+    return { ...cur, approved: { by, at: now.toISOString(), picked: [...cur.picked] } };
+  });
+  if (!next) return { ok: false, reason: refusal ?? "There's no lineup to approve yet." };
   if (dance.threadId) await postMessage(env, dance.threadId, approvedPayload(dance, next, by, lineupCustomId(dance, "channel")));
   await refreshDance(env, dance, { lineup: next }, now);
   return { ok: true, message: `Approved the lineup (${next.picked.length}). The leader was tagged to create the channel.` };
@@ -127,34 +132,70 @@ export async function approveLineup(env: Env, dance: DanceRecord, by: string, no
 /** Long enough for a slow Create channel to finish, short enough to retry after a crash. */
 const CREATING_HOLD_MS = 2 * 60_000;
 
+/** Written as the new channel's topic, so the bot can recognise its own channel. */
+export function channelMarker(dance: Pick<DanceRecord, "id">): string {
+  return `RISK dance ${dance.id}`;
+}
+
 /** Create channel & post lineup: a channel in Confirming Dances with the lineup in it. */
 export async function createDanceChannel(env: Env, dance: DanceRecord, now = new Date()): Promise<Outcome> {
   const lineup = await getLineup(env, dance.id);
   if (lineup?.channel) return { ok: false, reason: `The channel is already made: <#${lineup.channel.id}>.` };
   if (!isApproved(lineup)) {
-    return { ok: false, reason: "The lineup needs a director's approval first (or again, if it changed since)." };
+    return { ok: false, reason: "The lineup needs approving first (or again, if it changed since)." };
   }
   if (lineup!.creatingAt && now.getTime() - Date.parse(lineup!.creatingAt) < CREATING_HOLD_MS) {
     return { ok: false, reason: "The channel is being made already. Give it a minute." };
   }
-  const claimed: LineupRecord = { ...lineup!, creatingAt: now.toISOString() };
-  await putLineup(env, claimed);
+  await updateLineup(env, dance.id, (cur) => ({ ...cur, creatingAt: now.toISOString() }));
+  const release = () =>
+    updateLineup(env, dance.id, (cur) => {
+      const out = { ...cur };
+      delete out.creatingAt;
+      return out;
+    }).catch(() => null);
 
-  const channels = await listGuildChannels(env, env.GUILD_DANCE_ID);
-  const category = matchChannel(
-    channels.filter((c) => c.type === 4),
-    CONFIRMING_CATEGORY,
-  );
-  if (!category.ok) {
-    await putLineup(env, { ...claimed, creatingAt: "" });
-    return { ok: false, reason: `Couldn't find the ${CONFIRMING_CATEGORY} category: ${category.reason}` };
+  let channel: { id: string; name: string };
+  let categoryName: string;
+  try {
+    const channels = await listGuildChannels(env, env.GUILD_DANCE_ID);
+    // A press that got past the claim (KV has no compare-and-set) finds the
+    // first press's channel by its topic, instead of making a "-2".
+    const mine = channels.find((c) => c.type === 0 && c.topic === channelMarker(dance));
+    const category = matchChannel(
+      channels.filter((c) => c.type === 4),
+      CONFIRMING_CATEGORY,
+    );
+    if (mine) {
+      channel = { id: mine.id, name: mine.name };
+      categoryName = CONFIRMING_CATEGORY;
+    } else {
+      if (!category.ok) {
+        await release();
+        return { ok: false, reason: `Couldn't find the ${CONFIRMING_CATEGORY} category: ${category.reason}` };
+      }
+      categoryName = category.name;
+      const name = channelNameFor(dance.name, channels.map((c) => c.name));
+      channel = await createTextChannel(env, env.GUILD_DANCE_ID, name, category.id, channelMarker(dance));
+    }
+  } catch (err) {
+    await release();
+    throw err;
   }
-  const name = channelNameFor(dance.name, channels.map((c) => c.name));
-  const channel = await createTextChannel(env, env.GUILD_DANCE_ID, name, category.id);
-  const done: LineupRecord = { ...claimed, channel: { id: channel.id, name: channel.name, at: now.toISOString() } };
-  delete done.creatingAt;
+
   // Saved before posting, so a failed post can't lead to a second channel.
-  await putLineup(env, done);
+  const done = await updateLineup(env, dance.id, (cur) => {
+    if (cur.channel) return null;
+    const out: LineupRecord = { ...cur, channel: { id: channel.id, name: channel.name, at: now.toISOString() } };
+    delete out.creatingAt;
+    return out;
+  });
+  // Whoever saves the channel posts the lineup, so it's posted once.
+  if (!done) {
+    const current = await getLineup(env, dance.id);
+    if (current) await refreshDance(env, dance, { lineup: current }, now);
+    return { ok: false, reason: `The channel is already made: <#${channel.id}>.` };
+  }
   const problems: string[] = [];
   try {
     for (const part of splitPayload(lineupPostPayload(dance, done.picked))) await postMessage(env, channel.id, part);
@@ -162,7 +203,18 @@ export async function createDanceChannel(env: Env, dance: DanceRecord, now = new
     problems.push(` The lineup couldn't be posted there (${err instanceof Error ? err.message : String(err)}); post it by hand.`);
   }
   await refreshDance(env, dance, { lineup: done }, now);
-  return { ok: true, message: `Made <#${channel.id}> in ${category.name} and posted the lineup.${problems.join("")}` };
+  return { ok: true, message: `Made <#${channel.id}> in ${categoryName} and posted the lineup.${problems.join("")}` };
+}
+
+/** Redraws every open dance's card and panel, after step 2 is switched on or off. */
+export async function redrawOpenDances(env: Env, lineupOn: boolean, now = new Date()): Promise<number> {
+  let n = 0;
+  for (const dance of await listDances(env)) {
+    if (dance.stage !== "signups") continue;
+    await refreshDance(env, dance, { lineupOn }, now);
+    n++;
+  }
+  return n;
 }
 
 /**
@@ -173,7 +225,8 @@ export async function createDanceChannel(env: Env, dance: DanceRecord, now = new
 export async function runDancesDaily(env: Env, now = new Date()): Promise<Record<string, number | string>> {
   if (!(await isEnabled(env, "dances")) || !(await isEnabled(env, "dance_lineup"))) return { skipped: "switched off" };
   const settings = await getDanceSettings(env);
-  const counts = { reminders: 0, deadlineTags: 0, nudges: 0, failed: 0 };
+  const counts = { reminders: 0, deadlineTags: 0, nudges: 0 };
+  const failed: string[] = [];
   for (const dance of await listDances(env)) {
     if (dance.stage !== "signups") continue;
     try {
@@ -200,7 +253,7 @@ export async function runDancesDaily(env: Env, now = new Date()): Promise<Record
       }
       if (actions.includes("nudge") && lineup && dance.threadId) {
         await postMessage(env, dance.threadId, nudgePayload(dance, lineup, settings.adIds, lineupCustomId(dance, "approve")));
-        await putLineup(env, { ...lineup, nudgedAt: now.toISOString() });
+        await updateLineup(env, dance.id, (cur) => ({ ...cur, nudgedAt: now.toISOString() }));
         counts.nudges++;
       }
       if (nextMarks.remindedAt !== marks.remindedAt || nextMarks.deadlineTaggedAt !== marks.deadlineTaggedAt) {
@@ -208,9 +261,11 @@ export async function runDancesDaily(env: Env, now = new Date()): Promise<Record
       }
       if (actions.includes("deadline")) await refreshDance(env, dance, {}, now);
     } catch (err) {
-      counts.failed++;
+      failed.push(`${dance.name}: ${err instanceof Error ? err.message : String(err)}`);
       console.error("dances daily failed", dance.id, err);
     }
   }
+  // Thrown so the job runner alerts the directors; what did work still happened.
+  if (failed.length) throw new Error(`${JSON.stringify(counts)}; failed for ${failed.join("; ")}`);
   return counts;
 }

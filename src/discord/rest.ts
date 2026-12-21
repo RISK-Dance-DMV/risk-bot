@@ -564,10 +564,11 @@ export async function createTextChannel(
   guildId: string,
   name: string,
   parentId: string,
+  topic?: string,
 ): Promise<{ id: string; name: string }> {
   const res = await discordFetch(env, `/guilds/${guildId}/channels`, {
     method: "POST",
-    body: JSON.stringify({ name, type: 0, parent_id: parentId }),
+    body: JSON.stringify({ name, type: 0, parent_id: parentId, ...(topic ? { topic } : {}) }),
   });
   if (!res.ok) throw new DiscordError(res.status, await res.text());
   return (await res.json()) as { id: string; name: string };
@@ -577,10 +578,10 @@ export async function createTextChannel(
 export async function listGuildChannels(
   env: Env,
   guildId: string,
-): Promise<{ id: string; name: string; type: number }[]> {
+): Promise<{ id: string; name: string; type: number; topic?: string | null; parent_id?: string | null }[]> {
   const res = await discordFetch(env, `/guilds/${guildId}/channels`);
   if (!res.ok) throw new DiscordError(res.status, await res.text());
-  return (await res.json()) as { id: string; name: string; type: number }[];
+  return (await res.json()) as { id: string; name: string; type: number; topic?: string | null; parent_id?: string | null }[];
 }
 
 /**

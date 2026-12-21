@@ -16,7 +16,8 @@ import {
   type Candidate,
   type LineupRecord,
 } from "../src/dances/lineup";
-import type { SignupView } from "../src/dances/dance";
+import { panelPayload, type DanceRecord, type SignupView } from "../src/dances/dance";
+import { adName, nudgePayload, pings, talkPayload } from "../src/dances/lineup";
 
 const NOW = new Date("2027-01-05T13:40:00Z");
 const view = (userId: string, name: string, done: boolean): SignupView => ({
@@ -85,7 +86,6 @@ describe("approval", () => {
     expect(lineupButtons(lineup({ picked: ["a"], sentToAdAt: "x" }))).toEqual(["pick", "talk", "approve"]);
     expect(lineupButtons(lineup({ picked: ["a"], sentToAdAt: "x", approved: { by: "9", at: "", picked: ["a"] } }))).toEqual([
       "pick",
-      "talk",
       "channel",
     ]);
     expect(lineupButtons(lineup({ picked: ["a"], channel: { id: "c", name: "genie", at: "" } }))).toEqual([]);
@@ -121,9 +121,11 @@ describe("the morning job", () => {
     expect(reminderPayload({ ...dance, test: true }, [{ id: "a", missing: ["deposit"] }], "Sat Jan 9")!.allowed_mentions).toEqual({ parse: [] });
   });
 
-  it("tags the leader after the deadline unless the lineup has gone to the AD", () => {
+  it("tags the leader after the deadline unless the lineup has gone to the AD, and never for long-past deadlines", () => {
     const after = new Date("2027-01-10T13:40:00Z");
     expect(morningActions(dance, null, {}, after)).toEqual(["deadline"]);
+    expect(morningActions(dance, null, {}, new Date("2027-01-12T13:40:00Z"))).toEqual(["deadline"]);
+    expect(morningActions(dance, null, {}, new Date("2027-01-13T13:40:00Z"))).toEqual([]);
     expect(morningActions(dance, lineup({ picked: ["a"], sentToAdAt: "2027-01-10T12:00:00Z" }), {}, after)).toEqual([]);
   });
 
@@ -132,5 +134,35 @@ describe("the morning job", () => {
     expect(morningActions(dance, sent, { deadlineTaggedAt: "x" }, NOW)).toEqual(["nudge"]);
     expect(morningActions(dance, { ...sent, nudgedAt: "2027-01-05T10:00:00Z" }, { deadlineTaggedAt: "x" }, NOW)).toEqual([]);
     expect(morningActions(dance, { ...sent, channel: { id: "c", name: "g", at: "" } }, {}, NOW)).toEqual([]);
+  });
+});
+
+describe("test dances tag nobody", () => {
+  it("no pings, and a placeholder where the AD would be tagged", () => {
+    const t = { ...dance, test: true };
+    expect(pings(t, ["a"])).toEqual({ parse: [] });
+    expect(pings(dance, ["a", "a"])).toEqual({ parse: [], users: ["a"] });
+    expect(pings(dance, Array.from({ length: 150 }, (_, i) => `${i}`)).users).toHaveLength(100);
+    expect(adName(t, ["7"])).toContain("@Artistic Director");
+    const talk = talkPayload(t, lineup({ picked: ["a"] }), ["7"], "1", "x");
+    expect(talk.content).not.toContain("<@7>");
+    expect(talk.allowed_mentions).toEqual({ parse: [] });
+    expect(nudgePayload(t, lineup({ picked: ["a"] }), ["7"], "x").content).not.toContain("<@7>");
+    expect(lineupStage(t, lineup({ picked: ["a"], sentToAdAt: "x" }), ["7"])!.next).not.toContain("<@7>");
+    expect(talkPayload(dance, lineup({ picked: ["a"] }), ["7"], "1", "x").allowed_mentions).toEqual({ parse: [], users: ["7"] });
+  });
+});
+
+describe("the panel with a big lineup", () => {
+  it("stays under Discord's limit and keeps the lineup's status line", () => {
+    const ids = Array.from({ length: 80 }, (_, i) => `${100000000000000000 + i}`);
+    const full: DanceRecord = {
+      id: "d", name: "Genie", test: false, leaderId: "1", coLeaderIds: [], trial: false,
+      deadline: "2027-01-09", startsOn: "2027-01-10", endsOn: "2027-02-22", deposit: 0, createdAt: "", stage: "signups",
+    };
+    const views = ids.map((id) => ({ signup: { danceId: "d", userId: id, name: id, signedUpAt: "", datesAt: "x" } }));
+    const out = panelPayload(full, views, NOW, { lineup: lineup({ picked: ids, sentToAdAt: "x" }), adIds: [] });
+    expect(out.content!.length).toBeLessThanOrEqual(2000);
+    expect(out.content).toContain("**Lineup (80)**: With the AD");
   });
 });
