@@ -455,7 +455,7 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
     `Rehearsals ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`,
     "",
     `**Done (${ready.length})**`,
-    ready.length ? (compact ? "Too many to list here: see Pick dancers." : ready.map((v) => `<@${v.signup.userId}>`).join(", ")) : "Nobody yet.",
+    ready.length ? (compact ? `${ready.length} people: too many to list here.${lineup ? " See Pick dancers." : ""}` : ready.map((v) => `<@${v.signup.userId}>`).join(", ")) : "Nobody yet.",
     "",
     `**Signed up, still to do (${todo.length})**`,
     ...(todo.length ? shown : ["Nobody."]),
@@ -480,7 +480,8 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   const buttons = lineup ? lineupButtons(lineup.lineup) : [];
   return {
     content: content.slice(0, 2000),
-    ...(buttons.length ? { components: [lineupButtonRow(buttons, (b) => lineupCustomId(dance, b))] } : lineup ? { components: [] } : {}),
+    // Always sent, even empty: an edit without it keeps old buttons forever.
+    components: buttons.length ? [lineupButtonRow(buttons, (b) => lineupCustomId(dance, b))] : [],
     allowed_mentions: NO_PINGS,
   };
 }
@@ -545,7 +546,7 @@ export function reactorsPayload(dance: DanceRecord, ids: string[]): MessagePaylo
     content: dance.test
       ? `🧪 Test dance, so nobody is pinged. These people reacted 🔥 or 🤍 on the dump post: ${mentions}`
       : `${mentions}: you reacted to ${dance.name} in the dance dump. Sign-ups are open above!`,
-    allowed_mentions: dance.test ? NO_PINGS : { parse: [], users: ids },
+    allowed_mentions: pings(dance, ids),
   };
 }
 

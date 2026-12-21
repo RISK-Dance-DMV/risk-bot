@@ -243,7 +243,7 @@ async function handleLineup(
   if (action === "pick" || action === "picksel") {
     if (!canPick(role)) return json(ephemeral("Only this dance's leaders, the AD and directors can pick dancers."));
     const posted = (await getLineup(env, dance.id))?.channel;
-    if (posted) return json(ephemeral(`The lineup is already posted in <#${posted.id}>. Changes after that come with Lock lineup.`));
+    if (posted) return json(ephemeral(`The lineup is already posted in <#${posted.id}>. To change it now, ask a director.`));
   }
   if (action === "talk" && !canTalk(role)) return json(ephemeral("Only this dance's leaders and directors can send the lineup to the AD."));
   if (action === "approve" && !canApprove(role)) {
@@ -281,7 +281,7 @@ async function handleLineup(
       (async () => {
         try {
           const lineup = await savePicks(env, dance, onMenu, ticked, who.id);
-          await editOriginalResponse(env, interaction.application_id, interaction.token, asEdit(await pickerFor(env, dance, lineup)));
+          await editOriginalResponse(env, interaction.application_id, interaction.token, asEdit(await pickerFor(env, dance, lineup ?? undefined)));
         } catch (err) {
           await followUp(env, interaction.application_id, interaction.token, {
             content: `${errorText(err)} Press Pick dancers again.`,

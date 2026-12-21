@@ -184,17 +184,24 @@ export async function createDanceChannel(env: Env, dance: DanceRecord, now = new
   }
 
   // Saved before posting, so a failed post can't lead to a second channel.
+  let saved: { id: string } | undefined;
   const done = await updateLineup(env, dance.id, (cur) => {
+    saved = cur.channel;
     if (cur.channel) return null;
     const out: LineupRecord = { ...cur, channel: { id: channel.id, name: channel.name, at: now.toISOString() } };
     delete out.creatingAt;
     return out;
   });
-  // Whoever saves the channel posts the lineup, so it's posted once.
+  // Whoever saves the channel posts the lineup. KV can't make this airtight
+  // for two presses in the same moment, but it covers the realistic ones.
   if (!done) {
     const current = await getLineup(env, dance.id);
     if (current) await refreshDance(env, dance, { lineup: current }, now);
-    return { ok: false, reason: `The channel is already made: <#${channel.id}>.` };
+    const kept = saved?.id ?? channel.id;
+    return {
+      ok: false,
+      reason: `The channel is already made: <#${kept}>.${kept !== channel.id ? ` <#${channel.id}> was made by mistake at the same moment and is empty; delete it.` : ""}`,
+    };
   }
   const problems: string[] = [];
   try {

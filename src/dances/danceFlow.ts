@@ -614,9 +614,7 @@ export async function refreshDance(
     const [views, lineup] = await Promise.all([listSignups(env, dance.id, fresh), lineupView(env, dance.id, fresh.lineup, fresh.lineupOn)]);
     if (dance.card) await editMessage(env, dance.card.channelId, dance.card.messageId, cardPayload(dance, views.length, now, lineup));
     if (dance.panel) {
-      const panel = panelPayload(dance, views, now, lineup);
-      // Switched off: take any lineup buttons away too.
-      await editMessage(env, dance.panel.channelId, dance.panel.messageId, fresh.lineupOn === false ? { ...panel, components: [] } : panel);
+      await editMessage(env, dance.panel.channelId, dance.panel.messageId, panelPayload(dance, views, now, lineup));
     }
   } catch (err) {
     console.error("refreshDance failed", dance.id, err);

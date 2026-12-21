@@ -469,7 +469,7 @@ describe("step 2: the lineup", () => {
     const id = await startDance(env);
     const dance = (await getDance(env, id))!;
     const panel = rest.posts.find((p) => p.channel === "leader-thread")!;
-    expect(panel.payload.components).toBeUndefined();
+    expect(panel.payload.components).toEqual([]);
     expect(panel.payload.content).toContain("comes in the next bot update");
     const { ctx } = makeCtx();
     const res = await body((await routeDanceInteraction(env, press(danceCustomId("pick", id), member(LEADER)), ctx))!);
