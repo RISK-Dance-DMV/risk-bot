@@ -609,13 +609,15 @@ function readBookings_(params) {
   var sheets = ss.getSheets();
   for (var i = 0; i < sheets.length; i++) {
     var sheet = sheets[i];
-    var lastRow = Math.min(sheet.getLastRow(), MAX_ROWS);
-    var lastCol = Math.min(sheet.getLastColumn(), 15);
+    var lastRow = Math.min(sheet.getLastRow(), MAX_BOOKING_ROWS);
+    var lastCol = Math.min(sheet.getLastColumn(), 26);
     if (lastRow < 2 || lastCol < 1) continue;
     var headers = sheet.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(function (h) {
       return String(h).trim().toLowerCase();
     });
-    if (headers.indexOf("dance") === -1 || headers.indexOf("date") === -1) continue;
+    // The same test as findColumns in the Worker.
+    if ((headers.indexOf("dance") === -1 && headers.indexOf("dance name") === -1) || headers.indexOf("date") === -1) continue;
+    if (sheet.getLastRow() > MAX_BOOKING_ROWS) fail_('The tab "' + sheet.getName() + '" has more than ' + MAX_BOOKING_ROWS + " rows; the bot reads only that many. Move old rows to another file.");
     var rows = sheet.getRange(1, 1, lastRow, lastCol).getDisplayValues();
     while (rows.length > 1 && rows[rows.length - 1].join("").trim() === "") rows.pop();
     tabs.push({ tab: sheet.getName(), rows: rows });
@@ -624,6 +626,9 @@ function readBookings_(params) {
 }
 
 var DANCE_EVENT_TAG = "riskKey";
+var MAX_BOOKING_ROWS = 3000;
+/** The Worker gives up after 25 seconds; this stops well before. */
+var CALENDAR_BUDGET_MS = 15000;
 
 /**
  * Makes the bot's events on the RISK Dances calendar match params.events,
@@ -631,15 +636,15 @@ var DANCE_EVENT_TAG = "riskKey";
  * are touched, so events people add by hand are left alone, and so are the
  * bot's own events from before params.from (the past stays as it was).
  *
- * One run at a time (a script lock), and it stops after about 20 seconds with
- * more: true; the next run carries on. The first run on a full sheet can take
- * a few.
+ * One run at a time (a script lock: a run that finds another going returns
+ * at once), and it stops after about 15 seconds with more: true; the next run
+ * carries on. The first run on a full sheet can take a few.
  */
 function syncDanceCalendar_(params) {
+  var started = Date.now();
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(20000)) fail_("another calendar update is still running");
+  if (!lock.tryLock(2000)) return { created: 0, updated: 0, deleted: 0, more: true, busy: true };
   try {
-    var started = Date.now();
     var calendarId = props_().getProperty("DANCE_CALENDAR_ID");
     var calendar = calendarId ? CalendarApp.getCalendarById(calendarId) : null;
     if (!calendar) {
@@ -667,7 +672,7 @@ function syncDanceCalendar_(params) {
 
     var out = { created: 0, updated: 0, deleted: 0, more: false };
     var outOfTime = function () {
-      if (Date.now() - started > 20000) {
+      if (Date.now() - started > CALENDAR_BUDGET_MS) {
         out.more = true;
         return true;
       }
@@ -694,6 +699,8 @@ function syncDanceCalendar_(params) {
       var start = new Date(want.startsAt);
       var end = new Date(want.endsAt);
       if (isNaN(start.getTime()) || isNaN(end.getTime())) continue;
+      // Outside the window it would never be found again, and be made anew every run.
+      if (start.getTime() < from.getTime() || start.getTime() >= until.getTime()) continue;
       var have = existing[want.key];
       if (have) {
         var changed = false;

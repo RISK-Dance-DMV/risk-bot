@@ -405,11 +405,15 @@ automatic when2dance and Venmo checks, money) build on it.
   dance's rows (by name, from a month before its dates) are kept in
   `dance-bookings:<id>`: the panel's first line shows "Cost $230 of $200 ⚠"
   (deposit × dancers who pay), and the leaders are tagged once in the thread
-  the first time it goes over. The morning job posts rehearsals that moved,
+  the first time it goes over (`dance-overbudget:<id>`). The morning job posts rehearsals that moved,
   were added or were cancelled since the dancers were last told in the dance
-  channel, tagging the role once locked and the final dancers before; the
-  first morning only notes the schedule. Lock nudges start on the first
-  booked rehearsal.
+  channel (`dance-told:<id>`), tagging the role once locked and the final
+  dancers before. A dance that was already scheduling when step 4 came on
+  only has its schedule noted the first morning; one whose channel is made
+  after gets its first rehearsals posted as new. While a dance has a row the
+  bot can't read, its post waits. A sheet that reads as empty changes
+  nothing. Lock nudges start on the first booked rehearsal. "Today" is the
+  crew's date (`config:timezone`).
 - `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the
   Artistic Director(s), the when2dance link and test mode, and checks the
   channels. Test mode names new dances `test-…`, sends sign-ups to

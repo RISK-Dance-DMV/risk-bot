@@ -9,6 +9,7 @@
  */
 import { getDirectorIds, isDirector } from "../config/directors";
 import { isEnabled } from "../config/flags";
+import { getTimeZone } from "../config/settings";
 import { subcommandOf } from "../commands/options";
 import { ephemeral, json } from "../discord/respond";
 import { editOriginalResponse, followUp, resolveChannelId } from "../discord/rest";
@@ -42,6 +43,7 @@ import {
   type LockAction,
 } from "./lock";
 import { addToCast, cancelDance, currentCast, lockLineup, saveFinal, setPays } from "./lockFlow";
+import { localToday } from "./bookings";
 import { readSheet, redrawCosts, updateSnapshots } from "./bookingsFlow";
 import { approveLineup, createDanceChannel, pickerFor, redrawOpenDances, savePicks, talkToAd } from "./lineupFlow";
 import {
@@ -49,6 +51,7 @@ import {
   discardDraft,
   getDance,
   getDanceSettings,
+  putCalendarOnAt,
   getLineup,
   markDates,
   markPaid,
@@ -146,11 +149,13 @@ export async function handleDanceCommand(
             await env.KV.put("config:features.dance_calendar", on ? "true" : "false");
             calendarLine = { ok: true, line: `The booking sheet check (step 4) is ${on ? "on" : "off"}.` };
             if (on) {
+              await putCalendarOnAt(env, new Date());
               // Read the sheet now, so a wrong link or a missing Apps Script
               // update shows up here rather than in tomorrow's morning job.
               try {
-                const sheet = await readSheet(env, new Date());
-                await updateSnapshots(env, sheet, new Date());
+                const sheet = await readSheet(env, localToday(new Date(), await getTimeZone(env)));
+                // Panels (and any over-budget tag) only while the dance tools are on, and never from an empty read.
+                if (sheet.rows.length && (await isEnabled(env, "dances"))) await updateSnapshots(env, sheet, new Date());
                 const n = sheet.rows.length;
                 calendarLine = {
                   ok: n > 0,

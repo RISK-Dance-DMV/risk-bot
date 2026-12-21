@@ -17,7 +17,6 @@
  *
  * This file imports only types from dance.ts, so dance.ts can use it.
  */
-import type { Rehearsal } from "./bookings";
 import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
 import type { DanceRecord, SignupView } from "./dance";
 
@@ -375,10 +374,6 @@ export interface DanceJobMarks {
   scheduleReminderAt?: string;
   /** Step 3: YYYY-MM-DD of the last lock nudge, so it's once a day. */
   lockNudgeDay?: string;
-  /** Step 4: the rehearsals as the dancers were last told, compared each morning. */
-  toldRehearsals?: Rehearsal[];
-  /** Step 4: when the leaders were tagged about going over budget (once). */
-  overBudgetAt?: string;
 }
 
 export type MorningAction = "remind" | "deadline" | "nudge";

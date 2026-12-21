@@ -977,7 +977,7 @@ describe("step 3: scheduling and lock", () => {
       const { env, dance } = await scheduled();
       sheet([["", dance.name, "Mia", "1/12/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "60"]]);
       expect(await runBookingsTick(env, NOW)).toEqual({ skipped: "switched off" });
-      expect(await bookingsMorning(env, NOW)).toEqual({ posted: 0, baselines: 0 });
+      expect(await bookingsMorning(env, NOW)).toMatchObject({ posted: 0, baselines: 0 });
       expect(apps.readBookings).not.toHaveBeenCalledWith(expect.anything(), "https://docs.google.com/spreadsheets/d/abc/edit");
       expect(panelOf(dance).content).not.toContain("Cost");
     });
@@ -1006,16 +1006,73 @@ describe("step 3: scheduling and lock", () => {
       expect(rest.posts).toEqual([]);
     });
 
-    it("a sheet that reads as empty leaves the calendar alone", async () => {
-      const { env } = await withSheet();
+    it("a sheet that reads as empty changes nothing: panels, calendar and dancers are left alone", async () => {
+      const { env, dance } = await withSheet(false);
+      sheet([["", dance.name, "Mia", "1/12/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"]]);
+      await runBookingsTick(env, NOW);
+      await bookingsMorning(env, NOW);
+      apps.syncs.length = 0;
+      rest.posts.length = 0;
       sheet([]);
-      expect(await runBookingsTick(env, NOW)).toMatchObject({ rows: 0, calendar: "left as it was: no readable rows" });
+      expect(await runBookingsTick(env, NOW)).toMatchObject({ rows: 0 });
       expect(apps.syncs).toEqual([]);
+      expect(panelOf(dance).content).toContain("· Cost $30 of $50");
+      await expect(bookingsMorning(env, new Date("2099-01-06T13:40:00Z"))).rejects.toThrow("read as empty");
+      expect(rest.posts).toEqual([]);
+    });
+
+    it("rows too far ahead aren't sent to the calendar (they'd be made again every run)", async () => {
+      const { env, dance } = await withSheet();
+      sheet([
+        ["", dance.name, "Mia", "1/12/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"],
+        ["", dance.name, "Mia", "1/12/2101", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"],
+      ]);
+      await runBookingsTick(env, NOW);
+      expect(apps.syncs.at(-1)!.events).toHaveLength(1);
+    });
+
+    it("a dance whose channel is made after step 4 is on gets its first rehearsals posted", async () => {
+      const env = makeEnv();
+      env.store.set("config:features.dance_lineup", "true");
+      env.store.set("config:features.dance_lock", "true");
+      env.store.set("config:features.dance_calendar", "true");
+      env.store.set("config:dances.calendar_on_at", "2000-01-01T00:00:00.000Z");
+      env.store.set("config:dances.booking_url", "https://docs.google.com/spreadsheets/d/abc/edit");
+      await setUp(env, false);
+      const id = await startDance(env);
+      env.store.set(
+        `dance-lineup:${id}`,
+        JSON.stringify({ danceId: id, picked: ["200"], names: { "200": "Ann" }, updatedAt: "", updatedBy: LEADER, approved: { by: DIRECTOR, at: "", picked: ["200"] } }),
+      );
+      const { ctx, settle } = makeCtx();
+      await routeDanceInteraction(env, press(danceCustomId("channel", id), member(LEADER)), ctx);
+      await settle();
+      const dance = (await getDance(env, id))!;
+      sheet([["", dance.name, "Mia", "1/12/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"]]);
+      expect(await bookingsMorning(env, NOW)).toMatchObject({ posted: 1, baselines: 0 });
+      const channel = (await getLineup(env, id))!.channel!.id;
+      expect(rest.posts.filter((p) => p.channel === channel).at(-1)!.payload.content).toContain("New rehearsal: **Mon Jan 12 7-9pm Dance Loft Studio 4**");
+    });
+
+    it("while a row of the dance can't be read, its changes wait", async () => {
+      const { env, dance } = await withSheet(false);
+      const good = ["", dance.name, "Mia", "1/12/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"];
+      sheet([good, ["", dance.name, "Mia", "1/14/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"]]);
+      await bookingsMorning(env, NOW);
+      rest.posts.length = 0;
+      sheet([good, ["", dance.name, "Mia", "Someday", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"]]);
+      expect(await bookingsMorning(env, new Date("2099-01-06T13:40:00Z"))).toMatchObject({ posted: 0, waiting: 1 });
+      expect(rest.posts).toEqual([]);
+      sheet([good, ["", dance.name, "Mia", "1/14/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"]]);
+      expect(await bookingsMorning(env, new Date("2099-01-07T13:40:00Z"))).toMatchObject({ posted: 0, waiting: 0 });
     });
 
     it("an unreadable row of this dance is pointed out on the panel", async () => {
       const { env, dance } = await withSheet();
-      sheet([["", dance.name, "Mia", "Someday", "7:00 PM", "9:00 PM", "DL - Studio 4", "60"]]);
+      sheet([
+        ["", dance.name, "Mia", "Someday", "7:00 PM", "9:00 PM", "DL - Studio 4", "60"],
+        ["", "Loco", "Lianna", "1/13/2099", "7:30", "9:30", "DX - DX Lab 3", "48"],
+      ]);
       await runBookingsTick(env, NOW);
       expect(panelOf(dance).content).toContain("couldn't read the date or time in booking sheet Studio Bookings - Winter 2099 row 2 (date)");
     });
@@ -1027,23 +1084,23 @@ describe("step 3: scheduling and lock", () => {
       rest.posts.length = 0;
       const jan12 = ["", dance.name, "Mia", "1/12/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "20"];
       sheet([jan12]);
-      expect(await bookingsMorning(env, NOW)).toEqual({ posted: 0, baselines: 1 });
+      expect(await bookingsMorning(env, NOW)).toMatchObject({ posted: 0, baselines: 1 });
       expect(inChannel()).toEqual([]);
 
       // Moved and moved back before the morning: nothing to say.
       sheet([["", dance.name, "Mia", "1/14/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "20"]]);
       await runBookingsTick(env, NOW);
       sheet([jan12]);
-      expect(await bookingsMorning(env, new Date("2099-01-06T13:40:00Z"))).toEqual({ posted: 0, baselines: 0 });
+      expect(await bookingsMorning(env, new Date("2099-01-06T13:40:00Z"))).toMatchObject({ posted: 0, baselines: 0 });
 
       // Moved for real: posted once, tagging the final dancers.
       sheet([["", dance.name, "Mia", "1/14/2099", "6:00 PM", "8:30 PM", "DX - DX Lab 3", "20"]]);
-      expect(await bookingsMorning(env, new Date("2099-01-07T13:40:00Z"))).toEqual({ posted: 1, baselines: 0 });
+      expect(await bookingsMorning(env, new Date("2099-01-07T13:40:00Z"))).toMatchObject({ posted: 1, baselines: 0 });
       const post = inChannel().at(-1)!.payload as { content: string; allowed_mentions: unknown };
       expect(post.content).toContain("<@200> <@201>");
       expect(post.content).toContain("Rehearsal moved: Mon Jan 12 7-9pm Dance Loft Studio 4 → **Wed Jan 14 6-8:30pm Dance Exchange DX Lab 3**");
       expect(post.allowed_mentions).toEqual({ parse: [], users: ["200", "201"] });
-      expect(await bookingsMorning(env, new Date("2099-01-08T13:40:00Z"))).toEqual({ posted: 0, baselines: 0 });
+      expect(await bookingsMorning(env, new Date("2099-01-08T13:40:00Z"))).toMatchObject({ posted: 0, baselines: 0 });
     });
 
     it("after the lock, changes tag the dance role; the lock nudges start on the first booked rehearsal", async () => {
@@ -1063,7 +1120,7 @@ describe("step 3: scheduling and lock", () => {
         ["", dance.name, "Mia", "1/8/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "20"],
         ["", dance.name, "Mia", "1/15/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "20"],
       ]);
-      expect(await bookingsMorning(env, new Date("2099-01-09T13:40:00Z"))).toEqual({ posted: 1, baselines: 0 });
+      expect(await bookingsMorning(env, new Date("2099-01-09T13:40:00Z"))).toMatchObject({ posted: 1, baselines: 0 });
       const channel = (await getLineup(env, dance.id))!.channel!.id;
       const post = rest.posts.filter((p) => p.channel === channel).at(-1)!.payload as { content: string; allowed_mentions: unknown };
       expect(post.content).toContain("<@&role-1>");
@@ -1079,9 +1136,10 @@ describe("step 3: scheduling and lock", () => {
         const channel = (await getLineup(env, dance.id))!.channel!.id;
         const days = ["1/20/2099", "1/21/2099", "1/22/2099", "1/23/2099"];
         let current: string[][] = [];
-        sheet(current);
+        // Another dance's row, so the sheet never reads as empty.
+        const other = ["", "Loco", "Lianna", "1/13/2099", "7:30", "9:30", "DX - DX Lab 3", "48"];
+        sheet([other]);
         let told: string | null = null;
-        let everRows = false;
         let day = 5;
         for (let step = 0; step < 25; step++) {
           const r = rand();
@@ -1091,22 +1149,19 @@ describe("step 3: scheduling and lock", () => {
             if (k === 0 || current.length === 0) current = [...current, ["", dance.name, "Mia", days[Math.floor(rand() * 4)]!, "7:00 PM", "9:00 PM", "DL - Studio 4", "20"]];
             else if (k === 1) current = current.slice(1);
             else current = [["", dance.name, "Mia", days[Math.floor(rand() * 4)]!, "6:00 PM", "8:00 PM", "DX - DX Lab 3", "20"], ...current.slice(1)];
-            sheet(current);
+            sheet([other, ...current]);
           } else if (r < 0.7) {
             await runBookingsTick(env, new Date(`2099-01-${String(day).padStart(2, "0")}T15:00:00Z`));
-            // A dance's snapshot exists once a check has seen a row of it.
-            if (current.length) everRows = true;
           } else {
             const before = rest.posts.filter((p) => p.channel === channel).length;
             day++;
-            if (current.length) everRows = true;
             const res = await bookingsMorning(env, new Date(`2099-01-${String(day).padStart(2, "0")}T13:40:00Z`));
             const posted = rest.posts.filter((p) => p.channel === channel).length - before;
             const now = JSON.stringify([...current].map((c) => `${c[3]}${c[4]}${c[6]}`).sort());
             if (told === null) {
-              expect(res.baselines).toBe(everRows ? 1 : 0);
+              // Scheduling before step 4 came on: the first morning only notes where things stand.
+              expect(res.baselines).toBe(1);
               expect(posted).toBe(0);
-              if (!everRows) continue;
             } else {
               expect(posted).toBe(now === told ? 0 : 1);
             }

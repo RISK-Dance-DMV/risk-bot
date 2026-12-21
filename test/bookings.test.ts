@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  CHANGE_LINES_MAX,
+  localToday,
   assignColours,
   changesPayload,
   costLine,
@@ -104,6 +106,8 @@ describe("the calendar", () => {
     // Genie is over; Loco keeps 2; a new dance takes the free 1.
     c = assignColours(c, ["loco", "touch"]);
     expect(c).toEqual({ loco: "2", touch: "1" });
+    // A dance that's over keeps its colour while its events are still shown.
+    expect(assignColours({ loco: "2", touch: "1" }, ["touch"], ["loco", "touch"])).toEqual({ loco: "2", touch: "1" });
     // Over 11 at once, colours repeat.
     const many = Array.from({ length: 13 }, (_, i) => `d${i}`);
     const all = assignColours({}, many);
@@ -188,5 +192,24 @@ describe("rehearsal changes", () => {
     const before = changesPayload({ name: "Genie", test: false }, c, { userIds: ["1", "2"] });
     expect(before.allowed_mentions).toEqual({ parse: [], users: ["1", "2"] });
     expect(changesPayload({ name: "Genie", test: true }, c, { userIds: ["1"] }).allowed_mentions).toEqual({ parse: [] });
+  });
+});
+
+describe("today, and long posts", () => {
+  it("today is the crew's date, not UTC's", () => {
+    expect(localToday(new Date("2027-01-10T02:00:00Z"), "America/New_York").toISOString().slice(0, 10)).toBe("2027-01-09");
+  });
+
+  it("a post with many changes stays short", () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({ date: `2027-02-${String(i % 28 + 1).padStart(2, "0")}`, start: "19:00", end: "21:00", studio: "DL - Studio 4", cost: 1 }));
+    const p = changesPayload({ name: "Genie", test: false }, { moved: [], added: many, cancelled: [] }, { userIds: Array.from({ length: 20 }, (_, i) => `1000000000000000${i}`) });
+    expect(p.content!.split("\n").filter((l) => l.startsWith("•"))).toHaveLength(CHANGE_LINES_MAX);
+    expect(p.content).toContain("…and 19 more changes");
+    expect(p.content!.length).toBeLessThan(2000);
+  });
+
+  it("renaming a studio's spelling isn't a move", () => {
+    const a = { date: "2027-02-01", start: "19:00", end: "21:00", studio: "DL - Studio 4", cost: 1 };
+    expect(rehearsalChanges([a], [{ ...a, studio: "DL-Studio 4" }], TODAY)).toEqual({ moved: [], added: [], cancelled: [] });
   });
 });

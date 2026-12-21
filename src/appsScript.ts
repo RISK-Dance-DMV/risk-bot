@@ -215,7 +215,8 @@ export interface CalendarSyncResult {
   created: number;
   updated: number;
   deleted: number;
-  /** True when it stopped early to stay inside the time limit; the next run carries on. */
+  /** True when it stopped early to stay inside the time limit (or another run was going); the next run carries on. */
+  busy?: boolean;
   more: boolean;
 }
 

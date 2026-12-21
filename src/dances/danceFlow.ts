@@ -50,7 +50,7 @@ import {
   type SignupView,
   type LineupView,
 } from "./dance";
-import type { BookingSnapshot } from "./bookings";
+import type { BookingSnapshot, Rehearsal } from "./bookings";
 import { emptyLineup, type DanceJobMarks, type LineupRecord } from "./lineup";
 import { castFromLineup, type CastRecord } from "./lock";
 
@@ -243,6 +243,39 @@ const jobMarksKey = (id: string) => `dance-jobs:${id}`;
 const castKey = (id: string) => `dance-cast:${id}`;
 const bookingsKey = (id: string) => `dance-bookings:${id}`;
 const COLOURS_KEY = "dance-calendar:colours";
+const toldKey = (id: string) => `dance-told:${id}`;
+const overBudgetKey = (id: string) => `dance-overbudget:${id}`;
+const CALENDAR_ON_AT = "config:dances.calendar_on_at";
+
+/**
+ * Step 4: the rehearsals as the dancers were last told. Its own key, written
+ * only by the morning job, so no other job's write can undo it.
+ */
+export async function getTold(env: Env, danceId: string): Promise<{ rehearsals: Rehearsal[]; at: string } | null> {
+  return (await env.KV.get(toldKey(danceId), "json")) as { rehearsals: Rehearsal[]; at: string } | null;
+}
+
+export async function putTold(env: Env, danceId: string, rehearsals: Rehearsal[], now: Date): Promise<void> {
+  await put(env, toldKey(danceId), JSON.stringify({ rehearsals, at: now.toISOString() }));
+}
+
+/** Step 4: when the leaders were tagged about going over budget. Its own key; written once. */
+export async function getOverBudgetTag(env: Env, danceId: string): Promise<string | null> {
+  return env.KV.get(overBudgetKey(danceId));
+}
+
+export async function putOverBudgetTag(env: Env, danceId: string, now: Date): Promise<void> {
+  await put(env, overBudgetKey(danceId), now.toISOString());
+}
+
+/** Step 4: when the booking sheet check was last switched on, so dances made after it get their first rehearsals posted. */
+export async function getCalendarOnAt(env: Env): Promise<string | null> {
+  return env.KV.get(CALENDAR_ON_AT);
+}
+
+export async function putCalendarOnAt(env: Env, now: Date): Promise<void> {
+  await env.KV.put(CALENDAR_ON_AT, now.toISOString());
+}
 
 /** Step 4: what the bot last read from the booking sheet for a dance. Only the booking sheet check writes it. */
 export async function getBookings(env: Env, danceId: string): Promise<BookingSnapshot | null> {

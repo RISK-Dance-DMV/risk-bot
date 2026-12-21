@@ -240,6 +240,15 @@ export function readBookingRows(tabs: BookingTab[], today: Date): { rows: Bookin
   return { rows, problems };
 }
 
+/**
+ * Today in the crew's time zone, as noon UTC of that date: every "today" in
+ * this file reads the UTC date, so a 9pm check in New York isn't tomorrow.
+ */
+export function localToday(now: Date, timeZone: string): Date {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  return new Date(`${parts}T12:00:00Z`);
+}
+
 /** The first day still shown on the calendar. */
 export function windowStart(today: Date): string {
   const d = new Date(`${today.toISOString().slice(0, 10)}T12:00:00Z`);
@@ -304,27 +313,39 @@ export type KnownDance = Pick<DanceRecord, "name" | "test">;
 /**
  * Each ongoing dance keeps its colour; a dance that's newly ongoing gets the
  * first colour no other ongoing dance has. A dance is ongoing while it has a
- * row today or later. With more than 11 at once, colours repeat.
+ * row today or later. A dance that's over keeps its colour while its events
+ * are still on the calendar (`keep`), so they aren't recoloured; it may share
+ * that colour with a newer dance. With more than 11 ongoing at once, colours
+ * repeat.
  */
-export function assignColours(previous: Record<string, string>, ongoing: string[]): Record<string, string> {
+export function assignColours(previous: Record<string, string>, ongoing: string[], keep: string[] = []): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const key of ongoing) if (previous[key] && CALENDAR_COLOURS.includes(previous[key]!)) out[key] = previous[key]!;
-  // Two ongoing dances sharing a colour (from an over-11 stretch) are split up again when one is free.
-  const seen = new Set<string>();
+  const valid = (c: string | undefined): c is string => !!c && CALENDAR_COLOURS.includes(c);
+  for (const key of keep) if (!ongoing.includes(key) && valid(previous[key])) out[key] = previous[key];
+  // Ongoing dances: keep their colour unless another ongoing dance already has it.
+  const taken = new Set<string>();
   for (const key of ongoing) {
-    const c = out[key];
-    if (!c) continue;
-    if (seen.has(c)) delete out[key];
-    else seen.add(c);
+    const c = previous[key];
+    if (valid(c) && !taken.has(c)) {
+      out[key] = c;
+      taken.add(c);
+    }
   }
   let spill = 0;
   for (const key of ongoing) {
     if (out[key]) continue;
-    const used = new Set(Object.values(out));
-    const free = CALENDAR_COLOURS.find((c) => !used.has(c));
-    out[key] = free ?? CALENDAR_COLOURS[spill++ % CALENDAR_COLOURS.length]!;
+    const free = CALENDAR_COLOURS.find((c) => !taken.has(c));
+    const c = free ?? CALENDAR_COLOURS[spill++ % CALENDAR_COLOURS.length]!;
+    out[key] = c;
+    taken.add(c);
   }
   return out;
+}
+
+/** Every dance with a row still on the calendar (from 3 months back). */
+export function danceKeysInWindow(rows: BookingRow[], today: Date): string[] {
+  const from = windowStart(today);
+  return [...new Set(rows.filter((r) => r.date >= from).map((r) => danceKey(r.dance)))];
 }
 
 /** Ongoing dances, in the order their first upcoming rehearsal comes. */
@@ -351,12 +372,19 @@ function isTestName(name: string, known: KnownDance[]): boolean {
  * The key is what the row says, so an edited row replaces its event, and two
  * identical rows get two events.
  */
-export function wantedEvents(rows: BookingRow[], colours: Record<string, string>, known: KnownDance[], today: Date): WantedEvent[] {
+export function wantedEvents(
+  rows: BookingRow[],
+  colours: Record<string, string>,
+  known: KnownDance[],
+  today: Date,
+  /** YYYY-MM-DD: rows on or after it are left off (the calendar is only kept in step up to there). */
+  until?: string,
+): WantedEvent[] {
   const from = windowStart(today);
   const seen = new Map<string, number>();
   const out: WantedEvent[] = [];
   for (const r of rows) {
-    if (r.date < from) continue;
+    if (r.date < from || (until && r.date >= until)) continue;
     const base = [danceKey(r.dance), r.date, r.start, r.end, r.studio.trim().toLowerCase()].join("|");
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
@@ -458,7 +486,8 @@ export interface RehearsalChanges {
   cancelled: Rehearsal[];
 }
 
-const slot = (r: Rehearsal) => [r.date, r.start, r.end, r.studio.trim().toLowerCase()].join("|");
+/** Studios are compared as people read them, so "DL - Studio 4" and "DL-Studio 4" are the same place. */
+const slot = (r: Rehearsal) => [r.date, r.start, r.end, placeLabel(r.studio).toLowerCase().replace(/\s+/g, " ")].join("|");
 
 /**
  * What changed since the dancers were last told, for rehearsals from today
@@ -497,6 +526,9 @@ export function rehearsalChanges(before: Rehearsal[], after: Rehearsal[], today:
   };
 }
 
+/** Lines in one changes post, so it stays inside Discord's 2000 characters. */
+export const CHANGE_LINES_MAX = 12;
+
 export function hasChanges(c: RehearsalChanges): boolean {
   return c.moved.length + c.added.length + c.cancelled.length > 0;
 }
@@ -511,11 +543,12 @@ export function changesPayload(
   who: { roleId?: string; userIds: string[] },
 ): MessagePayload {
   const tag = who.roleId ? `<@&${who.roleId}>` : who.userIds.map((id) => `<@${id}>`).join(" ");
-  const lines = [
+  const all = [
     ...changes.moved.map(([from, to]) => `• Rehearsal moved: ${rehearsalLabel(from)} → **${rehearsalLabel(to)}**`),
     ...changes.added.map((r) => `• New rehearsal: **${rehearsalLabel(r)}**`),
     ...changes.cancelled.map((r) => `• Rehearsal cancelled: ~~${rehearsalLabel(r)}~~`),
   ];
+  const lines = all.length > CHANGE_LINES_MAX ? [...all.slice(0, CHANGE_LINES_MAX - 1), `• …and ${all.length - CHANGE_LINES_MAX + 1} more changes. The calendar has them all.`] : all;
   return {
     content: [`📅 ${tag ? `${tag} ` : ""}**${dance.name}** schedule update:`, ...lines, "-# From the booking sheet. It's on the RISK Dances calendar too."].join("\n"),
     allowed_mentions: dance.test
