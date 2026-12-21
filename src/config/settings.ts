@@ -19,6 +19,7 @@ export type SettingKey =
   | "extension_days"
   | "trainee_min_votes"
   | "cycle_prompt_days"
+  | "cycle_ask_days"
   | "poll_days"
   | "booking_lead_days"
   | "booking_repost_days"
@@ -86,6 +87,12 @@ const DEFAULTS: Record<SettingKey, number> = {
    * cycle that was stretched or cut short still prompts at the right time.
    */
   cycle_prompt_days: 21,
+  /**
+   * While a cycle runs and nothing is set after it, how long before its end to
+   * start asking when the next one runs (then weekly). Cycles run nearly back
+   * to back, so waiting for the close would leave no time to plan.
+   */
+  cycle_ask_days: 28,
   /** How long the availability poll stays open. */
   poll_days: 7,
   /**
