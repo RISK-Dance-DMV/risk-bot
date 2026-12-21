@@ -9,7 +9,7 @@
  */
 import { isEnabled } from "../config/flags";
 import { matchChannel } from "../discord/channelName";
-import { createTextChannel, editMessage, listGuildChannels, postMessage, reactionUsers } from "../discord/rest";
+import { createTextChannel, DiscordError, editMessage, listGuildChannels, postMessage, reactionUsers } from "../discord/rest";
 import { splitPayload } from "../discord/split";
 import type { Env } from "../env";
 import { lockMorning } from "./lockFlow";
@@ -278,16 +278,20 @@ export async function runDancesDaily(env: Env, now = new Date()): Promise<Record
         nextMarks.remindedAt = now.toISOString();
       }
       if (actions.includes("closed")) {
+        let done = !dance.signupPost;
         if (dance.signupPost) {
-          // A deleted post shouldn't fail the rest of the morning for this dance.
+          // A failed edit shouldn't stop the rest of the morning for this dance. A deleted
+          // post counts as done; anything else (Discord busy) is tried again tomorrow.
           try {
             await editMessage(env, dance.signupPost.channelId, dance.signupPost.messageId, signupPostPayload(dance, settings.when2danceUrl, { closed: true }));
             counts.postsClosed++;
+            done = true;
           } catch (err) {
+            if (err instanceof DiscordError && (err.status === 404 || err.status === 403)) done = true;
             console.error("sign-up post edit failed", dance.id, err);
           }
         }
-        nextMarks.postClosedAt = now.toISOString();
+        if (done) nextMarks.postClosedAt = now.toISOString();
       }
       if (actions.includes("deadline") && dance.threadId) {
         const signedUp = (await listSignups(env, dance.id)).length;
