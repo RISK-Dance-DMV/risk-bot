@@ -1014,7 +1014,7 @@ describe("step 3: scheduling and lock", () => {
       const thread = rest.posts.filter((p) => p.channel === dance.threadId).map((p) => p.payload.content ?? "");
       expect(thread.at(-1)).toContain("now cost **$60**, more than the **$50**");
       const sync = apps.syncs.at(-1)!;
-      expect(sync.calendarName).toBe("RISK Dances");
+      expect(sync.calendarName).toBe("RISK Calendar");
       expect(sync.events.map((e) => e.title)).toEqual([`${dance.name} rehearsal · Dance Loft (test)`, "Loco rehearsal · Dance Exchange"]);
       expect(new Set(sync.events.map((e) => e.colorId)).size).toBe(2);
       // 7 PM in New York is midnight UTC.

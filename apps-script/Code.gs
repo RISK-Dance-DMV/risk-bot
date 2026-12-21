@@ -648,7 +648,7 @@ function syncDanceCalendar_(params) {
     var calendarId = props_().getProperty("DANCE_CALENDAR_ID");
     var calendar = calendarId ? CalendarApp.getCalendarById(calendarId) : null;
     if (!calendar) {
-      var byName = CalendarApp.getCalendarsByName(String(params.calendarName || "RISK Dances"));
+      var byName = CalendarApp.getCalendarsByName(String(params.calendarName || "RISK Calendar"));
       calendar = byName.length ? byName[0] : null;
     }
     if (!calendar) {

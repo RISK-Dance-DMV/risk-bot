@@ -394,7 +394,7 @@ automatic when2dance and Venmo checks, money) build on it.
   (`installDanceCalendarTrigger()`, run once) calls `/hooks/dance-bookings`:
   the Worker reads every tab with a Dance and a Date column (`readBookings`),
   and puts each row from the last 3 months on as an event in the **RISK
-  Dances** Google Calendar (`syncDanceCalendar`; the calendar is found by
+  Calendar** Google Calendar (`syncDanceCalendar`; the calendar is found by
   name, or by the `DANCE_CALENDAR_ID` script property). Events are titled
   "Genie rehearsal · Dance Loft", "(test)" for test dances, and each ongoing
   dance gets a colour no other ongoing dance has (`dance-calendar:colours`).
