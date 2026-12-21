@@ -778,11 +778,18 @@ describe("step 2: the lineup", () => {
     }
   });
 
-  it("the morning job does nothing while step 2 is off", async () => {
+  it("with step 2 off, the morning job only changes the sign-up post after the deadline", async () => {
     const env = makeEnv();
+    env.store.delete("config:features.dance_lineup");
     await setUp(env);
-    await startDance(env);
-    expect(await runDancesDaily(env, new Date("2099-01-08T13:40:00Z"))).toEqual({ skipped: "switched off" });
+    const id = await startDance(env);
+    const dance = JSON.parse(env.store.get(`dance:${id}`)!);
+    const after = new Date(`${dance.deadline}T13:40:00Z`);
+    after.setUTCDate(after.getUTCDate() + 1);
+    const out = await runDancesDaily(env, after);
+    expect(out).toMatchObject({ postsClosed: 1, deadlineTags: 0, nudges: 0 });
+    expect([...rest.edits.values()].some((p) => p.content?.includes("has passed the deadline"))).toBe(true);
+    expect(await runDancesDaily(env, after)).toMatchObject({ postsClosed: 0 });
   });
 });
 

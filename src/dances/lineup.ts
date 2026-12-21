@@ -280,7 +280,7 @@ export function lineupStage(
   if (lineup?.channel) {
     return {
       stage: "Scheduling",
-      next: `Next: <@${dance.leaderId}>, schedule in <#${lineup.channel.id}> and log every booked studio in the booking sheet.`,
+      next: `Next: <@${dance.leaderId}>, schedule in <#${lineup.channel.id}> and log booked studios in the booking sheet.`,
     };
   }
   if (!lineup || lineup.picked.length === 0) return null;
@@ -374,9 +374,11 @@ export interface DanceJobMarks {
   scheduleReminderAt?: string;
   /** Step 3: YYYY-MM-DD of the last lock nudge, so it's once a day. */
   lockNudgeDay?: string;
+  /** When the sign-up post was changed to say the deadline has passed. */
+  postClosedAt?: string;
 }
 
-export type MorningAction = "remind" | "deadline" | "nudge";
+export type MorningAction = "remind" | "closed" | "deadline" | "nudge";
 
 /** How many days after the deadline the leaders may still be tagged to pick. */
 export const DEADLINE_TAG_DAYS = 3;
@@ -397,11 +399,17 @@ export function morningActions(
   lineup: LineupRecord | null,
   marks: DanceJobMarks,
   now: Date,
+  /** Step 2's parts (the deadline tag, the AD nudge) only while it's on; the reminder and the post change always. */
+  lineupOn = true,
 ): MorningAction[] {
-  if (dance.stage !== "signups" || lineup?.channel) return [];
+  if (dance.stage !== "signups") return [];
   const today = now.toISOString().slice(0, 10);
   const out: MorningAction[] = [];
+  // Only in the first days after the deadline, so switching this on doesn't edit long-finished dances' posts.
+  if (today > dance.deadline && today <= addDays(dance.deadline, DEADLINE_TAG_DAYS) && !marks.postClosedAt) out.push("closed");
+  if (lineup?.channel) return out;
   if (today === dayBefore(dance.deadline) && !marks.remindedAt) out.push("remind");
+  if (!lineupOn) return out;
   // Only in the first days after the deadline, so switching step 2 on never
   // tags the leaders of dances whose lineups were picked by hand long ago.
   if (today > dance.deadline && today <= addDays(dance.deadline, DEADLINE_TAG_DAYS) && !marks.deadlineTaggedAt && !lineup?.sentToAdAt) {

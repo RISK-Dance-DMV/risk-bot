@@ -207,10 +207,10 @@ export function schedulingPanel(
         ...castLines(cast),
         "",
         "**What to do now:**",
-        "• Talk member assignments over with the AD here.",
         `• ${bookingLine(dance, bookingUrl)}`,
+        "• Talk member assignments over with the AD here.",
         "",
-        "**Only if the lineup changes** (the role follows right away):",
+        "**Only if the lineup needs to change** (the role follows right away):",
         ...changeList,
       ].join("\n"),
       components: [
@@ -228,8 +228,8 @@ export function schedulingPanel(
       ...castLines(cast),
       "",
       "**What to do now:**",
-      `• Post your rehearsal times in <#${channelId}> and ask dancers to confirm.`,
       `• ${bookingLine(dance, bookingUrl)}`,
+      `• Post your rehearsal times in <#${channelId}> and ask dancers to confirm.`,
       "• **When every dancer has confirmed**, press the green button.",
       "",
       "**Only if the lineup needs to change:**",
@@ -375,10 +375,10 @@ export function depositsOwedPayload(
   if (owed.length === 0) return null;
   return {
     content: [
-      `${dance.test ? "🧪 Test dance. " : ""}**${dance.name}** ${reason === "locked" ? "lineup was locked. These people weren't picked" : "was cancelled"}, so their deposits are owed back (a refund, or credit if they'd rather):`,
+      `${dance.test ? "🧪 Test dance. " : ""}**${dance.name}** ${reason === "locked" ? "lineup was locked. These people weren't picked" : "was cancelled"}, so their deposits become credit for their next dance (a refund only if they ask):`,
       ...owed.map((o) => `• ${o.name} (<@${o.id}>): ${money(o.amount)}, ${o.how}`),
       "",
-      "-# Until the bot settles money by itself, send these by hand.",
+      "-# Until the bot keeps credit by itself, note these down, and refund by hand anyone who asks.",
     ].join("\n"),
     allowed_mentions: { parse: [] },
   };
@@ -441,8 +441,8 @@ export function scheduleReminderPayload(
   return {
     content: [
       `${mention(leaders)}: how's scheduling going for **${dance.name}**? What to do now:`,
-      `• Post your rehearsal times in <#${channelId}> and ask dancers to confirm.`,
       `• Book studios and log every one in the ${bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet"}.`,
+      `• Post your rehearsal times in <#${channelId}> and ask dancers to confirm.`,
       "• When every dancer has confirmed, press **Lock lineup & create dance role**.",
       `[Jump to your panel](${panelUrl})`,
     ].join("\n"),
