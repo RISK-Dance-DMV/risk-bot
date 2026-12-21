@@ -74,7 +74,13 @@ export async function readSheet(env: Env, today: Date): Promise<{ rows: BookingR
   if (!settings.bookingUrl) throw new Error("No booking sheet link: set booking_sheet_link in /dance setup.");
   const { tabs } = await readBookings(env, settings.bookingUrl);
   if (!tabs.length) throw new Error("The booking sheet has no tab with a Dance and a Date column.");
-  return readBookingRows(tabs, today);
+  const read = readBookingRows(tabs, today);
+  if (read.badTabs.length) {
+    throw new Error(
+      `Couldn't find the Start Time, End Time columns in the booking sheet tab${read.badTabs.length === 1 ? "" : "s"} ${read.badTabs.map((t) => `"${t}"`).join(", ")}. Nothing was changed until the headers are back.`,
+    );
+  }
+  return read;
 }
 
 /** Today in the crew's time zone (noon UTC of that date), for the rules in bookings.ts. */
@@ -93,8 +99,8 @@ export async function updateSnapshots(
   { rows, problems }: { rows: BookingRow[]; problems: BookingProblem[] },
   now: Date,
   dances?: DanceRecord[],
-): Promise<{ changed: number; overBudget: number }> {
-  const out = { changed: 0, overBudget: 0 };
+): Promise<{ changed: number; overBudget: number; snapshots: Map<string, BookingSnapshot> }> {
+  const out = { changed: 0, overBudget: 0, snapshots: new Map<string, BookingSnapshot>() };
   for (const dance of dances ?? (await listDances(env))) {
     if (dance.stage !== "signups") continue;
     const rehearsals = rehearsalsFor(dance, rows);
@@ -114,6 +120,7 @@ export async function updateSnapshots(
       await refreshDance(env, dance, { bookings: snapshot }, now);
       out.changed++;
     }
+    if (snapshot) out.snapshots.set(dance.id, snapshot);
     if (snapshot && (await tagIfOverBudget(env, dance, snapshot, now))) out.overBudget++;
   }
   return out;
@@ -169,9 +176,9 @@ export async function runBookingsTick(env: Env, now = new Date()): Promise<Recor
   // booking gone: leave the panels and the calendar as they are.
   if (sheet.rows.length === 0) return { rows: 0, skipped: "no readable rows: panels and calendar left as they were" };
   const dances = await listDances(env);
-  const snapshots = await updateSnapshots(env, sheet, now, dances);
+  const { changed, overBudget } = await updateSnapshots(env, sheet, now, dances);
   const calendar = await syncCalendar(env, sheet.rows, now, dances);
-  return { rows: sheet.rows.length, ...snapshots, calendar };
+  return { rows: sheet.rows.length, changed, overBudget, calendar };
 }
 
 /**
@@ -193,18 +200,15 @@ export async function bookingsMorning(env: Env, now = new Date()): Promise<{ pos
   const sheet = await readSheet(env, today);
   if (sheet.rows.length === 0) throw new Error("The booking sheet read as empty, so nothing was posted. Check the sheet's tabs and headers.");
   const dances = await listDances(env);
-  await updateSnapshots(env, sheet, now, dances);
+  // Used straight from here: a read right after the write could be stale.
+  const { snapshots } = await updateSnapshots(env, sheet, now, dances);
   const onAt = await getCalendarOnAt(env);
   const failed: string[] = [];
   for (const dance of dances) {
     if (dance.stage !== "signups") continue;
     try {
-      const [lineup, cast, snapshot, told] = await Promise.all([
-        getLineup(env, dance.id),
-        getCast(env, dance.id),
-        getBookings(env, dance.id),
-        getTold(env, dance.id),
-      ]);
+      const [lineup, cast, told] = await Promise.all([getLineup(env, dance.id), getCast(env, dance.id), getTold(env, dance.id)]);
+      const snapshot = snapshots.get(dance.id) ?? null;
       if (!lineup?.channel || cast?.cancelled) continue;
       const current = snapshot?.rehearsals ?? [];
       let before = told?.rehearsals;

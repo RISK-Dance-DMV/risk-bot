@@ -75,7 +75,7 @@ export const CALENDAR_COLOURS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "1
 
 /** Lower-case letters and digits only: "Diamonds: Wings" and "diamonds wings" match. */
 export function danceKey(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 }
 
 interface Columns {
@@ -118,7 +118,8 @@ const dayNumber = (iso: string) => Date.parse(`${iso}T12:00:00Z`) / 86_400_000;
 
 /**
  * A booking-sheet date. With no year: a tab named for years ("Winter 2027")
- * allows those years and the last three months of the year before; a weekday
+ * allows those years, the last three months of the year before and the first
+ * two of the year after; a weekday
  * written in front must be right for that year ("Tuesday, September 9" in
  * Winter 2027 is no date at all, since it was a Tuesday only in 2025). Then
  * the date nearest today. Null means unreadable: the row is skipped and
@@ -136,20 +137,27 @@ export function readBookingDate(text: string, today: Date, tabYears: number[] = 
   let allowed: string[];
   if (/\d{4}/.test(rest) || /\d{1,2}\/\d{1,2}\/\d{2}\b/.test(rest)) {
     allowed = [base];
+  } else if (tabYears.length) {
+    // Built from the tab's own years, so an old season's tab reads as that season.
+    const lo = Math.min(...tabYears);
+    const hi = Math.max(...tabYears);
+    const month = Number(base.slice(5, 7));
+    allowed = [];
+    for (let y = lo - 1; y <= hi + 1; y++) {
+      const c = shiftYear(base, y - Number(base.slice(0, 4)));
+      if (!c) continue;
+      if ((y >= lo && y <= hi) || (y === lo - 1 && month >= 10) || (y === hi + 1 && month <= 2)) allowed.push(c);
+    }
   } else {
     allowed = [-1, 0, 1].map((by) => shiftYear(base, by)).filter((x): x is string => !!x);
-    if (tabYears.length) {
-      const lo = Math.min(...tabYears);
-      const hi = Math.max(...tabYears);
-      allowed = allowed.filter((c) => {
-        const y = Number(c.slice(0, 4));
-        return (y >= lo && y <= hi) || (y === lo - 1 && Number(c.slice(5, 7)) >= 10);
-      });
-    }
   }
   if (weekday >= 0) allowed = allowed.filter((c) => new Date(`${c}T12:00:00Z`).getUTCDay() === weekday);
   const now = dayNumber(today.toISOString().slice(0, 10));
-  return [...allowed].sort((a, b) => Math.abs(dayNumber(a) - now) - Math.abs(dayNumber(b) - now))[0] ?? null;
+  // An old season's tab: its own years first. A current one: the date nearest today
+  // ("12/28" in Winter 2027, read in December 2026, is this December).
+  const old = tabYears.length > 0 && Math.max(...tabYears) < today.getUTCFullYear();
+  const outside = (c: string) => (old && !tabYears.includes(Number(c.slice(0, 4))) ? 1 : 0);
+  return [...allowed].sort((a, b) => outside(a) - outside(b) || Math.abs(dayNumber(a) - now) - Math.abs(dayNumber(b) - now))[0] ?? null;
 }
 
 interface Clock {
@@ -207,12 +215,23 @@ export interface BookingProblem {
 }
 
 /** Every readable row in every tab that has a Dance and a Date column, and the rows with a dance that couldn't be read. */
-export function readBookingRows(tabs: BookingTab[], today: Date): { rows: BookingRow[]; problems: BookingProblem[] } {
+export function readBookingRows(
+  tabs: BookingTab[],
+  today: Date,
+): { rows: BookingRow[]; problems: BookingProblem[]; badTabs: string[] } {
   const rows: BookingRow[] = [];
   const problems: BookingProblem[] = [];
+  const badTabs: string[] = [];
   for (const tab of tabs) {
     const cols = findColumns(tab.rows[0] ?? []);
-    if (!cols) continue;
+    if (!cols) {
+      // A tab with a Dance and a Date column that can't be read is a renamed
+      // header, not a tab with no bookings: reading on without it would look
+      // like every rehearsal in it was cancelled.
+      const h = (tab.rows[0] ?? []).map((x) => x.trim().toLowerCase());
+      if ((h.includes("dance") || h.includes("dance name")) && h.includes("date")) badTabs.push(tab.tab);
+      continue;
+    }
     const tabYears = (tab.tab.match(/\b20\d\d\b/g) ?? []).map(Number);
     tab.rows.slice(1).forEach((cells, i) => {
       const cell = (n: number) => (n >= 0 ? String(cells[n] ?? "").trim() : "");
@@ -237,7 +256,7 @@ export function readBookingRows(tabs: BookingTab[], today: Date): { rows: Bookin
       });
     });
   }
-  return { rows, problems };
+  return { rows, problems, badTabs };
 }
 
 /**
@@ -264,7 +283,7 @@ const VENUES: Record<string, string> = { dl: "Dance Loft", dx: "Dance Exchange" 
 
 /** "DL - Studio 4" → Dance Loft, Studio 4. Anything else is shown as typed. */
 export function venue(studio: string): { venue: string; room: string } {
-  const m = studio.trim().match(/^([a-z]{2,3})\s*[-–:]\s*(.+)$/i);
+  const m = studio.trim().match(/^([a-z]{2,3})(?:\s*[-–:]\s*|\s+)(.+)$/i);
   const name = m ? VENUES[m[1]!.toLowerCase()] : undefined;
   if (m && name) return { venue: name, room: m[2]!.trim() };
   return { venue: studio.trim(), room: "" };
@@ -414,9 +433,15 @@ export function wantedEvents(
  * dance from another season).
  */
 /** This dance's rows that couldn't be read, for its panel. */
-export function problemsFor(dance: Pick<DanceRecord, "name">, problems: BookingProblem[]): string[] {
+export function problemsFor(dance: Pick<DanceRecord, "name" | "startsOn">, problems: BookingProblem[]): string[] {
   const k = danceKey(dance.name);
-  return problems.filter((p) => danceKey(p.dance) === k).map((p) => `${p.tab} row ${p.row} (${p.what})`);
+  // A tab named only for years before this dance is another season's, with the same name.
+  const year = Number(dance.startsOn.slice(0, 4));
+  const current = (p: BookingProblem) => {
+    const years = (p.tab.match(/\b20\d\d\b/g) ?? []).map(Number);
+    return years.length === 0 || Math.max(...years) >= year - 1;
+  };
+  return problems.filter((p) => danceKey(p.dance) === k && current(p)).map((p) => `${p.tab} row ${p.row} (${p.what})`);
 }
 
 export function rehearsalsFor(dance: Pick<DanceRecord, "name" | "startsOn">, rows: BookingRow[]): Rehearsal[] {

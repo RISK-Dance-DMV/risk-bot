@@ -39,6 +39,7 @@ describe("reading the booking sheet", () => {
     expect(readBookingDate("Saturday, 1/10", TODAY)).toBe("2026-01-10");
     // Winter 2027 includes December 2026.
     expect(readBookingDate("Mon 12/28", TODAY, [2027])).toBe("2026-12-28");
+    expect(readBookingDate("12/28", TODAY, [2027])).toBe("2026-12-28");
     expect(readBookingDate("Saturday 1/9", TODAY)).toBe("2027-01-09");
     expect(readBookingDate("Friday, October 3rd", TODAY)).toBe("2025-10-03");
     // No weekday: the date nearest today.
@@ -211,5 +212,23 @@ describe("today, and long posts", () => {
   it("renaming a studio's spelling isn't a move", () => {
     const a = { date: "2027-02-01", start: "19:00", end: "21:00", studio: "DL - Studio 4", cost: 1 };
     expect(rehearsalChanges([a], [{ ...a, studio: "DL-Studio 4" }], TODAY)).toEqual({ moved: [], added: [], cancelled: [] });
+  });
+});
+
+describe("review fixes", () => {
+  it("an old season's tab reads as that season", () => {
+    expect(readBookingDate("1/16", TODAY, [2024])).toBe("2024-01-16");
+    expect(readBookingDate("Fri 6/5", TODAY, [2026])).toBe("2026-06-05");
+    // A tab named for one year runs into the next January.
+    expect(readBookingDate("Sun 1/3", TODAY, [2026])).toBe("2027-01-03");
+  });
+
+  it("a tab with Dance and Date but no readable times is reported, not skipped", () => {
+    const r = readBookingRows([{ tab: "Winter 2027", rows: [["Dance", "Date", "Time"], ["Genie", "1/16", "7pm"]] }], TODAY);
+    expect(r.badTabs).toEqual(["Winter 2027"]);
+  });
+
+  it("DL Studio 4 without the dash is the same place", () => {
+    expect(placeLabel("DL Studio 4")).toBe("Dance Loft Studio 4");
   });
 });

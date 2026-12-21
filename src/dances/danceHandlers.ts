@@ -146,10 +146,12 @@ export async function handleDanceCommand(
           let calendarLine: { ok: boolean; line: string } | null = null;
           if (o.has("calendar_switched_on")) {
             const on = o.get("calendar_switched_on") === "true";
+            const wasOn = (await env.KV.get("config:features.dance_calendar")) === "true";
             await env.KV.put("config:features.dance_calendar", on ? "true" : "false");
             calendarLine = { ok: true, line: `The booking sheet check (step 4) is ${on ? "on" : "off"}.` };
             if (on) {
-              await putCalendarOnAt(env, new Date());
+              // Only when it actually comes on: running setup again to re-check must not move it.
+              if (!wasOn) await putCalendarOnAt(env, new Date());
               // Read the sheet now, so a wrong link or a missing Apps Script
               // update shows up here rather than in tomorrow's morning job.
               try {

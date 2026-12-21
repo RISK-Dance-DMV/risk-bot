@@ -721,8 +721,15 @@ function syncDanceCalendar_(params) {
         location: want.location,
         description: want.description,
       });
-      made.setTag(DANCE_EVENT_TAG, want.key);
-      made.setColor(String(want.colorId));
+      try {
+        made.setTag(DANCE_EVENT_TAG, want.key);
+        made.setColor(String(want.colorId));
+      } catch (err) {
+        // Untagged, the bot would never find it again and would make another
+        // every run: take it back out, and the next run tries again.
+        made.deleteEvent();
+        throw err;
+      }
       out.created++;
     }
     return out;

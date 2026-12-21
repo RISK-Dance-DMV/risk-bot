@@ -1021,6 +1021,19 @@ describe("step 3: scheduling and lock", () => {
       expect(rest.posts).toEqual([]);
     });
 
+    it("a renamed header stops everything until it's back", async () => {
+      const { env, dance } = await withSheet(false);
+      sheet([["", dance.name, "Mia", "1/12/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"]]);
+      await runBookingsTick(env, NOW);
+      apps.tabs = [
+        ...apps.tabs,
+        { tab: "Spring 2099", rows: [["Dance", "Date", "Time"], [dance.name, "2/1/2099", "7pm"]] },
+      ];
+      apps.syncs.length = 0;
+      await expect(runBookingsTick(env, NOW)).rejects.toThrow('"Spring 2099"');
+      expect(apps.syncs).toEqual([]);
+    });
+
     it("rows too far ahead aren't sent to the calendar (they'd be made again every run)", async () => {
       const { env, dance } = await withSheet();
       sheet([
