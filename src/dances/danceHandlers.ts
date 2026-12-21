@@ -21,6 +21,7 @@ import {
 import type { Env } from "../env";
 import {
   checkNewDance,
+  depositChoices,
   parseDanceCustomId,
   previewPayload,
   signupViewPayload,
@@ -179,6 +180,25 @@ export async function handleDanceCommand(
   }
 
   return json(ephemeral("Unknown /dance subcommand."));
+}
+
+/**
+ * Suggestions for the deposit box in `/dance new`, each with how many
+ * practices it covers for the paying dancers already typed. Answered straight
+ * away, with no storage reads: Discord gives autocomplete very little time.
+ */
+export function handleDanceAutocomplete(interaction: Interaction): Response {
+  const sub = interaction.data?.options?.[0];
+  const options = sub?.options ?? [];
+  const focused = options.find((o) => o.focused);
+  if (sub?.name !== "new" || focused?.name !== "deposit") {
+    return json({ type: InteractionResponseType.APPLICATION_COMMAND_AUTOCOMPLETE_RESULT, data: { choices: [] } });
+  }
+  const cast = Number(options.find((o) => o.name === "paying_dancers")?.value);
+  return json({
+    type: InteractionResponseType.APPLICATION_COMMAND_AUTOCOMPLETE_RESULT,
+    data: { choices: depositChoices(Number.isInteger(cast) ? cast : undefined, String(focused.value ?? "")) },
+  });
 }
 
 /* -------------------------------------------------------------------------- */

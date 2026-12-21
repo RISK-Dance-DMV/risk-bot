@@ -5,6 +5,7 @@ import {
   checkNewDance,
   danceCustomId,
   danceIdFor,
+  depositChoices,
   depositLine,
   isReady,
   missing,
@@ -120,6 +121,20 @@ describe("only name, dates and deposit are required", () => {
   it("a dance started before subunit was dropped still shows it; a new one doesn't", () => {
     expect(cardPayload(dance({ subunit: "Hearts" }), 0, TODAY).content).toContain("· Hearts ·");
     expect(cardPayload(dance(), 0, TODAY).content).not.toContain("Hearts");
+  });
+});
+
+describe("the deposit box suggests amounts with what they cover", () => {
+  it("works it out for the paying dancers typed, with the typed amount first", () => {
+    const choices = depositChoices(8, "25");
+    expect(choices[0]).toEqual({ name: "$25 each · $200 total for 8 dancers · about 1 to 3 practices", value: 25 });
+    expect(choices.map((c) => c.value)).toEqual([25, 0, 5, 10, 15, 20, 30, 35]);
+    expect(choices.every((c) => c.name.length <= 100)).toBe(true);
+  });
+
+  it("assumes 8 dancers when none are typed yet, and ignores an amount out of range", () => {
+    expect(depositChoices(undefined, "99")[0]!.value).toBe(0);
+    expect(depositChoices(undefined, "")[5]!.name).toContain("for 8 dancers");
   });
 });
 
