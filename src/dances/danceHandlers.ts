@@ -1,0 +1,316 @@
+/**
+ * `/dance` and the dance buttons (build step 1). Who may do what:
+ *
+ *   /dance new       directors, Dance Leaders and Trial Leaders, in #dance-leader-bot
+ *   /dance setup     directors, anywhere, even while the tools are switched off
+ *   Post / Discard   the leader who ran /dance new, or a director
+ *   Sign up …        anyone
+ *   Received         directors (in the private #member-deposits)
+ */
+import { getDirectorIds, isDirector } from "../config/directors";
+import { isEnabled } from "../config/flags";
+import { subcommandOf } from "../commands/options";
+import { ephemeral, json } from "../discord/respond";
+import { editOriginalResponse, resolveChannelId } from "../discord/rest";
+import {
+  InteractionResponseType,
+  MessageFlags,
+  type Interaction,
+  type MessagePayload,
+} from "../discord/types";
+import type { Env } from "../env";
+import {
+  checkNewDance,
+  parseDanceCustomId,
+  previewPayload,
+  signupViewPayload,
+  zelleModal,
+  ZELLE_UPLOAD_ID,
+  type DanceAction,
+} from "./dance";
+import {
+  discardDraft,
+  getDance,
+  getDanceSettings,
+  markDates,
+  markPaid,
+  publishDance,
+  receive,
+  refreshDance,
+  saveDanceSettings,
+  saveDraft,
+  setupChecklist,
+  signUp,
+} from "./danceFlow";
+
+const OFF = "The dance tools are switched off.";
+
+function caller(interaction: Interaction): { id: string; name: string } | null {
+  const user = interaction.member?.user ?? interaction.user;
+  if (!user) return null;
+  return { id: user.id, name: interaction.member?.nick || user.global_name || user.username || user.id };
+}
+
+function deferred(): Response {
+  return json({
+    type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+    data: { flags: MessageFlags.EPHEMERAL },
+  });
+}
+
+/**
+ * A payload for editing a message in place: Discord won't change whether a
+ * message is ephemeral after it's sent, so that flag is left off an edit.
+ */
+function asEdit(payload: MessagePayload): MessagePayload {
+  const { flags, ...rest } = payload;
+  const kept = (flags ?? 0) & ~MessageFlags.EPHEMERAL;
+  return kept ? { ...rest, flags: kept } : rest;
+}
+
+function errorText(err: unknown): string {
+  return `That didn't go through: ${err instanceof Error ? err.message : String(err)}`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* /dance                                                                      */
+/* -------------------------------------------------------------------------- */
+
+export async function handleDanceCommand(
+  env: Env,
+  interaction: Interaction,
+  ctx: ExecutionContext,
+): Promise<Response> {
+  const who = caller(interaction);
+  if (!who) return json(ephemeral("Couldn't tell who ran that."));
+  const sub = subcommandOf(interaction);
+  const directorIds = await getDirectorIds(env);
+  const director = isDirector(directorIds, who.id);
+
+  if (sub?.name === "setup") {
+    if (!director) return json(ephemeral("`/dance setup` is for directors."));
+    const o = sub.options;
+    const adIds = [o.get("artistic_director"), o.get("artistic_director_2")].filter((v): v is string => !!v);
+    const link = o.get("when2dance_link");
+    if (link && !/^https:\/\//.test(link)) return json(ephemeral("The when2dance link should start with https://."));
+    ctx.waitUntil(
+      (async () => {
+        let payload: MessagePayload;
+        try {
+          await saveDanceSettings(env, {
+            ...(o.has("test_mode") ? { test: o.get("test_mode") === "true" } : {}),
+            ...(o.get("dance_leader_role") ? { danceLeaderRoleId: o.get("dance_leader_role")! } : {}),
+            ...(o.get("trial_leader_role") ? { trialLeaderRoleId: o.get("trial_leader_role")! } : {}),
+            ...(adIds.length ? { adIds } : {}),
+            ...(link ? { when2danceUrl: link } : {}),
+          });
+          const lines = await setupChecklist(env, await isEnabled(env, "dances"));
+          payload = {
+            content: ["**Dance tools setup**", ...lines.map((l) => `${l.ok ? "✅" : "⚠️"} ${l.line}`)].join("\n"),
+            allowed_mentions: { parse: [] },
+          };
+        } catch (err) {
+          payload = { content: errorText(err) };
+        }
+        await editOriginalResponse(env, interaction.application_id, interaction.token, payload);
+      })(),
+    );
+    return deferred();
+  }
+
+  if (sub?.name === "new") {
+    if (!(await isEnabled(env, "dances"))) return json(ephemeral(OFF));
+    const settings = await getDanceSettings(env);
+    const roles = interaction.member?.roles ?? [];
+    const leader = !!settings.danceLeaderRoleId && roles.includes(settings.danceLeaderRoleId);
+    const trialLeader = !!settings.trialLeaderRoleId && roles.includes(settings.trialLeaderRoleId);
+    if (!director && !leader && !trialLeader) {
+      return json(ephemeral("`/dance new` is for Dance Leaders, Trial Leaders and directors."));
+    }
+    let allowed: string;
+    try {
+      allowed = await resolveChannelId(env, env.GUILD_DANCE_ID, env.CH_DANCE_LEADER_BOT);
+    } catch (err) {
+      return json(ephemeral(`Couldn't find #${env.CH_DANCE_LEADER_BOT}: ${err instanceof Error ? err.message : String(err)}`));
+    }
+    if (interaction.channel_id !== allowed) return json(ephemeral(`Use this in #${env.CH_DANCE_LEADER_BOT}.`));
+
+    const o = sub.options;
+    const input = {
+      name: o.get("name") ?? "",
+      ...(o.get("artist") ? { artist: o.get("artist")!.trim() } : {}),
+      subunit: o.get("subunit") ?? "",
+      dumpUrl: o.get("dump_link") ?? "",
+      deadline: o.get("deadline") ?? "",
+      starts: o.get("starts") ?? "",
+      ends: o.get("ends") ?? "",
+      castSize: Number(o.get("paying_dancers")),
+      deposit: Number(o.get("deposit")),
+      coLeaderIds: [...new Set([o.get("co_leader"), o.get("co_leader_2")].filter((v): v is string => !!v))],
+      ...(o.get("supporting_leader") ? { supportingLeaderId: o.get("supporting_leader")! } : {}),
+    };
+    const trial = trialLeader && !leader && !director;
+    const check = checkNewDance(input, { trial, test: settings.test, leaderId: who.id });
+    if (!check.ok) return json(ephemeral(check.reason));
+
+    const draft = await saveDraft(env, {
+      name: check.name,
+      ...(input.artist ? { artist: input.artist } : {}),
+      subunit: input.subunit,
+      test: settings.test,
+      dumpUrl: input.dumpUrl.trim(),
+      leaderId: who.id,
+      coLeaderIds: input.coLeaderIds,
+      ...(input.supportingLeaderId ? { supportingLeaderId: input.supportingLeaderId } : {}),
+      trial,
+      deadline: check.deadline,
+      startsOn: check.startsOn,
+      endsOn: check.endsOn,
+      castSize: input.castSize,
+      deposit: input.deposit,
+    });
+    return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: previewPayload(draft) });
+  }
+
+  return json(ephemeral("Unknown /dance subcommand."));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Buttons and forms                                                           */
+/* -------------------------------------------------------------------------- */
+
+/** Handles a `dance|…` button or form, or returns null if it isn't one. */
+export function routeDanceInteraction(
+  env: Env,
+  interaction: Interaction,
+  ctx: ExecutionContext,
+): Promise<Response> | null {
+  const parsed = parseDanceCustomId(interaction.data?.custom_id ?? "");
+  if (!parsed) return null;
+  return handle(env, interaction, ctx, parsed.action, parsed.danceId, parsed.userId);
+}
+
+async function handle(
+  env: Env,
+  interaction: Interaction,
+  ctx: ExecutionContext,
+  action: DanceAction,
+  danceId: string,
+  targetUserId?: string,
+): Promise<Response> {
+  if (!(await isEnabled(env, "dances"))) return json(ephemeral(OFF));
+  const who = caller(interaction);
+  if (!who) return json(ephemeral("Couldn't tell who pressed that."));
+  const dance = await getDance(env, danceId);
+  if (!dance) {
+    return json(ephemeral(action === "post" ? "This preview has expired. Run `/dance new` again." : "Couldn't find that dance."));
+  }
+
+  // Leader: publish or throw away the draft.
+  if (action === "post" || action === "discard") {
+    const directorIds = await getDirectorIds(env);
+    if (who.id !== dance.leaderId && !isDirector(directorIds, who.id)) {
+      return json(ephemeral("Only the leader who started this can post it."));
+    }
+    if (dance.stage !== "draft") return json(ephemeral("This dance has already been posted."));
+    if (action === "discard") {
+      await discardDraft(env, dance);
+      return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: { content: "Discarded. Nothing was posted.", components: [] } });
+    }
+    // Take the buttons away first, so a second press can't post twice.
+    ctx.waitUntil(
+      (async () => {
+        let content: string;
+        try {
+          const { dance: posted, problems } = await publishDance(env, dance);
+          content = [
+            `Posted **${posted.name}**!${posted.threadId ? ` Your private thread is <#${posted.threadId}>.` : ""}${
+              posted.signupPost ? ` Sign-ups are open in <#${posted.signupPost.channelId}>.` : ""
+            }`,
+            ...problems.map((p) => `⚠️ ${p}`),
+          ].join("\n");
+        } catch (err) {
+          content = errorText(err);
+        }
+        await editOriginalResponse(env, interaction.application_id, interaction.token, {
+          content,
+          components: [],
+          allowed_mentions: { parse: [] },
+        });
+      })(),
+    );
+    return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: { content: "Posting…", components: [] } });
+  }
+
+  if (dance.stage === "draft") return json(ephemeral("This dance hasn't been posted yet."));
+  const settings = await getDanceSettings(env);
+  const viewOpts = { now: new Date(), ...(settings.when2danceUrl ? { when2danceUrl: settings.when2danceUrl } : {}) };
+
+  // Dancer: open their view. A new message, only for them.
+  if (action === "signup") {
+    const { view, created } = await signUp(env, dance, who);
+    if (created) ctx.waitUntil(refreshDance(env, dance, { signup: view.signup }));
+    return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: signupViewPayload(dance, view, viewOpts) });
+  }
+
+  // Dancer: tick when2dance. Updates their view in place.
+  if (action === "dates") {
+    const view = await markDates(env, dance, who);
+    ctx.waitUntil(refreshDance(env, dance, { signup: view.signup }));
+    return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: asEdit(signupViewPayload(dance, view, viewOpts)) });
+  }
+
+  if (action === "zelle") return json(zelleModal(dance));
+
+  if (action === "venmo" || action === "zelle-save") {
+    let screenshot: { url: string; filename: string } | undefined;
+    if (action === "zelle-save") {
+      const ids = (interaction.data?.components ?? []).flatMap((c) =>
+        c.component?.custom_id === ZELLE_UPLOAD_ID ? (c.component.values ?? []) : [],
+      );
+      const file = ids.length ? interaction.data?.resolved?.attachments?.[ids[0]!] : undefined;
+      if (!file) return json(ephemeral("The screenshot didn't come through. Press Paid by Zelle and try again."));
+      screenshot = { url: file.url, filename: file.filename || "zelle.png" };
+    }
+    ctx.waitUntil(
+      (async () => {
+        let payload: MessagePayload;
+        try {
+          const view = await markPaid(env, dance, who, action === "venmo" ? "venmo" : "zelle", screenshot);
+          await refreshDance(env, dance, { signup: view.signup });
+          payload = asEdit(signupViewPayload(dance, view, viewOpts));
+        } catch (err) {
+          payload = { content: errorText(err), components: [] };
+        }
+        await editOriginalResponse(env, interaction.application_id, interaction.token, payload);
+      })(),
+    );
+    return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+  }
+
+  // Director: the money arrived. Updates the #member-deposits message.
+  if (action === "recv") {
+    if (!targetUserId) return json(ephemeral("That button is missing who paid."));
+    const directorIds = await getDirectorIds(env);
+    if (!isDirector(directorIds, who.id)) return json(ephemeral("Only directors can confirm deposits."));
+    ctx.waitUntil(
+      (async () => {
+        try {
+          const res = await receive(env, dance, targetUserId, who.id);
+          if (!res.ok) return;
+          await editOriginalResponse(env, interaction.application_id, interaction.token, res.message);
+          await refreshDance(env, dance, {
+            receipt: res.receipt,
+            ...(res.signup ? { signup: res.signup } : {}),
+          });
+        } catch (err) {
+          console.error("dance receive failed", dance.id, targetUserId, err);
+        }
+      })(),
+    );
+    return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+  }
+
+  return json(ephemeral("Unknown dance button."));
+}
+

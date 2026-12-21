@@ -20,6 +20,7 @@ export const ApplicationCommandOptionType = {
   INTEGER: 4,
   BOOLEAN: 5,
   USER: 6,
+  ROLE: 8,
   NUMBER: 10,
 } as const;
 
@@ -855,8 +856,74 @@ export const DIAMONDS_COMMAND = {
   ],
 } as const;
 
+/**
+ * Dance leader tools (build step 1). Hidden from members by default: a server
+ * admin allows Directors, Dance Leaders and Trial Leaders under Server
+ * Settings → Integrations, and the handler checks the roles again.
+ */
+export const DANCE_COMMAND = {
+  name: "dance",
+  description: "Dance leader tools",
+  default_member_permissions: "0",
+  dm_permission: false,
+  options: [
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND,
+      name: "new",
+      description: "Start a dance: you'll see a preview before anything is posted",
+      options: [
+        { type: ApplicationCommandOptionType.STRING, name: "name", description: "The dance, e.g. Genie", required: true, max_length: 60 },
+        {
+          type: ApplicationCommandOptionType.STRING,
+          name: "subunit",
+          description: "Which subunit",
+          required: true,
+          choices: ["Hearts", "Spades", "Diamonds", "Clubs", "Mixed"].map((v) => ({ name: v, value: v })),
+        },
+        { type: ApplicationCommandOptionType.STRING, name: "dump_link", description: "Link to the dance dump post (Copy Message Link)", required: true },
+        { type: ApplicationCommandOptionType.STRING, name: "deadline", description: "Sign-up deadline, e.g. Jan 9", required: true },
+        { type: ApplicationCommandOptionType.STRING, name: "starts", description: "First rehearsal date (projected), e.g. Jan 10", required: true },
+        { type: ApplicationCommandOptionType.STRING, name: "ends", description: "Last rehearsal or filming date (projected), e.g. Feb 22", required: true },
+        {
+          type: ApplicationCommandOptionType.INTEGER,
+          name: "paying_dancers",
+          description: "How many dancers split the studio costs (backups and helpers usually don't pay)",
+          required: true,
+          min_value: 1,
+          max_value: 40,
+        },
+        {
+          type: ApplicationCommandOptionType.INTEGER,
+          name: "deposit",
+          description: "Deposit per dancer, $1 to $35, or 0 for no deposit (free studios only)",
+          required: true,
+          min_value: 0,
+          max_value: 35,
+        },
+        { type: ApplicationCommandOptionType.STRING, name: "artist", description: "The artist, e.g. SNSD", required: false, max_length: 40 },
+        { type: ApplicationCommandOptionType.USER, name: "co_leader", description: "A co-leader", required: false },
+        { type: ApplicationCommandOptionType.USER, name: "co_leader_2", description: "A second co-leader", required: false },
+        { type: ApplicationCommandOptionType.USER, name: "supporting_leader", description: "Supporting leader (needed for trial leaders)", required: false },
+      ],
+    },
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND,
+      name: "setup",
+      description: "Directors: check what the dance tools need, and set it",
+      options: [
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "test_mode", description: "On: new dances are test dances and sign-ups go to the test channel", required: false },
+        { type: ApplicationCommandOptionType.ROLE, name: "dance_leader_role", description: "The Dance Leader role", required: false },
+        { type: ApplicationCommandOptionType.ROLE, name: "trial_leader_role", description: "The Trial Leader role", required: false },
+        { type: ApplicationCommandOptionType.USER, name: "artistic_director", description: "The Artistic Director, added to every leader thread", required: false },
+        { type: ApplicationCommandOptionType.USER, name: "artistic_director_2", description: "A second Artistic Director, if there are two", required: false },
+        { type: ApplicationCommandOptionType.STRING, name: "when2dance_link", description: "Link to the when2dance sheet", required: false },
+      ],
+    },
+  ],
+};
+
 /** The dance guild: rank 12's auditions, rank 7's cycles, and Diamonds. */
-export const DANCE_GUILD_COMMANDS = [CLUBS_COMMAND, COACH_COMMAND, CYCLE_COMMAND, DIAMONDS_COMMAND];
+export const DANCE_GUILD_COMMANDS = [CLUBS_COMMAND, COACH_COMMAND, CYCLE_COMMAND, DIAMONDS_COMMAND, DANCE_COMMAND];
 
 /**
  * Registered in the community guild. Everything built so far — applications,

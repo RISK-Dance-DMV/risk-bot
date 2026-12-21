@@ -68,6 +68,7 @@ import {
   runSessionReminders,
 } from "./cycles/cycleFlow";
 import { handleCycleCommand, routeCycleInteraction } from "./cycles/cycleHandlers";
+import { handleDanceCommand, routeDanceInteraction } from "./dances/danceHandlers";
 import { runAttendanceTick } from "./cycles/attendanceFlow";
 import { runCloseoutCheck } from "./cycles/closeoutFlow";
 import {
@@ -225,6 +226,8 @@ async function handleCommand(
   if (traineeCommand === "clubs") return handleClubsCommand(env, interaction, ctx);
   if (traineeCommand === "coach") return handleCoachCommand(env, interaction, ctx);
   if (name === "cycle") return handleCycleCommand(env, interaction, ctx);
+  // Dance leader tools gate themselves: leaders by role, setup by director.
+  if (name === "dance") return handleDanceCommand(env, interaction, ctx);
   // Diamonds does its own gating too, and for a third set of reasons: the
   // channel is #diamonds-bot, five of the subcommands are for the people
   // auditioning, and the other five are directors only.
@@ -637,6 +640,9 @@ async function handleInteraction(
     const cycle = routeCycleInteraction(env, interaction, ctx);
     if (cycle) return cycle;
 
+    const dance = routeDanceInteraction(env, interaction, ctx);
+    if (dance) return dance;
+
     const graduation = routeGraduationInteraction(env, interaction, ctx);
     if (graduation) return graduation;
 
@@ -681,6 +687,9 @@ async function handleInteraction(
 
     const cycle = routeCycleInteraction(env, interaction, ctx);
     if (cycle) return cycle;
+
+    const dance = routeDanceInteraction(env, interaction, ctx);
+    if (dance) return dance;
 
     const graduation = routeGraduationInteraction(env, interaction, ctx);
     if (graduation) return graduation;

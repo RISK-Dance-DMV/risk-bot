@@ -18,6 +18,10 @@ CH_DIAMONDS_BOT = "diamonds-bot"
 # Everything trainees read about a cycle: the availability poll, the schedule,
 # session reminders and the auditions-open announcement.
 CH_CLUB_ANNOUNCEMENTS = "clubs-announcements"
+CH_DANCE_LEADER_BOT = "dance-leader-bot"
+CH_MEMBER_DEPOSITS = "member-deposits"
+CH_DANCE_COORDINATION = "dance-coordination"
+CH_DANCE_COORDINATION_TEST = "test-dance-coordination"
 
 # The channel (by ID) where each cycle gets a thread confirming session places.
 CH_SESSION_PLACES_ID = "1460102100263375010"
