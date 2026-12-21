@@ -911,6 +911,7 @@ export const DANCE_COMMAND = {
       name: "setup",
       description: "Directors: check what the dance tools need, and set it",
       options: [
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "switched_on", description: "Turn the dance tools on or off for everyone (directors can always run setup)", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "test_mode", description: "On: new dances are test dances and sign-ups go to the test channel", required: false },
         { type: ApplicationCommandOptionType.ROLE, name: "dance_leader_role", description: "The Dance Leader role", required: false },
         { type: ApplicationCommandOptionType.ROLE, name: "trial_leader_role", description: "The Trial Leader role", required: false },

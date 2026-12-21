@@ -43,8 +43,9 @@ async function discordFetch(
  * Channel names live in config; IDs never do (design doc s2). Resolved lazily and
  * cached in KV, with `fresh` forcing a re-resolve after a 404.
  *
- * Matching ignores leading and trailing emoji and separators, so decorating a
- * channel in Discord doesn't quietly break delivery - see channelName.ts.
+ * Matching ignores leading and trailing emoji and separators, and as a last
+ * resort decoration in the middle too, so decorating a channel in Discord
+ * doesn't quietly break delivery - see channelName.ts.
  */
 export async function resolveChannelId(
   env: Env,
@@ -61,7 +62,12 @@ export async function resolveChannelId(
   const res = await discordFetch(env, `/guilds/${guildId}/channels`);
   if (!res.ok) throw new DiscordError(res.status, await res.text());
 
-  const match = matchChannel((await res.json()) as ChannelLike[], name);
+  // Only channels a message can be posted in (text and announcement), so a
+  // voice channel or category with the same words is never picked.
+  const postable = ((await res.json()) as (ChannelLike & { type?: number })[]).filter(
+    (c) => c.type === undefined || c.type === 0 || c.type === 5,
+  );
+  const match = matchChannel(postable, name);
   if (!match.ok) throw new Error(`${match.reason} in guild ${guildId}`);
 
   await env.KV.put(cacheKey, match.id, { expirationTtl: CHANNEL_CACHE_TTL });

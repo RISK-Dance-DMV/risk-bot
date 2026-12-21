@@ -105,7 +105,16 @@ export async function handleDanceCommand(
             ...(adIds.length ? { adIds } : {}),
             ...(link ? { when2danceUrl: link } : {}),
           });
-          const lines = await setupChecklist(env, await isEnabled(env, "dances"));
+          // The same switch as `config:features.dances` in Cloudflare, so a
+          // director can flip it from Discord. Saved last, so a failed save
+          // above leaves it as it was.
+          if (o.has("switched_on")) {
+            await env.KV.put("config:features.dances", o.get("switched_on") === "true" ? "true" : "false");
+          }
+          // Read straight back from what was just written: the flag read is
+          // cached for a minute.
+          const flagOn = o.has("switched_on") ? o.get("switched_on") === "true" : await isEnabled(env, "dances");
+          const lines = await setupChecklist(env, flagOn);
           payload = {
             content: ["**Dance tools setup**", ...lines.map((l) => `${l.ok ? "✅" : "⚠️"} ${l.line}`)].join("\n"),
             allowed_mentions: { parse: [] },
