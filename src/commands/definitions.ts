@@ -888,6 +888,14 @@ export const DANCE_COMMAND = {
         { type: ApplicationCommandOptionType.USER, name: "co_leader_2", description: "A second co-leader", required: false },
         { type: ApplicationCommandOptionType.USER, name: "supporting_leader", description: "Supporting leader (needed for trial leaders)", required: false },
         { type: ApplicationCommandOptionType.STRING, name: "dump_link", description: "Link to the dance dump post, to tag everyone who reacted", required: false },
+        {
+          type: ApplicationCommandOptionType.INTEGER,
+          name: "paying_dancers",
+          description: "How many dancers split studio costs (the lineup's spots, and how far the deposit goes)",
+          required: false,
+          min_value: 1,
+          max_value: 40,
+        },
       ],
     },
     {

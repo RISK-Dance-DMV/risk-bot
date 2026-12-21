@@ -149,6 +149,7 @@ export async function handleDanceCommand(
     const input = {
       name: o.get("name") ?? "",
       ...(o.get("dump_link") ? { dumpUrl: o.get("dump_link")!.trim() } : {}),
+      ...(o.has("paying_dancers") ? { castSize: Number(o.get("paying_dancers")) } : {}),
       deadline: o.get("deadline") ?? "",
       starts: o.get("starts") ?? "",
       ends: o.get("ends") ?? "",
@@ -164,6 +165,7 @@ export async function handleDanceCommand(
       name: check.name,
       test: settings.test,
       ...(input.dumpUrl ? { dumpUrl: input.dumpUrl } : {}),
+      ...(input.castSize !== undefined ? { castSize: input.castSize } : {}),
       leaderId: who.id,
       coLeaderIds: input.coLeaderIds,
       ...(input.supportingLeaderId ? { supportingLeaderId: input.supportingLeaderId } : {}),

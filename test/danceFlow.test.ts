@@ -132,6 +132,7 @@ const NEW = [
   { name: "starts", type: 3, value: "2099-01-10" },
   { name: "ends", type: 3, value: "2099-02-22" },
   { name: "deposit", type: 4, value: 25 },
+  { name: "paying_dancers", type: 4, value: 8 },
 ];
 
 async function setUp(env: Env, test = true) {

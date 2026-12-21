@@ -25,6 +25,7 @@ export const ZELLE_HANDLE = "571-271-2663";
 
 /** The deposit a leader may ask for, per dancer, in dollars. 0 is "no deposit". */
 export const DEPOSIT_MAX = 35;
+export const CAST_MAX = 40;
 
 export interface DanceRecord {
   id: string;
@@ -46,7 +47,10 @@ export interface DanceRecord {
   deadline: string;
   startsOn: string;
   endsOn: string;
-  /** Older records only: how many dancers split the studio costs. */
+  /**
+   * How many dancers split the studio costs, if the leader said: the lineup's
+   * spots (step 2) and the deposit range in the preview.
+   */
   castSize?: number;
   /** Dollars per dancer; 0 means free studios only. */
   deposit: number;
@@ -98,6 +102,8 @@ export interface NewDanceInput {
   deadline: string;
   starts: string;
   ends: string;
+  /** How many dancers split studio costs, if the leader said. */
+  castSize?: number;
   deposit: number;
   coLeaderIds: string[];
   supportingLeaderId?: string;
@@ -148,6 +154,9 @@ export function checkNewDance(
   }
   if (input.supportingLeaderId === opts.leaderId || input.coLeaderIds.includes(opts.leaderId)) {
     return { ok: false, reason: "You're already the leader, so leave yourself out of the co-leaders." };
+  }
+  if (input.castSize !== undefined && (!Number.isInteger(input.castSize) || input.castSize < 1 || input.castSize > CAST_MAX)) {
+    return { ok: false, reason: `How many dancers split costs should be 1 to ${CAST_MAX}.` };
   }
   if (!Number.isInteger(input.deposit) || input.deposit < 0 || input.deposit > DEPOSIT_MAX) {
     return {
@@ -209,7 +218,7 @@ function practiceRange(low: number, high: number): string {
 export function depositLine(dance: Pick<DanceRecord, "deposit" | "castSize">): string {
   if (dance.deposit === 0) return "No deposit (free studios only).";
   if (!dance.castSize) {
-    // /dance new doesn't ask how many will pay, so show the usual sizes.
+    // The leader didn't say how many will pay, so show the usual sizes.
     const rough = [6, 8, 10].map((n) => {
       const { low, high } = practicesCovered(dance.deposit, n);
       return `${n} dancers: $${dance.deposit * n}, ${practiceRange(low, high)}`;

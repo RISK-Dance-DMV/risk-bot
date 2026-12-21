@@ -104,8 +104,10 @@ describe("/dance new checks", () => {
 });
 
 describe("only name, dates and deposit are required", () => {
-  it("works without a dump link", () => {
+  it("works without a dump link or paying dancers, and checks paying dancers when given", () => {
     expect(checkNewDance(input({ dumpUrl: undefined }), opts, TODAY).ok).toBe(true);
+    expect(checkNewDance(input({ castSize: 8 }), opts, TODAY).ok).toBe(true);
+    expect(checkNewDance(input({ castSize: 41 }), opts, TODAY).ok).toBe(false);
     expect(depositLine({ deposit: 25 })).toContain("8 dancers: $200, about 1 to 3 practices");
     expect(depositLine({ deposit: 25, castSize: 8 })).toContain("about 1 to 3 practices");
   });
