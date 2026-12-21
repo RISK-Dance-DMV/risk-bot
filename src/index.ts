@@ -73,6 +73,7 @@ import {
   handleDanceCommand,
   routeDanceInteraction,
 } from "./dances/danceHandlers";
+import { runDancesDaily } from "./dances/lineupFlow";
 import { runAttendanceTick } from "./cycles/attendanceFlow";
 import { runCloseoutCheck } from "./cycles/closeoutFlow";
 import {
@@ -874,6 +875,14 @@ export default {
           // rather than another counter on the sweep.
           ["piece review", () => runPieceReview(env)],
         ]);
+      }
+
+      case "/jobs/dances-daily": {
+        const denied = authorizeInbound(request, env);
+        if (denied) return denied;
+        // Dance leader tools step 2: the day-before-deadline reminder, the
+        // deadline tag and the AD nudge. Does nothing while dance_lineup is off.
+        return runJobs(env, [["dances", () => runDancesDaily(env)]]);
       }
 
       case "/jobs/drafts-sweep": {

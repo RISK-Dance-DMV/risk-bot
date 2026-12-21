@@ -23,7 +23,8 @@ export type Flag =
   | "quiet_pings"
   | "simulate_votes"
   | "diamonds"
-  | "dances";
+  | "dances"
+  | "dance_lineup";
 
 const DEFAULTS: Record<Flag, boolean> = {
   applications: false,
@@ -104,6 +105,12 @@ const DEFAULTS: Record<Flag, boolean> = {
    * refuses, so nothing new appears for leaders or dancers.
    */
   dances: false,
+  /**
+   * Dance tools build step 2: Pick dancers, Talk lineup over with the AD,
+   * Approve lineup and Create channel & post lineup on the panel, and the
+   * morning job (deadline reminder, deadline tag, AD nudge). Needs `dances`.
+   */
+  dance_lineup: false,
 };
 
 export async function isEnabled(env: Env, flag: Flag): Promise<boolean> {

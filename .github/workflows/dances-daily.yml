@@ -1,0 +1,34 @@
+# Dance leader tools, build step 2: the day-before-deadline reminder, the
+# deadline tag and the 24-hour AD nudge. Does nothing while dance_lineup is off.
+# Scheduled Actions run 5-30 minutes late; nothing here assumes a minute.
+name: dances-daily
+
+on:
+  schedule:
+    - cron: "40 13 * * *"
+  workflow_dispatch:
+
+jobs:
+  dances:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run dance jobs
+        env:
+          WORKER_URL: ${{ secrets.WORKER_URL }}
+          INBOUND_SECRET: ${{ secrets.INBOUND_SECRET }}
+        run: |
+          # GitHub starts this shell as `bash -e`, so a failing curl would exit
+          # before the echo. Clearing -e is what makes the error message reachable.
+          set +e -uo pipefail
+
+          # --fail-with-body so a failure prints the Worker's explanation rather
+          # than a bare exit code.
+          body=$(curl -sS --fail-with-body -X POST \
+            -H "X-RISK-Secret: ${INBOUND_SECRET}" \
+            -H "Content-Type: application/json" \
+            -d '{}' \
+            "${WORKER_URL%/}/jobs/dances-daily")
+          status=$?
+
+          echo "$body"
+          exit $status

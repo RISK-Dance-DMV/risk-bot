@@ -913,6 +913,7 @@ export const DANCE_COMMAND = {
         { type: ApplicationCommandOptionType.USER, name: "artistic_director", description: "The Artistic Director, added to every leader thread", required: false },
         { type: ApplicationCommandOptionType.USER, name: "artistic_director_2", description: "A second Artistic Director, if there are two", required: false },
         { type: ApplicationCommandOptionType.STRING, name: "when2dance_link", description: "Link to the when2dance sheet", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "lineup_switched_on", description: "Turn picking the lineup with the AD on or off (build step 2)", required: false },
       ],
     },
   ],

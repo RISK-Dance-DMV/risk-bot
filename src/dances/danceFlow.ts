@@ -17,6 +17,7 @@
  * write a second to a key, so writes retry once after a pause.
  */
 import { getDirectorIds } from "../config/directors";
+import { isEnabled } from "../config/flags";
 import { matchChannel } from "../discord/channelName";
 import {
   addThreadMember,
@@ -47,7 +48,9 @@ import {
   type ReceiptRecord,
   type SignupRecord,
   type SignupView,
+  type LineupView,
 } from "./dance";
+import type { DanceJobMarks, LineupRecord } from "./lineup";
 
 /* -------------------------------------------------------------------------- */
 /* Settings                                                                    */
@@ -226,6 +229,44 @@ const signupPrefix = (id: string) => `dance-signup:${id}:`;
 const datesKey = (id: string, user: string) => `dance-dates:${id}:${user}`;
 const paidKey = (id: string, user: string) => `dance-paid:${id}:${user}`;
 const receiptPrefix = (id: string) => `dance-receipt:${id}:`;
+const lineupKey = (id: string) => `dance-lineup:${id}`;
+const jobMarksKey = (id: string) => `dance-jobs:${id}`;
+
+export async function getLineup(env: Env, danceId: string): Promise<LineupRecord | null> {
+  return (await env.KV.get(lineupKey(danceId), "json")) as LineupRecord | null;
+}
+
+export async function putLineup(env: Env, lineup: LineupRecord): Promise<void> {
+  await put(env, lineupKey(lineup.danceId), JSON.stringify(lineup));
+}
+
+export async function getJobMarks(env: Env, danceId: string): Promise<DanceJobMarks> {
+  return ((await env.KV.get(jobMarksKey(danceId), "json")) as DanceJobMarks | null) ?? {};
+}
+
+export async function putJobMarks(env: Env, danceId: string, marks: DanceJobMarks): Promise<void> {
+  await put(env, jobMarksKey(danceId), JSON.stringify(marks));
+}
+
+/** Every posted dance, for the morning job. */
+export async function listDances(env: Env): Promise<DanceRecord[]> {
+  const out: DanceRecord[] = [];
+  for (const key of await listKeys(env, "dance:")) {
+    const d = (await env.KV.get(key, "json")) as DanceRecord | null;
+    if (d) out.push(d);
+  }
+  return out;
+}
+
+/**
+ * What the card and panel need from step 2, or undefined while it's off, so
+ * they look exactly as in step 1.
+ */
+export async function lineupView(env: Env, danceId: string, fresh?: LineupRecord | null): Promise<LineupView | undefined> {
+  if (!(await isEnabled(env, "dance_lineup"))) return undefined;
+  const [lineup, settings] = await Promise.all([fresh !== undefined ? fresh : getLineup(env, danceId), getDanceSettings(env)]);
+  return { lineup, adIds: settings.adIds };
+}
 
 /**
  * A KV write, tried again after a pause if it's refused: KV allows about one
@@ -357,7 +398,8 @@ export async function publishDance(
   // Everything is written once, at the end: KV refuses rapid writes to one key.
   const dance: DanceRecord = { ...draft, stage: "signups", postedAt: now.toISOString() };
 
-  const card = await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_DANCE_LEADER_BOT, cardPayload(dance, 0, now));
+  const lineup = (await isEnabled(env, "dance_lineup")) ? { lineup: null, adIds: settings.adIds } : undefined;
+  const card = await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_DANCE_LEADER_BOT, cardPayload(dance, 0, now, lineup));
   dance.card = { channelId: card.channelId, messageId: card.id };
 
   const members = [
@@ -378,7 +420,7 @@ export async function publishDance(
       }
     }
     try {
-      const panel = await postMessage(env, threadId, panelPayload(dance, [], now));
+      const panel = await postMessage(env, threadId, panelPayload(dance, [], now, lineup));
       dance.panel = { channelId: threadId, messageId: panel.id };
       try {
         await pinMessage(env, threadId, panel.id);
@@ -386,7 +428,7 @@ export async function publishDance(
         problems.push(`Couldn't pin the panel (${String(err)}). The bot may need Pin Messages.`);
       }
       await postMessage(env, threadId, threadWelcome(dance, members));
-      await editMessage(env, card.channelId, card.id, cardPayload(dance, 0, now));
+      await editMessage(env, card.channelId, card.id, cardPayload(dance, 0, now, lineup));
     } catch (err) {
       problems.push(`Couldn't post the panel in the thread (${String(err)}).`);
     }
@@ -541,13 +583,13 @@ export async function receive(
 export async function refreshDance(
   env: Env,
   dance: DanceRecord,
-  fresh: { signup?: SignupRecord; receipt?: ReceiptRecord } = {},
+  fresh: { signup?: SignupRecord; receipt?: ReceiptRecord; lineup?: LineupRecord } = {},
   now = new Date(),
 ): Promise<void> {
   try {
-    const views = await listSignups(env, dance.id, fresh);
-    if (dance.card) await editMessage(env, dance.card.channelId, dance.card.messageId, cardPayload(dance, views.length, now));
-    if (dance.panel) await editMessage(env, dance.panel.channelId, dance.panel.messageId, panelPayload(dance, views, now));
+    const [views, lineup] = await Promise.all([listSignups(env, dance.id, fresh), lineupView(env, dance.id, fresh.lineup)]);
+    if (dance.card) await editMessage(env, dance.card.channelId, dance.card.messageId, cardPayload(dance, views.length, now, lineup));
+    if (dance.panel) await editMessage(env, dance.panel.channelId, dance.panel.messageId, panelPayload(dance, views, now, lineup));
   } catch (err) {
     console.error("refreshDance failed", dance.id, err);
   }

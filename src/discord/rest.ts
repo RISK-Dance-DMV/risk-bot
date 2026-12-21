@@ -534,6 +534,45 @@ export async function reactors(
   return users.map((u) => (u.bot ? `bot:${u.id}` : u.id));
 }
 
+/**
+ * Who reacted with one emoji, one page of up to 100, with the names Discord
+ * shows for them (not server nicknames). Bots are flagged, not dropped, so
+ * paging still works.
+ */
+export async function reactionUsers(
+  env: Env,
+  channelId: string,
+  messageId: string,
+  emoji: string,
+  after?: string,
+): Promise<{ id: string; name: string; bot: boolean }[]> {
+  const res = await discordFetch(
+    env,
+    `/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent(emoji)}?limit=100${after ? `&after=${after}` : ""}`,
+  );
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
+  const users = (await res.json()) as { id: string; bot?: boolean; username?: string; global_name?: string | null }[];
+  return users.map((u) => ({ id: u.id, name: u.global_name || u.username || u.id, bot: !!u.bot }));
+}
+
+/**
+ * Creates a text channel under a category. With no permission overwrites
+ * given, Discord gives it the category's permissions.
+ */
+export async function createTextChannel(
+  env: Env,
+  guildId: string,
+  name: string,
+  parentId: string,
+): Promise<{ id: string; name: string }> {
+  const res = await discordFetch(env, `/guilds/${guildId}/channels`, {
+    method: "POST",
+    body: JSON.stringify({ name, type: 0, parent_id: parentId }),
+  });
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
+  return (await res.json()) as { id: string; name: string };
+}
+
 /** Every channel and category in a guild, by name and type. */
 export async function listGuildChannels(
   env: Env,
