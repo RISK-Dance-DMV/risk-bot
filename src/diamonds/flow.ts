@@ -2079,6 +2079,54 @@ async function judgesDiamonds(
 }
 
 /**
+/**
+ * The morning's review deadlines, as one message to the Diamond Directors.
+ * `days` is whole days since the submission (or registration, for a returning
+ * member's Round 0).
+ */
+export function reviewDeadlineMessage(
+  items: readonly { discordId: string; round: Round; days: number }[],
+  promiseDays: number,
+  runDays: number,
+): string {
+  const line = (one: { discordId: string; round: Round; days: number }) =>
+    `· <@${one.discordId}> — Round ${one.round}, **${one.days} days**`;
+  const sorted = [...items].sort((a, b) => b.days - a.days);
+  const late = sorted.filter((one) => one.days > promiseDays);
+  const today = sorted.filter((one) => one.days === promiseDays);
+  const tomorrow = sorted.filter((one) => one.days === promiseDays - 1);
+  const parts: string[] = [];
+  if (late.length) {
+    parts.push(`⏰ **Overdue — past the ${promiseDays} days we promise:**\n${late.map(line).join("\n")}`);
+  }
+  if (today.length) parts.push(`⏰ **Due today (${promiseDays}-day promise):**\n${today.map(line).join("\n")}`);
+  if (tomorrow.length) parts.push(`⏳ **Due tomorrow (${promiseDays}-day promise):**\n${tomorrow.map(line).join("\n")}`);
+  return (
+    parts.join("\n\n") +
+    `\nReview time counts toward their ${runDays} days. \`/diamonds roster\` has the rest.`
+  );
+}
+
+async function postReviewDeadlines(
+  env: Env,
+  items: readonly { discordId: string; round: Round; days: number }[],
+  policy: DiamondsPolicy,
+): Promise<void> {
+  const text = reviewDeadlineMessage(items, policy.reviewMaxDays, policy.runDays);
+  try {
+    await postToChannelByName(
+      env,
+      env.GUILD_COMMUNITY_ID,
+      env.CH_DIRECTORS_CONFIRMATION,
+      await mentionDiamondDirectors(env, text),
+    );
+  } catch (err) {
+    // The ping failed; the list still gets through, unpinged.
+    console.error("review deadline ping failed", err);
+    await alertDirectors(env, text);
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 /* The daily sweep                                                             */
 /* -------------------------------------------------------------------------- */
@@ -2258,7 +2306,9 @@ export async function runDiamondsSweep(
         const waited = since
           ? Math.floor((now.getTime() - new Date(since).getTime()) / (24 * 60 * 60 * 1000))
           : 0;
-        if (waited > policy.reviewMaxDays) {
+        // From the day before the promise runs out: day 4 is "due tomorrow",
+        // day 5 "due today", after that overdue.
+        if (waited >= policy.reviewMaxDays - 1) {
           overdue.push({ discordId: current.discordId, round: owed, days: waited });
         }
       }
@@ -2527,24 +2577,14 @@ export async function runDiamondsSweep(
     if (!auditionFinished(current)) await refreshCurrentCard(env, current, policy);
   }
 
-  // One message to the two of them, every morning there is anything late.
+  // One message to the Diamond Directors, every morning there is anything due
+  // or late, pinging them: due tomorrow (day 4), due today (day 5), and
+  // overdue after that.
   //
-  // No marker and no "once": unlike every dancer-facing message here, this one
-  // is about work that is still outstanding, so repeating it daily is the point
-  // and it stops the day the list empties. Sorted longest-waiting first, since
-  // that is the one that has to move.
+  // No marker and no "once": this is about work still outstanding, so it
+  // repeats daily while anything is late and stops the day the list empties.
   if (overdue.length > 0) {
-    const lines = overdue
-      .sort((a, b) => b.days - a.days)
-      .map((one) => `· <@${one.discordId}> — Round ${one.round}, **${one.days} days**`);
-    await alertDirectors(
-      env,
-      `⏰ **${overdue.length} waiting on us longer than the ` +
-        `${policy.reviewMaxDays} days we promise:**\n${lines.join("\n")}\n` +
-        `Review time counts toward their ${policy.runDays} days, so a slow ` +
-        `decision leaves them less time for the next round. ` +
-        `\`/diamonds roster\` has the rest.`,
-    );
+    await postReviewDeadlines(env, overdue, policy);
   }
 
   return {
