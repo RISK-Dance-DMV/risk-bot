@@ -93,6 +93,7 @@ vi.mock("../src/discord/rest", () => ({
   },
 }));
 
+import { documentReady } from "../src/diamonds/audition";
 import { sendForm } from "../src/auditions/sendForm";
 import {
   activeRound,
@@ -2526,8 +2527,9 @@ describe("the director's readout", () => {
     );
     const readout = rosterReadout(await allRecords(env), CTX, now);
     expect(readout.content).toMatch(/1 waiting on you/);
-    // Both halves, because both are missing and either one blocks it.
-    expect(readout.content).toMatch(/needs a pass\/fail \+ feedback written/);
+    // Feedback only: no call to make, just the writing.
+    expect(readout.content).toMatch(/needs feedback written/);
+    expect(readout.content).not.toMatch(/pass\/fail|ballots/);
   });
 
   /** Written already: now the only thing left is the call itself. */
@@ -2544,8 +2546,9 @@ describe("the director's readout", () => {
       ]),
     );
     const readout = rosterReadout(await allRecords(env), CTX, now);
-    expect(readout.content).toMatch(/needs a pass\/fail/);
-    expect(readout.content).not.toMatch(/feedback written/);
+    // Written: now it's their Round 1 piece.
+    expect(readout.content).toMatch(/needs their Round 1 piece/);
+    expect(readout.content).not.toMatch(/feedback written|pass\/fail/);
   });
 
   /**
@@ -2602,7 +2605,7 @@ describe("the director's readout", () => {
     );
     const readout = rosterReadout(await allRecords(env), CTX, now);
     const [ours, theirs] = readout.content!.split("with them");
-    expect(ours).toMatch(/<@1>[^\n]*needs a pass\/fail/);
+    expect(ours).toMatch(/<@1>[^\n]*needs feedback written/);
     // The newcomer owes a cover, not a decision, and sits on the other side.
     expect(theirs).toMatch(/<@2>[^\n]*no Round 0 cover yet/);
   });
@@ -2686,7 +2689,7 @@ describe("feedback, for either cohort", () => {
    */
   const ready = (over: Partial<DiamondsRecord> = {}) =>
     dancer({
-      cohort: "returning",
+      cohort: "new",
       rounds: { 0: bothPass(), 1: { assignedPiece: "https://piece" } },
       ...sealed,
       ...over,
@@ -2747,9 +2750,10 @@ describe("feedback, for either cohort", () => {
       Object.fromEntries([
         seed(
           dancer({
-            cohort: "returning",
+            cohort: "new",
             rounds: {
               0: {
+                submittedAt: "2026-11-16T00:00:00.000Z",
                 ballots: {
                   d1: { verdict: "fail", at: "x" },
                   d2: { verdict: "fail", at: "x" },
@@ -2824,7 +2828,7 @@ describe("feedback, for either cohort", () => {
   it("holds a document written before Round 0 was called", async () => {
     const { env } = envWith(
       Object.fromEntries([
-        seed(dancer({ cohort: "returning", rounds: { 1: { assignedPiece: "https://piece" } }, ...sealed })),
+        seed(dancer({ cohort: "new", rounds: { 0: { submittedAt: "2026-11-16T00:00:00.000Z" }, 1: { assignedPiece: "https://piece" } }, ...sealed })),
       ]),
     );
     const held = await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, OPEN);
@@ -2864,7 +2868,7 @@ describe("feedback, for either cohort", () => {
 
   /** A split holds it too, and says which way each of them went. */
   it("holds a document while the two of them disagree", async () => {
-    const { env } = envWith(Object.fromEntries([seed(dancer({ cohort: "returning" }))]));
+    const { env } = envWith(Object.fromEntries([seed(dancer({ cohort: "new", rounds: { 0: { submittedAt: "2026-11-16T00:00:00.000Z" } } }))]));
     await fileFeedback(env, "100", doc, "d1", TIMELINE, POLICY, OPEN);
     await fileFeedback(env, "100", doc, "d2", TIMELINE, POLICY, OPEN);
     await scoreRound(env, "100", "d1", { verdict: "pass" }, POLICY, OPEN);
@@ -3698,7 +3702,7 @@ describe("whose time the clock is counting", () => {
     await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2026-11-28T12:00:00Z"));
 
     const alert = alertDirectors.mock.calls.at(-1)![1];
-    expect(alert).toMatch(/1 waiting on a ballot/);
+    expect(alert).toMatch(/1 waiting on us/);
     expect(alert).toContain("<@1>");
     expect(alert).not.toContain("<@2>");
     // Names the stake, because the dancer's clock is still running.
@@ -3927,9 +3931,9 @@ describe("what a dancer's messages never contain", () => {
         Object.fromEntries([
           seed(
             dancer({
-              cohort: "returning",
+              cohort: "new",
               rounds: {
-                0: { ballots: { d1: { verdict, at: "x" }, d2: { verdict, at: "x" } } },
+                0: { submittedAt: "2026-11-16T00:00:00.000Z", ballots: { d1: { verdict, at: "x" }, d2: { verdict, at: "x" } } },
                 1: { assignedPiece: "https://piece" },
               },
               ...sealed,
@@ -5014,7 +5018,7 @@ describe("sending Round 0", () => {
   it("only sends what was read back", async () => {
     const { env } = envWith(
       Object.fromEntries([
-        seed(dancer({ cohort: "returning", rounds: { 0: { ballots: { d1: { verdict: "fail", at: "x" }, d2: { verdict: "fail", at: "x" } } } }, ...sealed })),
+        seed(dancer({ cohort: "new", rounds: { 0: { submittedAt: "2026-11-16T00:00:00.000Z", ballots: { d1: { verdict: "fail", at: "x" }, d2: { verdict: "fail", at: "x" } } } }, ...sealed })),
       ]),
     );
     const doc = { content: "Good season.", strengths: ["a", "b", "c"], growthAreas: ["d"] };
@@ -5037,7 +5041,7 @@ describe("sending Round 0", () => {
   it("can't be sent twice", async () => {
     const { env } = envWith(
       Object.fromEntries([
-        seed(dancer({ cohort: "returning", rounds: { 0: { ballots: { d1: { verdict: "fail", at: "x" }, d2: { verdict: "fail", at: "x" } } } }, ...sealed })),
+        seed(dancer({ cohort: "new", rounds: { 0: { submittedAt: "2026-11-16T00:00:00.000Z", ballots: { d1: { verdict: "fail", at: "x" }, d2: { verdict: "fail", at: "x" } } } }, ...sealed })),
       ]),
     );
     await fileFeedback(env, "100", { content: "x", strengths: ["a", "b", "c"], growthAreas: ["d"] }, "d1", TIMELINE, POLICY, OPEN);
@@ -5160,7 +5164,9 @@ describe("passing Round 1 anyway", () => {
 
 describe("wording review fixes", () => {
   it("thanks a returning Diamond for their season, not for sending something", () => {
-    expect(feedbackArrived("doc", 3, true).content).toMatch(/Thanks for this season\. \*\*You're through/);
+    // Feedback only for returning members: thanked, and no pass or fail wording.
+    expect(feedbackArrived("doc", 3, true).content).toMatch(/Thanks for this season\./);
+    expect(feedbackArrived("doc", 3, true).content).not.toMatch(/you're through|through to Round|\bpass|\bfail/i);
     expect(feedbackArrived("doc", 3).content).toMatch(/Thanks for sending this in\./);
     expect(feedbackRefused("doc", 3, { returning: true }).content).toMatch(/Thanks for this season\./);
   });
@@ -5189,10 +5195,11 @@ describe("Round 0, written by each director", () => {
   const own = (content: string) => ({ content, strengths: ["a", "b", "c"], growthAreas: ["arms"] });
   const decided = (verdicts: ["pass" | "fail", "pass" | "fail"], extra: Record<string, unknown> = {}) =>
     dancer({
-      cohort: "returning",
+      cohort: "new",
       reviewThreadId: "thread1",
       rounds: {
         0: {
+          submittedAt: "2026-11-16T00:00:00.000Z",
           ballots: {
             d1: { verdict: verdicts[0], at: "2026-11-18T00:00:00.000Z" },
             d2: { verdict: verdicts[1], at: "2026-11-18T00:00:00.000Z" },
@@ -5287,7 +5294,7 @@ describe("Review & send", () => {
   it("sends what was in the box, and resends exactly that", async () => {
     const { env } = envWith(
       Object.fromEntries([
-        seed(dancer({ cohort: "returning", rounds: { 0: { ballots: { d1: { verdict: "fail", at: "x" }, d2: { verdict: "fail", at: "x" } } } }, ...sealed })),
+        seed(dancer({ cohort: "new", rounds: { 0: { submittedAt: "2026-11-16T00:00:00.000Z", ballots: { d1: { verdict: "fail", at: "x" }, d2: { verdict: "fail", at: "x" } } } }, ...sealed })),
       ]),
     );
     await fileFeedback(env, "100", { content: "Mine.", strengths: ["a", "b", "c"], growthAreas: ["d"] }, "d1", TIMELINE, POLICY, OPEN);
@@ -5808,3 +5815,61 @@ describe("resetting a round", () => {
     expect(!n.ok && n.reason).toMatch(/nothing to reset/);
   });
 });
+
+describe("a returning Diamond's Round 0 is feedback only", () => {
+  const own = { content: "A strong season.", strengths: ["a", "b", "c"], growthAreas: ["arms"] };
+  const opts = { minScores: 2, weights: DEFAULT_WEIGHTS, bar: 7.5, floor: 6, commandChannel: "diamonds-bot", windowDays: 3 };
+  const back = (r0: Record<string, unknown> = {}, r1: Record<string, unknown> = {}) =>
+    dancer({ cohort: "returning", rounds: { 0: { reviewMessageId: "m0", reviewChannelId: "c", ...r0 }, 1: r1 } });
+  const render = (record: DiamondsRecord) => {
+    const card = reviewCard(record, 0, tally(roundOf(record, 0), 2), settleRound(record, 0, POLICY), { ...opts, now: new Date("2026-11-29T00:00:00Z") });
+    return { buttons: JSON.stringify(card.components), text: JSON.stringify(card.embeds) };
+  };
+
+  it("shows no Pass, Fail or Read feedback — just Your feedback, then the piece, then Review & send", () => {
+    const empty = render(back());
+    expect(empty.buttons).not.toMatch(/dia\|verdict|dia\|docs|dia\|final|dia\|piece\||Review & send/);
+    expect(empty.buttons).toContain("dia|doc|100");
+    expect(empty.text).toMatch(/feedback only, no pass or fail/);
+
+    const written = render(back({ docs: { d1: own } }));
+    expect(written.buttons).toContain("dia|piece|100");
+    expect(written.buttons).not.toMatch(/Review & send|dia\|docs/);
+
+    const ready = render(back({ docs: { d1: own } }, { assignedPiece: "https://p" }));
+    expect(ready.buttons).toContain("Review & send");
+    expect(ready.buttons).not.toContain("dia|piece|");
+  });
+
+  it("never tells a director or the dancer about a call", () => {
+    const written = back({ docs: { d1: own } });
+    const held = documentReady(written, 2);
+    expect(!held.ok && held.reason).toMatch(/Put Round 1 piece up/);
+    expect(!held.ok && held.reason).not.toMatch(/called it/);
+    expect(statusPanel(written, 0, CTX, OPEN).content).not.toMatch(/the call|passed/);
+    expect(render(written).text).not.toMatch(/ballots|Through to Round 1/);
+  });
+
+    it("refuses a pass or fail vote", async () => {
+    const { env } = envWith(Object.fromEntries([seed(back())]));
+    const r = await scoreRound(env, "100", "d1", { verdict: "fail" }, POLICY, OPEN);
+    expect(!r.ok && r.reason).toMatch(/feedback only/);
+  });
+
+  it("goes through even with Fail votes cast before this rule, with no pass or fail wording", async () => {
+    const old = back(
+      { ballots: { d1: { verdict: "fail", at: "x" }, d2: { verdict: "fail", at: "x" } }, docs: { d1: own } },
+      { assignedPiece: "https://piece" },
+    );
+    const { env } = envWith(Object.fromEntries([seed({ ...old, ...sealed })]));
+    sendDirectMessage.mockClear();
+    const sent = await sendResult(env, "100", DIRECTORS, CTX, POLICY, OPEN);
+    expect(sent.ok).toBe(true);
+    const dm = sendDirectMessage.mock.calls.at(-1)![2];
+    expect(dm.content).toMatch(/your feedback/);
+    expect(dm.content).not.toMatch(/not to take it through|you're through/i);
+    expect(JSON.stringify(dm.components)).toContain("dia|start|1");
+    expect(roundOf((await getRecord(env, "100"))!, 0).outcome).toBe("passed");
+  });
+});
+

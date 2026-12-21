@@ -77,6 +77,7 @@ import {
   roundZeroDocs,
   waitEndsAt,
   isPractice,
+  feedbackOnlyRoundZero,
   feedbackRevealed,
   feedbackReady,
   feedbackSentOut,
@@ -831,7 +832,7 @@ async function postReviewCard(
     ...(await mentionDiamondDirectors(
       env,
       round === 0 && record.cohort === "returning"
-        ? `<@${record.discordId}> is renewing — Round 0 to call.`
+        ? `<@${record.discordId}> is renewing — Round 0 feedback to write.`
         : `new Round ${round} submission from <@${record.discordId}>.`,
     )),
   };
@@ -2534,7 +2535,7 @@ export async function runDiamondsSweep(
       .map((one) => `· <@${one.discordId}> — Round ${one.round}, **${one.days} days**`);
     await alertDirectors(
       env,
-      `⏰ **${overdue.length} waiting on a ballot longer than the ` +
+      `⏰ **${overdue.length} waiting on us longer than the ` +
         `${policy.reviewMaxDays} days we promise:**\n${lines.join("\n")}\n` +
         `Review time counts toward their ${policy.runDays} days, so a slow ` +
         `decision leaves them less time for the next round. ` +
@@ -2720,6 +2721,14 @@ export async function scoreRound(
     };
   }
 
+  // A returning member's Round 0 has no call either: they always go through.
+  if (round === 0 && feedbackOnlyRoundZero(record)) {
+    return {
+      ok: false,
+      reason: "Returning Diamonds' Round 0 is feedback only — no pass or fail, they go through. Use *Your feedback* on the card.",
+    };
+  }
+
   // Practice Round 0 has no call: it's feedback only.
   if (round === 0 && isPractice(record, 0)) {
     return {
@@ -2795,6 +2804,9 @@ export async function setFinalCall(
   if (!record) return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
   if (roundToScore(record, policy.minScores) !== 0) {
     return { ok: false, reason: `<@${discordId}> has no Round 0 waiting on a decision.` };
+  }
+  if (feedbackOnlyRoundZero(record)) {
+    return { ok: false, reason: "Returning Diamonds' Round 0 has no call to make — they go through." };
   }
   const entry = roundOf(record, 0);
   const counted = tally(entry, policy.minScores);
@@ -3170,7 +3182,10 @@ export async function switchToReal(
       await postMessage(env, updated.reviewThreadId, {
         content:
           `🔁 <@${by}> switched <@${discordId}> from practice to a real audition. ` +
-          `Round 0 is now a normal call.\n> ${reason.trim()}`,
+          (updated.cohort === "returning"
+            ? `Round 0 is now their real feedback, with their Round 1 piece.`
+            : `Round 0 is now a normal call.`) +
+          `\n> ${reason.trim()}`,
         allowed_mentions: { parse: [] },
       });
     } catch (err) {

@@ -46,6 +46,7 @@ import {
   roundZeroVerdict,
   auditionFinished,
   isPractice,
+  feedbackOnlyRoundZero,
   type Cohort,
   type Scores,
   type DiamondsTimeline,
@@ -567,9 +568,13 @@ export async function handleDiamondsCommand(
                 max_length: 2000,
                 required: true,
                 value:
-                  "You're now down for a full Diamonds audition rather than practice — " +
-                  `we'll judge ${judgedOn} as your real Round 0, and you'll hear from us ` +
-                  "with your result. Any questions, just ask.",
+                  target!.cohort === "returning"
+                    ? "You're now down for a full Diamonds audition rather than practice. " +
+                      "Your Round 0 is our feedback on your season, and it arrives with " +
+                      "your Round 1 piece. Any questions, just ask."
+                    : "You're now down for a full Diamonds audition rather than practice — " +
+                      `we'll judge ${judgedOn} as your real Round 0, and you'll hear from us ` +
+                      "with your result. Any questions, just ask.",
               },
             ],
           },
@@ -1146,7 +1151,7 @@ async function handleDiamondsComponentInner(
     const record = await getRecord(env, dancer);
     if (!record) return json(ephemeral(`<@${dancer}> isn't registered.`));
     const policy = await getDiamondsPolicy(env);
-    if (!tally(roundOf(record, 0), policy.minScores).complete && !isPractice(record, 0)) {
+    if (!tally(roundOf(record, 0), policy.minScores).complete && !isPractice(record, 0) && !feedbackOnlyRoundZero(record)) {
       return json(ephemeral("Sealed until both of you have made your call, so neither of you writes to match the other."));
     }
     const docs = Object.entries(roundZeroDocs(record));
