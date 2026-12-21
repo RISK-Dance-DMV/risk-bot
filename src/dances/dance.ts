@@ -366,14 +366,14 @@ export const STAGE_EMOJI: Record<(typeof STAGES)[number], string> = {
 };
 
 /**
- * "✔ 📝 Sign-ups → **👉 👯 Lineup** → 📅 Scheduling …": stages before the
- * current one get a ✔, the current one is bold with 👉.
+ * "~~📝 Sign-ups~~ → **👉 👯 Lineup** → 📅 Scheduling …": stages before the
+ * current one are struck through, the current one is bold with 👉.
  */
 export function progressLine(current: (typeof STAGES)[number]): string {
   const at = STAGES.indexOf(current);
   return STAGES.map((s, i) => {
     const label = `${STAGE_EMOJI[s]} ${s}`;
-    if (i < at) return `~~${label}~~ ✔`;
+    if (i < at) return `~~${label}~~`;
     if (i === at) return `**👉 ${label}**`;
     return label;
   }).join("  →  ");
