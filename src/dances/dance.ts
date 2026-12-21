@@ -437,7 +437,7 @@ export function cardPayload(dance: DanceRecord, signedUp: number, now: Date, lin
   const channel = lineup?.lineup?.channel;
   const fromLineup =
     channel && lineup?.lock
-      ? castStage(dance, lineup.lock.cast, channel.id, lineup.adIds)
+      ? castStage(dance, lineup.lock.cast, channel.id, lineup.adIds, lineup.lock.bookingUrl)
       : lineup
         ? lineupStage(dance, lineup.lineup, lineup.adIds)
         : null;
@@ -518,8 +518,7 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
 export function threadWelcome(dance: DanceRecord, memberIds: string[]): MessagePayload {
   return {
     content: [
-      `This is the private thread for **${dance.name}**: ${memberIds.map((id) => `<@${id}>`).join(", ")}. Only the people here (and directors) can see it.`,
-      "The pinned panel at the top always shows who has signed up and what they still need to do.",
+      `Private thread for **${dance.name}** with ${memberIds.map((id) => `<@${id}>`).join(", ")} (directors can see it too). Everything to press is on the pinned panel above.`,
     ].join("\n"),
     allowed_mentions: pings(dance, memberIds),
   };

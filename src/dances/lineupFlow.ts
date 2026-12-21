@@ -15,6 +15,7 @@ import type { Env } from "../env";
 import { lockMorning } from "./lockFlow";
 import { danceCustomId, dayLabel, isReady, lineupCustomId, missing, parseMessageLink, type DanceRecord } from "./dance";
 import {
+  clearButtons,
   getDanceSettings,
   getJobMarks,
   getLineup,
@@ -22,6 +23,7 @@ import {
   listSignups,
   putJobMarks,
   refreshDance,
+  rememberButtons,
   updateLineup,
 } from "./danceFlow";
 import {
@@ -91,7 +93,8 @@ export async function savePicks(
   return next;
 }
 
-type Outcome = { ok: true; message: string } | { ok: false; reason: string };
+/** `notice`: the presser should still be told something went partly wrong. */
+type Outcome = { ok: true; message: string; notice?: boolean } | { ok: false; reason: string };
 
 /** Talk lineup over with the AD: posts the lineup in the thread, tagging the AD. */
 export async function talkToAd(env: Env, dance: DanceRecord, by: string, now = new Date()): Promise<Outcome> {
@@ -102,7 +105,8 @@ export async function talkToAd(env: Env, dance: DanceRecord, by: string, now = n
   if (!dance.threadId) return { ok: false, reason: "This dance has no private thread to talk in." };
   const settings = await getDanceSettings(env);
   for (const part of splitPayload(talkPayload(dance, lineup, settings.adIds, by, lineupCustomId(dance, "approve")))) {
-    await postMessage(env, dance.threadId, part);
+    const posted = await postMessage(env, dance.threadId, part);
+    if (part.components?.length) await rememberButtons(env, dance.id, { channelId: dance.threadId, messageId: posted.id, action: "approve" });
   }
   const next = await updateLineup(env, dance.id, (cur) => {
     const out: LineupRecord = { ...cur, sentToAdAt: now.toISOString() };
@@ -125,8 +129,14 @@ export async function approveLineup(env: Env, dance: DanceRecord, by: string, no
     return { ...cur, approved: { by, at: now.toISOString(), picked: [...cur.picked] } };
   });
   if (!next) return { ok: false, reason: refusal ?? "There's no lineup to approve yet." };
-  if (dance.threadId) await postMessage(env, dance.threadId, approvedPayload(dance, next, by, lineupCustomId(dance, "channel")));
-  await refreshDance(env, dance, { lineup: next }, now);
+  if (dance.threadId) {
+    const posted = await postMessage(env, dance.threadId, approvedPayload(dance, next, by, lineupCustomId(dance, "channel")));
+    await refreshDance(env, dance, { lineup: next }, now);
+    await clearButtons(env, dance.id, ["approve"]);
+    await rememberButtons(env, dance.id, { channelId: dance.threadId, messageId: posted.id, action: "channel" });
+  } else {
+    await refreshDance(env, dance, { lineup: next }, now);
+  }
   return { ok: true, message: `Approved the lineup (${next.picked.length}). The leader was tagged to create the channel.` };
 }
 
@@ -211,7 +221,8 @@ export async function createDanceChannel(env: Env, dance: DanceRecord, now = new
     problems.push(` The lineup couldn't be posted there (${err instanceof Error ? err.message : String(err)}); post it by hand.`);
   }
   await refreshDance(env, dance, { lineup: done }, now);
-  return { ok: true, message: `Made <#${channel.id}> in ${categoryName} and posted the lineup.${problems.join("")}` };
+  await clearButtons(env, dance.id, ["pick", "approve", "channel"]);
+  return { ok: true, message: `Made <#${channel.id}> in ${categoryName} and posted the lineup.${problems.join("")}`, notice: problems.length > 0 };
 }
 
 /** Redraws every open dance's card and panel, after step 2 is switched on or off. */
@@ -266,12 +277,14 @@ export async function runDancesDaily(env: Env, now = new Date()): Promise<Record
       }
       if (actions.includes("deadline") && dance.threadId) {
         const signedUp = (await listSignups(env, dance.id)).length;
-        await postMessage(env, dance.threadId, deadlineTagPayload(dance, signedUp, lineupCustomId(dance, "pick")));
+        const tag = await postMessage(env, dance.threadId, deadlineTagPayload(dance, signedUp, lineupCustomId(dance, "pick")));
+        await rememberButtons(env, dance.id, { channelId: dance.threadId, messageId: tag.id, action: "pick" });
         nextMarks.deadlineTaggedAt = now.toISOString();
         counts.deadlineTags++;
       }
       if (actions.includes("nudge") && lineup && dance.threadId) {
-        await postMessage(env, dance.threadId, nudgePayload(dance, lineup, settings.adIds, lineupCustomId(dance, "approve")));
+        const nudge = await postMessage(env, dance.threadId, nudgePayload(dance, lineup, settings.adIds, lineupCustomId(dance, "approve")));
+        await rememberButtons(env, dance.id, { channelId: dance.threadId, messageId: nudge.id, action: "approve" });
         await updateLineup(env, dance.id, (cur) => ({ ...cur, nudgedAt: now.toISOString() }));
         counts.nudges++;
       }

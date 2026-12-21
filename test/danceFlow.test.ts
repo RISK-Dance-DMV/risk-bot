@@ -89,7 +89,7 @@ vi.mock("../src/appsScript", () => apps);
 
 import { handleDanceAutocomplete, handleDanceCommand, routeDanceInteraction } from "../src/dances/danceHandlers";
 import { danceCustomId, ZELLE_UPLOAD_ID } from "../src/dances/dance";
-import { getDance, getLineup, listSignups } from "../src/dances/danceFlow";
+import { getDance, getLineup, listSignups, refreshDance } from "../src/dances/danceFlow";
 import { runDancesDaily } from "../src/dances/lineupFlow";
 import { bookingsMorning, runBookingsTick } from "../src/dances/bookingsFlow";
 import type { Env } from "../src/env";
@@ -543,9 +543,12 @@ describe("step 2: the lineup", () => {
     menus = lastPicker();
     expect(menus[0]!.components[0]!.options.every((o) => o.default)).toBe(true);
 
-    // Talk: posted in the thread, tagging the AD.
-    await routeDanceInteraction(env, press(danceCustomId("talk", id), member(LEADER)), ctx);
+    // Talk: posted in the thread, tagging the AD. The press itself says nothing privately.
+    const before = rest.originals.length;
+    const talkRes = await body((await routeDanceInteraction(env, press(danceCustomId("talk", id), member(LEADER)), ctx))!);
     await settle();
+    expect(talkRes.type).toBe(6);
+    expect(rest.originals.length).toBe(before);
     const talk = rest.posts.filter((p) => p.channel === "leader-thread").at(-1)!;
     // A test dance: a placeholder instead of tagging the AD, and no pings.
     expect(talk.payload.content).toContain(`**@Artistic Director** (not tagged on test dances): <@${LEADER}> would like to talk over`);
@@ -565,6 +568,9 @@ describe("step 2: the lineup", () => {
     await settle();
     const approved = rest.posts.filter((p) => p.channel === "leader-thread").at(-1)!;
     expect(approved.payload.content).toContain("was approved by <@111>");
+    // The Approve button comes off the talk message once it's approved.
+    const stripped = () => [...rest.edits.entries()].filter(([k, v]) => k.startsWith("leader-thread/") && JSON.stringify(v) === JSON.stringify({ components: [] })).length;
+    expect(stripped()).toBe(1);
 
     // Changing the picks after approval needs a new approval.
     const unpick = { ...press(menus[0]!.components[0]!.custom_id, member(AD), { values: ["200"] }), message: { components: menus } } as Interaction;
@@ -579,6 +585,8 @@ describe("step 2: the lineup", () => {
     await routeDanceInteraction(env, press(danceCustomId("channel", id), member(LEADER)), ctx);
     await settle();
     expect(rest.created).toEqual([{ name: "test-genie", parent: "4" }]);
+    // Every lineup button in the thread is gone once the channel exists.
+    expect(stripped()).toBe(3);
     const post = rest.posts.find((p) => p.channel === "new-test-genie")!;
     expect(post.payload.content).toContain("<@200>");
     expect(post.payload.content).not.toContain("<@301>");
@@ -790,6 +798,17 @@ describe("step 3: scheduling and lock", () => {
     expect(panel.content).toContain("**Final dancers (2)**: <@200>, <@201>");
     const ids = JSON.stringify(panel.components);
     for (const a of ["lock", "final", "add", "adjust", "cancel"]) expect(ids).toContain(`dance|${a}|`);
+    // No booking sheet link set: no link button.
+    expect(ids).not.toContain("Booking sheet");
+  });
+
+  it("with the booking sheet link set, the panel has a Booking sheet button and the card links it", async () => {
+    const { env, dance } = await scheduled();
+    env.store.set("config:dances.booking_url", "https://docs.google.com/spreadsheets/d/abc/edit");
+    await refreshDance(env, dance);
+    expect(JSON.stringify(panelOf(dance).components)).toContain('"url":"https://docs.google.com/spreadsheets/d/abc/edit"');
+    const card = rest.edits.get(`${dance.card!.channelId}/${dance.card!.messageId}`)! as { content?: string };
+    expect(card.content).toContain("[booking sheet](https://docs.google.com/spreadsheets/d/abc/edit)");
   });
 
   it("only leaders and directors can use it", async () => {

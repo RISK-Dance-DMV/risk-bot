@@ -133,6 +133,9 @@ const mention = (ids: string[]) => ids.map((id) => `<@${id}>`).join(", ");
 
 const btn = (label: string, custom_id: string, style: number) => ({ type: ComponentType.BUTTON, style, label, custom_id });
 const row = (...components: unknown[]) => ({ type: ComponentType.ACTION_ROW, components });
+/** A grey button that opens the booking sheet, when its link is set. */
+const sheetButton = (bookingUrl: string | null) =>
+  bookingUrl ? [{ type: ComponentType.BUTTON, style: ButtonStyle.LINK, label: "Booking sheet", emoji: { name: "📒" }, url: bookingUrl }] : [];
 
 /** Discord: 25 options in a dropdown. */
 export const FINAL_MAX = 25;
@@ -212,7 +215,7 @@ export function schedulingPanel(
       ].join("\n"),
       components: [
         finalMenu(cast, customId("final")),
-        row(btn("Add a dancer not on the list", customId("add"), ButtonStyle.SECONDARY), btn("Manually adjust payment", customId("adjust"), ButtonStyle.SECONDARY)),
+        row(btn("Add a dancer not on the list", customId("add"), ButtonStyle.SECONDARY), btn("Manually adjust payment", customId("adjust"), ButtonStyle.SECONDARY), ...sheetButton(bookingUrl)),
       ],
       allowed_mentions: { parse: [] },
     };
@@ -234,7 +237,7 @@ export function schedulingPanel(
       "• **Cancel dance**: if the dance isn't happening.",
     ].join("\n"),
     components: [
-      row(btn("Lock lineup & create dance role", customId("lock"), ButtonStyle.SUCCESS)),
+      row(btn("Lock lineup & create dance role", customId("lock"), ButtonStyle.SUCCESS), ...sheetButton(bookingUrl)),
       finalMenu(cast, customId("final")),
       row(btn("Add a dancer not on the list", customId("add"), ButtonStyle.SECONDARY), btn("Manually adjust payment", customId("adjust"), ButtonStyle.SECONDARY)),
       row(btn("Cancel dance", customId("cancel"), ButtonStyle.DANGER)),
@@ -249,6 +252,7 @@ export function castStage(
   cast: CastRecord | null,
   channelId: string,
   adIds: string[],
+  bookingUrl: string | null = null,
 ): { stage: "Scheduling" | "Final check" | "Done"; next: string } {
   if (cast?.cancelled) return { stage: "Done", next: `Cancelled by <@${cast.cancelled.by}>.` };
   if (cast?.locked) {
@@ -259,7 +263,7 @@ export function castStage(
   }
   return {
     stage: "Scheduling",
-    next: `Next: <@${dance.leaderId}>, schedule in <#${channelId}> and log booked studios in the booking sheet. Lock the lineup once dancers confirm.`,
+    next: `Next: <@${dance.leaderId}>, schedule in <#${channelId}> and log booked studios in the ${bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet"}. Lock the lineup once dancers confirm.`,
   };
 }
 
@@ -430,13 +434,14 @@ export function scheduleReminderPayload(
   dance: Pick<DanceRecord, "name" | "test" | "leaderId" | "coLeaderIds" | "supportingLeaderId">,
   channelId: string,
   panelUrl: string,
+  bookingUrl: string | null = null,
 ): MessagePayload {
   const leaders = leaderIds(dance);
   return {
     content: [
       `${mention(leaders)}: how's scheduling going for **${dance.name}**? What to do now:`,
       `• Post your rehearsal times in <#${channelId}> and ask dancers to confirm.`,
-      "• Book studios and log every one in the booking sheet.",
+      `• Book studios and log every one in the ${bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet"}.`,
       "• When every dancer has confirmed, press **Lock lineup & create dance role**.",
       `[Jump to your panel](${panelUrl})`,
     ].join("\n"),

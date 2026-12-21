@@ -241,6 +241,42 @@ const receiptPrefix = (id: string) => `dance-receipt:${id}:`;
 const lineupKey = (id: string) => `dance-lineup:${id}`;
 const jobMarksKey = (id: string) => `dance-jobs:${id}`;
 const castKey = (id: string) => `dance-cast:${id}`;
+const buttonsKey = (id: string) => `dance-buttons:${id}`;
+
+/** A message in the leader thread that carries a button, so the button can come off once it's done its job. */
+export interface ButtonMessage {
+  channelId: string;
+  messageId: string;
+  action: "pick" | "approve" | "channel";
+}
+
+/** Cosmetic only, so it never throws: a failure just leaves an old button on. */
+export async function rememberButtons(env: Env, danceId: string, msg: ButtonMessage): Promise<void> {
+  try {
+    const list = ((await env.KV.get(buttonsKey(danceId), "json")) as ButtonMessage[] | null) ?? [];
+    await env.KV.put(buttonsKey(danceId), JSON.stringify([...list, msg].slice(-30)));
+  } catch (err) {
+    console.error("rememberButtons failed", danceId, err);
+  }
+}
+
+/**
+ * Takes the buttons off thread messages whose step is done, so old messages
+ * read as history. A message that can't be edited (deleted) is just dropped.
+ */
+export async function clearButtons(env: Env, danceId: string, actions: ButtonMessage["action"][]): Promise<void> {
+  try {
+    const list = ((await env.KV.get(buttonsKey(danceId), "json")) as ButtonMessage[] | null) ?? [];
+    const done = list.filter((m) => actions.includes(m.action));
+    if (done.length === 0) return;
+    for (const m of done) await editMessage(env, m.channelId, m.messageId, { components: [] }).catch(() => {});
+    const fresh = ((await env.KV.get(buttonsKey(danceId), "json")) as ButtonMessage[] | null) ?? [];
+    await env.KV.put(buttonsKey(danceId), JSON.stringify(fresh.filter((m) => !actions.includes(m.action))));
+  } catch (err) {
+    console.error("clearButtons failed", danceId, err);
+  }
+}
+
 const bookingsKey = (id: string) => `dance-bookings:${id}`;
 const COLOURS_KEY = "dance-calendar:colours";
 const toldKey = (id: string) => `dance-told:${id}`;
