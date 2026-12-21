@@ -83,7 +83,10 @@ function makeEnv() {
 
 /** A running cycle ending `daysAhead` from today, so today's place in the window is known. */
 async function running(env: Env, daysAhead: number): Promise<CycleRecord> {
-  const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+  // On the crew's clock, as the code counts: in the evening (US Eastern) the
+  // UTC date is already tomorrow, which made this test fail at night.
+  const day = (n: number) =>
+    new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date(Date.now() + n * 86_400_000));
   const cycle: CycleRecord = {
     cycleId: ID,
     name: "JAN–MAR 2027",

@@ -35,7 +35,7 @@ import {
   setNextPlan,
   setSchedule,
 } from "../src/cycles/cycleFlow";
-import { CYCLE_FOCUSES, isOverdueToClose, type CycleRecord } from "../src/cycles/cycle";
+import { CYCLE_FOCUSES, isDueToAskForNext, type CycleRecord } from "../src/cycles/cycle";
 import type { Env } from "../src/env";
 
 const COACH = "200000000000000002";
@@ -180,11 +180,11 @@ describe("the next cycle, after one has run", () => {
     expect(rest.posts).toHaveLength(0);
   });
 
-  it("prefills the form two weeks after the last cycle", async () => {
+  it("prefills the form from the first Saturday after the last cycle", async () => {
     await ranCycle(env, { endsOn: "2026-12-26", status: "closed" });
     expect(await nextDatesGuess(env, at("2026-12-09"))).toEqual({
-      startsOn: "2027-01-09",
-      endsOn: "2027-03-08",
+      startsOn: "2027-01-02",
+      endsOn: "2027-03-01",
     });
   });
 
@@ -246,10 +246,39 @@ describe("found in review", () => {
   /** A cycle left running by older code, never closed, mustn't go quiet for good. */
   it("asks weekly once a running cycle's end has passed unclosed", async () => {
     await ranCycle(env, { endsOn: "2026-10-31" });
-    expect(await runCyclePrompt(env, at("2026-10-20"))).toMatchObject({ prompted: false });
-    expect(rest.posts).toHaveLength(0);
     expect(await runCyclePrompt(env, at("2026-12-09"))).toMatchObject({ asked: true });
     expect(rest.posts[0]?.content).toContain("Nothing is planned after **SEP–OCT 2026**");
+  });
+
+  /** Cycles run nearly back to back, so waiting for the close is too late. */
+  it("asks 4 weeks before a running cycle ends, then weekly, while nothing is set", async () => {
+    await ranCycle(env, { endsOn: "2026-10-31" });
+    expect(await runCyclePrompt(env, at("2026-10-02"))).toMatchObject({ prompted: false });
+    expect(rest.posts).toHaveLength(0);
+    expect(await runCyclePrompt(env, at("2026-10-03"))).toMatchObject({ asked: true });
+    expect(rest.posts[0]?.content).toContain("Nothing is planned after **SEP–OCT 2026**");
+    expect((await runCyclePrompt(env, at("2026-10-05"))).asked).toBeUndefined();
+    expect(await runCyclePrompt(env, at("2026-10-10"))).toMatchObject({ asked: true });
+  });
+
+  it("the lead time is a setting", async () => {
+    await env.KV.put("config:cycle_ask_days", "14");
+    await ranCycle(env, { endsOn: "2026-10-31" });
+    expect((await runCyclePrompt(env, at("2026-10-16"))).asked).toBeUndefined();
+    expect(await runCyclePrompt(env, at("2026-10-17"))).toMatchObject({ asked: true });
+  });
+
+  it("doesn't ask while the next cycle is being set up", async () => {
+    await ranCycle(env, { endsOn: "2026-12-26" });
+    await setNextPlan(env, COACH, "2027-01-02", "2027-03-01", at("2026-11-20"));
+    await beginNextCycle(env, undefined, COACH);
+    expect((await runCyclePrompt(env, at("2026-12-10"))).asked).toBeUndefined();
+  });
+
+  it("doesn't ask before the end when the next dates are already set", async () => {
+    await ranCycle(env, { endsOn: "2026-12-26" });
+    await setNextPlan(env, COACH, "2027-01-02", "2027-03-01", at("2026-11-20"));
+    expect((await runCyclePrompt(env, at("2026-12-01"))).asked).toBeUndefined();
   });
 
   it("a failed post doesn't turn a close into an error", async () => {
@@ -429,12 +458,12 @@ describe("random sequences through the cycle calendar", () => {
           }
           if (result.asked) {
             // Never while something is planned or in setup, nor while a cycle
-            // is still inside its dates.
+            // is more than 4 weeks from its end.
             expect(planBefore).toBeNull();
             const keys = (await env.KV.list({ prefix: "cycle:rec:" })).keys;
             for (const { name } of keys) {
               const c = JSON.parse(env.store.get(name) as string) as CycleRecord;
-              if (c.status === "active") expect(isOverdueToClose(c, today)).toBe(true);
+              if (c.status === "active") expect(isDueToAskForNext(c, 28, today)).toBe(true);
               else expect(c.status).toBe("closed");
             }
             // And never more than once a week.
