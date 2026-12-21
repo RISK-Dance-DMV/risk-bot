@@ -78,6 +78,9 @@ describe("approval", () => {
     expect(canApprove({ director: false, ad: true, leader: false })).toBe(true);
     expect(canApprove({ director: true, ad: false, leader: true })).toBe(false);
     expect(canApprove({ director: false, ad: false, leader: false })).toBe(false);
+    // A test dance: a director may approve their own, so one person can try it all.
+    expect(canApprove({ director: true, ad: false, leader: true }, true)).toBe(true);
+    expect(canApprove({ director: false, ad: false, leader: true }, true)).toBe(false);
   });
 
   it("the panel's buttons follow the steps", () => {

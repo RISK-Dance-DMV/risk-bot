@@ -78,9 +78,13 @@ export function canTalk(r: LineupRole): boolean {
   return r.leader || r.director;
 }
 
-/** Only directors, and never the dance's own leaders: nobody approves themselves. */
-export function canApprove(r: LineupRole): boolean {
-  return (r.director || r.ad) && !r.leader;
+/**
+ * The AD or a director, and never the dance's own leaders: nobody approves
+ * themselves. On a test dance a director may approve their own, so one
+ * person can try the whole flow.
+ */
+export function canApprove(r: LineupRole, test = false): boolean {
+  return (r.director || r.ad) && (!r.leader || (test && r.director));
 }
 
 export function canCreateChannel(r: LineupRole): boolean {
