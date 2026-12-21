@@ -151,6 +151,7 @@ export async function syncCalendar(env: Env, rows: BookingRow[], now: Date, danc
   const untilDay = addDays(fromDay, CALENDAR_DAYS_AHEAD);
   const events = wantedEvents(rows, colours, known, today, untilDay).map((e) => ({
     key: e.key,
+    dance: e.dance,
     title: e.title,
     startsAt: slotInstant(e.date, e.start, zone).toISOString(),
     endsAt: slotInstant(e.date, e.end, zone).toISOString(),

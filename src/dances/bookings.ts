@@ -317,6 +317,8 @@ export function rehearsalLabel(r: Pick<Rehearsal, "date" | "start" | "end" | "st
 /** One event as the calendar should have it. Times are local wall-clock; the flow turns them into instants. */
 export interface WantedEvent {
   key: string;
+  /** The dance as the sheet names it: a hand-made event with this in its title, at an overlapping time, stands for it. */
+  dance: string;
   title: string;
   date: string;
   start: string;
@@ -411,6 +413,7 @@ export function wantedEvents(
     const test = isTestName(r.dance, known);
     out.push({
       key: n === 1 ? base : `${base}#${n}`,
+      dance: r.dance.trim(),
       title: `${r.dance} rehearsal${v.venue ? ` · ${v.venue}` : ""}${test ? " (test)" : ""}`,
       date: r.date,
       start: r.start,
