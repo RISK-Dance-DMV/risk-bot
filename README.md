@@ -435,7 +435,9 @@ automatic when2dance and Venmo checks, money) build on it.
   **Make my tab** copies TEMPLATE under the dancer's first name (or whole
   server name if that's taken), places it A to Z, marks it with their
   Discord id (a second press gives the same tab back), saves it as theirs and
-  links it (Apps Script `createWhen2danceTab`, the only write to when2dance). "My
+  links it, and adds them A to Z to "Select People" (a checkbox in column A,
+  the name in column B; only those two columns move down). Apps Script
+  `createWhen2danceTab` is the only write to when2dance. "My
   when2dance is already up to date" ticks it by hand. The list of tab names
   (`w2d-tabs`) is re-read every 15 minutes while any sign-ups are open. Off,
   dancers tick it themselves as in step 1.

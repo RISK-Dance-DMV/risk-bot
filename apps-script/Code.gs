@@ -869,8 +869,9 @@ function readWhen2dance_(params) {
  * of params.names no tab has yet (Sheets ignores case), placed among the
  * people's tabs A to Z, and marked with params.userId. A tab already marked
  * with that user (made by an earlier press the Worker gave up waiting for)
- * is given back instead of making another. The only thing the bot ever
- * changes in when2dance. Gives back every person's tab name too.
+ * is given back instead of making another. Also adds them to "Select
+ * People". The only things the bot ever changes in when2dance. Gives back
+ * every person's tab name too.
  */
 function createWhen2danceTab_(params) {
   var userId = String(params.userId || "");
@@ -915,17 +916,19 @@ function createWhen2danceTab_(params) {
       sheet.setName(name);
       sheet.showSheet();
       sheet.addDeveloperMetadata("w2dOwner", userId);
-      // A to Z among the people's tabs: before the first one that sorts after it.
+      // A to Z among the people's tabs: before the first one that sorts after
+      // it, or else just after the last person (before Comparing Schedules
+      // and Select People).
       var all = ss.getSheets();
       var position = 0;
+      var lastPerson = -1;
       for (var j = 0; j < all.length; j++) {
         var other = all[j];
         if (other.getSheetId() === sheet.getSheetId() || other.isSheetHidden() || WHEN2DANCE_SKIP.test(other.getName().trim())) continue;
-        if (other.getName().toLowerCase() > name.toLowerCase()) {
-          position = j + 1;
-          break;
-        }
+        lastPerson = j;
+        if (!position && other.getName().toLowerCase() > name.toLowerCase()) position = j + 1;
       }
+      if (!position && lastPerson >= 0) position = lastPerson + 2;
       if (position) {
         ss.setActiveSheet(sheet);
         ss.moveActiveSheet(position);
@@ -934,6 +937,7 @@ function createWhen2danceTab_(params) {
       ss.deleteSheet(sheet);
       throw err;
     }
+    addToSelectPeople_(ss, name);
     return { tab: name, gid: sheet.getSheetId(), made: true, names: when2danceNames_(ss) };
   } finally {
     lock.releaseLock();
@@ -947,4 +951,36 @@ function when2danceNames_(ss) {
   }).map(function (sh) {
     return sh.getName();
   });
+}
+
+/**
+ * Adds a name to the "Select People" tab, A to Z: a checkbox in column A and
+ * the name in column B. Only columns A and B move down, so the Compare
+ * Schedules controls beside them stay where they are. Best-effort: the tab
+ * is already made, so a problem here is only logged.
+ */
+function addToSelectPeople_(ss, name) {
+  try {
+    var sheet = null;
+    var sheets = ss.getSheets();
+    for (var i = 0; i < sheets.length; i++) if (/^select people$/i.test(sheets[i].getName().trim())) sheet = sheets[i];
+    if (!sheet) return;
+    var last = Math.max(sheet.getLastRow(), 1);
+    var names = sheet.getRange(1, 2, last, 1).getDisplayValues();
+    var end = 0;
+    while (end < names.length && String(names[end][0]).trim() !== "") end++;
+    for (var r = 0; r < end; r++) if (String(names[r][0]).trim().toLowerCase() === name.toLowerCase()) return;
+    var row = end + 1;
+    for (var k = 0; k < end; k++) {
+      if (String(names[k][0]).trim().toLowerCase() > name.toLowerCase()) {
+        row = k + 1;
+        break;
+      }
+    }
+    if (row <= end) sheet.getRange(row, 1, 1, 2).insertCells(SpreadsheetApp.Dimension.ROWS);
+    sheet.getRange(row, 1).insertCheckboxes().setValue(false);
+    sheet.getRange(row, 2).setValue(name);
+  } catch (err) {
+    console.error("couldn't add " + name + " to Select People: " + err);
+  }
 }
