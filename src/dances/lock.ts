@@ -253,12 +253,13 @@ export function castStage(
   channelId: string,
   adIds: string[],
   bookingUrl: string | null = null,
-): { stage: "Scheduling" | "Final check" | "Done"; next: string } {
+): { stage: "Scheduling" | "Lock" | "Done"; next: string } {
   if (cast?.cancelled) return { stage: "Done", next: `Cancelled by <@${cast.cancelled.by}>.` };
+  // Locked: the card sits on Lock until step 7's final check (when the dance moves to Promoting).
   if (cast?.locked) {
     return {
-      stage: "Final check",
-      next: `Next: <@${dance.leaderId}>, talk member assignments over with ${adName(dance, adIds)} in the thread. The final check comes when the dance moves to Promoting.`,
+      stage: "Lock",
+      next: `Next: <@${dance.leaderId}>, talk member assignments over with ${adName(dance, adIds)}. Then enjoy your rehearsals and have a great dance! Nothing to do in the bot until the dance moves to Promoting.`,
     };
   }
   return {

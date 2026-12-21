@@ -858,7 +858,8 @@ describe("step 3: scheduling and lock", () => {
     expect(panelOf(dance).content).toContain("Locked** 🔒");
     expect(JSON.stringify(panelOf(dance).components)).not.toContain("dance|lock|");
     const card = rest.edits.get(`${dance.card!.channelId}/${dance.card!.messageId}`)!;
-    expect(card.content).toContain("**👉 ✅ Final check**");
+    expect(card.content).toContain("**👉 🔒 Lock**");
+    expect(card.content).toContain("Then enjoy your rehearsals and have a great dance! Nothing to do in the bot until the dance moves to Promoting.");
 
     // A second Lock is refused; no second role.
     await routeDanceInteraction(env, press(danceCustomId("lock", id), member(LEADER)), ctx);
