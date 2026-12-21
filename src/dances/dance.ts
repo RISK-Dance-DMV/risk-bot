@@ -14,6 +14,7 @@
  */
 import { readDate } from "../cycles/cycle";
 import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
+import { lineupButtonRow, lineupButtons, lineupStage, panelLineupLines, pings, type LineupButton, type LineupRecord } from "./lineup";
 
 /* -------------------------------------------------------------------------- */
 /* Records                                                                     */
@@ -319,9 +320,40 @@ export type DanceAction =
   | "venmo" // dancer: "I paid by Venmo"
   | "zelle" // dancer: opens the screenshot form
   | "zelle-save" // the screenshot form
-  | "recv"; // director: the money arrived
+  | "recv" // director: the money arrived
+  | "pick" // step 2: open the Pick dancers dropdowns
+  | "picksel" // step 2: one dropdown's ticks (the user slot holds the dropdown's number)
+  | "talk" // step 2: Talk lineup over with the AD
+  | "approve" // step 2: Approve lineup (directors)
+  | "channel"; // step 2: Create channel & post lineup
 
-const ACTIONS: readonly DanceAction[] = ["post", "discard", "signup", "dates", "venmo", "zelle", "zelle-save", "recv"];
+const ACTIONS: readonly DanceAction[] = [
+  "post",
+  "discard",
+  "signup",
+  "dates",
+  "venmo",
+  "zelle",
+  "zelle-save",
+  "recv",
+  "pick",
+  "picksel",
+  "talk",
+  "approve",
+  "channel",
+];
+
+/** The step 2 lineup state a card or panel is drawn with; absent while step 2 is off. */
+export interface LineupView {
+  lineup: LineupRecord | null;
+  adIds: string[];
+}
+
+const LINEUP_ACTION: Record<LineupButton, DanceAction> = { pick: "pick", talk: "talk", approve: "approve", channel: "channel" };
+
+export function lineupCustomId(dance: Pick<DanceRecord, "id">, b: LineupButton): string {
+  return danceCustomId(LINEUP_ACTION[b], dance.id);
+}
 
 export function danceCustomId(action: DanceAction, danceId: string, userId?: string): string {
   return ["dance", action, danceId, ...(userId ? [userId] : [])].join("|");
@@ -387,15 +419,21 @@ export function progressLine(current: (typeof STAGES)[number]): string {
 }
 
 /** The card in #dance-leader-bot: where the dance is, and what's next. */
-export function cardPayload(dance: DanceRecord, signedUp: number, now: Date): MessagePayload {
-  const next = deadlinePassed(dance, now)
-    ? `Next: the deadline has passed (${signedUp} signed up). Picking the lineup comes in the next bot update; for now, pick by hand.`
-    : `Next: waiting for sign-ups until ${dayLabel(dance.deadline)} (${signedUp} signed up so far).`;
+export function cardPayload(dance: DanceRecord, signedUp: number, now: Date, lineup?: LineupView): MessagePayload {
+  const fromLineup = lineup ? lineupStage(dance, lineup.lineup, lineup.adIds) : null;
+  const stage = fromLineup?.stage ?? (lineup && deadlinePassed(dance, now) ? "Lineup" : "Sign-ups");
+  const next =
+    fromLineup?.next ??
+    (deadlinePassed(dance, now)
+      ? lineup
+        ? `Next: <@${dance.leaderId}>, the deadline has passed (${signedUp} signed up). Pick your dancers in the thread below.`
+        : `Next: the deadline has passed (${signedUp} signed up). Picking the lineup comes in the next bot update; for now, pick by hand.`
+      : `Next: waiting for sign-ups until ${dayLabel(dance.deadline)} (${signedUp} signed up so far).${lineup ? " You can pick dancers any time." : ""}`);
   return {
     content: [
       `**${title(dance)}**${dance.subunit ? ` · ${dance.subunit}` : ""} · ${leadersLine(dance)}${dance.test ? " · 🧪 test dance" : ""}`,
       "",
-      progressLine("Sign-ups"),
+      progressLine(stage),
       "",
       next,
       ...(dance.threadId ? ["", `Leader thread: <#${dance.threadId}>`] : []),
@@ -408,22 +446,25 @@ export function cardPayload(dance: DanceRecord, signedUp: number, now: Date): Me
  * The pinned panel at the top of the private thread. In step 1 it only lists
  * where everyone is; the lineup buttons come with step 2.
  */
-export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date): MessagePayload {
+export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date, lineup?: LineupView): MessagePayload {
   const ready = views.filter((v) => isReady(dance, v));
   const todo = views.filter((v) => !isReady(dance, v));
   const todoLines = todo.map((v) => `• <@${v.signup.userId}>: ${missing(dance, v).join(", ")}`);
-  const build = (shown: string[]) => [
+  const build = (shown: string[], compact = false) => [
     `**${dance.name} · Sign-ups** · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""}${dance.castSize ? ` · ${dance.castSize} paying dancers` : ""} · ${dance.deposit ? `$${dance.deposit} deposit` : "no deposit"}${dance.noWhen2dance ? " · no when2dance" : ""}`,
     `Rehearsals ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`,
     "",
     `**Done (${ready.length})**`,
-    ready.length ? ready.map((v) => `<@${v.signup.userId}>`).join(", ") : "Nobody yet.",
+    ready.length ? (compact ? `${ready.length} people: too many to list here.${lineup ? " See Pick dancers." : ""}` : ready.map((v) => `<@${v.signup.userId}>`).join(", ")) : "Nobody yet.",
     "",
     `**Signed up, still to do (${todo.length})**`,
     ...(todo.length ? shown : ["Nobody."]),
     ...(shown.length < todoLines.length ? [`…and ${todoLines.length - shown.length} more`] : []),
     "",
-    "-# This list updates by itself. Picking the lineup with the AD comes in the next bot update.",
+    ...(lineup ? [...panelLineupLines(lineup.lineup).slice(0, compact ? 1 : undefined), ""] : []),
+    lineup
+      ? "-# This panel updates by itself."
+      : "-# This list updates by itself. Picking the lineup with the AD comes in the next bot update.",
   ].join("\n");
   // Discord refuses a message over 2000 characters, and a refused edit would
   // freeze the panel, so the to-do list is cut short to fit.
@@ -433,7 +474,16 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date)
     shown = shown.slice(0, -1);
     content = build(shown);
   }
-  return { content: content.slice(0, 2000), allowed_mentions: NO_PINGS };
+  // Still too long: a big Done list or lineup. Counts instead of names, so the
+  // lineup's status line always shows.
+  if (content.length > PANEL_LIMIT) content = build([], true);
+  const buttons = lineup ? lineupButtons(lineup.lineup) : [];
+  return {
+    content: content.slice(0, 2000),
+    // Always sent, even empty: an edit without it keeps old buttons forever.
+    components: buttons.length ? [lineupButtonRow(buttons, (b) => lineupCustomId(dance, b))] : [],
+    allowed_mentions: NO_PINGS,
+  };
 }
 
 /** The first message in the private thread, under the panel. */
@@ -443,7 +493,7 @@ export function threadWelcome(dance: DanceRecord, memberIds: string[]): MessageP
       `This is the private thread for **${dance.name}**: ${memberIds.map((id) => `<@${id}>`).join(", ")}. Only the people here (and directors) can see it.`,
       "The pinned panel at the top always shows who has signed up and what they still need to do.",
     ].join("\n"),
-    allowed_mentions: { parse: [], users: memberIds },
+    allowed_mentions: pings(dance, memberIds),
   };
 }
 
@@ -481,7 +531,7 @@ export function signupPostPayload(dance: DanceRecord, when2danceUrl?: string | n
     content: lines.join("\n"),
     components: [row(button("Sign up", danceCustomId("signup", dance.id), ButtonStyle.PRIMARY))],
     flags: MessageFlags.SUPPRESS_EMBEDS,
-    allowed_mentions: { parse: [], users: [dance.leaderId, ...dance.coLeaderIds, ...(dance.supportingLeaderId ? [dance.supportingLeaderId] : [])] },
+    allowed_mentions: pings(dance, [dance.leaderId, ...dance.coLeaderIds, ...(dance.supportingLeaderId ? [dance.supportingLeaderId] : [])]),
   };
 }
 
@@ -496,7 +546,7 @@ export function reactorsPayload(dance: DanceRecord, ids: string[]): MessagePaylo
     content: dance.test
       ? `🧪 Test dance, so nobody is pinged. These people reacted 🔥 or 🤍 on the dump post: ${mentions}`
       : `${mentions}: you reacted to ${dance.name} in the dance dump. Sign-ups are open above!`,
-    allowed_mentions: dance.test ? NO_PINGS : { parse: [], users: ids },
+    allowed_mentions: pings(dance, ids),
   };
 }
 

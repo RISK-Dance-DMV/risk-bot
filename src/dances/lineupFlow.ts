@@ -1,0 +1,278 @@
+/**
+ * Dance leader tools, build step 2: the lineup. Does things (KV, Discord).
+ * The rules and words are in lineup.ts; who may press what is checked in
+ * danceHandlers.ts.
+ *
+ * The lineup has its own key (`dance-lineup:<id>`), so sign-ups and payments
+ * never overwrite it. Two people changing picks at the same moment is
+ * last-write-wins per dropdown, which the leader and AD can see and redo.
+ */
+import { isEnabled } from "../config/flags";
+import { matchChannel } from "../discord/channelName";
+import { createTextChannel, listGuildChannels, postMessage, reactionUsers } from "../discord/rest";
+import { splitPayload } from "../discord/split";
+import type { Env } from "../env";
+import { danceCustomId, dayLabel, isReady, lineupCustomId, missing, parseMessageLink, type DanceRecord } from "./dance";
+import {
+  getDanceSettings,
+  getJobMarks,
+  getLineup,
+  listDances,
+  listSignups,
+  putJobMarks,
+  refreshDance,
+  updateLineup,
+} from "./danceFlow";
+import {
+  applyMenu,
+  approvedPayload,
+  candidates,
+  channelNameFor,
+  deadlineTagPayload,
+  isApproved,
+  lineupPostPayload,
+  morningActions,
+  nudgePayload,
+  pickerPayload,
+  reminderPayload,
+  talkPayload,
+  type Candidate,
+  type LineupRecord,
+} from "./lineup";
+
+export const CONFIRMING_CATEGORY = "Confirming Dances";
+
+/** Everyone who reacted 🔥 or 🤍 on the dump post, with names. */
+export async function interestedPeople(env: Env, dance: Pick<DanceRecord, "dumpUrl">): Promise<{ id: string; name: string }[]> {
+  const link = dance.dumpUrl ? parseMessageLink(dance.dumpUrl) : null;
+  if (!link) return [];
+  const all = new Map<string, string>();
+  for (const emoji of ["🔥", "🤍"]) {
+    let after: string | undefined;
+    for (let page = 0; page < 10; page++) {
+      const got = await reactionUsers(env, link.channelId, link.messageId, emoji, after).catch(() => []);
+      for (const u of got) if (!u.bot) all.set(u.id, u.name);
+      if (got.length < 100) break;
+      after = got[got.length - 1]!.id;
+    }
+  }
+  return [...all].map(([id, name]) => ({ id, name }));
+}
+
+export async function loadCandidates(env: Env, dance: DanceRecord, lineup: LineupRecord | null): Promise<Candidate[]> {
+  const [views, interested] = await Promise.all([listSignups(env, dance.id), interestedPeople(env, dance)]);
+  return candidates(views, (v) => missing(dance, v), interested, lineup);
+}
+
+/** The Pick dancers dropdowns, as they stand now. */
+export async function pickerFor(env: Env, dance: DanceRecord, lineup?: LineupRecord | null) {
+  const current = lineup !== undefined ? lineup : await getLineup(env, dance.id);
+  const cands = await loadCandidates(env, dance, current);
+  return pickerPayload(dance, cands, current, (page) => danceCustomId("picksel", dance.id, String(page)));
+}
+
+/**
+ * Saves one dropdown's ticks. `onMenu` is who that dropdown offered, read back
+ * from the message the person was looking at, so a sign-up arriving in
+ * between can't shift who counts as unticked.
+ */
+export async function savePicks(
+  env: Env,
+  dance: DanceRecord,
+  onMenu: { id: string; name: string }[],
+  ticked: string[],
+  by: string,
+  now = new Date(),
+): Promise<LineupRecord | null> {
+  const asCands: Candidate[] = onMenu.map((p) => ({ ...p, signedUp: false, missing: [], interested: false }));
+  const next = await updateLineup(env, dance.id, (cur) => (cur.channel ? null : applyMenu(cur, asCands, ticked, by, now)));
+  if (next) await refreshDance(env, dance, { lineup: next }, now);
+  return next;
+}
+
+type Outcome = { ok: true; message: string } | { ok: false; reason: string };
+
+/** Talk lineup over with the AD: posts the lineup in the thread, tagging the AD. */
+export async function talkToAd(env: Env, dance: DanceRecord, by: string, now = new Date()): Promise<Outcome> {
+  const lineup = await getLineup(env, dance.id);
+  if (!lineup || lineup.picked.length === 0) return { ok: false, reason: "Pick at least one dancer first." };
+  if (lineup.channel) return { ok: false, reason: "The lineup has already been posted." };
+  if (isApproved(lineup)) return { ok: false, reason: "This lineup is already approved. Press Create channel & post lineup." };
+  if (!dance.threadId) return { ok: false, reason: "This dance has no private thread to talk in." };
+  const settings = await getDanceSettings(env);
+  for (const part of splitPayload(talkPayload(dance, lineup, settings.adIds, by, lineupCustomId(dance, "approve")))) {
+    await postMessage(env, dance.threadId, part);
+  }
+  const next = await updateLineup(env, dance.id, (cur) => {
+    const out: LineupRecord = { ...cur, sentToAdAt: now.toISOString() };
+    delete out.nudgedAt;
+    return out;
+  });
+  await refreshDance(env, dance, next ? { lineup: next } : {}, now);
+  return { ok: true, message: `Posted the lineup in <#${dance.threadId}>${dance.test ? "" : " and tagged the AD"}.` };
+}
+
+/** Approve lineup: records who approved this exact lineup and tags the leaders. */
+export async function approveLineup(env: Env, dance: DanceRecord, by: string, now = new Date()): Promise<Outcome> {
+  let refusal: string | null = null;
+  const next = await updateLineup(env, dance.id, (cur) => {
+    if (cur.picked.length === 0) refusal = "There's no lineup to approve yet.";
+    else if (cur.channel) refusal = "The lineup has already been posted.";
+    else if (isApproved(cur)) refusal = `<@${cur.approved!.by}> already approved this lineup.`;
+    if (refusal) return null;
+    // The lineup as it is right now is what gets approved.
+    return { ...cur, approved: { by, at: now.toISOString(), picked: [...cur.picked] } };
+  });
+  if (!next) return { ok: false, reason: refusal ?? "There's no lineup to approve yet." };
+  if (dance.threadId) await postMessage(env, dance.threadId, approvedPayload(dance, next, by, lineupCustomId(dance, "channel")));
+  await refreshDance(env, dance, { lineup: next }, now);
+  return { ok: true, message: `Approved the lineup (${next.picked.length}). The leader was tagged to create the channel.` };
+}
+
+/** Long enough for a slow Create channel to finish, short enough to retry after a crash. */
+const CREATING_HOLD_MS = 2 * 60_000;
+
+/** Written as the new channel's topic, so the bot can recognise its own channel. */
+export function channelMarker(dance: Pick<DanceRecord, "id">): string {
+  return `RISK dance ${dance.id}`;
+}
+
+/** Create channel & post lineup: a channel in Confirming Dances with the lineup in it. */
+export async function createDanceChannel(env: Env, dance: DanceRecord, now = new Date()): Promise<Outcome> {
+  const lineup = await getLineup(env, dance.id);
+  if (lineup?.channel) return { ok: false, reason: `The channel is already made: <#${lineup.channel.id}>.` };
+  if (!isApproved(lineup)) {
+    return { ok: false, reason: "The lineup needs approving first (or again, if it changed since)." };
+  }
+  if (lineup!.creatingAt && now.getTime() - Date.parse(lineup!.creatingAt) < CREATING_HOLD_MS) {
+    return { ok: false, reason: "The channel is being made already. Give it a minute." };
+  }
+  await updateLineup(env, dance.id, (cur) => ({ ...cur, creatingAt: now.toISOString() }));
+  const release = () =>
+    updateLineup(env, dance.id, (cur) => {
+      const out = { ...cur };
+      delete out.creatingAt;
+      return out;
+    }).catch(() => null);
+
+  let channel: { id: string; name: string };
+  let categoryName: string;
+  try {
+    const channels = await listGuildChannels(env, env.GUILD_DANCE_ID);
+    // A press that got past the claim (KV has no compare-and-set) finds the
+    // first press's channel by its topic, instead of making a "-2".
+    const mine = channels.find((c) => c.type === 0 && c.topic === channelMarker(dance));
+    const category = matchChannel(
+      channels.filter((c) => c.type === 4),
+      CONFIRMING_CATEGORY,
+    );
+    if (mine) {
+      channel = { id: mine.id, name: mine.name };
+      categoryName = CONFIRMING_CATEGORY;
+    } else {
+      if (!category.ok) {
+        await release();
+        return { ok: false, reason: `Couldn't find the ${CONFIRMING_CATEGORY} category: ${category.reason}` };
+      }
+      categoryName = category.name;
+      const name = channelNameFor(dance.name, channels.map((c) => c.name));
+      channel = await createTextChannel(env, env.GUILD_DANCE_ID, name, category.id, channelMarker(dance));
+    }
+  } catch (err) {
+    await release();
+    throw err;
+  }
+
+  // Saved before posting, so a failed post can't lead to a second channel.
+  let saved: { id: string } | undefined;
+  const done = await updateLineup(env, dance.id, (cur) => {
+    saved = cur.channel;
+    if (cur.channel) return null;
+    const out: LineupRecord = { ...cur, channel: { id: channel.id, name: channel.name, at: now.toISOString() } };
+    delete out.creatingAt;
+    return out;
+  });
+  // Whoever saves the channel posts the lineup. KV can't make this airtight
+  // for two presses in the same moment, but it covers the realistic ones.
+  if (!done) {
+    const current = await getLineup(env, dance.id);
+    if (current) await refreshDance(env, dance, { lineup: current }, now);
+    const kept = saved?.id ?? channel.id;
+    return {
+      ok: false,
+      reason: `The channel is already made: <#${kept}>.${kept !== channel.id ? ` <#${channel.id}> was made by mistake at the same moment and is empty; delete it.` : ""}`,
+    };
+  }
+  const problems: string[] = [];
+  try {
+    for (const part of splitPayload(lineupPostPayload(dance, done.picked))) await postMessage(env, channel.id, part);
+  } catch (err) {
+    problems.push(` The lineup couldn't be posted there (${err instanceof Error ? err.message : String(err)}); post it by hand.`);
+  }
+  await refreshDance(env, dance, { lineup: done }, now);
+  return { ok: true, message: `Made <#${channel.id}> in ${categoryName} and posted the lineup.${problems.join("")}` };
+}
+
+/** Redraws every open dance's card and panel, after step 2 is switched on or off. */
+export async function redrawOpenDances(env: Env, lineupOn: boolean, now = new Date()): Promise<number> {
+  let n = 0;
+  for (const dance of await listDances(env)) {
+    if (dance.stage !== "signups") continue;
+    await refreshDance(env, dance, { lineupOn }, now);
+    n++;
+  }
+  return n;
+}
+
+/**
+ * The morning job: the day before the deadline, remind whoever has something
+ * left; once the deadline has passed, tag the leaders to pick; a day after
+ * Talk with no approval, tag the AD once more.
+ */
+export async function runDancesDaily(env: Env, now = new Date()): Promise<Record<string, number | string>> {
+  if (!(await isEnabled(env, "dances")) || !(await isEnabled(env, "dance_lineup"))) return { skipped: "switched off" };
+  const settings = await getDanceSettings(env);
+  const counts = { reminders: 0, deadlineTags: 0, nudges: 0 };
+  const failed: string[] = [];
+  for (const dance of await listDances(env)) {
+    if (dance.stage !== "signups") continue;
+    try {
+      const [lineup, marks] = await Promise.all([getLineup(env, dance.id), getJobMarks(env, dance.id)]);
+      const actions = morningActions(dance, lineup, marks, now);
+      if (actions.length === 0) continue;
+      const nextMarks = { ...marks };
+      if (actions.includes("remind")) {
+        const views = await listSignups(env, dance.id);
+        const todo = views.filter((v) => !isReady(dance, v)).map((v) => ({ id: v.signup.userId, missing: missing(dance, v) }));
+        const msg = reminderPayload(dance, todo, dayLabel(dance.deadline));
+        const where = dance.signupPost?.threadId ?? dance.signupPost?.channelId;
+        if (msg && where) {
+          for (const part of splitPayload(msg)) await postMessage(env, where, part);
+          counts.reminders++;
+        }
+        nextMarks.remindedAt = now.toISOString();
+      }
+      if (actions.includes("deadline") && dance.threadId) {
+        const signedUp = (await listSignups(env, dance.id)).length;
+        await postMessage(env, dance.threadId, deadlineTagPayload(dance, signedUp, lineupCustomId(dance, "pick")));
+        nextMarks.deadlineTaggedAt = now.toISOString();
+        counts.deadlineTags++;
+      }
+      if (actions.includes("nudge") && lineup && dance.threadId) {
+        await postMessage(env, dance.threadId, nudgePayload(dance, lineup, settings.adIds, lineupCustomId(dance, "approve")));
+        await updateLineup(env, dance.id, (cur) => ({ ...cur, nudgedAt: now.toISOString() }));
+        counts.nudges++;
+      }
+      if (nextMarks.remindedAt !== marks.remindedAt || nextMarks.deadlineTaggedAt !== marks.deadlineTaggedAt) {
+        await putJobMarks(env, dance.id, nextMarks);
+      }
+      if (actions.includes("deadline")) await refreshDance(env, dance, {}, now);
+    } catch (err) {
+      failed.push(`${dance.name}: ${err instanceof Error ? err.message : String(err)}`);
+      console.error("dances daily failed", dance.id, err);
+    }
+  }
+  // Thrown so the job runner alerts the directors; what did work still happened.
+  if (failed.length) throw new Error(`${JSON.stringify(counts)}; failed for ${failed.join("; ")}`);
+  return counts;
+}

@@ -52,6 +52,7 @@ the process works.
 | Training cycles: dates and next cycle (`cycle.ts`, `cycleFlow.ts`) · what trainees see about the schedule (`announce.ts`) · attendance checklist (`attendance.ts` rules, `attendanceFlow.ts`) · closing a cycle and counting who completed (`closeout.ts` rules, `closeoutFlow.ts`) · `/cycle` (`cycleHandlers.ts`) | `src/cycles/` |
 | Diamonds: rules (pure) · flow (does things) · cards/messages · buttons and commands | `src/diamonds/audition.ts` · `flow.ts` · `card.ts` · `handlers.ts` |
 | Dance leader tools (`/dance`, the dance card, sign-ups, deposits): rules · flow · buttons and commands. Spec: "One process" and "Build plan" tabs of the Majors Claude Doc | `src/dances/dance.ts` · `danceFlow.ts` · `danceHandlers.ts` |
+| Dance lineup (step 2: Pick dancers, AD approval, the dance channel, the morning job) | `src/dances/lineup.ts` (rules) · `lineupFlow.ts` |
 | Shared by trainees and Diamonds: asking for time, read-back digest and one-send-at-a-time, the Review & send form | `src/auditions/extensions.ts`, `send.ts`, `sendForm.ts` |
 | A card with a thread under it | `src/discord/cards.ts` |
 | Long messages split for Discord | `src/discord/split.ts` |

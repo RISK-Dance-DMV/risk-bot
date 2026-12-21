@@ -28,12 +28,16 @@ import {
   zelleModal,
   ZELLE_UPLOAD_ID,
   type DanceAction,
+  type DanceRecord,
 } from "./dance";
+import { canApprove, canCreateChannel, canPick, canTalk, leaderIds, type LineupRole } from "./lineup";
+import { approveLineup, createDanceChannel, pickerFor, redrawOpenDances, savePicks, talkToAd } from "./lineupFlow";
 import {
   claimForPosting,
   discardDraft,
   getDance,
   getDanceSettings,
+  getLineup,
   markDates,
   markPaid,
   publishDance,
@@ -112,10 +116,23 @@ export async function handleDanceCommand(
           if (o.has("switched_on")) {
             await env.KV.put("config:features.dances", o.get("switched_on") === "true" ? "true" : "false");
           }
+          if (o.has("lineup_switched_on")) {
+            const on = o.get("lineup_switched_on") === "true";
+            await env.KV.put("config:features.dance_lineup", on ? "true" : "false");
+            // Dances already posted get (or lose) the lineup buttons now, not
+            // at their next sign-up.
+            await redrawOpenDances(env, on);
+          }
           // Read straight back from what was just written: the flag read is
           // cached for a minute.
           const flagOn = o.has("switched_on") ? o.get("switched_on") === "true" : await isEnabled(env, "dances");
-          const lines = await setupChecklist(env, flagOn);
+          const lineupOn = o.has("lineup_switched_on")
+            ? o.get("lineup_switched_on") === "true"
+            : await isEnabled(env, "dance_lineup");
+          const lines = [
+            ...(await setupChecklist(env, flagOn)),
+            ...(lineupOn || o.has("lineup_switched_on") ? [{ ok: true, line: `Picking the lineup (step 2) is ${lineupOn ? "on" : "off"}.` }] : []),
+          ];
           payload = {
             content: ["**Dance tools setup**", ...lines.map((l) => `${l.ok ? "✅" : "⚠️"} ${l.line}`)].join("\n"),
             allowed_mentions: { parse: [] },
@@ -204,6 +221,98 @@ export function handleDanceAutocomplete(interaction: Interaction): Response {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Step 2: the lineup                                                          */
+/* -------------------------------------------------------------------------- */
+
+async function handleLineup(
+  env: Env,
+  interaction: Interaction,
+  ctx: ExecutionContext,
+  action: "pick" | "picksel" | "talk" | "approve" | "channel",
+  dance: DanceRecord,
+  who: { id: string; name: string },
+): Promise<Response> {
+  if (!(await isEnabled(env, "dance_lineup"))) return json(ephemeral("Picking the lineup is switched off for now."));
+  const [directorIds, settings] = await Promise.all([getDirectorIds(env), getDanceSettings(env)]);
+  const role: LineupRole = {
+    director: isDirector(directorIds, who.id),
+    ad: settings.adIds.includes(who.id),
+    leader: leaderIds(dance).includes(who.id),
+  };
+
+  if (action === "pick" || action === "picksel") {
+    if (!canPick(role)) return json(ephemeral("Only this dance's leaders, the AD and directors can pick dancers."));
+    const posted = (await getLineup(env, dance.id))?.channel;
+    if (posted) return json(ephemeral(`The lineup is already posted in <#${posted.id}>. To change it now, ask a director.`));
+  }
+  if (action === "talk" && !canTalk(role)) return json(ephemeral("Only this dance's leaders and directors can send the lineup to the AD."));
+  if (action === "approve" && !canApprove(role)) {
+    return json(
+      ephemeral(role.leader ? "A leader can't approve their own lineup. Any other director can." : "Only the AD or a director can approve a lineup."),
+    );
+  }
+  if (action === "channel" && !canCreateChannel(role)) {
+    return json(ephemeral("Only this dance's leaders and directors can create the channel."));
+  }
+
+  // Open the dropdowns, only for this person.
+  if (action === "pick") {
+    ctx.waitUntil(
+      (async () => {
+        try {
+          await editOriginalResponse(env, interaction.application_id, interaction.token, asEdit(await pickerFor(env, dance)));
+        } catch (err) {
+          await editOriginalResponse(env, interaction.application_id, interaction.token, { content: errorText(err) }).catch(() => {});
+        }
+      })(),
+    );
+    return deferred();
+  }
+
+  // One dropdown changed: save it and redraw the dropdowns.
+  if (action === "picksel") {
+    const menu = (interaction.message?.components ?? [])
+      .flatMap((r) => r.components ?? [])
+      .find((c) => c.custom_id === interaction.data?.custom_id);
+    const onMenu = (menu?.options ?? []).map((o) => ({ id: o.value, name: o.label }));
+    if (onMenu.length === 0) return json(ephemeral("Couldn't read that list. Press Pick dancers again."));
+    const ticked = interaction.data?.values ?? [];
+    ctx.waitUntil(
+      (async () => {
+        try {
+          const lineup = await savePicks(env, dance, onMenu, ticked, who.id);
+          await editOriginalResponse(env, interaction.application_id, interaction.token, asEdit(await pickerFor(env, dance, lineup ?? undefined)));
+        } catch (err) {
+          await followUp(env, interaction.application_id, interaction.token, {
+            content: `${errorText(err)} Press Pick dancers again.`,
+            flags: MessageFlags.EPHEMERAL,
+          }).catch(() => {});
+        }
+      })(),
+    );
+    return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+  }
+
+  const run = action === "talk" ? talkToAd : action === "approve" ? approveLineup : (e: Env, d: DanceRecord) => createDanceChannel(e, d);
+  ctx.waitUntil(
+    (async () => {
+      let content: string;
+      try {
+        const res = await run(env, dance, who.id);
+        content = res.ok ? res.message : res.reason;
+      } catch (err) {
+        content = errorText(err);
+      }
+      await editOriginalResponse(env, interaction.application_id, interaction.token, {
+        content,
+        allowed_mentions: { parse: [] },
+      }).catch(() => {});
+    })(),
+  );
+  return deferred();
+}
+
+/* -------------------------------------------------------------------------- */
 /* Buttons and forms                                                           */
 /* -------------------------------------------------------------------------- */
 
@@ -274,6 +383,10 @@ async function handle(
   }
 
   if (dance.stage !== "signups") return json(ephemeral("This dance hasn't been posted yet."));
+
+  if (action === "pick" || action === "picksel" || action === "talk" || action === "approve" || action === "channel") {
+    return handleLineup(env, interaction, ctx, action, dance, who);
+  }
   const settings = await getDanceSettings(env);
   const viewOpts = { now: new Date(), ...(settings.when2danceUrl ? { when2danceUrl: settings.when2danceUrl } : {}) };
 

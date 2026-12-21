@@ -1,0 +1,168 @@
+/** Dance leader tools, step 2: the lineup's rules and words. */
+import { describe, expect, it } from "vitest";
+import {
+  applyMenu,
+  canApprove,
+  candidates,
+  channelNameFor,
+  emptyLineup,
+  isApproved,
+  lineupButtons,
+  lineupPostPayload,
+  lineupStage,
+  morningActions,
+  pickerPayload,
+  reminderPayload,
+  type Candidate,
+  type LineupRecord,
+} from "../src/dances/lineup";
+import { panelPayload, type DanceRecord, type SignupView } from "../src/dances/dance";
+import { adName, nudgePayload, pings, talkPayload } from "../src/dances/lineup";
+
+const NOW = new Date("2027-01-05T13:40:00Z");
+const view = (userId: string, name: string, done: boolean): SignupView => ({
+  signup: { danceId: "d", userId, name, signedUpAt: "2027-01-01T00:00:00Z", ...(done ? { datesAt: "x" } : {}) },
+});
+const missingFor = (v: SignupView) => (v.signup.datesAt ? [] : ["when2dance"]);
+const lineup = (over: Partial<LineupRecord> = {}): LineupRecord => ({ ...emptyLineup("d"), ...over });
+const dance = { id: "d", name: "Genie", leaderId: "1", coLeaderIds: ["2"], test: false, deadline: "2027-01-09", stage: "signups" as const };
+
+describe("who can be picked", () => {
+  it("signed up and done first, then still to do, then only reacted, then earlier picks", () => {
+    const list = candidates(
+      [view("10", "Zoe", false), view("11", "Amy", true)],
+      missingFor,
+      [{ id: "12", name: "Bea" }, { id: "10", name: "Zoe" }],
+      lineup({ picked: ["13"], names: { "13": "Cat" } }),
+    );
+    expect(list.map((c) => c.id)).toEqual(["11", "10", "12", "13"]);
+    expect(list.find((c) => c.id === "10")!.interested).toBe(true);
+  });
+});
+
+describe("ticking", () => {
+  const menu = (ids: string[]): Candidate[] => ids.map((id) => ({ id, name: `n${id}`, signedUp: true, missing: [], interested: false }));
+
+  it("one dropdown only changes its own people, and keeps the order", () => {
+    const start = lineup({ picked: ["a", "x", "b"] });
+    const next = applyMenu(start, menu(["a", "b", "c"]), ["b", "c"], "1", NOW);
+    expect(next.picked).toEqual(["x", "b", "c"]);
+    expect(next.names.c).toBe("nc");
+  });
+
+  it("any number can be picked, more or fewer than the paying dancers", () => {
+    const picker = pickerPayload({ id: "d", name: "Genie", castSize: 7 }, menu(["a", "b"]), lineup({ picked: ["a"] }), (p) => `p${p}`);
+    expect(picker.content).toContain("1 picked (you planned 7 paying dancers; any number is fine)");
+    const options = (picker.components as { components: { options: { default?: boolean }[]; min_values: number }[] }[])[0]!.components[0]!;
+    expect(options.min_values).toBe(0);
+    expect(options.options.map((o) => !!o.default)).toEqual([true, false]);
+  });
+
+  it("more than 25 people spread over several dropdowns, at most 5", () => {
+    const many = menu(Array.from({ length: 130 }, (_, i) => `u${i}`));
+    const picker = pickerPayload({ id: "d", name: "Genie" }, many, null, (p) => `p${p}`);
+    expect(picker.components).toHaveLength(5);
+    expect(picker.content).toContain("5 more aren't shown");
+  });
+});
+
+describe("approval", () => {
+  it("counts only for the exact lineup approved, in any order", () => {
+    expect(isApproved(lineup({ picked: ["a", "b"], approved: { by: "9", at: "", picked: ["b", "a"] } }))).toBe(true);
+    expect(isApproved(lineup({ picked: ["a"], approved: { by: "9", at: "", picked: ["b", "a"] } }))).toBe(false);
+    expect(isApproved(lineup({ picked: [], approved: { by: "9", at: "", picked: [] } }))).toBe(false);
+  });
+
+  it("only directors (or the AD), never the dance's own leaders", () => {
+    expect(canApprove({ director: true, ad: false, leader: false })).toBe(true);
+    expect(canApprove({ director: false, ad: true, leader: false })).toBe(true);
+    expect(canApprove({ director: true, ad: false, leader: true })).toBe(false);
+    expect(canApprove({ director: false, ad: false, leader: false })).toBe(false);
+  });
+
+  it("the panel's buttons follow the steps", () => {
+    expect(lineupButtons(null)).toEqual(["pick"]);
+    expect(lineupButtons(lineup({ picked: ["a"] }))).toEqual(["pick", "talk"]);
+    expect(lineupButtons(lineup({ picked: ["a"], sentToAdAt: "x" }))).toEqual(["pick", "talk", "approve"]);
+    expect(lineupButtons(lineup({ picked: ["a"], sentToAdAt: "x", approved: { by: "9", at: "", picked: ["a"] } }))).toEqual([
+      "pick",
+      "channel",
+    ]);
+    expect(lineupButtons(lineup({ picked: ["a"], channel: { id: "c", name: "genie", at: "" } }))).toEqual([]);
+  });
+
+  it("the card's stage and Next line", () => {
+    expect(lineupStage(dance, null, ["7"])).toBeNull();
+    expect(lineupStage(dance, lineup({ picked: ["a"] }), ["7"])!.next).toContain("<@1>, pick your dancers");
+    expect(lineupStage(dance, lineup({ picked: ["a"], sentToAdAt: "x" }), ["7"])!.next).toContain("<@7>, approve the lineup");
+    expect(lineupStage(dance, lineup({ picked: ["a"], channel: { id: "c", name: "genie", at: "" } }), ["7"])!.stage).toBe("Scheduling");
+  });
+});
+
+describe("the channel", () => {
+  it("takes the dance's name, with -2 if it's taken", () => {
+    expect(channelNameFor("Genie", [])).toBe("genie");
+    expect(channelNameFor("test-Danger", [])).toBe("test-danger");
+    expect(channelNameFor("Love Dive!", ["love-dive"])).toBe("love-dive-2");
+    expect(channelNameFor("Love Dive", ["love-dive", "love-dive-2"])).toBe("love-dive-3");
+  });
+
+  it("the lineup post pings the dancers, except on a test dance", () => {
+    expect(lineupPostPayload(dance, ["a"]).allowed_mentions).toEqual({ parse: [], users: ["a"] });
+    expect(lineupPostPayload({ ...dance, test: true }, ["a"]).allowed_mentions).toEqual({ parse: [] });
+  });
+});
+
+describe("the morning job", () => {
+  it("reminds the day before, once; nobody to remind means no message", () => {
+    expect(morningActions(dance, null, {}, new Date("2027-01-08T13:40:00Z"))).toEqual(["remind"]);
+    expect(morningActions(dance, null, { remindedAt: "x" }, new Date("2027-01-08T13:40:00Z"))).toEqual([]);
+    expect(reminderPayload(dance, [], "Sat Jan 9")).toBeNull();
+    expect(reminderPayload({ ...dance, test: true }, [{ id: "a", missing: ["deposit"] }], "Sat Jan 9")!.allowed_mentions).toEqual({ parse: [] });
+  });
+
+  it("tags the leader after the deadline unless the lineup has gone to the AD, and never for long-past deadlines", () => {
+    const after = new Date("2027-01-10T13:40:00Z");
+    expect(morningActions(dance, null, {}, after)).toEqual(["deadline"]);
+    expect(morningActions(dance, null, {}, new Date("2027-01-12T13:40:00Z"))).toEqual(["deadline"]);
+    expect(morningActions(dance, null, {}, new Date("2027-01-13T13:40:00Z"))).toEqual([]);
+    expect(morningActions(dance, lineup({ picked: ["a"], sentToAdAt: "2027-01-10T12:00:00Z" }), {}, after)).toEqual([]);
+  });
+
+  it("nudges the AD a day after Talk, once per Talk, and never after the channel", () => {
+    const sent = lineup({ picked: ["a"], sentToAdAt: "2027-01-04T10:00:00Z" });
+    expect(morningActions(dance, sent, { deadlineTaggedAt: "x" }, NOW)).toEqual(["nudge"]);
+    expect(morningActions(dance, { ...sent, nudgedAt: "2027-01-05T10:00:00Z" }, { deadlineTaggedAt: "x" }, NOW)).toEqual([]);
+    expect(morningActions(dance, { ...sent, channel: { id: "c", name: "g", at: "" } }, {}, NOW)).toEqual([]);
+  });
+});
+
+describe("test dances tag nobody", () => {
+  it("no pings, and a placeholder where the AD would be tagged", () => {
+    const t = { ...dance, test: true };
+    expect(pings(t, ["a"])).toEqual({ parse: [] });
+    expect(pings(dance, ["a", "a"])).toEqual({ parse: [], users: ["a"] });
+    expect(pings(dance, Array.from({ length: 150 }, (_, i) => `${i}`)).users).toHaveLength(100);
+    expect(adName(t, ["7"])).toContain("@Artistic Director");
+    const talk = talkPayload(t, lineup({ picked: ["a"] }), ["7"], "1", "x");
+    expect(talk.content).not.toContain("<@7>");
+    expect(talk.allowed_mentions).toEqual({ parse: [] });
+    expect(nudgePayload(t, lineup({ picked: ["a"] }), ["7"], "x").content).not.toContain("<@7>");
+    expect(lineupStage(t, lineup({ picked: ["a"], sentToAdAt: "x" }), ["7"])!.next).not.toContain("<@7>");
+    expect(talkPayload(dance, lineup({ picked: ["a"] }), ["7"], "1", "x").allowed_mentions).toEqual({ parse: [], users: ["7"] });
+  });
+});
+
+describe("the panel with a big lineup", () => {
+  it("stays under Discord's limit and keeps the lineup's status line", () => {
+    const ids = Array.from({ length: 80 }, (_, i) => `${100000000000000000 + i}`);
+    const full: DanceRecord = {
+      id: "d", name: "Genie", test: false, leaderId: "1", coLeaderIds: [], trial: false,
+      deadline: "2027-01-09", startsOn: "2027-01-10", endsOn: "2027-02-22", deposit: 0, createdAt: "", stage: "signups",
+    };
+    const views = ids.map((id) => ({ signup: { danceId: "d", userId: id, name: id, signedUpAt: "", datesAt: "x" } }));
+    const out = panelPayload(full, views, NOW, { lineup: lineup({ picked: ids, sentToAdAt: "x" }), adIds: [] });
+    expect(out.content!.length).toBeLessThanOrEqual(2000);
+    expect(out.content).toContain("**Lineup (80)**: With the AD");
+  });
+});

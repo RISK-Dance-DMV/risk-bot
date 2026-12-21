@@ -358,6 +358,20 @@ automatic when2dance and Venmo checks, money) build on it.
   to-dos (when2dance and the deposit, whichever the dance uses). Until steps 5 and 6, they tick when2dance and Venmo themselves (only what the dance uses);
   **Paid by Zelle** takes a screenshot. Every payment goes to the private
   #member-deposits (in the community server), where a director presses **Received**.
+- **Lineup (build step 2)**, behind `config:features.dance_lineup`
+  (`/dance setup lineup_switched_on`). The pinned panel has **Pick dancers**
+  from the moment sign-ups open: dropdowns of everyone signed up or who
+  reacted to the dump, any number. **Talk lineup over with the AD** posts it
+  in the thread and tags the AD; **Approve lineup** is for the AD or a director, never
+  the dance's own leaders, and changing the picks afterwards needs approving
+  again. **Create channel & post lineup** makes the channel in Confirming
+  Dances (`-2` if the name is taken) and posts the lineup (no pings on a test
+  dance). The lineup lives in `dance-lineup:<id>`. The morning job
+  (`/jobs/dances-daily`, 13:40 UTC) reminds people the day before the
+  deadline, tags the leaders once the deadline has passed, and nudges the AD
+  once a day after Talk if it isn't approved. On a **test dance** nobody is
+  pinged by any dance message, the AD isn't added to the leader thread, and a
+  placeholder (**@Artistic Director**) stands where the AD would be tagged.
 - `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the
   Artistic Director(s), the when2dance link and test mode, and checks the
   channels. Test mode names new dances `test-…`, sends sign-ups to

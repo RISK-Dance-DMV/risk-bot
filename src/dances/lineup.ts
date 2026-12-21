@@ -1,0 +1,454 @@
+/**
+ * Dance leader tools, build step 2: picking the lineup with the AD. Pure.
+ *
+ * The spec is "3. Pick the lineup with the AD" in the "One process" tab of the
+ * Majors doc, with one change Alina asked for: Pick dancers is on the panel
+ * from the moment sign-ups open, so leaders don't wait for the deadline.
+ *
+ *   Pick dancers            leaders, the AD and directors; anyone signed up or
+ *                           who reacted to the dump post. Any number: the
+ *                           lineup needn't match the paying-dancers number.
+ *   Talk lineup over        leaders and directors, once anyone is picked: posts
+ *     with the AD           the lineup in the thread and tags the AD.
+ *   Approve lineup          the AD or a director, never one of this dance's leaders.
+ *                           Changing the picks afterwards needs a new approval.
+ *   Create channel &        leaders and directors, once approved: the channel
+ *     post lineup           in Confirming Dances, and the lineup posted there.
+ *
+ * This file imports only types from dance.ts, so dance.ts can use it.
+ */
+import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
+import type { DanceRecord, SignupView } from "./dance";
+
+/** The lineup, kept under its own key so sign-ups never overwrite it. */
+export interface LineupRecord {
+  danceId: string;
+  /** Who's in, by user id, in the order they were picked. */
+  picked: string[];
+  /** Names as last seen, so messages can be read without a lookup. */
+  names: Record<string, string>;
+  updatedAt: string;
+  updatedBy: string;
+  /** When Talk lineup over with the AD was last pressed. */
+  sentToAdAt?: string;
+  /** The 24-hour nudge to the AD, once per Talk. */
+  nudgedAt?: string;
+  /** Who approved which lineup. A different lineup needs approving again. */
+  approved?: { by: string; at: string; picked: string[] };
+  /** Set while Create channel is running, so a double press can't make two. */
+  creatingAt?: string;
+  channel?: { id: string; name: string; at: string };
+}
+
+/** Someone the leader could pick. */
+export interface Candidate {
+  id: string;
+  name: string;
+  signedUp: boolean;
+  /** What a signed-up dancer still has to do, in words. Empty when done. */
+  missing: string[];
+  /** Reacted to the dump post. */
+  interested: boolean;
+}
+
+export function emptyLineup(danceId: string): LineupRecord {
+  return { danceId, picked: [], names: {}, updatedAt: "", updatedBy: "" };
+}
+
+/** Whether the lineup as it stands now is the one a director approved. */
+export function isApproved(lineup: LineupRecord | null | undefined): boolean {
+  if (!lineup?.approved || lineup.picked.length === 0) return false;
+  const a = [...lineup.approved.picked].sort().join(",");
+  const b = [...lineup.picked].sort().join(",");
+  return a === b;
+}
+
+/** Everyone in the dance's leadership: they run Pick, Talk and Create channel. */
+export function leaderIds(dance: Pick<DanceRecord, "leaderId" | "coLeaderIds" | "supportingLeaderId">): string[] {
+  return [...new Set([dance.leaderId, ...dance.coLeaderIds, ...(dance.supportingLeaderId ? [dance.supportingLeaderId] : [])])];
+}
+
+export type LineupRole = { director: boolean; ad: boolean; leader: boolean };
+
+export function canPick(r: LineupRole): boolean {
+  return r.leader || r.ad || r.director;
+}
+
+export function canTalk(r: LineupRole): boolean {
+  return r.leader || r.director;
+}
+
+/** Only directors, and never the dance's own leaders: nobody approves themselves. */
+export function canApprove(r: LineupRole): boolean {
+  return (r.director || r.ad) && !r.leader;
+}
+
+export function canCreateChannel(r: LineupRole): boolean {
+  return r.leader || r.director;
+}
+
+/**
+ * Everyone who could be picked: signed up first (done, then still to do),
+ * then those who only reacted, then anyone already picked who is neither
+ * (they stay pickable, so unticking them is always possible).
+ */
+export function candidates(
+  views: SignupView[],
+  missingFor: (v: SignupView) => string[],
+  interested: { id: string; name: string }[],
+  lineup: LineupRecord | null,
+): Candidate[] {
+  const out = new Map<string, Candidate>();
+  for (const v of views) {
+    out.set(v.signup.userId, {
+      id: v.signup.userId,
+      name: v.signup.name,
+      signedUp: true,
+      missing: missingFor(v),
+      interested: false,
+    });
+  }
+  for (const p of interested) {
+    const have = out.get(p.id);
+    if (have) have.interested = true;
+    else out.set(p.id, { id: p.id, name: p.name, signedUp: false, missing: [], interested: true });
+  }
+  for (const id of lineup?.picked ?? []) {
+    if (!out.has(id)) out.set(id, { id, name: lineup?.names[id] ?? id, signedUp: false, missing: [], interested: false });
+  }
+  const rank = (c: Candidate) => (c.signedUp ? (c.missing.length ? 1 : 0) : c.interested ? 2 : 3);
+  return [...out.values()].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+}
+
+/** Discord: 25 options a dropdown, 5 dropdowns a message. */
+export const PER_MENU = 25;
+export const MAX_MENUS = 5;
+
+function candidateNote(c: Candidate): string {
+  if (c.signedUp) return c.missing.length ? `⚠️ Signed up, still to do: ${c.missing.join(", ")}` : "✅ Signed up, all done";
+  if (c.interested) return "🤍 Reacted, hasn't signed up";
+  return "Picked earlier";
+}
+
+/**
+ * Applies one dropdown's ticks: whoever was on that dropdown is replaced by
+ * what's ticked there now; picks on the other dropdowns stay.
+ */
+export function applyMenu(
+  lineup: LineupRecord,
+  onMenu: Candidate[],
+  ticked: string[],
+  by: string,
+  now: Date,
+): LineupRecord {
+  const menuIds = new Set(onMenu.map((c) => c.id));
+  const added = onMenu.filter((c) => ticked.includes(c.id)).map((c) => c.id);
+  // People who stay keep their place; new picks go at the end.
+  const stay = lineup.picked.filter((id) => !menuIds.has(id) || added.includes(id));
+  const picked = [...stay, ...added.filter((id) => !lineup.picked.includes(id))];
+  const names = { ...lineup.names };
+  for (const c of onMenu) if (ticked.includes(c.id)) names[c.id] = c.name;
+  return { ...lineup, picked, names, updatedAt: now.toISOString(), updatedBy: by };
+}
+
+/** The Pick dancers dropdowns, only for the person who pressed it. */
+export function pickerPayload(
+  dance: Pick<DanceRecord, "id" | "name" | "castSize">,
+  cands: Candidate[],
+  lineup: LineupRecord | null,
+  customId: (page: number) => string,
+): MessagePayload {
+  const picked = new Set(lineup?.picked ?? []);
+  const pages: Candidate[][] = [];
+  for (let i = 0; i < cands.length && pages.length < MAX_MENUS; i += PER_MENU) pages.push(cands.slice(i, i + PER_MENU));
+  const left = cands.length - pages.flat().length;
+  const lines = [
+    `**Pick dancers for ${dance.name}** · ${picked.size} picked${dance.castSize ? ` (you planned ${dance.castSize} paying dancers; any number is fine)` : ""}`,
+    cands.length
+      ? "Tick everyone who's in. Changes save as you go, and the pinned panel updates. ✅ done · ⚠️ still to do · 🤍 only reacted."
+      : "Nobody has signed up or reacted to the dump post yet.",
+    ...(left > 0 ? [`Only the first ${PER_MENU * MAX_MENUS} fit here; ${left} more aren't shown.`] : []),
+  ];
+  return {
+    content: lines.join("\n"),
+    components: pages.map((page, i) => ({
+      type: ComponentType.ACTION_ROW,
+      components: [
+        {
+          type: ComponentType.STRING_SELECT,
+          custom_id: customId(i),
+          placeholder: pages.length > 1 ? `Dancers ${i * PER_MENU + 1} to ${i * PER_MENU + page.length}` : "Tick who's in",
+          min_values: 0,
+          max_values: page.length,
+          options: page.map((c) => ({
+            label: c.name.slice(0, 100) || c.id,
+            value: c.id,
+            description: candidateNote(c).slice(0, 100),
+            ...(picked.has(c.id) ? { default: true } : {}),
+          })),
+        },
+      ],
+    })),
+    flags: MessageFlags.EPHEMERAL,
+    allowed_mentions: { parse: [] },
+  };
+}
+
+export type LineupButton = "pick" | "talk" | "approve" | "channel";
+
+/** Which lineup buttons the panel shows right now. */
+export function lineupButtons(lineup: LineupRecord | null): LineupButton[] {
+  if (lineup?.channel) return [];
+  const out: LineupButton[] = ["pick"];
+  if ((lineup?.picked.length ?? 0) > 0 && !isApproved(lineup)) out.push("talk");
+  if (lineup?.sentToAdAt && lineup.picked.length > 0 && !isApproved(lineup)) out.push("approve");
+  if (isApproved(lineup)) out.push("channel");
+  return out;
+}
+
+export const BUTTON_LABEL: Record<LineupButton, string> = {
+  pick: "Pick dancers",
+  talk: "Talk lineup over with the AD",
+  approve: "Approve lineup",
+  channel: "Create channel & post lineup",
+};
+
+const BUTTON_STYLE: Record<LineupButton, number> = {
+  pick: ButtonStyle.PRIMARY,
+  talk: ButtonStyle.SECONDARY,
+  approve: ButtonStyle.SUCCESS,
+  channel: ButtonStyle.SUCCESS,
+};
+
+export function lineupButtonRow(which: LineupButton[], customId: (b: LineupButton) => string): unknown {
+  return {
+    type: ComponentType.ACTION_ROW,
+    components: which.map((b) => ({ type: ComponentType.BUTTON, style: BUTTON_STYLE[b], label: BUTTON_LABEL[b], custom_id: customId(b) })),
+  };
+}
+
+const mention = (ids: string[]) => ids.map((id) => `<@${id}>`).join(", ");
+
+/** Discord allows 100 ids in allowed_mentions.users. */
+const MAX_PING_IDS = 100;
+
+/**
+ * Who a message may notify. A test dance notifies nobody, so testing never
+ * bothers anyone; the names still show, just without a ping.
+ */
+export function pings(dance: Pick<DanceRecord, "test">, ids: string[]): { parse: string[]; users?: string[] } {
+  if (dance.test || ids.length === 0) return { parse: [] };
+  return { parse: [], users: [...new Set(ids)].slice(0, MAX_PING_IDS) };
+}
+
+/**
+ * The AD, as a message names them. On a test dance a placeholder stands where
+ * the tag would go, so the AD isn't pulled into a test.
+ */
+export function adName(dance: Pick<DanceRecord, "test">, adIds: string[]): string {
+  if (dance.test) return "**@Artistic Director** (not tagged on test dances)";
+  return adIds.length ? mention(adIds) : "Directors";
+}
+
+/** The lineup part of the pinned panel. */
+export function panelLineupLines(lineup: LineupRecord | null): string[] {
+  const picked = lineup?.picked ?? [];
+  const status = lineup?.channel
+    ? `Posted in <#${lineup.channel.id}>.`
+    : isApproved(lineup)
+      ? `Approved by <@${lineup!.approved!.by}>. Next: **Create channel & post lineup**.`
+      : lineup?.approved
+        ? "Changed since it was approved, so it needs approving again."
+        : lineup?.sentToAdAt
+          ? "With the AD. Waiting for **Approve lineup** (the AD or a director)."
+          : picked.length
+            ? "Next: **Talk lineup over with the AD**."
+            : "Press **Pick dancers** whenever you're ready. You don't have to wait for the deadline.";
+  return [`**Lineup (${picked.length})**: ${status}`, ...(picked.length ? [mention(picked)] : [])];
+}
+
+/** The card's stage and Next line once the lineup has started. */
+export function lineupStage(
+  dance: Pick<DanceRecord, "leaderId" | "test">,
+  lineup: LineupRecord | null,
+  adIds: string[],
+): { stage: "Lineup" | "Scheduling"; next: string } | null {
+  if (lineup?.channel) {
+    return {
+      stage: "Scheduling",
+      next: `Next: <@${dance.leaderId}>, schedule in <#${lineup.channel.id}> and log every booked studio in the booking sheet.`,
+    };
+  }
+  if (!lineup || lineup.picked.length === 0) return null;
+  if (isApproved(lineup)) return { stage: "Lineup", next: `Next: <@${dance.leaderId}>, press **Create channel & post lineup** in the thread.` };
+  if (lineup.sentToAdAt) {
+    return { stage: "Lineup", next: `Next: ${dance.test || adIds.length ? adName(dance, adIds) : "a director"}, approve the lineup.` };
+  }
+  return { stage: "Lineup", next: `Next: <@${dance.leaderId}>, pick your dancers in the thread below.` };
+}
+
+/** Talk lineup over with the AD: the lineup in the thread, tagging the AD. */
+export function talkPayload(
+  dance: Pick<DanceRecord, "name" | "test">,
+  lineup: LineupRecord,
+  adIds: string[],
+  by: string,
+  approveId: string,
+): MessagePayload {
+  return {
+    content: [
+      `${adName(dance, adIds)}: <@${by}> would like to talk over the **${dance.name}** lineup (${lineup.picked.length}):`,
+      mention(lineup.picked),
+      "",
+      "Talk it over here. Either of you can change it with **Pick dancers** on the pinned panel. When it's right, the AD or a director presses **Approve lineup**.",
+    ].join("\n"),
+    components: [lineupButtonRow(["approve"], () => approveId)],
+    allowed_mentions: pings(dance, adIds),
+  };
+}
+
+/** After Approve lineup: tags the leaders, with the next button on it. */
+export function approvedPayload(
+  dance: Pick<DanceRecord, "name" | "test" | "leaderId" | "coLeaderIds" | "supportingLeaderId">,
+  lineup: LineupRecord,
+  by: string,
+  channelId: string,
+): MessagePayload {
+  const leaders = leaderIds(dance);
+  return {
+    content: [
+      `${mention(leaders)}: your **${dance.name}** lineup (${lineup.picked.length}) was approved by <@${by}>! Press the button to create the channel and post the lineup.`,
+    ].join("\n"),
+    components: [lineupButtonRow(["channel"], () => channelId)],
+    allowed_mentions: pings(dance, leaders),
+  };
+}
+
+/**
+ * The lineup, posted in the new channel. A test dance lists the dancers
+ * without pinging them, so nobody outside the test is notified.
+ */
+export function lineupPostPayload(
+  dance: Pick<DanceRecord, "name" | "test" | "leaderId" | "coLeaderIds" | "supportingLeaderId">,
+  picked: string[],
+): MessagePayload {
+  return {
+    content: [
+      `${dance.test ? "🧪 Test dance, so nobody is pinged.\n" : ""}**${dance.name}** lineup! 🎉`,
+      mention(picked),
+      "",
+      `Led by ${mention(leaderIds(dance))}. Rehearsal times will be sorted out here.`,
+    ].join("\n"),
+    allowed_mentions: pings(dance, picked),
+  };
+}
+
+/** The channel's name: lowercase, dashes, and "-2", "-3"… if it's taken. */
+export function channelNameFor(name: string, taken: string[]): string {
+  const base =
+    name
+      .toLowerCase()
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^\p{L}\p{N}]+/gu, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 90) || "dance";
+  const used = new Set(taken.map((t) => t.toLowerCase()));
+  if (!used.has(base)) return base;
+  for (let n = 2; ; n++) if (!used.has(`${base}-${n}`)) return `${base}-${n}`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* The morning job                                                             */
+/* -------------------------------------------------------------------------- */
+
+/** What the morning job has already done for a dance, so it does each once. */
+export interface DanceJobMarks {
+  remindedAt?: string;
+  deadlineTaggedAt?: string;
+}
+
+export type MorningAction = "remind" | "deadline" | "nudge";
+
+/** How many days after the deadline the leaders may still be tagged to pick. */
+export const DEADLINE_TAG_DAYS = 3;
+
+export function addDays(iso: string, days: number): string {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** One day before an ISO date. */
+export function dayBefore(iso: string): string {
+  return addDays(iso, -1);
+}
+
+export function morningActions(
+  dance: Pick<DanceRecord, "deadline" | "stage">,
+  lineup: LineupRecord | null,
+  marks: DanceJobMarks,
+  now: Date,
+): MorningAction[] {
+  if (dance.stage !== "signups" || lineup?.channel) return [];
+  const today = now.toISOString().slice(0, 10);
+  const out: MorningAction[] = [];
+  if (today === dayBefore(dance.deadline) && !marks.remindedAt) out.push("remind");
+  // Only in the first days after the deadline, so switching step 2 on never
+  // tags the leaders of dances whose lineups were picked by hand long ago.
+  if (today > dance.deadline && today <= addDays(dance.deadline, DEADLINE_TAG_DAYS) && !marks.deadlineTaggedAt && !lineup?.sentToAdAt) {
+    out.push("deadline");
+  }
+  if (
+    lineup?.sentToAdAt &&
+    !isApproved(lineup) &&
+    lineup.picked.length > 0 &&
+    now.getTime() - Date.parse(lineup.sentToAdAt) >= 24 * 3600_000 &&
+    !(lineup.nudgedAt && lineup.nudgedAt > lineup.sentToAdAt)
+  ) {
+    out.push("nudge");
+  }
+  return out;
+}
+
+/** The day-before-deadline reminder, in the sign-up thread. */
+export function reminderPayload(
+  dance: Pick<DanceRecord, "name" | "test">,
+  todo: { id: string; missing: string[] }[],
+  deadlineLabel: string,
+): MessagePayload | null {
+  if (todo.length === 0) return null;
+  const ids = todo.map((t) => t.id);
+  return {
+    content: [
+      `${dance.test ? "🧪 Test dance, so nobody is pinged.\n" : ""}The **${dance.name}** deadline is tomorrow (${deadlineLabel}). Still to do:`,
+      ...todo.map((t) => `• <@${t.id}>: ${t.missing.join(", ")}`),
+      "",
+      "Press **Sign up** above to see what's left.",
+    ].join("\n"),
+    allowed_mentions: pings(dance, ids),
+  };
+}
+
+/** The deadline passed: tags the leaders in the thread with Pick dancers. */
+export function deadlineTagPayload(
+  dance: Pick<DanceRecord, "name" | "test" | "leaderId" | "coLeaderIds" | "supportingLeaderId">,
+  signedUp: number,
+  pickId: string,
+): MessagePayload {
+  const leaders = leaderIds(dance);
+  return {
+    content: `${mention(leaders)}: the **${dance.name}** sign-up deadline has passed (${signedUp} signed up). Pick your dancers, then talk the lineup over with the AD. Sign-ups stay open, so late sign-ups still show up in the list.`,
+    components: [lineupButtonRow(["pick"], () => pickId)],
+    allowed_mentions: pings(dance, leaders),
+  };
+}
+
+/** A day after Talk with no approval: tags the AD once more. */
+export function nudgePayload(dance: Pick<DanceRecord, "name" | "test">, lineup: LineupRecord, adIds: string[], approveId: string): MessagePayload {
+  return {
+    content: `${adName(dance, adIds)}: the **${dance.name}** lineup (${lineup.picked.length}) has been waiting a day for approval. Press **Approve lineup** when it's right.`,
+    components: [lineupButtonRow(["approve"], () => approveId)],
+    allowed_mentions: pings(dance, adIds),
+  };
+}

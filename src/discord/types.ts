@@ -61,7 +61,12 @@ export interface Interaction {
   token: string;
   application_id: string;
   /** For a button press, the message the button was on. */
-  message?: { id?: string; content?: string };
+  message?: {
+    id?: string;
+    content?: string;
+    /** The message's rows, as sent: a dropdown's options are read back from here. */
+    components?: { components?: { custom_id?: string; options?: { value: string; label: string }[] }[] }[];
+  };
   data?: {
     custom_id?: string;
     component_type?: number;
