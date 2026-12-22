@@ -899,6 +899,7 @@ export const DANCE_COMMAND = {
         { type: ApplicationCommandOptionType.USER, name: "supporting_leader", description: "Supporting leader (needed for trial leaders)", required: false },
         { type: ApplicationCommandOptionType.STRING, name: "dump_link", description: "Link to the dance dump post, to tag everyone who reacted", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "uses_when2dance", description: "Are dancers filling in when2dance for this dance? (default: yes)", required: false },
+        { type: ApplicationCommandOptionType.STRING, name: "artist", description: "The artist, e.g. SNSD (optional; shown beside the name, and used if the channel name is taken)", required: false, max_length: 40 },
       ],
     },
     {

@@ -258,6 +258,7 @@ export async function handleDanceCommand(
       coLeaderIds: [...new Set([o.get("co_leader"), o.get("co_leader_2")].filter((v): v is string => !!v))],
       ...(o.get("supporting_leader") ? { supportingLeaderId: o.get("supporting_leader")! } : {}),
       usesWhen2dance: o.get("uses_when2dance") !== "false",
+      artist: (o.get("artist") ?? "").trim(),
     };
     const trial = trialLeader && !leader && !director;
     const check = checkNewDance(input, { trial, test: settings.test, leaderId: who.id });
@@ -265,6 +266,7 @@ export async function handleDanceCommand(
 
     const draft = await saveDraft(env, {
       name: check.name,
+      ...(input.artist ? { artist: input.artist } : {}),
       test: settings.test,
       ...(input.dumpUrl ? { dumpUrl: input.dumpUrl } : {}),
       ...(input.castSize !== undefined ? { castSize: input.castSize } : {}),
@@ -466,9 +468,17 @@ async function handleLock(
         await refreshDance(env, dance);
         return res;
       }, true);
+      // On a lock nudge (not the panel) the text stays as it was: only the button comes off.
       return json({
         type: InteractionResponseType.UPDATE_MESSAGE,
-        data: { content: `${interaction.message?.content ?? ""}\n\n🔒 Locking…`.slice(0, 2000), components: [], allowed_mentions: { parse: [] } },
+        data: {
+          content:
+            interaction.message?.id && interaction.message.id !== dance.panel?.messageId
+              ? (interaction.message?.content ?? "")
+              : `${interaction.message?.content ?? ""}\n\n🔒 Locking…`.slice(0, 2000),
+          components: [],
+          allowed_mentions: { parse: [] },
+        },
       });
     case "final": {
       // A dropdown on the pinned panel: the panel redraws itself; problems come privately.

@@ -258,7 +258,7 @@ const buttonsKey = (id: string) => `dance-buttons:${id}`;
 export interface ButtonMessage {
   channelId: string;
   messageId: string;
-  action: "pick" | "approve" | "channel";
+  action: "pick" | "approve" | "channel" | "lock";
 }
 
 /** Cosmetic only, so it never throws: a failure just leaves an old button on. */

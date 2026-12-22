@@ -43,7 +43,7 @@ export interface DanceRecord {
   id: string;
   /** As people say it: "Genie". A test dance's name starts with "test-". */
   name: string;
-  /** Older records only. */
+  /** Optional at /dance new: shown beside the name, and put in front of a taken channel name. */
   artist?: string;
   /** Older records only: /dance new no longer asks. */
   subunit?: string;
@@ -497,7 +497,7 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   const todoLines = todo.map((v) => `• <@${v.signup.userId}>: ${missing(dance, v).join(", ")}`);
   const build = (shown: string[], compact = false) => [
     `**${dance.name} · Sign-ups** · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""}${dance.castSize ? ` · ${dance.castSize} paying dancers` : ""} · ${dance.deposit ? `$${dance.deposit} deposit` : "no deposit"}${dance.noWhen2dance ? " · no when2dance" : ""}`,
-    `Rehearsals ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`,
+    `Projected dance timeline: ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`,
     "",
     `**Done (${ready.length})**`,
     ready.length ? (compact ? `${ready.length} people: too many to list here.${lineup ? " See Pick dancers." : ""}` : ready.map((v) => `<@${v.signup.userId}>`).join(", ")) : "Nobody yet.",
@@ -570,7 +570,7 @@ export function signupPostPayload(dance: DanceRecord, when2danceUrl?: string | n
     opts.closed
       ? `**${title(dance)}** has passed the deadline, but you can still sign up here and talk to the leader.${dance.test ? " 🧪 (test dance)" : ""}`
       : `**${title(dance)}** sign-ups are open until **${dayLabel(dance.deadline)}**!${dance.test ? " 🧪 (test dance)" : ""}`,
-    `Rehearsals are planned for ${range}. ${leadersLine(dance)}`,
+    `Projected dance timeline: ${range}. ${leadersLine(dance)}`,
     "",
     ...how,
   ];
