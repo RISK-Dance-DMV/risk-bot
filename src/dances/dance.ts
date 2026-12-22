@@ -556,7 +556,9 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   if (channel && lineup?.lock) {
     const cast = lineup.lock.cast ?? castFromLineup(lineup.lineup!, now);
     const cost = panelCost(dance, cast, lineup.lock.bookings);
-    const panel = (compact: boolean) => schedulingPanel(dance, cast, channel.id, lineup.lock!.bookingUrl, (a) => danceCustomId(a, dance.id), cost, compact);
+    // A $0 dance with nothing booked for it has no money to show (a booked studio brings it back).
+    const free = !dance.deposit && !(lineup.lock.bookings?.cost ?? 0) && !(lineup.lock.bookings?.rehearsals?.length ?? 0);
+    const panel = (compact: boolean) => schedulingPanel(dance, cast, channel.id, lineup.lock!.bookingUrl, (a) => danceCustomId(a, dance.id), cost, compact, free);
     return { ...panel(false), content: withIntro(dance, lineup.lock.bookingUrl, (c) => panel(c).content ?? "") };
   }
   const ready = views.filter((v) => isReady(dance, v));
@@ -565,7 +567,7 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   const build = (shown: string[], compact = false, shortIntro = compact) => [
     ...panelIntro(dance, null, shortIntro),
     ...(shortIntro ? [""] : []),
-    `## 📝 Sign-ups · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""}${dance.castSize ? ` · ${dance.castSize} paying dancers` : ""} · ${dance.deposit ? `$${dance.deposit} deposit` : "no deposit"}${dance.noWhen2dance ? " · no when2dance" : ""}`,
+    `## 📝 Sign-ups · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""}${dance.deposit ? `${dance.castSize ? ` · ${dance.castSize} paying dancers` : ""} · $${dance.deposit} deposit` : " · no deposit"}${dance.noWhen2dance ? " · no when2dance" : ""}`,
     `Projected dance timeline: ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`,
     "",
     `✅ **Done (${ready.length})**`,

@@ -223,10 +223,15 @@ export function schedulingPanel(
   cost?: { line: string; warning?: string },
   /** Counts instead of names, so the panel with its intro fits Discord's limit. */
   compact = false,
+  /**
+   * A $0 dance with no studio booked for it: no cost line and no Manually
+   * adjust payment, which mean nothing there. A booked studio brings them back.
+   */
+  free = false,
 ): MessagePayload {
   const castLines = (c: CastRecord) => castLinesFor(c, compact);
   // The cost has its own line under the heading, so it reads as a sentence.
-  const costLines = cost ? [cost.line] : [];
+  const costLines = cost && !free ? [cost.line] : [];
   const warning = cost?.warning ? [cost.warning] : [];
   if (cast.cancelled) {
     return {
@@ -238,8 +243,10 @@ export function schedulingPanel(
   const changeList = [
     "• **Final dancers**: untick anyone who dropped out. It saves right away.",
     "• **Add a dancer not on the list**: for a replacement who never signed up.",
-    "• **Manually adjust payment**: for someone who pays less, or nothing (a backup dancer, a director helping out). Everyone else splits the rest evenly.",
+    ...(free ? [] : ["• **Manually adjust payment**: for someone who pays less, or nothing (a backup dancer, a director helping out). Everyone else splits the rest evenly."]),
   ];
+  const changeRow = (...extra: object[]) =>
+    row(btn("Add a dancer not on the list", customId("add"), ButtonStyle.SECONDARY), ...(free ? [] : [btn("Manually adjust payment", customId("adjust"), ButtonStyle.SECONDARY)]), ...extra);
   if (cast.finished) {
     return {
       content: [
@@ -287,7 +294,7 @@ export function schedulingPanel(
           ...sheetButton(bookingUrl),
         ),
         finalMenu(cast, customId("final")),
-        row(btn("Add a dancer not on the list", customId("add"), ButtonStyle.SECONDARY), btn("Manually adjust payment", customId("adjust"), ButtonStyle.SECONDARY)),
+        changeRow(),
       ],
       allowed_mentions: { parse: [] },
     };
@@ -311,7 +318,7 @@ export function schedulingPanel(
       ].join("\n"),
       components: [
         finalMenu(cast, customId("final")),
-        row(btn("Add a dancer not on the list", customId("add"), ButtonStyle.SECONDARY), btn("Manually adjust payment", customId("adjust"), ButtonStyle.SECONDARY), ...sheetButton(bookingUrl)),
+        changeRow(...sheetButton(bookingUrl)),
       ],
       allowed_mentions: { parse: [] },
     };
@@ -336,7 +343,7 @@ export function schedulingPanel(
     components: [
       row(btn("Lock lineup & create dance role", customId("lock"), ButtonStyle.SUCCESS), ...sheetButton(bookingUrl)),
       finalMenu(cast, customId("final")),
-      row(btn("Add a dancer not on the list", customId("add"), ButtonStyle.SECONDARY), btn("Manually adjust payment", customId("adjust"), ButtonStyle.SECONDARY)),
+      changeRow(),
       row(btn("Cancel dance", customId("cancel"), ButtonStyle.DANGER)),
     ],
     allowed_mentions: { parse: [] },
@@ -562,7 +569,7 @@ export function scheduleReminderPayload(
 }
 
 export function lockNudgePayload(
-  dance: Pick<DanceRecord, "name" | "test" | "leaderId" | "coLeaderIds" | "supportingLeaderId">,
+  dance: Pick<DanceRecord, "name" | "test" | "leaderId" | "coLeaderIds" | "supportingLeaderId"> & { deposit?: number },
   withAd: boolean,
   adIds: string[],
   panelUrl: string,
@@ -570,7 +577,7 @@ export function lockNudgePayload(
   const leaders = leaderIds(dance);
   return {
     content: [
-      `${mention(leaders)}${withAd ? ` (and ${adName(dance, adIds)})` : ""}: rehearsals for **${dance.name}** have started, but the lineup isn't locked yet. Until it is, the dance won't get a server role, and deposit refunds are held back from those not in the lineup.`,
+      `${mention(leaders)}${withAd ? ` (and ${adName(dance, adIds)})` : ""}: rehearsals for **${dance.name}** have started, but the lineup isn't locked yet. Until it is, the dance won't get a server role${dance.deposit ? ", and deposit refunds are held back from those not in the lineup" : ""}.`,
       `When every dancer has confirmed, press **Lock lineup & create dance role** on your control panel.${panelUrl ? ` 🎛️ [Go to your control panel](${panelUrl})` : ""}`,
     ].join("\n"),
     allowed_mentions: pings(dance, [...leaders, ...(withAd ? adIds : [])]),
