@@ -110,8 +110,8 @@ describe("only name, dates and deposit are required", () => {
     expect(checkNewDance(input({ dumpUrl: undefined }), opts, TODAY).ok).toBe(true);
     expect(checkNewDance(input({ castSize: 8 }), opts, TODAY).ok).toBe(true);
     expect(checkNewDance(input({ castSize: 41 }), opts, TODAY).ok).toBe(false);
-    expect(depositLine({ deposit: 25 })).toContain("8 dancers: $200, about 1 to 3 practices");
-    expect(depositLine({ deposit: 25, castSize: 8 })).toContain("about 1 to 3 practices");
+    expect(depositLine({ deposit: 25 })).toContain("8 dancers: $200, about 1 to 3 studio practices");
+    expect(depositLine({ deposit: 25, castSize: 8 })).toContain("about 1 to 3 studio practices");
   });
 
   it("the panel header reads cleanly with or without paying dancers", () => {
@@ -128,7 +128,7 @@ describe("only name, dates and deposit are required", () => {
 describe("the deposit box suggests amounts with what they cover", () => {
   it("works it out for the paying dancers typed, with the typed amount first", () => {
     const choices = depositChoices(8, "25");
-    expect(choices[0]).toEqual({ name: "$25 each · $200 total for 8 dancers · about 1 to 3 practices", value: 25 });
+    expect(choices[0]).toEqual({ name: "$25 each · $200 total for 8 dancers · about 1 to 3 studio practices", value: 25 });
     expect(choices.map((c) => c.value)).toEqual([25, 0, 5, 10, 15, 20, 30, 35]);
     expect(choices.every((c) => c.name.length <= 100)).toBe(true);
   });

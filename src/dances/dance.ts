@@ -233,8 +233,8 @@ export function practicesCovered(deposit: number, castSize: number): { low: numb
 }
 
 function practiceRange(low: number, high: number): string {
-  if (high === 0) return "less than one practice";
-  return low === high ? `about ${low} practice${low === 1 ? "" : "s"}` : `about ${low} to ${high} practices`;
+  if (high === 0) return "less than one studio practice";
+  return low === high ? `about ${low} studio practice${low === 1 ? "" : "s"}` : `about ${low} to ${high} studio practices`;
 }
 
 /**
@@ -266,12 +266,12 @@ export function depositLine(dance: Pick<DanceRecord, "deposit" | "castSize">): s
       const { low, high } = practicesCovered(dance.deposit, n);
       return `${n} dancers: $${dance.deposit * n}, ${practiceRange(low, high)}`;
     });
-    return `$${dance.deposit} per dancer covers roughly (a practice is 2.5 hours at $24 to $58 an hour): ${rough.join("; ")}.`;
+    return `$${dance.deposit} per dancer covers roughly (a studio practice is 2.5 hours of studio booking at $24 to $58 an hour): ${rough.join("; ")}.`;
   }
   const { low, high } = practicesCovered(dance.deposit, dance.castSize);
   const total = dance.deposit * dance.castSize;
   const range = practiceRange(low, high);
-  return `$${dance.deposit} per dancer × ${dance.castSize} = $${total}, which covers ${range} (a practice is 2.5 hours at $24 to $58 an hour).`;
+  return `$${dance.deposit} per dancer × ${dance.castSize} = $${total}, which covers ${range} (a studio practice is 2.5 hours of studio booking at $24 to $58 an hour).`;
 }
 
 /* -------------------------------------------------------------------------- */
