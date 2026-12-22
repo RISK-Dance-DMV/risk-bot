@@ -8,6 +8,7 @@
  *   Sign up …        anyone (a Diamonds-only set: the Diamond role, or a director)
  *   Received         directors (in the private #member-deposits)
  */
+import { previewClear, previewPayload as clearPreviewPayload } from "./clearTestsFlow";
 import { getDirectorIds, isDirector } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import { getTimeZone } from "../config/settings";
@@ -129,6 +130,18 @@ export async function handleDanceCommand(
   if (sub?.name === "setup") {
     if (!director) return json(ephemeral("`/dance setup` is for directors."));
     const o = sub.options;
+    if (o.get("clear_test_dances") === "true") {
+      ctx.waitUntil(
+        (async () => {
+          const { flags: _f, ...preview } = clearPreviewPayload(await previewClear(env));
+          await editOriginalResponse(env, interaction.application_id, interaction.token, preview);
+        })().catch(async (err) => {
+          console.error("clear test dances preview failed", err);
+          await editOriginalResponse(env, interaction.application_id, interaction.token, { content: errorText(err) }).catch(() => {});
+        }),
+      );
+      return json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE, data: { flags: MessageFlags.EPHEMERAL } });
+    }
     const adIds = [o.get("artistic_director"), o.get("artistic_director_2")].filter((v): v is string => !!v);
     const link = o.get("when2dance_link");
     if (link && !/^https:\/\//.test(link)) return json(ephemeral("The when2dance link should start with https://."));

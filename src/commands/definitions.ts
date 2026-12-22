@@ -1028,6 +1028,7 @@ export const DANCE_COMMAND = {
         { type: ApplicationCommandOptionType.STRING, name: "booking_sheet_link", description: "Link to the studio booking sheet, shown on the scheduling panel", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "calendar_switched_on", description: "Turn the booking sheet to calendar, running cost and rehearsal-change posts on or off (step 4)", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "when2dance_switched_on", description: "Turn the automatic when2dance check on or off (step 5)", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "clear_test_dances", description: "Show every test dance and its test deposits, with one button to delete them", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "load_past_dances", description: "Match the past dances (from before the bot) to members, for Pick dancers' dance counts", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "venmo_switched_on", description: "Turn the automatic Venmo check from RISK's Gmail on or off (step 6)", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "money_switched_on", description: "Turn settling money (refunds, credit, Send to dancers) on or off (step 8)", required: false },
