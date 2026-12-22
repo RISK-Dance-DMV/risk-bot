@@ -33,6 +33,7 @@ const discord = vi.hoisted(() => {
 vi.mock("../src/discord/rest", () => discord);
 
 import { routeClubsForm } from "../src/trainees/clubsForms";
+import { handleClubsCommand } from "../src/trainees/auditionHandlers";
 import { clubsFormId } from "../src/trainees/clubsButtons";
 import { currentAudition, decideProposal } from "../src/trainees/auditionFlow";
 import { auditionsOpenCard, videoReminderCard } from "../src/cycles/cycleFlow";
@@ -139,6 +140,23 @@ describe("Clubs audition forms", () => {
     expect((await body((await routeClubsForm(env, inGuild(["333"]), makeCtx().ctx))!)).type).toBe(9);
     const nothing = await body((await routeClubsForm(env, press("submit"), makeCtx().ctx))!);
     expect(nothing.data?.content).toContain("Propose one first");
+  });
+
+  it("/clubs propose refuses someone without the Club role, the same as the button", async () => {
+    const env = makeEnv(false);
+    env.store.set("config:role.clubs", "333");
+    const command = (roles: string[]) => ({
+      application_id: "app", token: "tok", channel_id: "ch-trainee-bot",
+      member: { user: { id: TRAINEE, username: "t" }, roles },
+      data: { name: "clubs", options: [{ name: "propose", options: [
+        { name: "subunit", value: "Hearts" }, { name: "song", value: "Song" }, { name: "link", value: "https://example.com" },
+      ] }] },
+    }) as unknown as Interaction;
+    const { ctx, settle } = makeCtx();
+    await handleClubsCommand(env as unknown as Env, command([]), ctx);
+    await settle();
+    expect(discord.originals.at(-1)?.content).toContain("Only trainees");
+    expect(await currentAudition(env as unknown as Env, TRAINEE)).toBeNull();
   });
 
   it("a request for time needs a number of days from 1 to 30", async () => {

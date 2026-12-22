@@ -36,6 +36,23 @@ function box(max: number, opts: { required?: boolean; placeholder?: string; para
   };
 }
 
+/**
+ * Who may propose a Clubs audition: trainees (the Club role), or a coach or
+ * director trying it out. Used by the Propose button and `/clubs propose`, so
+ * the two always agree. In a DM there are no roles to read, and the DM only
+ * ever went to a trainee, so it's allowed. With no Club role set up, nobody is
+ * refused (the check can't be made).
+ */
+export async function proposeRefusal(env: Env, interaction: Interaction, userId: string): Promise<string | null> {
+  if (!interaction.member) return null;
+  const [clubRole, coachRole, directorIds] = await Promise.all([getSubunitRoleId(env, "Clubs"), getCoachRoleId(env), getDirectorIds(env)]);
+  const roles = interaction.member.roles ?? [];
+  if (clubRole && !roles.includes(clubRole) && !isCoach(roles, coachRole, directorIds, userId)) {
+    return "Only trainees (the Club role) can propose a Clubs audition.";
+  }
+  return null;
+}
+
 export function proposeModal(): unknown {
   return {
     type: InteractionResponseType.MODAL,
@@ -111,13 +128,8 @@ async function handleClubsForm(env: Env, interaction: Interaction, ctx: Executio
   if (action === "propose" || action === "propose-save") {
     // The Propose button sits on a public post; only trainees may use it (or a
     // coach or director trying it out). In a DM it was sent to a trainee.
-    if (interaction.member) {
-      const [clubRole, coachRole, directorIds] = await Promise.all([getSubunitRoleId(env, "Clubs"), getCoachRoleId(env), getDirectorIds(env)]);
-      const roles = interaction.member.roles ?? [];
-      if (clubRole && !roles.includes(clubRole) && !isCoach(roles, coachRole, directorIds, who.id)) {
-        return json(ephemeral("Only trainees (the Club role) can propose a Clubs audition."));
-      }
-    }
+    const refused = await proposeRefusal(env, interaction, who.id);
+    if (refused) return json(ephemeral(refused));
   }
   if (action === "propose" || action === "submit" || action === "extend") {
     const current = await currentAudition(env, who.id);
