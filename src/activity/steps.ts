@@ -10,7 +10,7 @@
  * month they reach 9 months ("by March 1"). No welcome-back message: the
  * role just comes off.
  */
-import { LAST_WARNING_AT, REMOVAL_AT, sheetMonth, type ClockLine, type Month } from "./clock";
+import { REMOVAL_AT, sheetMonth, type ClockLine, type Month } from "./clock";
 
 /** What a person is due this month. "past" (9+ months) gets the role but no ping: removal is step 9c. */
 export type StepStage = "warning" | "inactive" | "last-warning" | "past";
@@ -65,11 +65,12 @@ export function dueSteps(lines: ClockLine[], done: StepsDone, month: Month, remo
     const giveRole = l.months >= 6 && !sent.includes("inactive") && !sent.includes("past");
     let stage: StepStage | null = null;
     if (l.months >= removalAt) stage = sent.includes("past") ? null : "past";
-    else if (l.months >= LAST_WARNING_AT) stage = sent.includes("last-warning") ? null : "last-warning";
+    // The last warning is the month before removal, so it follows the removal setting.
+    else if (l.months >= removalAt - 1) stage = sent.includes("last-warning") ? null : "last-warning";
     else if (l.months >= 6) stage = sent.includes("inactive") || sent.includes("last-warning") ? null : "inactive";
     else stage = sent.length ? null : "warning";
-    if (!stage && !giveRole) continue;
-    out.push({ userId: l.userId, name: l.name, stage: stage ?? "inactive", months: l.months, last, deadline: stage === "warning" ? addMonths(month, 1) : deadline, giveRole });
+    if (!stage) continue;
+    out.push({ userId: l.userId, name: l.name, stage, months: l.months, last, deadline: stage === "warning" ? addMonths(month, 1) : deadline, giveRole });
   }
   return out.sort((a, b) => b.months - a.months || a.name.localeCompare(b.name));
 }
@@ -93,6 +94,8 @@ export const firstOf = (m: Month) => {
   return `${new Date(Date.UTC(Number(y), Number(mm) - 1, 1)).toLocaleString("en-US", { month: "long", timeZone: "UTC" })} 1, ${y}`;
 };
 
+export const PINGS_PER_POST = 50;
+
 /** The posts in #inactive-members: one per stage and deadline, so nobody shares a deadline that isn't theirs. */
 export function pingPosts(due: Due[]): { stage: StepStage; deadline: Month; userIds: string[]; content: string }[] {
   const groups = new Map<string, Due[]>();
@@ -107,9 +110,15 @@ export function pingPosts(due: Due[]): { stage: StepStage; deadline: Month; user
     .sort((a, b) => order.indexOf(a[0]!.stage) - order.indexOf(b[0]!.stage) || a[0]!.deadline.localeCompare(b[0]!.deadline))
     .map((ds) => {
       const { stage, deadline } = ds[0]!;
-      const pings = ds.map((d) => `<@${d.userId}>`).join(" ");
-      return { stage, deadline, userIds: ds.map((d) => d.userId), content: pingText(stage, deadline, pings) };
-    });
+      // Discord allows 2000 characters and 100 mentioned users a post: 50 a post fits both.
+      const out = [];
+      for (let i = 0; i < ds.length; i += PINGS_PER_POST) {
+        const part = ds.slice(i, i + PINGS_PER_POST);
+        out.push({ stage, deadline, userIds: part.map((d) => d.userId), content: pingText(stage, deadline, part.map((d) => `<@${d.userId}>`).join(" ")) });
+      }
+      return out;
+    })
+    .flat();
 }
 
 export function pingText(stage: StepStage, deadline: Month, pings: string): string {

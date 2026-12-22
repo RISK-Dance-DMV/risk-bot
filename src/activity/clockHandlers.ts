@@ -140,7 +140,7 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
           const months = await removalMonths(env);
           lines.push(
             stepsOn
-              ? `✅ Inactive steps are on: heads-up in #directors-bot-confirmation, pings ${3} days later, deadline the end of the month before ${months} months.`
+              ? `✅ Inactive steps are on: heads-up in #directors-bot-confirmation, pings 3 days later, deadline the 1st of the month someone reaches ${months} months.`
               : "Inactive steps (heads-up, pings, Inactive role) are off. Turn them on with `steps_switched_on:true`.",
           );
           lines.push(inactiveId ? `✅ Inactive role: <@&${inactiveId}>.` : "⚠️ The Inactive role isn't set: use `inactive_role:`.");
@@ -285,20 +285,24 @@ export function routePauseInteraction(env: Env, interaction: Interaction, ctx: E
 async function pressPause(env: Env, interaction: Interaction, ctx: ExecutionContext, memberId: string): Promise<Response> {
   const userId = (interaction.member?.user ?? interaction.user)?.id;
   if (!isDirector(await getDirectorIds(env), userId)) return json(ephemeral("Only directors can pause someone."));
-  if (!(await isEnabled(env, "activity_clock"))) return json(ephemeral(OFF));
+  if (!(await isEnabled(env, "activity_clock")) || !(await isEnabled(env, "activity_steps"))) return json(ephemeral("The inactive steps are switched off."));
   const url = await getDirectoryUrl(env);
   if (!url) return json(ephemeral("Set the Member Directory link first: `/majors setup directory_link:`."));
   const msg = interaction.message;
   ctx.waitUntil(
     (async () => {
-      const snap = await getSnapshot(env);
-      const members = (await listGuildMembers(env, env.GUILD_DANCE_ID)) as MemberLike[];
-      const res = await pauseFromHeadsUp(env, memberId, url, snap?.month ?? new Date().toISOString().slice(0, 7), members);
+      const members = (await listGuildMembers(env, env.GUILD_DANCE_ID)) as (MemberLike & { roles?: string[] })[];
+      const res = await pauseFromHeadsUp(env, memberId, url, members);
       const rows = (msg?.components ?? [])
         .map((row) => ({ ...row, components: (row.components ?? []).filter((c) => c.custom_id !== `majors|pause|${memberId}`) }))
         .filter((row) => row.components.length);
       await editOriginalResponse(env, interaction.application_id, interaction.token, {
-        content: `${msg?.content ?? ""}\n⏸️ ${res.ok ? res.message : res.reason} (by <@${userId}>)`.slice(0, 2000),
+        content: (() => {
+          const note = `\n⏸️ ${res.ok ? res.message : res.reason} (by <@${userId}>)`;
+          const base = msg?.content ?? "";
+          // Keep the confirmation whole; trim the list above it if the post is full.
+          return base.length + note.length <= 2000 ? base + note : `${base.slice(0, 1990 - note.length)}…${note}`;
+        })(),
         components: rows as unknown[],
         allowed_mentions: { parse: [] },
       });

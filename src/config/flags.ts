@@ -176,7 +176,7 @@ const DEFAULTS: Record<Flag, boolean> = {
   activity_youtube: false,
   /**
    * The activity clock, part 9b: the directors' monthly heads-up (with Pause),
-   * pings in #inactive-members at 5, 6 and 8 months, the Inactive role, and
+   * the Inactive role and pings in #inactive-members at 6 and 8 months, and
    * automatic unpausing. Needs `activity_clock`.
    */
   activity_steps: false,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addMonths, deadlineFor, dueSteps, headsUpText, markSent, pingPosts } from "../src/activity/steps";
+import { PINGS_PER_POST, addMonths, deadlineFor, dueSteps, headsUpText, markSent, pingPosts } from "../src/activity/steps";
 import type { ClockLine } from "../src/activity/clock";
 
 const line = (userId: string, months: number | null, extra: Partial<ClockLine> = {}): ClockLine => ({
@@ -52,5 +52,16 @@ describe("9b: the inactive steps", () => {
     expect(dueSteps([line("c", 8)], done, "2027-02")).toMatchObject([{ stage: "last-warning", giveRole: false }]);
     // Active again in March, then 6 months later: a new round.
     expect(dueSteps([line("c", 6)], done, "2027-09")).toMatchObject([{ stage: "inactive", last: "2027-03", giveRole: true }]);
+  });
+
+  it("big groups split at 50 a post; removal_months moves the last warning with it", () => {
+    const many = Array.from({ length: 120 }, (_, i) => line(String(1000 + i), 6));
+    const posts = pingPosts(dueSteps(many, {}, "2026-12"));
+    expect(posts.map((p) => p.userIds.length)).toEqual([PINGS_PER_POST, PINGS_PER_POST, 20]);
+    expect(posts.every((p) => p.content.length <= 2000)).toBe(true);
+    // Removal at 10: 8 months is still "inactive", 9 is the last warning.
+    expect(dueSteps([line("a", 8)], {}, "2026-12", 10)).toMatchObject([{ stage: "inactive" }]);
+    expect(dueSteps([line("a", 9)], {}, "2026-12", 10)).toMatchObject([{ stage: "last-warning" }]);
+    expect(dueSteps([line("a", 10)], {}, "2026-12", 10)).toMatchObject([{ stage: "past" }]);
   });
 });

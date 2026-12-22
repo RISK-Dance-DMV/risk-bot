@@ -527,16 +527,18 @@ automatic when2dance and Venmo checks, money) build on it.
   steps_switched_on`, `inactive_role`, `inactive_channel`, `removal_months`;
   `src/activity/steps.ts` rules, `stepsFlow.ts`): no DMs. The first morning
   someone is due in a month, directors get a heads-up in
-  #directors-bot-confirmation listing 5, 6, 8 and 9+ month people, each with a
+  #directors-bot-confirmation listing 5, 6, 8 and 9+ month people (anyone newly due later in the month gets their own), each with a
   **Pause** button (`majors|pause|<id>`: sets the row to Paused, skips this
   month). Three days later (New York calendar days) the bot gives the Inactive
   role at 6+ months, then pings in #inactive-members (only that role can see
   it): one post per stage and deadline, 6 and 8 months only. Deadline = the 1st
   of the month they reach `removal_months` (default 9: inactive in December →
   March 1). Each step once per round of inactivity (KV `activity:steps-done`,
-  `activity:headsup:<month>`). The role comes off quietly once they're active.
-  A Paused row locked into a dance, or with a newer credit, is set back to
-  Active by itself. Removal is 9c.
+  `activity:headsup`). No role, no ping: a failed role add is retried next
+  month. The role comes off quietly once they're active or Paused, but only
+  where the bot gave it. A Paused row locked into a new dance, or with a credit
+  from a month after the pause began, is set back to Active by itself.
+  Removal is 9c.
 - `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the
   Artistic Director(s), the when2dance link and test mode, and checks the
   channels. Test mode names new dances `test-…`, sends sign-ups to

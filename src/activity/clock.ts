@@ -124,7 +124,7 @@ export const isPaused = (row: DirectoryRow | undefined) => !!row && /paus/i.test
  * counts like activity, so time away never counts toward the 6 and 9 months
  * (decided Dec 22: the clock restarts from the month they come back).
  */
-export type Pauses = Record<string, { last: Month; back?: Month; /** The month this pause started (absent on records from before 9b). */ since?: Month }>;
+export type Pauses = Record<string, { last: Month; back?: Month; /** The month this pause started (absent on records from before 9b). */ since?: Month; /** The dance role they already held when the pause started: it doesn't unpause them. */ hold?: string }>;
 
 const handle = (s: string) => s.trim().replace(/^@/, "").toLowerCase();
 
@@ -291,12 +291,17 @@ export function runClock(input: ClockInput): {
     if (row && isPaused(row)) {
       // Paused again after coming back: the earlier comeback no longer matters.
       const prev = pauses[userId];
-      const since = prev && !prev.back ? prev.since ?? prev.last : input.month;
-      pauses[userId] = { last: input.month, since };
-      // Unpaused by itself (9b): holding a dance role, or a credit the bot saw from the month the pause started on.
+      const ongoing = !!prev && !prev.back;
+      const since = ongoing ? prev!.since ?? prev!.last : input.month;
+      const holdingNow = input.holding.get(userId);
+      // A dance they were already in when paused (or when the bot first saw the pause) doesn't count.
+      const hold = ongoing && prev!.since ? prev!.hold : holdingNow;
+      pauses[userId] = { last: input.month, since, ...(hold ? { hold } : {}) };
+      // Unpaused by itself (9b): locked into a new dance, or a credit from a month after the pause started
+      // (a credit earlier in the pause's own month may be from before it).
       const mine = best.get(userId);
-      const credit = [mine?.dancer, mine?.mm].filter((c): c is Credit => !!c && c.month >= since).sort((a, b) => b.month.localeCompare(a.month))[0];
-      const holding = input.holding.get(userId);
+      const credit = [mine?.dancer, mine?.mm].filter((c): c is Credit => !!c && c.month > since).sort((a, b) => b.month.localeCompare(a.month))[0];
+      const holding = holdingNow && holdingNow !== hold ? holdingNow : undefined;
       if (holding || credit) unpause.push({ userId, row: row.row, rowName: row.name, status: row.status, why: holding ? `locked into ${holding}` : credit!.why });
       paused.push({ userId, name });
       continue;

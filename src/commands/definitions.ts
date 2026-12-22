@@ -962,7 +962,7 @@ export const MAJORS_COMMAND = {
         { type: ApplicationCommandOptionType.BOOLEAN, name: "steps_switched_on", description: "Turn the inactive steps on or off: heads-up, pings in #inactive-members, Inactive role", required: false },
         { type: ApplicationCommandOptionType.ROLE, name: "inactive_role", description: "The Inactive role", required: false },
         { type: ApplicationCommandOptionType.STRING, name: "inactive_channel", description: "Where the pings go (default: inactive-members)", required: false },
-        { type: ApplicationCommandOptionType.INTEGER, name: "removal_months", description: "Months until removal; the deadline is the end of the month before (default 9)", required: false, min_value: 7, max_value: 24 },
+        { type: ApplicationCommandOptionType.INTEGER, name: "removal_months", description: "Months until removal; the deadline is the 1st of that month (default 9)", required: false, min_value: 8, max_value: 24 },
         { type: ApplicationCommandOptionType.STRING, name: "youtube_forget", description: "Undo the answer for a YouTube crew name, so it's asked again", required: false },
       ],
     },

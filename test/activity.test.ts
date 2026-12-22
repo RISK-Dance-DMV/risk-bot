@@ -420,8 +420,8 @@ describe("the morning run", () => {
     env.store.set("dance:d1", JSON.stringify({ id: "d1", name: "Genie", test: false, stage: "signups" }));
     env.store.set("dance-cast:d1", JSON.stringify({ danceId: "d1", final: ["80"], locked: { by: "9", at: "" } }));
     await runClockMorning(env, new Date("2026-12-01T14:40:00Z"));
-    // Alina (Nov 2026, active) loses the Inactive role quietly.
-    expect(rest.log).toContain("remove 1 999");
+    // Alina (Nov 2026, active) had the role from before: the bot didn't give it, so it stays.
+    expect(rest.log).not.toContain("remove 1 999");
     // Paws is locked into Genie: set back to Active in the Directory.
     expect(sheet.rows.find((r) => r.row === 8)!.status).toBe("Active");
     // The heads-up: everyone due, a Pause button each (not for 9+).
@@ -457,13 +457,85 @@ describe("the morning run", () => {
     env.store.set("config:features.activity_steps", "true");
     env.store.set("config:role.inactive", "999");
     await runClockMorning(env, new Date("2026-12-01T13:40:00Z"));
-    expect(await pauseFromHeadsUp(env, "60", "https://sheet", "2026-12", rest.members)).toMatchObject({ ok: true, message: expect.stringContaining("is paused") });
+    expect(await pauseFromHeadsUp(env, "60", "https://sheet", rest.members)).toMatchObject({ ok: true, message: expect.stringContaining("is paused") });
     expect(sheet.rows.find((r) => r.row === 6)!.status).toBe("Paused");
     rest.log = [];
     await runClockMorning(env, new Date("2026-12-04T13:40:00Z"));
     const pings = rest.posts.filter((p) => p.channel === "inactive-members");
     expect(pings.map((p) => p.payload.content?.slice(0, 14))).toEqual(["Hi <@70>! Just"]);
     expect(rest.log).not.toContain("add 60 999");
+  });
+
+  it("9b: a failed role means no ping and a retry; a second run on send day sends nothing twice; a role given by hand stays", async () => {
+    const env = makeEnv();
+    sheet.rows.push(row(6, "Six", { lastDancer: "Jun 2026", discord: "@six" }), row(7, "Seven", { lastDancer: "Jun 2026", discord: "@seven" }));
+    rest.members.push(m("60", "six", "Six"), m("70", "seven", "Seven"));
+    // Alina (active) has the Inactive role from before 9b: the bot didn't give it, so it stays.
+    rest.members.find((x) => x.user.id === "1")!.roles.push("999");
+    env.store.set("config:features.activity_steps", "true");
+    env.store.set("config:role.inactive", "999");
+    await runClockMorning(env, new Date("2026-12-01T13:40:00Z"));
+    expect(rest.log).not.toContain("remove 1 999");
+    const { addRole } = await import("../src/discord/rest");
+    const realAdd = vi.mocked(addRole).getMockImplementation()!;
+    vi.mocked(addRole).mockImplementation(async (e, g, user, role) => {
+      if (user === "60") throw new Error("403");
+      return realAdd(e, g, user, role);
+    });
+    rest.log = [];
+    await runClockMorning(env, new Date("2026-12-04T13:40:00Z"));
+    await runClockMorning(env, new Date("2026-12-04T14:00:00Z"));
+    const pings = rest.posts.filter((p) => p.channel === "inactive-members");
+    expect(pings).toHaveLength(1);
+    expect(pings[0]!.payload.allowed_mentions).toEqual({ parse: [], users: ["70"] });
+    vi.mocked(addRole).mockImplementation(realAdd);
+
+    // January: 7 months. Six's role is tried again in the new heads-up round; Seven is done.
+    rest.log = [];
+    await runClockMorning(env, new Date("2027-01-01T13:40:00Z"));
+    const jan = rest.posts.filter((p) => p.channel === "directors-bot-confirmation").pop()!;
+    expect(jan.payload.content).toContain("<@60>");
+    expect(jan.payload.content).not.toContain("<@70>");
+    await runClockMorning(env, new Date("2027-01-04T13:40:00Z"));
+    expect(rest.log).toContain("add 60 999");
+    expect(rest.posts.filter((p) => p.channel === "inactive-members").pop()!.payload.allowed_mentions).toEqual({ parse: [], users: ["60"] });
+    sheet.rows.find((r) => r.row === 7)!.lastDancer = "Feb 2027";
+    rest.log = [];
+    await runClockMorning(env, new Date("2027-03-01T13:40:00Z"));
+    expect(rest.log).toContain("remove 70 999");
+  });
+
+  it("9b: a heads-up on the 30th still sends in the next month", async () => {
+    const env = makeEnv();
+    sheet.rows.push(row(6, "Six", { lastDancer: "Jun 2026", discord: "@six" }));
+    rest.members.push(m("60", "six", "Six"));
+    env.store.set("config:features.activity_steps", "true");
+    env.store.set("config:role.inactive", "999");
+    await runClockMorning(env, new Date("2026-12-30T13:40:00Z"));
+    await runClockMorning(env, new Date("2027-01-02T13:40:00Z"));
+    const pings = rest.posts.filter((p) => p.channel === "inactive-members");
+    expect(pings).toHaveLength(1);
+    expect(rest.posts.filter((p) => p.channel === "directors-bot-confirmation")).toHaveLength(1);
+  });
+
+  it("9b: unpause only for a new dance or a later month's credit, not one they were already in", async () => {
+    const env = makeEnv();
+    sheet.rows.push(row(8, "Paws", { lastDancer: "Dec 2026", discord: "@paws", status: "Paused" }));
+    rest.members.push(m("80", "paws", "Paws"));
+    env.store.set("config:features.activity_steps", "true");
+    env.store.set("config:role.inactive", "999");
+    env.store.set("dance:d1", JSON.stringify({ id: "d1", name: "Genie", test: false, stage: "signups" }));
+    env.store.set("dance-cast:d1", JSON.stringify({ danceId: "d1", final: ["80"], locked: { by: "9", at: "" } }));
+    // Paused while in Genie, with a December credit: stays Paused.
+    await runClockMorning(env, new Date("2026-12-10T13:40:00Z"));
+    await runClockMorning(env, new Date("2026-12-11T13:40:00Z"));
+    expect(sheet.rows.find((r) => r.row === 8)!.status).toBe("Paused");
+    // Locked into a new dance: back to Active.
+    env.store.set("dance:d2", JSON.stringify({ id: "d2", name: "Aladdin", test: false, stage: "signups" }));
+    env.store.set("dance-cast:d2", JSON.stringify({ danceId: "d2", final: ["80"], locked: { by: "9", at: "" } }));
+    env.store.delete("dance-cast:d1");
+    await runClockMorning(env, new Date("2026-12-12T13:40:00Z"));
+    expect(sheet.rows.find((r) => r.row === 8)!.status).toBe("Active");
   });
 
   it("9b: someone who becomes active before send day gets nothing", async () => {
