@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { crewCandidates, crewKey, isPrimarilyMM, parseCrew } from "../src/activity/youtube";
+import { crewCandidates, crewKey, isPrimarilyMM, parseCrew, unlinkedFits } from "../src/activity/youtube";
 import type { DirectoryRow } from "../src/activity/clock";
 
 // The layout of RISK's descriptions (shape only; names made up).
@@ -61,6 +61,19 @@ describe("YouTube crew lines", () => {
     expect(crewCandidates("Ana Kim", linked)).toEqual(["3"]);
     expect(crewCandidates("Nomar", linked)).toEqual([]);
     expect(crewKey("abc", "Ana Lee")).toBe("abc|analee");
+  });
+
+  it("stops at links, cast lines and the footer even without a blank line; 'Edition' isn't Editing", () => {
+    expect(parseCrew("Social Media:\n📱 Ana\nInstagram: https://www.instagram.com/risk.dance\nTikTok: x")).toEqual([{ role: "Social Media", name: "Ana" }]);
+    expect(parseCrew("Videography:\n📸 Nomar\nLed by Aneesa")).toEqual([{ role: "Videography", name: "Nomar" }]);
+    expect(parseCrew("Editing:\n🎞 Mia\n🌹 Members 🌹\nIvy as Wonyoung")).toEqual([{ role: "Editing", name: "Mia" }]);
+    expect(parseCrew("Edition: Dance Break Version")).toEqual([]);
+  });
+
+  it("an unlinked row that fits too makes a single linked fit a question", () => {
+    const rows = [row(2, "Ana Lee"), row(3, "Ana Kim")];
+    expect(unlinkedFits("Ana", rows, new Set([2]))).toBe(1);
+    expect(unlinkedFits("Ana Lee", rows, new Set([2]))).toBe(0);
   });
 
   it("Primarily M&M rows", () => {

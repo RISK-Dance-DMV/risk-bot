@@ -37,15 +37,15 @@ import {
   type Pauses,
   type Snapshot,
 } from "./clock";
-import { crewCandidates, crewKey, isPrimarilyMM, parseCrew, type Video } from "./youtube";
+import { crewCandidates, crewKey, isPrimarilyMM, parseCrew, unlinkedFits, type Video } from "./youtube";
 
 export const DIRECTORY_URL_KEY = "config:activity.directory_url";
 export const SNAPSHOT_KEY = "activity:snapshot";
 export const PAUSES_KEY = "activity:pauses";
 /** M&M from YouTube: the channel (handle or id; blank = the Apps Script account's own). */
 export const YT_CHANNEL_KEY = "config:activity.youtube_channel";
-/** Directors' answers to "who is this crew name?": crewKey → user id, or "none" for not a member. */
-export const YT_ANSWERS_KEY = "activity:yt-answers";
+/** A director's answer to "who is this crew name?", one key each so two answers never overwrite: user id, or "none". */
+export const YT_ANSWER_PREFIX = "activity:yt-answer:";
 /** Crew names already asked about, so each is asked once. */
 export const YT_ASKED_KEY = "activity:yt-asked";
 const YT_ASKS_PER_RUN = 5;
@@ -65,7 +65,7 @@ export interface YouTubeResult {
  * M&M credits from RISK's YouTube crew lines. A name counts when exactly one
  * linked Directory row fits it, or a director said who it is.
  */
-export async function youtubeCredits(env: Env, links: Links, tz: string): Promise<YouTubeResult> {
+export async function youtubeCredits(env: Env, links: Links, rows: DirectoryRow[], tz: string): Promise<YouTubeResult> {
   const out: YouTubeResult = { credits: [], videos: 0, credited: 0, nobody: [], asks: [] };
   let videos: Video[];
   try {
@@ -74,21 +74,25 @@ export async function youtubeCredits(env: Env, links: Links, tz: string): Promis
     return { ...out, error: err instanceof Error ? err.message : String(err) };
   }
   out.videos = videos.length;
-  const answers = (await env.KV.get<Record<string, string>>(YT_ANSWERS_KEY, "json")) ?? {};
   const linked = [...links.byUser.entries()].map(([userId, row]) => ({ userId, row }));
+  const linkedRows = new Set(linked.map((l) => l.row.row));
+  const nobody = new Set<string>();
   const localMonth = (iso: string) => monthOf(localToday(new Date(iso), tz).toISOString());
   for (const video of videos) {
     for (const { role, name } of parseCrew(video.description)) {
       const key = crewKey(video.id, name);
-      const answer = answers[key];
       const candidates = crewCandidates(name, linked);
-      const userId = answer ? (answer === "none" ? null : answer) : candidates.length === 1 ? candidates[0]! : null;
+      // One linked fit counts only if no unlinked row fits too; otherwise it's a question for the directors.
+      const sure = candidates.length === 1 && unlinkedFits(name, rows, linkedRows) === 0;
+      const answer = sure || !candidates.length ? null : await env.KV.get(YT_ANSWER_PREFIX + key);
+      const userId = answer ? (answer === "none" ? null : answer) : sure ? candidates[0]! : null;
       if (userId) {
         out.credits.push({ userId, month: localMonth(video.publishedAt), kind: "mm", why: `${role} on "${video.title}"` });
         out.credited++;
-      } else if (!answer && candidates.length > 1) {
+      } else if (!answer && candidates.length >= 1) {
         out.asks.push({ key, video, role, name, candidates: candidates.map((id) => ({ userId: id, rowName: links.byUser.get(id)!.name })) });
-      } else if (!answer) {
+      } else if (!answer && !nobody.has(`${role}|${name}`)) {
+        nobody.add(`${role}|${name}`);
         out.nobody.push({ video: video.title, role, name });
       }
     }
@@ -107,7 +111,7 @@ async function postCrewAsks(env: Env, asks: YouTubeResult["asks"], now: Date): P
       await postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_DIRECTORS_CONFIRMATION, {
         content: [
           `🎬 **Who is "${a.name}"?** ${a.role} on **${a.video.title}** (https://youtu.be/${a.video.id}).`,
-          "More than one person in the Member Directory fits, so the bot didn't guess. Press who it is, and they get M&M credit for the month it was posted.",
+          `More than one row in the Member Directory fits, so the bot didn't guess. Press who it is, and they get M&M credit for the month it was posted.${a.candidates.length > 4 ? ` (Only 4 fit on buttons; ${a.candidates.length - 4} more people fit too.)` : ""}`,
         ].join("\n"),
         allowed_mentions: { parse: [] },
         components: [
@@ -131,9 +135,7 @@ async function postCrewAsks(env: Env, asks: YouTubeResult["asks"], now: Date): P
 
 /** A director's answer to "who is this crew name?". Counts from the next morning. */
 export async function answerCrew(env: Env, key: string, userId: string | "none"): Promise<void> {
-  const answers = (await env.KV.get<Record<string, string>>(YT_ANSWERS_KEY, "json")) ?? {};
-  answers[key] = userId;
-  await env.KV.put(YT_ANSWERS_KEY, JSON.stringify(answers));
+  await env.KV.put(YT_ANSWER_PREFIX + key, userId);
 }
 
 /** New members already posted to #directors-bot-confirmation (each once), with the rows offered. */
@@ -237,7 +239,7 @@ export async function runClockMorning(env: Env, now = new Date()): Promise<Clock
   const rows: DirectoryRow[] = directory.rows;
   const links = linkRows(rows, members);
   const ytOn = await isEnabled(env, "activity_youtube");
-  const yt = ytOn ? await youtubeCredits(env, links, tz) : null;
+  const yt = ytOn ? await youtubeCredits(env, links, rows, tz) : null;
   // "Primarily M&M" rows are on the clock without a dance role, while the YouTube part is on.
   const onClock = onTheClock(members, roles, ytOn ? links : undefined);
   const month = monthOf(localToday(now, tz).toISOString());

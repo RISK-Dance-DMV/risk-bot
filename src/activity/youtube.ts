@@ -23,8 +23,8 @@ export interface CrewName {
 
 /** The crew line labels, as the descriptions write them. */
 const ROLES: [RegExp, string][] = [
-  [/^(videograph\w*|film\w*|filmed\s+by|camera)$/i, "Videography"],
-  [/^(edit\w*|edited\s+by)$/i, "Editing"],
+  [/^(videograph(y|er|ers)?|film(ed|ing|er|ers)?|filmed\s+by|camera)$/i, "Videography"],
+  [/^(edit(ing|ed|or|ors|s)?|edited\s+by)$/i, "Editing"],
   [/^(social\s*media\w*|socials)$/i, "Social Media"],
 ];
 
@@ -76,8 +76,8 @@ export function parseCrew(description: string): CrewName[] {
       continue;
     }
     if (role) {
-      // A line under a label: names, unless it reads as a sentence.
-      if (line.split(/\s+/).length > 6) {
+      // A line under a label: names, unless it reads as a sentence, a link, a cast line or the footer.
+      if (line.split(/\s+/).length > 6 || /:\/\/| as |^led by|^(members|instagram|tiktok|apply|we do not|would you)\b/i.test(line)) {
         role = null;
         continue;
       }
@@ -94,14 +94,17 @@ export function parseCrew(description: string): CrewName[] {
 export function crewCandidates(name: string, linked: { userId: string; row: DirectoryRow }[]): string[] {
   const k = looseKey(name);
   if (!k) return [];
-  const ids = linked
-    .filter(({ row }) => {
-      const full = looseKey(row.name);
-      const first = looseKey(row.name.trim().split(/\s+/)[0] ?? "");
-      return full === k || first === k;
-    })
-    .map((l) => l.userId);
-  return [...new Set(ids)];
+  return [...new Set(linked.filter(({ row }) => nameFits(k, row)).map((l) => l.userId))];
+}
+
+function nameFits(key: string, row: DirectoryRow): boolean {
+  return looseKey(row.name) === key || looseKey(row.name.trim().split(/\s+/)[0] ?? "") === key;
+}
+
+/** Directory rows that fit a name but aren't linked to anyone: if any, a single linked fit is still a guess. */
+export function unlinkedFits(name: string, rows: DirectoryRow[], linkedRows: Set<number>): number {
+  const k = looseKey(name);
+  return k ? rows.filter((r) => !linkedRows.has(r.row) && nameFits(k, r)).length : 0;
 }
 
 /** The key a director's answer is kept under: one name on one video. */

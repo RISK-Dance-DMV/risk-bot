@@ -520,7 +520,7 @@ automatic when2dance and Venmo checks, money) build on it.
   label on its own line, names under it) credit Last Active as M&M in the
   month posted. A name counts only when exactly one linked Directory row fits
   (full name or first name); several → one post in #directors-bot-confirmation
-  with a button each (`majors|yt|…`, KV `activity:yt-answers`/`yt-asked`);
+  with a button each (`majors|yt|…`, KV `activity:yt-answer:<key>`/`yt-asked`); an unlinked row that also fits makes it a question too; public videos only, dated when they went public;
   none → listed in `/majors list`. "Primarily M&M" rows are on the clock
   without a dance role while this is on.
 - `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the

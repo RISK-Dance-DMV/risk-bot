@@ -102,7 +102,8 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
           if (o.has("switched_on")) await env.KV.put("config:features.activity_clock", o.get("switched_on") === "true" ? "true" : "false");
           if (o.has("youtube_switched_on")) await env.KV.put("config:features.activity_youtube", o.get("youtube_switched_on") === "true" ? "true" : "false");
           const channel = o.get("youtube_channel")?.trim();
-          if (channel) await env.KV.put(YT_CHANNEL_KEY, channel);
+          // "own" goes back to the Apps Script account's own channel.
+          if (channel) await (/^own$/i.test(channel) ? env.KV.delete(YT_CHANNEL_KEY) : env.KV.put(YT_CHANNEL_KEY, channel));
           const on = o.has("switched_on") ? o.get("switched_on") === "true" : await isEnabled(env, "activity_clock");
           lines.push(on ? "✅ Switched on: it runs each morning." : "⚠️ Switched off. Turn it on with `switched_on:true`.");
           const roles = await clockRoles(env);

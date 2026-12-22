@@ -1191,14 +1191,17 @@ function readYouTube_(params) {
   var videos = [];
   var token = null;
   for (var page = 0; page < 10; page++) {
-    var res = YouTube.PlaylistItems.list("snippet", { playlistId: uploads, maxResults: 50, pageToken: token || undefined });
+    var res = YouTube.PlaylistItems.list("snippet,contentDetails,status", { playlistId: uploads, maxResults: 50, pageToken: token || undefined });
     var items = res.items || [];
     var older = false;
     for (var i = 0; i < items.length; i++) {
       var s = items[i].snippet;
-      var at = Date.parse(s.publishedAt);
+      // Only public videos, dated when they went public (not when uploaded).
+      if (!items[i].status || items[i].status.privacyStatus !== "public") continue;
+      var published = (items[i].contentDetails && items[i].contentDetails.videoPublishedAt) || s.publishedAt;
+      var at = Date.parse(published);
       if (at < since) { older = true; continue; }
-      videos.push({ id: s.resourceId.videoId, title: s.title, publishedAt: s.publishedAt, description: String(s.description || "").slice(0, 5000) });
+      videos.push({ id: s.resourceId.videoId, title: s.title, publishedAt: published, description: String(s.description || "").slice(0, 5000) });
     }
     token = res.nextPageToken;
     if (!token || older) break;
