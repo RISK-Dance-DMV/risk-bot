@@ -94,3 +94,48 @@ describe("review fixes", () => {
     void ids;
   });
 });
+
+describe("overpayments", () => {
+  const venmo = (userId: string, name: string, cents: number): SignupView => ({
+    signup: { danceId: "d1", userId, name, signedUpAt: "", paid: { method: "venmo", at: "" } },
+    receipt: { danceId: "d1", userId, by: "venmo", at: "", venmo: { paymentId: `p${userId}`, cents, payer: `${name} V` } },
+  });
+  const zelle = (userId: string, name: string): SignupView => ({
+    signup: { danceId: "d1", userId, name, signedUpAt: "", paid: { method: "zelle", at: "" } },
+    receipt: { danceId: "d1", userId, by: "director", at: "" },
+  });
+
+  it("gives the extra back at Finish", () => {
+    const s = settleFinal(dance, cast(), [venmo("1", "Ann", 4000), paid("2", "Bo"), zelle("3", "Cy")], 3000, now);
+    const ann = s.rows.find((r) => r.userId === "1")!;
+    expect(ann.paidCents).toBe(4000);
+    expect(ann.leftCents).toBe(3000);
+    expect(ann.note).toBe("paid $15 more than the deposit: check it wasn't for someone else");
+    expect(s.rows.find((r) => r.userId === "3")!.paidCents).toBe(2500);
+  });
+
+  it("never counts a confirmed deposit as less than the deposit", () => {
+    // A director confirmed a $10 Venmo that was half of a deposit paid in two goes.
+    const s = settleFinal(dance, cast(), [venmo("1", "Ann", 1000), paid("2", "Bo"), paid("3", "Cy")], 3000, now);
+    expect(s.rows.find((r) => r.userId === "1")!.paidCents).toBe(2500);
+  });
+
+  it("counts credit plus a Venmo payment bigger than the rest", () => {
+    // $10 credit, then $20 by Venmo toward the $15 left: $5 extra.
+    const s = settleFinal(dance, cast(), [venmo("1", "Ann", 2000), paid("2", "Bo"), paid("3", "Cy")], 3000, now, [], { "1": 1000 });
+    expect(s.rows.find((r) => r.userId === "1")!.paidCents).toBe(3000);
+  });
+
+  it("gives the whole amount back to someone not picked", () => {
+    const s = settleWhole(dance, "unpicked", [venmo("4", "Di", 3500)], ["1", "2", "3"], now);
+    expect(s.rows[0]).toMatchObject({ paidCents: 3500, leftCents: 3500, note: "paid $10 more than the deposit: check it wasn't for someone else" });
+  });
+
+  it("says 'the money you paid' in the DM, not 'your deposit'", () => {
+    const s = settleWhole(dance, "unpicked", [venmo("4", "Di", 3500)], [], now);
+    const table = tablePayload(s).content ?? "";
+    expect(table).toContain("the $35 you paid is yours");
+    const plain = settleWhole(dance, "unpicked", [paid("4", "Di")], [], now);
+    expect(tablePayload(plain).content ?? "").toContain("your $25 deposit is yours");
+  });
+});

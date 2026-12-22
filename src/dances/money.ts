@@ -103,6 +103,24 @@ function howPaid(v: SignupView): string {
 }
 
 /**
+ * What a dancer has put toward the deposit, in cents. A confirmed deposit
+ * counts as the deposit, except that a Venmo payment bigger than what was due
+ * counts in full: the extra comes back with the rest. Never less than the
+ * deposit once it's confirmed, so a deposit paid in two goes is never cut.
+ * No receipt: only the credit they used.
+ */
+export function paidCents(v: SignupView | undefined, depositCents: number, creditCents = 0): number {
+  if (!v?.receipt) return creditCents;
+  const venmo = v.receipt.venmo?.cents ?? 0;
+  return Math.max(depositCents, creditCents + venmo);
+}
+
+/** "paid $5 more than the deposit", for the row a director should notice. */
+function extraNote(paid: number, depositCents: number): string | undefined {
+  return paid > depositCents ? `paid ${money(paid - depositCents)} more than the deposit: check it wasn't for someone else` : undefined;
+}
+
+/**
  * At Finish. Shares: someone with a set payment pays that; the rest of the
  * cost is split evenly among the other final dancers. Anyone who paid but
  * left the dance after it was locked gets their whole deposit back.
@@ -130,9 +148,10 @@ export function settleFinal(
     const v = byId.get(id);
     const name = cast.names[id] ?? v?.signup.name ?? id;
     const share = cast.pays[id] !== undefined ? Math.round(cast.pays[id]! * 100) : evenShare;
-    const paid = v?.receipt ? deposit : (creditUsed[id] ?? 0);
+    const paid = paidCents(v, deposit, creditUsed[id]);
     const pending = !v?.receipt && !!v?.signup.paid;
     if (pending) unconfirmed.push({ userId: id, name });
+    const extra = extraNote(paid, deposit);
     rows.push({
       userId: id,
       name,
@@ -140,12 +159,12 @@ export function settleFinal(
       shareCents: share,
       leftCents: paid - share,
       how: v ? (v.receipt ? howPaid(v) : creditUsed[id] ? "credit" : howPaid(v)) : "not signed up",
-      ...(pending ? { note: "payment not confirmed yet" } : {}),
+      ...(pending ? { note: "payment not confirmed yet" } : extra ? { note: extra } : {}),
     });
   }
   for (const v of views) {
     const uid = v.signup.userId;
-    const paidSoFar = v.receipt ? deposit : (creditUsed[uid] ?? 0);
+    const paidSoFar = paidCents(v, deposit, creditUsed[uid]);
     if (!paidSoFar || cast.final.includes(uid) || !cast.pool.includes(uid) || settledAtLock.includes(uid)) continue;
     rows.push({
       userId: uid,
@@ -182,7 +201,7 @@ export function settleWhole(
 ): Settlement {
   const deposit = dance.deposit * 100;
   const out = views.filter((v) => !dancing.includes(v.signup.userId));
-  const paidSoFar = (v: SignupView) => (v.receipt ? deposit : (creditUsed[v.signup.userId] ?? 0));
+  const paidSoFar = (v: SignupView) => paidCents(v, deposit, creditUsed[v.signup.userId]);
   return {
     danceId: dance.id,
     danceName: dance.name,
@@ -191,7 +210,11 @@ export function settleWhole(
     depositCents: deposit,
     rows: out
       .filter((v) => paidSoFar(v) > 0)
-      .map((v) => ({ userId: v.signup.userId, name: v.signup.name, paidCents: paidSoFar(v), shareCents: 0, leftCents: paidSoFar(v), how: v.receipt ? howPaid(v) : "credit" })),
+      .map((v) => {
+        const paid = paidSoFar(v);
+        const extra = extraNote(paid, deposit);
+        return { userId: v.signup.userId, name: v.signup.name, paidCents: paid, shareCents: 0, leftCents: paid, how: v.receipt ? howPaid(v) : "credit", ...(extra ? { note: extra } : {}) };
+      }),
     unconfirmed: out.filter((v) => !v.receipt && v.signup.paid).map((v) => ({ userId: v.signup.userId, name: v.signup.name })),
     createdAt: now.toISOString(),
   };
@@ -252,7 +275,7 @@ function heading(s: Settlement): string {
 function rowLine(s: Settlement, r: SettleRow): string {
   const who = `${r.name} (<@${r.userId}>)`;
   const note = r.note ? ` (${r.note})` : "";
-  if (s.kind !== "final") return `• ${who}: ${money(r.leftCents)}, paid by ${r.how}`;
+  if (s.kind !== "final") return `• ${who}: ${money(r.leftCents)}, paid by ${r.how}${note}`;
   if (r.leftCents < 0) return `• ${who}: paid ${money(r.paidCents)}, share ${money(r.shareCents)}, **owes ${money(-r.leftCents)}** (not sent to them)${note}`;
   return `• ${who}: paid ${money(r.paidCents)}, share ${money(r.shareCents)}, gets back **${money(r.leftCents)}**${r.leftCents === 0 ? " (nothing to send)" : ""}${note}`;
 }
@@ -313,14 +336,16 @@ function tableText(s: Settlement, compact: boolean): string {
 
 function dmText(s: Settlement, r: SettleRow): string {
   const choose = `Would you like it back, or kept as credit for your next dance? If you don't choose within ${CHOICE_DAYS} days, it's kept as credit.`;
+  // Someone who paid more than the deposit: their money, not "your deposit".
+  const paid = r.paidCents > s.depositCents ? `the ${money(r.paidCents)} you paid` : `your ${money(r.paidCents)} deposit`;
   if (s.kind === "final" && s.cancelled) {
-    return `**${s.danceName}** was cancelled. Studios already booked came to ${money(s.costCents ?? 0)}, so your share is ${money(r.shareCents)}. ${money(r.leftCents)} of your ${money(r.paidCents)} deposit is left.\n${choose}`;
+    return `**${s.danceName}** was cancelled. Studios already booked came to ${money(s.costCents ?? 0)}, so your share is ${money(r.shareCents)}. ${money(r.leftCents)} of ${paid} is left.\n${choose}`;
   }
   if (s.kind === "final") {
-    return `**${s.danceName}** is done! 🎉 Studios came to ${money(s.costCents ?? 0)}, so your share is ${money(r.shareCents)}. ${money(r.leftCents)} of your ${money(r.paidCents)} deposit is left.\n${choose}`;
+    return `**${s.danceName}** is done! 🎉 Studios came to ${money(s.costCents ?? 0)}, so your share is ${money(r.shareCents)}. ${money(r.leftCents)} of ${paid} is left.\n${choose}`;
   }
-  if (s.kind === "unpicked") return `You weren't picked for **${s.danceName}** this time, so your ${money(r.leftCents)} deposit is yours.\n${choose}`;
-  return `**${s.danceName}** was cancelled, so your ${money(r.leftCents)} deposit is yours.\n${choose}`;
+  if (s.kind === "unpicked") return `You weren't picked for **${s.danceName}** this time, so ${r.paidCents > s.depositCents ? `the ${money(r.leftCents)} you paid is` : `your ${money(r.leftCents)} deposit is`} yours.\n${choose}`;
+  return `**${s.danceName}** was cancelled, so ${r.paidCents > s.depositCents ? `the ${money(r.leftCents)} you paid is` : `your ${money(r.leftCents)} deposit is`} yours.\n${choose}`;
 }
 
 /** The DM a dancer gets after Send to dancers. */
