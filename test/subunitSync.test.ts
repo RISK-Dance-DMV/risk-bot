@@ -25,4 +25,11 @@ describe("the Directory's subunit column follows the roles", () => {
     expect(wantedSubunits(row("Club", "Floating"), ["Heart"])).toBeNull();
     expect(wantedSubunits(row("Heart, Spade"), [])).toBeNull();
   });
+
+  it("graduates: Club off, Graduate on, and Graduate is kept afterwards", () => {
+    expect(wantedSubunits(row("Club"), [], true)).toBe("Graduate");
+    expect(wantedSubunits(row("Club, Heart"), ["Heart"], true)).toBe("Heart, Graduate");
+    expect(wantedSubunits(row("Graduate"), [])).toBeNull();
+    expect(wantedSubunits(row("Heart, Graduate"), ["Heart"])).toBeNull();
+  });
 });

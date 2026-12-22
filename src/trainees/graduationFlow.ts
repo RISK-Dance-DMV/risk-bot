@@ -7,7 +7,7 @@
  * landed is the worse of the two failures. Every step can be retried: adding
  * and removing a role are safe to repeat, and the DM is stamped once sent.
  */
-import { syncSubunitQuietly } from "../activity/subunitsFlow";
+import { markSubunitDue } from "../activity/subunitsFlow";
 import { oneSendAtATime, readBackStale, withRetry } from "../auditions/send";
 import { getGraduateRoleId, getSubunitRoleId } from "../config/directors";
 import { addRole, editMessage, postToChannelByName, removeRole, sendDirectMessage } from "../discord/rest";
@@ -164,8 +164,9 @@ export async function sendGraduation(
         };
       }
 
-      // The Member Directory's subunit column drops Club (behind subunit_sync; never fails the send).
-      await syncSubunitQuietly(env, discordId);
+      // The Member Directory's subunit column: Club off, Graduate on, written by the next morning's check
+      // (behind subunit_sync; one KV write, never fails or slows the send).
+      await markSubunitDue(env, discordId, true);
 
       // Nothing is saved between the roles and the DM: the save straight after
       // the DM must not be the second write to this record in a second.

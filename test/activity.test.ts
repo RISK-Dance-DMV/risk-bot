@@ -551,9 +551,10 @@ describe("the morning run", () => {
     expect(rest.posts.filter((p) => p.channel === "inactive-members")).toEqual([]);
   });
 
-  it("subunits: off by default; one post per difference, the button writes it; the bot's own role change writes straight away", async () => {
+  it("subunits: off by default; one post per difference; the button writes only what was shown", async () => {
     const env = makeEnv();
     env.store.set("config:role.clubs", "333");
+    sheet.rows.find((x) => x.row === 3)!.discord = "@tay913";
     // Tay: Heart role + Club role, Directory says "Heart". Alina: Heart, matches.
     rest.members.find((x) => x.user.id === "2")!.roles.push("333");
     await runClockMorning(env, new Date("2026-12-01T13:40:00Z"));
@@ -569,13 +570,43 @@ describe("the morning run", () => {
     // Asked once.
     await runClockMorning(env, new Date("2026-12-03T13:40:00Z"));
     expect(rest.posts.filter((p) => p.payload.content?.includes("Subunit check"))).toHaveLength(1);
-    // The button (or the bot after its own role change) writes it.
-    expect(await syncSubunit(env, "2")).toMatchObject({ wrote: true, row: 3, from: "Heart", to: "Heart, Club" });
+    // The roles moved after the post: nothing written, it says what it would write now.
+    expect(await syncSubunit(env, "2", "Heart → Heart, Spade")).toMatchObject({ wrote: false, now: "Heart → Heart, Club" });
+    expect(await syncSubunit(env, "2", "Heart → Heart, Club")).toMatchObject({ wrote: true, row: 3, from: "Heart", to: "Heart, Club" });
     expect(sheet.rows.find((x) => x.row === 3)!.subunit).toBe("Heart, Club");
-    // Club comes off (graduation): Club drops out, the order is kept.
-    rest.members.find((x) => x.user.id === "2")!.roles = ["111"];
-    expect(await syncSubunit(env, "2")).toMatchObject({ wrote: true, to: "Heart" });
-    expect(await syncSubunit(env, "2")).toMatchObject({ wrote: false });
+  });
+
+  it("subunits: a role the bot changed is written the next morning without asking; a graduate gets Graduate", async () => {
+    const env = makeEnv();
+    env.store.set("config:role.clubs", "333");
+    env.store.set("config:features.subunit_sync", "true");
+    sheet.rows.push(row(6, "Skye", { subunit: "Club", discord: "@skye" }), row(7, "Floaty", { subunit: "Club", status: "Floating", discord: "@floaty" }), row(8, "Mo", { subunit: "Primarily M&M", discord: "@mo" }));
+    rest.members.push(m("60", "skye", "Skye", []), m("70", "floaty", "Floaty", ["111"]), m("80", "mo", "Mo", ["111"]));
+    const { markSubunitDue } = await import("../src/activity/subunitsFlow");
+    // Skye graduated: Club role off, no other dance role.
+    await markSubunitDue(env, "60", true);
+    await runClockMorning(env, new Date("2026-12-02T13:40:00Z"));
+    expect(sheet.rows.find((x) => x.row === 6)!.subunit).toBe("Graduate");
+    expect([...env.store.keys()].some((k) => k.startsWith("activity:subunit-due:"))).toBe(false);
+    // Floating and Primarily M&M rows are left alone, and nobody is asked about them.
+    expect(sheet.rows.find((x) => x.row === 7)!.subunit).toBe("Club");
+    expect(sheet.rows.find((x) => x.row === 8)!.subunit).toBe("Primarily M&M");
+    expect(rest.posts.filter((p) => p.payload.content?.includes("Subunit check")).map((p) => p.payload.content)).not.toContain(expect.stringContaining("<@70>"));
+    expect(rest.posts.filter((p) => p.payload.content?.includes("<@80>"))).toEqual([]);
+  });
+
+  it("subunits: at most 5 posts a morning", async () => {
+    const env = makeEnv();
+    env.store.set("config:role.clubs", "333");
+    env.store.set("config:features.subunit_sync", "true");
+    for (let i = 0; i < 7; i++) {
+      sheet.rows.push(row(10 + i, `P${i}`, { subunit: "Club", discord: `@p${i}` }));
+      rest.members.push(m(`9${i}`, `p${i}`, `P${i}`, ["111"]));
+    }
+    await runClockMorning(env, new Date("2026-12-02T13:40:00Z"));
+    expect(rest.posts.filter((p) => p.payload.content?.includes("Subunit check"))).toHaveLength(5);
+    await runClockMorning(env, new Date("2026-12-03T13:40:00Z"));
+    expect(rest.posts.filter((p) => p.payload.content?.includes("Subunit check"))).toHaveLength(7);
   });
 
   it("a person's edit made between the read and the write wins", async () => {

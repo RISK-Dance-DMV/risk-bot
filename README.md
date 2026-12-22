@@ -543,8 +543,11 @@ automatic when2dance and Venmo checks, money) build on it.
   subunits_switched_on`; `src/activity/subunits.ts` rules, `subunitsFlow.ts`):
   the Directory's "What subunit have you been admitted into?" column follows
   the Heart/Spade/Club/Diamond roles, in the sheet's words ("Heart, Club"),
-  keeping each row's order and adding new ones at the end. Written straight
-  away when the bot changes a role (audition pass, graduation); any other
+  keeping each row's order and adding new ones at the end. When the bot
+  changes a role (audition pass, graduation) it marks the person
+  (`activity:subunit-due:<id>`, one KV write in the send) and the next morning
+  writes the cell without asking; a graduate's Club becomes "Graduate", which
+  is kept from then on. Only rows whose Discord cell names the person. Any other
   difference gets one post in #directors-bot-confirmation with **Update
   Directory** (`majors|sub|<id>`, KV `activity:subunit-asked:<id>`), at most 5
   a morning. Left alone: other words in the cell ("Primarily M&M", "Here to

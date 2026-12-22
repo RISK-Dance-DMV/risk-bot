@@ -16,7 +16,7 @@ import { splitContent } from "../discord/split";
 import { InteractionResponseType, MessageFlags, type Interaction } from "../discord/types";
 import type { Env } from "../env";
 import { majorsListText, statusText } from "./clock";
-import { mayUpdate, syncSubunit } from "./subunitsFlow";
+import { askedFor, mayUpdate, setAsked, syncSubunit } from "./subunitsFlow";
 import { INACTIVE_CHANNEL_KEY, INACTIVE_ROLE_KEY, REMOVAL_MONTHS_KEY, inactiveChannelCheck, pauseFromHeadsUp, removalMonths } from "./stepsFlow";
 import type { MemberLike } from "../dances/pastDances";
 import { CLOCK_ROLES, DIRECTORY_URL_KEY, YT_CHANNEL_KEY, answerCrew, answerCrewName, forgetCrewName, clockRoles, getDirectoryUrl, getSnapshot, linkFromSuggestion, linkMember, rowChoices, runClockMorning } from "./clockFlow";
@@ -335,8 +335,10 @@ async function pressSubunit(env: Env, interaction: Interaction, ctx: ExecutionCo
   const msg = interaction.message;
   ctx.waitUntil(
     (async () => {
-      const res = await syncSubunit(env, memberId);
-      const note = res.wrote ? `✅ Row ${res.row} now says **${res.to}** (by <@${userId}>).` : `ℹ️ Nothing written: ${res.why}.`;
+      // Writes only what the post showed; if something moved, says so, and the next press writes the new value.
+      const res = await syncSubunit(env, memberId, (await askedFor(env, memberId)) ?? undefined);
+      if (!res.wrote && res.now) await setAsked(env, memberId, res.now);
+      const note = res.wrote ? `✅ Row ${res.row}: **${res.from.trim() || "(blank)"}** → **${res.to}** (by <@${userId}>).` : `ℹ️ Nothing written: ${res.why}.`;
       await editOriginalResponse(env, interaction.application_id, interaction.token, {
         content: `${msg?.content ?? ""}\n${note}`.slice(0, 2000),
         components: res.wrote ? [] : ((msg?.components ?? []) as unknown[]),

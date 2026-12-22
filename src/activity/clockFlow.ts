@@ -352,7 +352,7 @@ export async function runClockMorning(env: Env, now = new Date()): Promise<Clock
   }
   await postLinkSuggestions(env, suggestLinks(rows, links, onClock, now), now);
   try {
-    await checkSubunits(env, links, members);
+    await checkSubunits(env, url, links, members);
   } catch (err) {
     console.error("subunit check failed", err);
   }
