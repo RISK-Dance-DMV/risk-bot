@@ -6,15 +6,13 @@
  * in the process? exactly what `/diamonds status` does. The commands stay as a
  * backup.
  */
-import { getSubunitRoleId } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import { ensurePinned, removePinned, type PinnedSpec } from "../discord/pinnedPost";
 import { ephemeral, formField, json } from "../discord/respond";
-import { editOriginalResponse } from "../discord/rest";
-import { splitPayload } from "../discord/split";
 import { InteractionResponseType, MessageFlags, type Interaction, type MessagePayload } from "../discord/types";
 import type { Env } from "../env";
-import { activeRound, type Cohort } from "./audition";
+import { activeRound } from "./audition";
+import { answer, cohortOf, displayNameOf } from "./interaction";
 import { roundPanel, statusPanel } from "./card";
 import { getDiamondsPolicy, getDiamondsTimeline } from "./config";
 import { getRecord, logToThread, panelContext, register } from "./flow";
@@ -49,7 +47,14 @@ export async function switchRegisterPost(env: Env, on: boolean): Promise<string>
     await removePinned(env, REGISTER_PIN_KEY);
     return "The Register buttons are off, and their pinned post is gone. `/diamonds register` and `/diamonds status` still work.";
   }
-  const r = await ensurePinned(env, registerPinSpec(env));
+  let r: Awaited<ReturnType<typeof ensurePinned>>;
+  try {
+    r = await ensurePinned(env, registerPinSpec(env));
+  } catch (err) {
+    // Left on with no post, the timer would never make the first one.
+    await env.KV.put("config:features.diamonds_register_post", "false");
+    return `Couldn't post the Register buttons in #${env.CH_DIAMONDS_BOT} (${err instanceof Error ? err.message : String(err)}), so they're still off. Check the bot can post there, then switch them on again.`;
+  }
   const off = (await isEnabled(env, "diamonds")) ? "" : " Diamonds auditions themselves are off, so pressing a button says so until they're on.";
   if (r.state === "posted" && !r.pinned) {
     return `The Register buttons are on and posted in <#${r.channelId}>, but pinning failed (${r.pinError}). Give the bot Pin Messages there, or pin it by hand.${off}`;
@@ -61,23 +66,6 @@ export async function switchRegisterPost(env: Env, on: boolean): Promise<string>
 export async function keepRegisterPin(env: Env): Promise<void> {
   if (!(await isEnabled(env, "diamonds")) || !(await isEnabled(env, "diamonds_register_post"))) return;
   await ensurePinned(env, registerPinSpec(env), { repostOnly: true });
-}
-
-async function cohortOf(env: Env, interaction: Interaction): Promise<Cohort> {
-  const roleId = await getSubunitRoleId(env, "Diamonds");
-  if (!roleId) return "new";
-  return (interaction.member?.roles ?? []).includes(roleId) ? "returning" : "new";
-}
-
-function displayNameOf(interaction: Interaction): string {
-  const user = interaction.member?.user ?? interaction.user;
-  return interaction.member?.nick ?? user?.global_name ?? user?.username ?? "";
-}
-
-/** Private reply after a deferral; a long panel is cut into Discord-sized parts, the first kept. */
-async function reply(env: Env, interaction: Interaction, payload: MessagePayload): Promise<void> {
-  const [first] = splitPayload(payload);
-  await editOriginalResponse(env, interaction.application_id, interaction.token, first!);
 }
 
 const DEFER = () =>
@@ -106,7 +94,7 @@ export function routeRegisterInteraction(env: Env, interaction: Interaction, ctx
           console.error("diamonds register button", action, err);
           payload = { content: REGISTER_ERROR };
         }
-        await reply(env, interaction, { ...payload, allowed_mentions: { parse: [] } });
+        await answer(env, interaction, { ...payload, allowed_mentions: { parse: [] } });
       })(),
     );
     return DEFER();
@@ -119,7 +107,7 @@ async function doRegister(env: Env, interaction: Interaction, userId: string): P
   const cover = formField(interaction, REG_FIELD.cover).value?.trim();
   const practice = formField(interaction, REG_FIELD.how).value === "practice";
   const result = await register(env, userId, displayNameOf(interaction), cohort, cohort === "new" ? cover || undefined : undefined, timeline, policy, now, practice);
-  if (!result.ok) return { content: result.reason };
+  if (!result.ok) return { content: `❌ ${result.reason}` };
   // The panel for whichever round is live, the same as the command gives.
   const live = activeRound(result.record, now);
   const panel = roundPanel(result.record, live.ok ? live.round : 0, panelContext(timeline, policy), now);

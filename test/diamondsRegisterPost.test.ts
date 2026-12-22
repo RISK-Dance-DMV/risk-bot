@@ -52,6 +52,7 @@ import { routeRegisterInteraction, switchRegisterPost } from "../src/diamonds/re
 import { registerCustomId, registerModal, REGISTER_PIN_KEY } from "../src/diamonds/registerPost";
 import { getRecord } from "../src/diamonds/flow";
 import { handleDiamondsCommand } from "../src/diamonds/handlers";
+import { keepPinnedPosts } from "../src/pinnedPosts";
 import type { Env } from "../src/env";
 import type { Interaction } from "../src/discord/types";
 
@@ -232,5 +233,46 @@ describe("Diamonds Register pinned post", () => {
     const reply = discord.originals.at(-1)!;
     expect(reply.content).toContain("Register buttons are on");
     expect(JSON.stringify(reply.components)).toContain("pin|edit|diamonds-register");
+  });
+
+  it("a returning Diamond registers with no cover, and someone already in gets the command's answer", async () => {
+    const env = makeEnv();
+    let run = makeCtx();
+    await routeRegisterInteraction(env, form({ how: "real" }, [DIAMOND_ROLE]), run.ctx);
+    await run.settle();
+    expect((await getRecord(env, DANCER))?.cohort).toBe("returning");
+    run = makeCtx();
+    await routeRegisterInteraction(env, form({ how: "real" }, [DIAMOND_ROLE]), run.ctx);
+    await run.settle();
+    expect(discord.originals.at(-1)?.content).toBeTruthy();
+  });
+
+  it("something breaking shows a plain message, never the raw error", async () => {
+    const env = makeEnv();
+    (env.KV as unknown as { put: () => Promise<void> }).put = async () => {
+      throw new Error("KV exploded");
+    };
+    const run = makeCtx();
+    await routeRegisterInteraction(env, form({ cover: "https://cover.example/ada", how: "real" }), run.ctx);
+    await run.settle();
+    expect(discord.originals.at(-1)?.content).toContain("Something went wrong on our side");
+    expect(discord.originals.at(-1)?.content).not.toContain("KV exploded");
+  });
+
+  it("the 15-minute timer puts the post back if someone deletes it", async () => {
+    const env = makeEnv(false);
+    await switchRegisterPost(env, true);
+    expect(discord.posts).toHaveLength(1);
+    const getMessage = discord.getMessage;
+    discord.getMessage = async () => {
+      throw new discord.DiscordError(404, "Unknown Message");
+    };
+    try {
+      await keepPinnedPosts(env);
+    } finally {
+      discord.getMessage = getMessage;
+    }
+    expect(discord.posts).toHaveLength(2);
+    expect(discord.posts[1]!.content).toContain("always open");
   });
 });
