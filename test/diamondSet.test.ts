@@ -58,3 +58,15 @@ describe("setStage", () => {
     expect(setStage(dance, { ...locked, finished: { by: "1", at: "" } }, 3, null).stage).toBe("Done");
   });
 });
+
+describe("set panel", () => {
+  it("links the studio how-to in #dance-leader-resources", async () => {
+    const { setPanelPayload } = await import("../src/dances/diamondSet");
+    const { LEADER_RESOURCES_CHANNEL } = await import("../src/dances/lock");
+    const cast = { ...startCast("d", now), pool: ["a"], final: ["a"], locked: { by: "1", at: "" } };
+    const words = { deadline: "Fri Jan 9", deadlinePassed: false, timeline: "Jan 10 to Mar 14", ready: [], todo: [], signedUp: ["a"] };
+    const p = setPanelPayload({ name: "Set", deposit: 20 }, cast, [], words, null, (a) => a, undefined, false, null);
+    expect(p.content).toContain(`<#${LEADER_RESOURCES_CHANNEL}>`);
+    expect(LEADER_RESOURCES_CHANNEL).toBe("1585082124724084776");
+  });
+});

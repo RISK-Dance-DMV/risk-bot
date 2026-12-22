@@ -190,8 +190,8 @@ export function finalMenu(cast: CastRecord, customId: string, placeholder = "Fin
   });
 }
 
-/** #dance-leader-resources in the dance server: how to book a studio. */
-export const LEADER_RESOURCES_CHANNEL = "1373168436347408404";
+/** #dance-leader-resources in the dance server: how to book a studio, logins. The one place its id is kept (the new channel, Dec 22). */
+export const LEADER_RESOURCES_CHANNEL = "1585082124724084776";
 
 function bookingLine(dance: Pick<DanceRecord, "name">, bookingUrl: string | null): string {
   const sheet = bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet";

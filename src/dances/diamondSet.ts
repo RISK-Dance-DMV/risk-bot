@@ -24,7 +24,7 @@
 import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
 import type { BookingSnapshot, PanelCost } from "./bookings";
 import type { DanceRecord } from "./dance";
-import { castLinesFor, FINAL_MAX, sheetButton, type CastRecord, type LockAction } from "./lock";
+import { castLinesFor, FINAL_MAX, LEADER_RESOURCES_CHANNEL as LEADER_RESOURCES, sheetButton, type CastRecord, type LockAction } from "./lock";
 
 /** What /dance new saved about a Diamonds set. */
 export interface SetSetup {
@@ -250,9 +250,6 @@ export function setCardPayload(
 /* -------------------------------------------------------------------------- */
 /* The panel                                                                   */
 /* -------------------------------------------------------------------------- */
-
-/** #dance-leader-resources: how to book a studio. Same channel as lock.ts's. */
-const LEADER_RESOURCES = "1373168436347408404";
 
 function setIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string | null, short: boolean): string[] {
   const sheet = bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet";
