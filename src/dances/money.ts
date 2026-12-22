@@ -117,7 +117,7 @@ export function paidCents(v: SignupView | undefined, depositCents: number, credi
 
 /** "paid $5 more than the deposit", for the row a director should notice. */
 function extraNote(paid: number, depositCents: number): string | undefined {
-  return paid > depositCents ? `paid ${money(paid - depositCents)} more than the deposit` : undefined;
+  return paid > depositCents ? `paid ${money(paid - depositCents)} more than the deposit: check it wasn't for someone else` : undefined;
 }
 
 /**
@@ -275,7 +275,7 @@ function heading(s: Settlement): string {
 function rowLine(s: Settlement, r: SettleRow): string {
   const who = `${r.name} (<@${r.userId}>)`;
   const note = r.note ? ` (${r.note})` : "";
-  if (s.kind !== "final") return `• ${who}: ${money(r.leftCents)}, paid by ${r.how}`;
+  if (s.kind !== "final") return `• ${who}: ${money(r.leftCents)}, paid by ${r.how}${note}`;
   if (r.leftCents < 0) return `• ${who}: paid ${money(r.paidCents)}, share ${money(r.shareCents)}, **owes ${money(-r.leftCents)}** (not sent to them)${note}`;
   return `• ${who}: paid ${money(r.paidCents)}, share ${money(r.shareCents)}, gets back **${money(r.leftCents)}**${r.leftCents === 0 ? " (nothing to send)" : ""}${note}`;
 }

@@ -415,7 +415,8 @@ async function weeklyNumbers(env: Env, now: Date) {
     for (const v of await listSignups(env, dance.id)) {
       if (v.receipt && v.receipt.by !== "credit" && Date.parse(v.receipt.at) >= since) {
         depositsIn.count++;
-        depositsIn.cents += dance.deposit * 100;
+        // What actually came in: a Venmo payment's own amount (less after credit, more if they overpaid).
+        depositsIn.cents += v.receipt.venmo?.cents ?? dance.deposit * 100;
       }
     }
   }

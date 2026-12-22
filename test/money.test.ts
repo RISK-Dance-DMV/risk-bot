@@ -110,7 +110,7 @@ describe("overpayments", () => {
     const ann = s.rows.find((r) => r.userId === "1")!;
     expect(ann.paidCents).toBe(4000);
     expect(ann.leftCents).toBe(3000);
-    expect(ann.note).toBe("paid $15 more than the deposit");
+    expect(ann.note).toBe("paid $15 more than the deposit: check it wasn't for someone else");
     expect(s.rows.find((r) => r.userId === "3")!.paidCents).toBe(2500);
   });
 
@@ -128,7 +128,7 @@ describe("overpayments", () => {
 
   it("gives the whole amount back to someone not picked", () => {
     const s = settleWhole(dance, "unpicked", [venmo("4", "Di", 3500)], ["1", "2", "3"], now);
-    expect(s.rows[0]).toMatchObject({ paidCents: 3500, leftCents: 3500, note: "paid $10 more than the deposit" });
+    expect(s.rows[0]).toMatchObject({ paidCents: 3500, leftCents: 3500, note: "paid $10 more than the deposit: check it wasn't for someone else" });
   });
 
   it("says 'the money you paid' in the DM, not 'your deposit'", () => {
