@@ -371,9 +371,21 @@ describe("the morning run", () => {
     await runClockMorning(env, new Date("2026-12-23T15:40:00Z"));
     expect(rest.posts).toHaveLength(3);
     // A nickname picked for any member counts for every video with it.
-    await answerCrewName(env, "nomar", "1");
+    expect(await answerCrewName(env, "nomar", "1")).toEqual({ name: "Nomar", onClock: true });
     await runClockMorning(env, new Date("2026-12-23T16:40:00Z"));
     expect(sheet.rows.find((r) => r.row === 2)!.lastMM).toBe("Dec 2026");
+    // Someone not on the clock: saved, with a warning that nothing shows yet.
+    expect((await answerCrewName(env, "nomar", "99")).onClock).toBe(false);
+    await answerCrewName(env, "nomar", "1");
+    // The director's answer still wins once a Directory row named Nomar is linked to someone else...
+    sheet.rows.push(row(9, "Nomar Diaz", { discord: "@nomar" }));
+    rest.members.push(m("40", "nomar", "Nomar"));
+    await runClockMorning(env, new Date("2026-12-23T17:40:00Z"));
+    expect(sheet.rows.find((r) => r.row === 9)!.lastMM).toBe("");
+    // ...but "Not a member" gives way to a real member with that name.
+    await answerCrewName(env, "nomar", "none");
+    await runClockMorning(env, new Date("2026-12-23T18:40:00Z"));
+    expect(sheet.rows.find((r) => r.row === 9)!.lastMM).toBe("Dec 2026");
     // A director answers: Tay (user 2) gets M&M credit next morning.
     await answerCrew(env, "vid1|tay", "2");
     await runClockMorning(env, new Date("2026-12-24T13:40:00Z"));

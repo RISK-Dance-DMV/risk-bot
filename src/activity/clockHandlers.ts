@@ -208,13 +208,17 @@ async function pressCrewName(env: Env, interaction: Interaction, ctx: ExecutionC
   const userId = (interaction.member?.user ?? interaction.user)?.id;
   if (!isDirector(await getDirectorIds(env), userId)) return json(ephemeral("Only directors can answer this."));
   if (pick !== "none" && !/^\d{1,25}$/.test(pick)) return json(ephemeral("Pick a member first."));
+  if (!(await isEnabled(env, "activity_clock"))) return json(ephemeral(OFF));
   const msg = interaction.message;
   // The other name in the same post keeps its picker and button.
   const keep = (msg?.components ?? []).filter((row) => !(row.components ?? []).some((c) => c.custom_id?.endsWith(`|${key}`)));
-  const note = `✅ ${key}: ${pick === "none" ? "not a member, so never counted" : `<@${pick}>, counted from the next morning for every video with this name`} (answered by <@${userId}>; undo with \`/majors setup youtube_forget:\`).`;
   ctx.waitUntil(
     (async () => {
-      await answerCrewName(env, key, pick);
+      const saved = await answerCrewName(env, key, pick);
+      const note = [
+        `✅ **${saved.name}**: ${pick === "none" ? "not a member, so never counted" : `<@${pick}>, counted from the next morning for every video with this name`} (answered by <@${userId}>; undo with \`/majors setup youtube_forget:${saved.name}\`).`,
+        ...(saved.onClock ? [] : [`⚠️ <@${pick}> isn't on the activity clock (no Heart, Spade, Club or Diamond role, or no linked Directory row), so nothing is written for them until they are.`]),
+      ].join("\n");
       await editOriginalResponse(env, interaction.application_id, interaction.token, {
         content: `${msg?.content ?? ""}\n${note}`.slice(0, 2000),
         components: keep as unknown[],

@@ -55,8 +55,8 @@ const YT_ASKS_PER_RUN = 5;
  * member (Alina, Dec 22). `/majors setup youtube_forget:` clears one.
  */
 export const YT_NAME_PREFIX = "activity:yt-name:";
-/** Unmatched names already posted, so each is posted once. */
-export const YT_NAME_ASKED_KEY = "activity:yt-name-asked";
+/** Unmatched names already posted, one key each (value: the name as written), so each is posted once. */
+export const YT_NAME_ASKED_PREFIX = "activity:yt-name-asked:";
 /** Two names per post (a member picker and a Not a member button each); at most this many posts a morning. */
 const YT_NAME_POSTS_PER_RUN = 5;
 
@@ -87,14 +87,29 @@ export async function youtubeCredits(env: Env, links: Links, rows: DirectoryRow[
   const linked = [...links.byUser.entries()].map(([userId, row]) => ({ userId, row }));
   const linkedRows = new Set(linked.map((l) => l.row.row));
   const nobody = new Set<string>();
+  // A director's answer for a name, read once per name per run.
+  const nameAnswers = new Map<string, string | null>();
+  const nameAnswer = async (k: string) => {
+    if (!nameAnswers.has(k)) nameAnswers.set(k, await env.KV.get(YT_NAME_PREFIX + k));
+    return nameAnswers.get(k)!;
+  };
   const localMonth = (iso: string) => monthOf(localToday(new Date(iso), tz).toISOString());
   for (const video of videos) {
     for (const { role, name } of parseCrew(video.description)) {
       const key = crewKey(video.id, name);
+      const nk = nameKey(name);
+      if (!nk) continue;
+      // A director who said who a name is wins (a nickname); "Not a member" only holds while nobody in the Directory fits.
+      const named = await nameAnswer(nk);
+      if (named && named !== "none") {
+        out.credits.push({ userId: named, month: localMonth(video.publishedAt), kind: "mm", why: `${role} on "${video.title}"` });
+        out.credited++;
+        continue;
+      }
       const candidates = crewCandidates(name, linked);
       // One linked fit counts only if no unlinked row fits too; otherwise it's a question for the directors.
       const sure = candidates.length === 1 && unlinkedFits(name, rows, linkedRows) === 0;
-      const answer = sure ? null : candidates.length ? await env.KV.get(YT_ANSWER_PREFIX + key) : await env.KV.get(YT_NAME_PREFIX + nameKey(name));
+      const answer = sure ? null : candidates.length ? await env.KV.get(YT_ANSWER_PREFIX + key) : named;
       const userId = answer ? (answer === "none" ? null : answer) : sure ? candidates[0]! : null;
       if (userId) {
         out.credits.push({ userId, month: localMonth(video.publishedAt), kind: "mm", why: `${role} on "${video.title}"` });
@@ -149,11 +164,12 @@ async function postCrewAsks(env: Env, asks: YouTubeResult["asks"], now: Date): P
  * once per name; the answer counts for every video with that name.
  */
 async function postNameAsks(env: Env, nobody: YouTubeResult["nobody"], now: Date): Promise<void> {
-  const asked = (await env.KV.get<Record<string, string>>(YT_NAME_ASKED_KEY, "json")) ?? {};
   const fresh = new Map<string, YouTubeResult["nobody"][number]>();
   for (const n of nobody) {
     const k = nameKey(n.name);
-    if (k && !asked[k] && !fresh.has(k)) fresh.set(k, n);
+    if (!k || fresh.has(k)) continue;
+    if (await env.KV.get(YT_NAME_ASKED_PREFIX + k)) continue;
+    fresh.set(k, n);
   }
   const list = [...fresh.entries()];
   let posts = 0;
@@ -162,7 +178,7 @@ async function postNameAsks(env: Env, nobody: YouTubeResult["nobody"], now: Date
     try {
       await postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_DIRECTORS_CONFIRMATION, {
         content: [
-          "🎬 **YouTube crew names the bot couldn't match** to anyone in the Member Directory. Pick who each one is, or press **Not a member** for outside crew. Your answer counts for every video with that name.",
+          "🎬 **YouTube crew names the bot couldn't match** to anyone linked in the Member Directory. Pick who each one is, or press **Not a member** for outside crew. Your answer counts for every video with that name.",
           ...pair.map(([, n]) => `• **${n.name}**: ${n.role} on **${n.video}** (https://youtu.be/${n.videoId})`),
         ].join("\n"),
         allowed_mentions: { parse: [] },
@@ -171,18 +187,22 @@ async function postNameAsks(env: Env, nobody: YouTubeResult["nobody"], now: Date
           { type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: ButtonStyle.SECONDARY, label: `${n.name}: Not a member`.slice(0, 80), custom_id: `majors|ytn-none|${k}` }] },
         ]),
       });
-      for (const [k] of pair) asked[k] = now.toISOString();
+      for (const [k, n] of pair) await env.KV.put(YT_NAME_ASKED_PREFIX + k, n.name);
       posts++;
     } catch (err) {
       console.error("activity clock: crew-name post failed", err);
     }
   }
-  if (posts) await env.KV.put(YT_NAME_ASKED_KEY, JSON.stringify(asked));
 }
 
 /** A director's answer for an unmatched name: every video with it, from the next morning. */
-export async function answerCrewName(env: Env, key: string, userId: string | "none"): Promise<void> {
+export async function answerCrewName(env: Env, key: string, userId: string | "none"): Promise<{ name: string; onClock: boolean }> {
   await env.KV.put(YT_NAME_PREFIX + key, userId);
+  const name = (await env.KV.get(YT_NAME_ASKED_PREFIX + key)) ?? key;
+  const snap = await getSnapshot(env);
+  // Only people on the clock get dates; anyone else is saved but nothing shows until they're linked and on it.
+  const onClock = userId === "none" || !snap || snap.lines.some((l) => l.userId === userId) || !!snap.paused?.some((p) => p.userId === userId);
+  return { name, onClock };
 }
 
 /** `/majors setup youtube_forget:` — clears a name's answer, so it's asked again. Returns whether there was one. */
@@ -191,11 +211,7 @@ export async function forgetCrewName(env: Env, name: string): Promise<boolean> {
   if (!k) return false;
   const had = !!(await env.KV.get(YT_NAME_PREFIX + k));
   await env.KV.delete(YT_NAME_PREFIX + k);
-  const asked = (await env.KV.get<Record<string, string>>(YT_NAME_ASKED_KEY, "json")) ?? {};
-  if (asked[k]) {
-    delete asked[k];
-    await env.KV.put(YT_NAME_ASKED_KEY, JSON.stringify(asked));
-  }
+  await env.KV.delete(YT_NAME_ASKED_PREFIX + k);
   return had;
 }
 
