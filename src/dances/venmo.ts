@@ -42,6 +42,9 @@ export function nameKey(s: string): string {
   return s.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{N}]/gu, "");
 }
 
+/** Where the note ends in a Venmo email's body. */
+const STOP = /^(?:see transaction|transaction details|transaction id|money credited|date$|sent to|payment method|like$|comment$)/i;
+
 /** Reads a Venmo "paid you" email, or null if it isn't one. */
 export function parseVenmoEmail(email: VenmoEmail): VenmoPayment | null {
   const lines = email.body
@@ -59,25 +62,43 @@ export function parseVenmoEmail(email: VenmoEmail): VenmoPayment | null {
   let cents: number | null = null;
   const fromSubject = /\$\s*([\d,]+)(?:\.(\d{2}))?/.exec(email.subject);
   if (fromSubject) cents = Number(fromSubject[1]!.replace(/,/g, "")) * 100 + Number(fromSubject[2] ?? 0);
-  // The body shows "$", "35", "00" on lines of their own; the note comes right after.
-  const at = lines.findIndex((l) => PAID.test(l));
-  let i = at + 1;
+  // The body shows the amount ("$", "35", "00" on lines of their own, or
+  // "$35.00" on one, or inside the "paid" line), then the note, then
+  // "See transaction" or the transaction details.
+  // The last "paid" line: an email can open with a preview line that says it too.
+  const at = lines.map((l) => PAID.test(l)).lastIndexOf(true);
   let dollars: string | null = null;
   let centsPart = "00";
+  const noteParts: string[] = [];
+  const before: string[] = [];
   if (at >= 0) {
-    if (lines[i] === "$") i++;
-    const one = /^\$?\s*([\d,]+)(?:\.(\d{2}))?$/.exec(lines[i] ?? "");
-    if (one) {
-      dollars = one[1]!;
-      i++;
-      if (one[2]) centsPart = one[2];
-      else if (/^\d{2}$/.test(lines[i] ?? "")) centsPart = lines[i++]!;
+    const inline = /\$\s*([\d,]+)(?:\.(\d{2}))?/.exec(lines[at]!);
+    if (inline) {
+      dollars = inline[1]!;
+      centsPart = inline[2] ?? "00";
+    }
+    for (let i = at + 1; i < lines.length; i++) {
+      const l = lines[i]!;
+      if (STOP.test(l)) break;
+      if (l === "$" || /^[+-]?\s*\$?\s*[\d,]+(?:\.\d{2})?$/.test(l)) {
+        if (dollars === null) {
+          const one = /([\d,]+)(?:\.(\d{2}))?$/.exec(l);
+          if (one && l !== "$") {
+            dollars = one[1]!;
+            if (one[2]) centsPart = one[2];
+            else if (/^\d{2}$/.test(lines[i + 1] ?? "")) centsPart = lines[++i]!;
+          }
+        }
+        continue;
+      }
+      // The note comes after the amount; a line before it is kept in case the layout changes.
+      (dollars !== null || inline ? noteParts : before).push(l);
     }
   }
   if (cents === null && dollars !== null) cents = Number(dollars.replace(/,/g, "")) * 100 + Number(centsPart);
   if (cents === null || !Number.isFinite(cents) || cents <= 0) return null;
-  const next = dollars !== null ? lines[i] : undefined;
-  const note = next && !/^see transaction/i.test(next) && !/^transaction details$/i.test(next) ? next : "";
+  // One line: the note. Anything after it (a date, "Private", the footer) isn't.
+  const note = (noteParts[0] ?? before.at(-1) ?? "").trim();
   const txn = /Transaction ID\s*:?\s*([A-Z0-9]{6,})/i.exec(lines.join("\n"))?.[1];
   return { id: txn ? `txn-${txn}` : `mail-${email.id}`, payer, cents, note, date: email.date, ...(email.verified === false ? { unverified: true } : {}) };
 }
@@ -106,8 +127,11 @@ function wordRuns(note: string): Set<string> {
 export function matchDance<D extends Pick<DanceRecord, "id" | "name">>(note: string, dances: D[]): D | null {
   const runs = wordRuns(note);
   if (runs.size === 0) return null;
-  const fits = dances.filter((d) => nameKey(d.name).length >= 2 && runs.has(nameKey(d.name)));
+  let fits = dances.filter((d) => nameKey(d.name).length >= 2 && runs.has(nameKey(d.name)));
+  // A test dance named "Test Danger" is "test-Test Danger": its name without the "test-" also counts, when nothing else fits.
+  if (fits.length === 0) fits = dances.filter((d) => /^test-/i.test(d.name) && nameKey(d.name.slice(5)).length >= 2 && runs.has(nameKey(d.name.slice(5))));
   if (fits.length === 0) return null;
+  if (fits.length === 1) return fits[0]!;
   // "Genie" inside "Genie 2" is the same mention; two separate dances ("Genie and Loco") are for a director.
   const keys = fits.map((d) => nameKey(d.name));
   const best = fits.filter((_, i) => !keys.some((k, j) => j !== i && k !== keys[i] && k.includes(keys[i]!)));
