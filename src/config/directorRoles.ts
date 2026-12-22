@@ -94,7 +94,7 @@ export function rolesReadout(input: {
   ];
   if (!input.directorRoleId) lines.push("⚠️ The Director role isn't set (`ROLE_DIRECTOR_ID` in wrangler.toml).");
   else if (input.directors) {
-    lines.push(`**Director role** (<@&${input.directorRoleId}>, community server, ${input.directors.length}): ${who(input.directors)}`);
+    lines.push(`**Director role** (community server, ${input.directors.length}): ${who(input.directors)}`);
     const missing = input.typed.filter((id) => !input.directors!.includes(id));
     const added = input.directors.filter((id) => !input.typed.includes(id));
     if (missing.length === 0 && added.length === 0) lines.push("✅ Same people as the typed list.");

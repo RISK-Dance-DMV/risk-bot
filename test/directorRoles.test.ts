@@ -72,3 +72,12 @@ describe("/director roles readout", () => {
     expect(text).toMatch(/Diamonds Director role isn't set/);
   });
 });
+
+describe("/director roles readout, the community server's role", () => {
+  it("is named in words, since a mention from the dance server shows as @unknown-role", () => {
+    const text = rolesReadout({ on: false, typed: ["1"], directors: ["1"], judges: ["1"], directorRoleId: "R", judgeRoleId: "J", errors: [] });
+    expect(text).not.toContain("<@&R>");
+    expect(text).toContain("**Director role** (community server, 1)");
+    expect(text).toContain("<@&J>");
+  });
+});
