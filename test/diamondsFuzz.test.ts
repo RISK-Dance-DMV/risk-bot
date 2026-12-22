@@ -19,11 +19,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 const discord = vi.hoisted(() => {
   const roles = new Map<string, Set<string>>();
   const dms: { to: string; content: string }[] = [];
+  /** What went into review threads: the directors' copies among it. */
+  const posts: { channel: string; payload: { content?: string; components?: unknown; allowed_mentions?: { parse: string[] } } }[] = [];
+  let threads = 0;
   /** Flipped per step: closed DMs are where role and record fell out of step. */
   const failing = { dms: false };
   return {
     roles,
     dms,
+    posts,
     failing,
     sendDirectMessage: async (_env: unknown, to: string, payload: { content?: string }) => {
       if (failing.dms) return false;
@@ -32,8 +36,12 @@ const discord = vi.hoisted(() => {
     },
     postToChannelByName: async () => ({ id: "msg", channelId: "chan" }),
     editMessage: async () => {},
-    createThreadOnMessage: async () => "thread",
-    postMessage: async () => ({ id: "msg" }),
+    // A new id each time, so a second thread for one audition shows up.
+    createThreadOnMessage: async () => `thread-${++threads}`,
+    postMessage: async (_env: unknown, channel: string, payload: (typeof posts)[number]["payload"]) => {
+      posts.push({ channel, payload });
+      return { id: "msg" };
+    },
     alertDirectors: async () => {},
     addRole: async (_env: unknown, _guild: string, user: string, role: string) => {
       if (!roles.has(user)) roles.set(user, new Set());
@@ -161,11 +169,15 @@ function rng(seed: number) {
   };
 }
 
+/** The directors' copies are on for odd seeds, so both ways get played. */
+let dmLogOn = false;
+
 function freshEnv(): Env {
   const store = new Map<string, string>([
     ["config:director_ids", DIRECTORS.join(",")],
     ["config:role.diamonds", ROLE],
     ["config:features.diamonds", "true"],
+    ["config:features.diamonds_dm_log", dmLogOn ? "true" : "false"],
   ]);
   return {
     KV: {
@@ -453,6 +465,7 @@ function violations(
 
 async function play(seed: number): Promise<{ seed: number; trail: string[]; broke: string[] } | undefined> {
   const r = rng(seed);
+  dmLogOn = seed % 2 === 1;
   const env = freshEnv();
   discord.roles.clear();
   discord.dms.length = 0;
@@ -477,6 +490,7 @@ async function play(seed: number): Promise<{ seed: number; trail: string[]; brok
     const before = new Map<string, DiamondsRecord | null>();
     for (const who of DANCERS) before.set(who, await getRecord(env, who));
     const dmsBefore = discord.dms.length;
+    const postsBefore = discord.posts.length;
 
     let outcome = "";
     try {
@@ -503,6 +517,39 @@ async function play(seed: number): Promise<{ seed: number; trail: string[]; brok
       const record = await getRecord(env, dm.to);
       if (record?.practiceFrom === 0 && /decided not to take it through/.test(dm.content)) {
         broke.push(`dancer ${dm.to.slice(-1)}: a practice run was sent a rejection`);
+      }
+    }
+
+    // 14. With the log on, every DM that arrived has its copy in a thread, and
+    //     no copy pings anybody or carries a live button.
+    const copies = discord.posts.slice(postsBefore).filter((p) => /^(📨|⚠️ \*\*Didn't reach)/.test(p.payload.content ?? ""));
+    for (const copy of copies) {
+      if (copy.payload.components) broke.push(`a copy carried live buttons`);
+      if (copy.payload.allowed_mentions?.parse.length !== 0) broke.push(`a copy could ping`);
+    }
+    if (dmLogOn) {
+      for (const dm of discord.dms.slice(dmsBefore)) {
+        const head = `📨 **Sent to <@${dm.to}> by DM:**`;
+        if (!copies.some((c) => c.payload.content?.startsWith(head))) {
+          broke.push(`dancer ${dm.to.slice(-1)}: a DM had no copy for the directors`);
+        }
+      }
+    } else if (copies.length > 0) {
+      broke.push(`copies posted with the log switched off`);
+    }
+
+    // 15. One thread per audition: once a dancer has one, it stays theirs.
+    for (const who of DANCERS) {
+      const was = before.get(who);
+      const now = await getRecord(env, who);
+      if (was?.reviewThreadId && now?.reviewThreadId && auditionNo(was) === auditionNo(now) && was.reviewThreadId !== now.reviewThreadId) {
+        broke.push(`dancer ${who.slice(-1)}: a second thread was started`);
+      }
+      // A card that went up after the copies started a thread went into it.
+      const raw = await env.KV.get(`diamonds:logthread:${who}`);
+      const log = raw ? (JSON.parse(raw) as { thread: string; audition: number }) : undefined;
+      if (now?.reviewThreadId && log && log.audition === auditionNo(now) && log.thread !== now.reviewThreadId) {
+        broke.push(`dancer ${who.slice(-1)}: their card started a thread beside the copies' one`);
       }
     }
 

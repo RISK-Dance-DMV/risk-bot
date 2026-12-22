@@ -50,6 +50,7 @@ import {
 import type { MessagePayload } from "../discord/types";
 import type { Env } from "../env";
 import { splitPayload } from "../discord/split";
+import { dmCopy, logThreadStarter, type CopyKind } from "./dmLog";
 import { getTimeZone } from "../config/settings";
 import {
   MAX_ASK_DAYS,
@@ -62,6 +63,7 @@ import {
   ballotComplete,
   ballotSplits,
   auditionFinished,
+  auditionNumber,
   auditionResulted,
   retryBlocked,
   retryBlockedUntil,
@@ -469,6 +471,7 @@ export async function addEntry(
   // The Round 0 card, as `register` posts one, so a returning dancer added by
   // hand has somewhere for the directors to call it. A newcomer's goes up when
   // their cover arrives, as it always has. Only if there isn't one already.
+  let latest = record;
   if (
     record.cohort === "returning" &&
     !roundOf(record, 0).reviewMessageId &&
@@ -476,9 +479,11 @@ export async function addEntry(
   ) {
     const carded = await postReviewCard(env, record, 0, policy);
     if (carded !== record) await putRecord(env, carded);
+    latest = carded;
   }
 
-  const reached = await tell(env, record, round, timeline, policy, now);
+  // The carded record, so the DM's copy goes into the thread just started.
+  const reached = await tell(env, latest, round, timeline, policy, now);
   return {
     ok: true,
     record,
@@ -690,7 +695,7 @@ export async function grantMembership(
   await putRecord(env, record);
 
   const unix = Math.floor(new Date(enforcedAt).getTime() / 1000);
-  const reached = await sendDirectMessage(env, discordId, {
+  const reached = await dmDancer(env, record, discordId, {
     content:
       `💎 **Your Diamonds membership is on the books until <t:${unix}:D>.**\n\n` +
       `Diamonds is re-auditioned rather than permanent — re-audition before then ` +
@@ -783,7 +788,8 @@ async function postReviewCard(
       // Their thread: the one on record, else one started on the card. If the
       // card already has a thread we never recorded, Discord refuses a second —
       // and a thread started on a message has that message's id, so that's it.
-      let thread = moved.reviewThreadId;
+      let thread = await threadOf(env, moved);
+      if (thread && !moved.reviewThreadId) moved = { ...moved, reviewThreadId: thread };
       if (!thread) {
         try {
           thread = await createThreadOnMessage(
@@ -847,7 +853,7 @@ async function postReviewCard(
       {
         guildId: env.GUILD_COMMUNITY_ID,
         channel: env.CH_AUDITION_REVIEW,
-        thread: record.reviewThreadId,
+        thread: await threadOf(env, record),
         threadName: `${record.displayName ?? record.discordId} · Diamonds`,
       },
       card,
@@ -1111,6 +1117,123 @@ export function panelContext(
   };
 }
 
+/**
+ * DMs a Diamonds dancer, and puts a copy in their thread for the directors.
+ *
+ * **The one place a Diamonds dancer is DM'd.** Everything they hear in the
+ * audition goes through here, so the directors' copy can't be forgotten by the
+ * next message somebody adds. `known` is the record the caller already has,
+ * used for its thread so a fresh write isn't missed by a stale read.
+ *
+ * The copy never costs the DM: it runs after, and any failure in it is logged
+ * and swallowed. Returns whether the DM arrived, exactly as before.
+ */
+async function dmDancer(
+  env: Env,
+  known: DiamondsRecord | null | undefined,
+  discordId: string,
+  payload: MessagePayload,
+): Promise<boolean> {
+  const reached = await sendDirectMessage(env, discordId, payload);
+  await logToThread(env, discordId, payload, reached ? "dm" : "undelivered", known);
+  return reached;
+}
+
+/**
+ * The thread the copies started for someone with no thread on their record.
+ *
+ * Kept under its own key rather than written onto their record, because KV has
+ * no compare-and-set: a whole-record write from here, moments after the
+ * caller's own, could put back a stale copy of everything else — and a caller
+ * writing its own copy afterwards would drop the thread and start a second.
+ * Tagged with the audition it belongs to, so a new audition gets a new thread
+ * the way `reAudition` clearing `reviewThreadId` gives one.
+ */
+const logThreadKey = (discordId: string) => `diamonds:logthread:${discordId}`;
+
+interface LogThread {
+  thread: string;
+  audition: number;
+}
+
+/** This audition's copies thread, if one was started for it. */
+async function logThreadOf(env: Env, record: DiamondsRecord): Promise<string | undefined> {
+  const saved = await env.KV.get<LogThread>(logThreadKey(record.discordId), "json");
+  return saved && saved.audition === auditionNumber(record) ? saved.thread : undefined;
+}
+
+/**
+ * Their thread: the one on record, else one the copies started for this
+ * audition. What `postReviewCard` posts a new card into, so the card joins the
+ * copies rather than starting a second thread.
+ */
+async function threadOf(env: Env, record: DiamondsRecord): Promise<string | undefined> {
+  return record.reviewThreadId ?? (await logThreadOf(env, record));
+}
+
+/**
+ * Posts a copy of what a dancer was sent or shown into their thread, behind
+ * `diamonds_dm_log`. Never throws.
+ *
+ * Their thread is the one under their review card. A card from before threads
+ * were recorded gets its thread started on it, as `postReviewCard` does. A
+ * dancer with no card at all — a member being sent renewal notices, someone a
+ * director added before their cover — gets one started in #audition-review,
+ * and their card goes into it later. If no thread can be started, the starter
+ * message itself is used, as a card's own id is. A copy lost to a Discord
+ * hiccup is only logged.
+ */
+export async function logToThread(
+  env: Env,
+  discordId: string,
+  payload: MessagePayload,
+  kind: CopyKind,
+  known?: DiamondsRecord | null,
+): Promise<void> {
+  try {
+    if (!(await isEnabled(env, "diamonds_dm_log"))) return;
+    const parts = dmCopy(discordId, payload, kind);
+    const record = known?.reviewThreadId ? known : ((await getRecord(env, discordId)) ?? known);
+    if (!record) return;
+    let thread = await threadOf(env, record);
+
+    if (!thread) {
+      const name = `${record.displayName ?? discordId} · Diamonds`;
+      // Their newest card, if they have one with no thread recorded on it.
+      const card = ([2, 1, 0] as Round[])
+        .map((round) => roundOf(record, round))
+        .find((entry) => entry.reviewMessageId && entry.reviewChannelId);
+      const anchor = card
+        ? { id: card.reviewMessageId!, channelId: card.reviewChannelId! }
+        : await postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_AUDITION_REVIEW, logThreadStarter(discordId));
+      try {
+        thread = await createThreadOnMessage(env, anchor.channelId, anchor.id, name);
+      } catch (err) {
+        // A message that already has a thread: that thread has its id.
+        console.error("diamonds dm log: couldn't start a thread; using the message's own", err);
+        thread = anchor.id;
+      }
+      await env.KV.put(
+        logThreadKey(discordId),
+        JSON.stringify({ thread, audition: auditionNumber(record) } satisfies LogThread),
+        { expirationTtl: RECORD_TTL },
+      );
+    }
+
+    try {
+      for (const part of parts) await postMessage(env, thread, part);
+    } catch (err) {
+      // Deleted or locked: loose in the channel beats lost.
+      console.error("diamonds dm log: thread refused it; posting in the channel", thread, err);
+      for (const part of parts) {
+        await postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_AUDITION_REVIEW, part);
+      }
+    }
+  } catch (err) {
+    console.error("diamonds dm log", discordId, err);
+  }
+}
+
 /** The panel, as a DM, so "your piece is up" arrives with the button on it. */
 async function tell(
   env: Env,
@@ -1121,7 +1244,7 @@ async function tell(
   now: Date,
 ): Promise<boolean> {
   const panel = roundPanel(record, round, panelContext(timeline, policy), now);
-  return sendDirectMessage(env, record.discordId, panel);
+  return dmDancer(env, record, record.discordId, panel);
 }
 
 /**
@@ -1268,7 +1391,7 @@ export async function grantExtension(
 
   const closes = windowClosesAt(roundOf(updated, round), policy.windowDays)!;
   const unix = Math.floor(new Date(closes).getTime() / 1000);
-  const reached = await sendDirectMessage(env, discordId, {
+  const reached = await dmDancer(env, updated, discordId, {
     content:
       `⏳ **That's granted** — Round ${round} now closes <t:${unix}:D> ` +
       `(<t:${unix}:R>). ${days} extra day${days === 1 ? "" : "s"}` +
@@ -1301,7 +1424,7 @@ export async function resendFeedback(
   // What they actually got, edits included, where it was kept.
   const sentText = roundOf(record, round).resultSentAt ? roundOf(record, round).sentText : undefined;
   if (sentText) {
-    const reached = await sendDirectMessage(env, discordId, {
+    const reached = await dmDancer(env, record, discordId, {
       content:
         `**Round ${round} — your result, sent again**\n` +
         `-# Any buttons are on the original message.\n\n${sentText}`,
@@ -1331,7 +1454,7 @@ export async function resendFeedback(
     };
   }
 
-  const reached = await sendDirectMessage(env, discordId, {
+  const reached = await dmDancer(env, record, discordId, {
     content: `**Round ${round} — your feedback, sent again**\n\n${body}`,
   });
   if (!reached) {
@@ -1394,7 +1517,7 @@ export async function extendRun(
 
   const ends = runEndsAt(updated, policy.runDays, now)!;
   const unix = Math.floor(new Date(ends).getTime() / 1000);
-  const reached = await sendDirectMessage(env, discordId, {
+  const reached = await dmDancer(env, updated, discordId, {
     content:
       `⏳ **A director has given you more time** — your audition now runs to ` +
       `<t:${unix}:D> (<t:${unix}:R>).`,
@@ -1641,7 +1764,7 @@ async function deliverDocument(
   const settled = settleRound(record, 0, policy);
   const generated = roundZeroMessage(record, policy);
   const message = edited?.trim() ? { ...generated, content: edited.trim() } : generated;
-  const reached = await sendDirectMessage(env, record.discordId, message);
+  const reached = await dmDancer(env, record, record.discordId, message);
   if (!reached) return { record, reached };
   const carriesOn = settled?.outcome === "passed" || settled?.outcome === "practice";
   return {
@@ -1931,7 +2054,7 @@ export async function answerAsk(
 
   // Granting already DMs them the new deadline, so only a denial has news.
   if (!granted) {
-    await sendDirectMessage(env, discordId, {
+    await dmDancer(env, record, discordId, {
       content:
         `**We can't give you the extra time on this one**, so your deadline ` +
         `stands as it was.\n> ${note.trim().split("\n").join("\n> ")}\n\n` +
@@ -2339,7 +2462,7 @@ export async function runDiamondsSweep(
       if (needsReminder(entry, policy.windowDays, now)) {
         const closes = windowClosesAt(entry, policy.windowDays)!;
         const unix = Math.floor(new Date(closes).getTime() / 1000);
-        await sendDirectMessage(env, current.discordId, {
+        await dmDancer(env, current, current.discordId, {
           content:
             `⏰ **Round ${round} closes <t:${unix}:R>.** Submit with ` +
             `\`/diamonds submit link:<url>\` before then.\n` +
@@ -2362,7 +2485,7 @@ export async function runDiamondsSweep(
       ) {
         const ends = runEndsAt(current, policy.runDays, now);
         const endsUnix = ends ? Math.floor(new Date(ends).getTime() / 1000) : undefined;
-        await sendDirectMessage(env, current.discordId, {
+        await dmDancer(env, current, current.discordId, {
           content:
             `**Round ${round} — your piece is waiting.** You've had it ` +
             `${policy.headsUpDays} days and haven't started yet. Your ` +
@@ -2410,7 +2533,7 @@ export async function runDiamondsSweep(
     // is the person least likely to know what they owe. Narrower than it was
     // and worth keeping for exactly that.
     if (!spoke && !quiet && needsRound0Nudge(current, policy.headsUpDays, now)) {
-      await sendDirectMessage(env, current.discordId, {
+      await dmDancer(env, current, current.discordId, {
         content:
           `**Round 0 — we don't have your cover yet.**\n\n` +
           `A director put you on the Diamonds list rather than you registering ` +
@@ -2449,7 +2572,7 @@ export async function runDiamondsSweep(
         !auditionFinished(current)
       ) {
         const ends = Math.floor(new Date(runEndsAt(current, policy.runDays, now)!).getTime() / 1000);
-        await sendDirectMessage(env, current.discordId, {
+        await dmDancer(env, current, current.discordId, {
           content:
             `**${left} days left on your audition.**\n\n` +
             `All three rounds need to be finished by <t:${ends}:D> — the ` +
@@ -2474,7 +2597,7 @@ export async function runDiamondsSweep(
         saved = current;
       expired += 1;
 
-      const told = await sendDirectMessage(env, current.discordId, {
+      const told = await dmDancer(env, current, current.discordId, {
         content:
           `**Your audition has closed.**\n\n` +
           `The ${policy.runDays} days for all three rounds are up, so this one ` +
@@ -2532,7 +2655,7 @@ export async function runDiamondsSweep(
         // The DM is *after* the role comes off and cannot stop it. A membership
         // that could only end if the person were reachable would make closed
         // DMs a way to stay a Diamond for ever.
-        const told = await sendDirectMessage(env, current.discordId, {
+        const told = await dmDancer(env, current, current.discordId, {
           content:
             `**Your Diamonds membership has ended.**\n\n` +
             `It ran to <t:${ranTo}:D>, and membership is renewed by ` +
@@ -2564,8 +2687,9 @@ export async function runDiamondsSweep(
     if (!spoke && !current.withdrawnAt) {
       const due = noticeDue(current, policy.noticeDays, now);
       if (due && !(await judgesDiamonds(env, judgeRole, current.discordId))) {
-        await sendDirectMessage(
+        await dmDancer(
           env,
+          current,
           current.discordId,
           renewalNotice(
             current.enforcedAt!,
@@ -3016,7 +3140,7 @@ export async function resetRound(
 
   const saved = await putPatched(env, record!, updated);
   await refreshCurrentCard(env, saved, policy);
-  const told = await sendDirectMessage(env, discordId, {
+  const told = await dmDancer(env, saved, discordId, {
     content: message.trim(),
     // Round 1 and 2 are started by them; Round 0 for a newcomer is a new
     // cover, which has no button, and a returning Diamond has nothing to do.
@@ -3170,7 +3294,7 @@ export async function undoResult(
 
   const saved = await putPatched(env, record!, updated);
   await refreshCurrentCard(env, saved, policy);
-  const told = await sendDirectMessage(env, discordId, { content: message.trim() });
+  const told = await dmDancer(env, saved, discordId, { content: message.trim() });
   if (!told) warnings.push(`Couldn't DM <@${discordId}> — tell them yourself.`);
   if (saved.reviewThreadId) {
     try {
@@ -3238,7 +3362,7 @@ export async function switchToReal(
   const saved = await putPatched(env, record!, updated);
   await refreshCurrentCard(env, saved, policy);
 
-  const told = await sendDirectMessage(env, discordId, { content: message.trim() });
+  const told = await dmDancer(env, saved, discordId, { content: message.trim() });
   if (updated.reviewThreadId) {
     try {
       await postMessage(env, updated.reviewThreadId, {
@@ -3737,7 +3861,7 @@ async function sendResultUnlocked(
   const promoted = withGroupPiece(promotedBase, round, settled, group, at);
 
   const content = edited?.trim() || resultMessage(promoted, round, settled, written, ctx, now);
-  const reached = await sendDirectMessage(env, discordId, {
+  const reached = await dmDancer(env, promoted, discordId, {
     content,
     components: resultComponents(promoted, round, settled),
   });

@@ -64,7 +64,7 @@ yours alone.
 | **Directors** | Put pieces up, score, write feedback, send results. Everything else is the bot's. |
 | **#diamonds-bot** (dance server) | Where `/diamonds` works. The handler refuses the command anywhere else. |
 | **#audition-review** (community server) | Where review cards are posted. One card per person per round, and **Round 0's goes up the moment they register** — registering is a submission now, so it posts a card like any other. For a returning Diamond too: their Round 0 is decided on the season you've already watched, so it's reviewable the instant they're on the list. |
-| **DMs** | Every result, every reminder, every piece. Nothing a dancer is told is public. |
+| **DMs** | Every result, every reminder, every piece. Nothing a dancer is told is public. With `diamonds_dm_log` on, each DM (and the replies to Register, Start and taking practice) is copied into their "Name · Diamonds" thread under the review card, quoted, with no pings and buttons listed by name; a bounced DM is marked as not delivered. Someone with no thread yet gets one started by the first copy, and their card goes into it later. |
 
 The review card's buttons work even though `#audition-review` is in a
 different server from where `/diamonds` is registered — **component

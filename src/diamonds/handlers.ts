@@ -79,6 +79,7 @@ import {
   assignToAll,
   fileFeedback,
   getRecord,
+  logToThread,
   answerAsk,
   askForDays,
   grantMembership,
@@ -683,7 +684,9 @@ async function runSubcommand(
     // The panel for whichever round is live, not Round 0's: someone registering
     // the day the pieces go up shouldn't be told to film a cover.
     const live = activeRound(result.record, now);
-    return roundPanel(result.record, live.ok ? live.round : 0, ctx, now);
+    const panel = roundPanel(result.record, live.ok ? live.round : 0, ctx, now);
+    await logToThread(env, userId, panel, "reply", result.record);
+    return panel;
   }
 
   // Asked rather than done. Withdrawing used to be reversible by registering
@@ -912,6 +915,9 @@ async function runSubcommand(
   }
 
   if (sub === "config") {
+    // The one switch here, so turning the copies on needs no trip to KV.
+    const copy = option(interaction, "config", "copy_messages_switched_on");
+    if (copy) await env.KV.put("config:features.diamonds_dm_log", copy === "true" ? "true" : "false");
     return configReadout(await inspectDiamondsConfig(env));
   }
 
@@ -1603,6 +1609,8 @@ async function handleDiamondsComponentInner(
         }
         if (replaces) await answer(env, interaction, payload);
         else await replyBeside(env, interaction, payload, done);
+        // Their next panel, piece and dates included: copied for the directors.
+        if (done) await logToThread(env, userId, payload, "reply");
       })(),
     );
     return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
@@ -1640,6 +1648,8 @@ async function handleDiamondsComponentInner(
         }
         if (replaces) await answer(env, interaction, payload);
         else await replyBeside(env, interaction, payload, done);
+        // The piece and their deadline, as they saw them: copied for the directors.
+        if (done) await logToThread(env, userId, payload, "reply");
       })(),
     );
     return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });

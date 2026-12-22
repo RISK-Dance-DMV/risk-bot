@@ -191,6 +191,8 @@ export interface DiamondsConfigReadout {
   timeZone: string;
   roleConfigured: boolean;
   enabled: boolean;
+  /** Whether what dancers are sent is copied into their threads. */
+  copiesMessages: boolean;
 }
 
 const POLICY_KEYS = [
@@ -273,11 +275,12 @@ export async function getDiamondDirectorRoleId(env: Env): Promise<string | null>
 
 export async function inspectDiamondsConfig(env: Env): Promise<DiamondsConfigReadout> {
   const dateKeys = Object.keys(KV_KEY) as DateKey[];
-  const [timeZone, timeline, policy, enabledRaw, roleRaw, ...raw] = await Promise.all([
+  const [timeZone, timeline, policy, enabledRaw, copiesRaw, roleRaw, ...raw] = await Promise.all([
     getTimeZone(env),
     getDiamondsTimeline(env),
     getDiamondsPolicy(env),
     env.KV.get("config:features.diamonds"),
+    env.KV.get("config:features.diamonds_dm_log"),
     env.KV.get("config:role.diamonds"),
     ...dateKeys.map((key) => env.KV.get(KV_KEY[key])),
     ...POLICY_KEYS.map((key) => env.KV.get(`config:${key}`)),
@@ -301,6 +304,7 @@ export async function inspectDiamondsConfig(env: Env): Promise<DiamondsConfigRea
     timeZone,
     roleConfigured: /^\d+$/.test((roleRaw ?? "").trim()),
     enabled: enabledRaw === "true" || enabledRaw === "1",
+    copiesMessages: copiesRaw === "true" || copiesRaw === "1",
   };
 }
 

@@ -23,6 +23,7 @@ export type Flag =
   | "quiet_pings"
   | "simulate_votes"
   | "diamonds"
+  | "diamonds_dm_log"
   | "dances"
   | "dance_lineup"
   | "dance_lock"
@@ -113,6 +114,14 @@ const DEFAULTS: Record<Flag, boolean> = {
    * that hasn't been announced yet.
    */
   diamonds: false,
+  /**
+   * A copy of every DM the bot sends a Diamonds dancer, and of the replies that
+   * carry their audition (registering, Start, taking practice), in their
+   * "Name · Diamonds" thread in #audition-review,
+   * so directors can read exactly what each dancer was told. No pings, no live
+   * buttons. A dancer with no thread yet gets one started by the first copy.
+   */
+  diamonds_dm_log: false,
   /**
    * Dance leader tools: `/dance`, the dance card and leader thread, sign-ups
    * and deposits. While off, every `/dance` subcommand and dance button
