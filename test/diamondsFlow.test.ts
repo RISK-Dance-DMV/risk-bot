@@ -1008,6 +1008,28 @@ describe("membership", () => {
     expect(addRole).toHaveBeenCalledWith(env, "g-dance", "100", "role-diamonds");
   });
 
+  /** Like a Clubs pass: the Directory's subunit cell is written the next morning without asking. */
+  it("marks the Directory's subunit cell due when the pass puts the role on", async () => {
+    const { env } = envWith({
+      "config:role.diamonds": "role-diamonds",
+      "config:features.subunit_sync": "true",
+      ...Object.fromEntries([seed(finalist())]),
+    });
+    await sendResult(env, "100", DIRECTORS, CTX, POLICY, new Date("2026-11-24T12:00:00Z"));
+    expect(await env.KV.get("activity:subunit-due:100")).toBeTruthy();
+  });
+
+  it("marks nothing for a renewing Diamond who already had the role", async () => {
+    memberRoles.mockResolvedValue(["role-diamonds"]);
+    const { env } = envWith({
+      "config:role.diamonds": "role-diamonds",
+      "config:features.subunit_sync": "true",
+      ...Object.fromEntries([seed(finalist())]),
+    });
+    await sendResult(env, "100", DIRECTORS, CTX, POLICY, new Date("2026-11-24T12:00:00Z"));
+    expect(await env.KV.get("activity:subunit-due:100")).toBeNull();
+  });
+
   /** And a result that's been decided still reaches them if the role doesn't. */
   it("sends the result even when the role can't be added", async () => {
     const { env } = envWith(Object.fromEntries([seed(finalist())]));

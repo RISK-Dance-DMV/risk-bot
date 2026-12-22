@@ -94,7 +94,16 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
     if (link && !/^https:\/\/docs\.google\.com\/spreadsheets\//.test(link)) return json(ephemeral("The Member Directory link should be a Google Sheets link (https://docs.google.com/spreadsheets/…)."));
     ctx.waitUntil(
       (async () => {
-        const lines: string[] = ["**Activity clock setup** (part 9a: watch only. Nobody is messaged, given a role or removed.)"];
+        // What the header says depends on what's on: removal kicks people, so it's never called "watch only" then.
+        const stepsAtStart = o.has("steps_switched_on") ? o.get("steps_switched_on") === "true" : await isEnabled(env, "activity_steps");
+        const removalAtStart = o.has("removal_switched_on") ? o.get("removal_switched_on") === "true" : await isEnabled(env, "activity_removal");
+        const lines: string[] = [
+          stepsAtStart && removalAtStart
+            ? "**Activity clock setup** (⚠️ removal is on: people past the deadline are removed from the dance server after the directors' 3-day list.)"
+            : stepsAtStart
+              ? "**Activity clock setup** (inactive steps are on: heads-ups, pings and the Inactive role. Nobody is removed.)"
+              : "**Activity clock setup** (watch only: nobody is messaged, given a role or removed.)",
+        ];
         try {
           if (link) await env.KV.put(DIRECTORY_URL_KEY, link);
           const diamond = o.get("diamond_role");

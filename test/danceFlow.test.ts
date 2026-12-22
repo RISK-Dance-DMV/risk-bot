@@ -381,6 +381,22 @@ describe("/dance new deposit suggestions", () => {
 });
 
 describe("/dance new", () => {
+  it("takes today as the deadline in the evening, by the group's own day", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    const { ctx } = makeCtx();
+    // 9 PM on Jan 9 in New York is already Jan 10 in UTC.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-01-10T02:00:00Z"));
+    try {
+      const opts = NEW.map((o) => (o.name === "deadline" ? { ...o, value: "2027-01-09" } : o.name === "starts" ? { ...o, value: "2027-01-10" } : o.name === "ends" ? { ...o, value: "2027-02-22" } : o));
+      const res = await body(await handleDanceCommand(env, command("new", opts), ctx));
+      expect(res.data?.content).toContain("before anything is posted");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("refuses while switched off, outside the channel, and for non-leaders", async () => {
     const env = makeEnv();
     await setUp(env);
