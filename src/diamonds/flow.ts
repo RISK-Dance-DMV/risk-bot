@@ -1419,9 +1419,10 @@ function pastTheirRun(record: DiamondsRecord, next: Round, policy: DiamondsPolic
 }
 
 /**
- * When the daily sweep is next scheduled: 13:40 UTC, per
- * .github/workflows/diamonds-daily.yml. GitHub often runs it later, so this is
- * the earliest it can close anything, which is what a warning should name.
+ * When the daily sweep is next scheduled: 13:40 UTC, Cloudflare's timer
+ * (DAILY_BATCHES in src/index.ts; test/dailyCrons.test.ts keeps the two in
+ * step). It's the earliest the sweep can close anything, which is what a
+ * warning should name.
  */
 export function nextSweepUnix(now: Date): number {
   const next = new Date(

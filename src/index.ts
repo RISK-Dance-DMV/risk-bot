@@ -781,7 +781,7 @@ type Job = [string, () => Promise<unknown>];
 
 /**
  * The daily jobs. Each list runs from Cloudflare's own timer each morning
- * (`[triggers]` in wrangler.toml, see DAILY_CRONS), and from its /jobs/
+ * (`[triggers]` in wrangler.toml, see DAILY_CRON), and from its /jobs/
  * endpoint when someone runs the GitHub workflow by hand.
  */
 function applicationsJobs(env: Env): Job[] {
@@ -844,24 +844,21 @@ function draftsJobs(env: Env): Job[] {
 }
 
 /**
- * Cloudflare's timer strings (must match wrangler.toml [triggers]) and the
- * jobs each runs. Times are UTC: 13:20 is 8:20 AM in New York in winter, 9:20
- * in summer, as the GitHub schedule was.
+ * The daily jobs on Cloudflare's timer: one timer string (DAILY_CRON, which
+ * must match wrangler.toml [triggers]) that fires at several minutes, and the
+ * batch each minute runs. A batch a minute, so each runs as its own
+ * invocation with Cloudflare's per-run limits to itself, the way each GitHub
+ * workflow call did. Times are UTC: 13:20 is 8:20 AM in New York in winter,
+ * 9:20 in summer, as the GitHub schedule was.
  */
-export const DAILY_CRONS: Record<string, { name: string; jobs: (env: Env) => Job[] }[]> = {
-  // A minute apart so each runs as its own invocation, with Cloudflare's
-  // per-run limits to itself, the way each GitHub workflow call did. Five
-  // timers in all, the most a free Cloudflare account allows.
-  "20 13 * * *": [{ name: "applications", jobs: applicationsJobs }],
-  "21 13 * * *": [{ name: "trainees", jobs: traineeJobs }],
-  "40 13 * * *": [
-    { name: "diamonds", jobs: diamondsJobs },
-    { name: "drafts", jobs: draftsJobs },
-  ],
-  "41 13 * * *": [
-    { name: "dances", jobs: dancesJobs },
-    { name: "activity", jobs: activityJobs },
-  ],
+export const DAILY_CRON = "20,21,40,41,42,43 13 * * *";
+export const DAILY_BATCHES: Record<number, { name: string; jobs: (env: Env) => Job[] }> = {
+  20: { name: "applications", jobs: applicationsJobs },
+  21: { name: "trainees", jobs: traineeJobs },
+  40: { name: "diamonds", jobs: diamondsJobs },
+  41: { name: "drafts", jobs: draftsJobs },
+  42: { name: "dances", jobs: dancesJobs },
+  43: { name: "activity", jobs: activityJobs },
 };
 
 /**
@@ -903,28 +900,22 @@ async function runJobs(
 
 export default {
   /**
-   * Cloudflare's 15-minute timer (wrangler.toml [triggers]): the attendance
-   * checklist, because "right when a session ends" is the one thing the daily
-   * GitHub jobs can't do, and the when2dance check (dance tools step 5), so a
+   * Cloudflare's timers (wrangler.toml [triggers]). The morning jobs
+   * (DAILY_CRON), and every 15 minutes: the attendance checklist, because
+   * "right when a session ends" is the one thing a daily job can't do, and the when2dance check (dance tools step 5), so a
    * dancer's tick follows their edit closely. Each does nothing while its
    * switch is off.
    */
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    // The morning jobs: one batch after another, each reporting its own failures to directors.
-    const daily = DAILY_CRONS[controller.cron];
-    if (daily) {
-      ctx.waitUntil(
-        (async () => {
-          for (const batch of daily) {
-            try {
-              const res = await runJobs(env, batch.jobs(env));
-              console.log(`daily ${batch.name}`, await res.text());
-            } catch (err) {
-              console.error(`daily ${batch.name} failed`, err);
-            }
-          }
-        })(),
-      );
+    // The morning jobs: this minute's batch. Failures are posted to directors
+    // by runJobs; the run is also marked failed, so Cloudflare's history shows it.
+    if (controller.cron === DAILY_CRON) {
+      const batch = DAILY_BATCHES[new Date(controller.scheduledTime).getUTCMinutes()];
+      if (!batch) return;
+      const res = await runJobs(env, batch.jobs(env));
+      const body = await res.text();
+      console.log(`daily ${batch.name}`, body);
+      if (!res.ok) throw new Error(`daily ${batch.name} had failures: ${body.slice(0, 500)}`);
       return;
     }
     ctx.waitUntil(
