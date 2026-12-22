@@ -203,12 +203,14 @@ export async function handleDanceCommand(
           let pastLines: { ok: boolean; line: string }[] = [];
           if (o.get("load_past_dances") === "true") {
             try {
-              const { loaded, unmatched, several } = await loadPastDances(env);
+              const { loaded, unmatched, several, guesses } = await loadPastDances(env);
               const people = new Set(loaded.dances.flatMap((d) => d.userIds)).size;
+              const short = (s: string) => (s.length > 600 ? `${s.slice(0, 600)}…` : s);
               pastLines = [
                 { ok: true, line: `Loaded ${loaded.dances.length} past dances (${people} people) into the dance counts.` },
-                ...(unmatched.length ? [{ ok: false, line: `Couldn't find: ${unmatched.join(", ")}. Put their @username in the doc instead.` }] : []),
-                ...several.map((s) => ({ ok: false, line: `"${s.name}" (${s.dance}) could be ${s.userIds.map((id) => `<@${id}>`).join(" or ")}; not counted.` })),
+                ...(guesses.length ? [{ ok: false, line: short(`Best guesses, please check: ${guesses.map((g) => `${g.name} → <@${g.userId}>`).join(", ")}.`) }] : []),
+                ...(unmatched.length ? [{ ok: false, line: short(`Couldn't find: ${unmatched.join(", ")}. Put their @username in the list instead.`) }] : []),
+                ...(several.length ? [{ ok: false, line: short(`Fits more than one person, not counted: ${several.map((s) => `${s.name} (${s.userIds.map((id) => `<@${id}>`).join(" or ")})`).join(", ")}.`) }] : []),
               ];
             } catch (err) {
               pastLines = [{ ok: false, line: `Loading past dances failed: ${err instanceof Error ? err.message : String(err)}` }];
@@ -232,7 +234,8 @@ export async function handleDanceCommand(
             ...(lockOn ? [{ ok: !!settings2.bookingUrl, line: settings2.bookingUrl ? `Booking sheet link: ${settings2.bookingUrl}` : "No booking sheet link yet: set booking_sheet_link so the panel can link it." }] : []),
           ];
           payload = {
-            content: ["**Dance tools setup**", ...lines.map((l) => `${l.ok ? "✅" : "⚠️"} ${l.line}`)].join("\n"),
+            // Discord's 2000-character limit: a long setup report is cut rather than lost.
+            content: ["**Dance tools setup**", ...lines.map((l) => `${l.ok ? "✅" : "⚠️"} ${l.line}`)].join("\n").slice(0, 2000),
             allowed_mentions: { parse: [] },
           };
         } catch (err) {

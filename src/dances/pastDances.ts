@@ -53,7 +53,8 @@ function memberKeys(m: MemberLike): string[] {
   return [m.nick, m.user?.global_name, m.user?.username].filter((v): v is string => !!v).map(looseKey).filter(Boolean);
 }
 
-export type NameMatch = { kind: "one"; userId: string } | { kind: "many"; userIds: string[] } | { kind: "none" };
+/** guess: found only because their name starts with it, so it's shown to the directors to check. */
+export type NameMatch = { kind: "one"; userId: string; guess?: boolean } | { kind: "many"; userIds: string[] } | { kind: "none" };
 
 /**
  * Who a written name is: someone whose nickname, display name or @username is
@@ -69,19 +70,24 @@ export function matchName(name: string, members: MemberLike[]): NameMatch {
     return null;
   };
   const tries = [name, ...name.split(/[()]/).map((s) => s.trim()).filter((s) => s && s !== name)];
+  // A part that fits several people doesn't stop another part fitting one.
+  let several: NameMatch | null = null;
   for (const t of tries) {
     const k = looseKey(t);
     if (!k) continue;
     const hit = pick(people.filter((m) => memberKeys(m).includes(k)).map((m) => m.user!.id));
-    if (hit) return hit;
+    if (hit?.kind === "one") return hit;
+    several ??= hit;
   }
+  if (several) return several;
   for (const t of tries) {
     const k = looseKey(t);
     if (k.length < 3) continue;
     const hit = pick(people.filter((m) => memberKeys(m).some((mk) => mk.startsWith(k))).map((m) => m.user!.id));
-    if (hit) return hit;
+    if (hit?.kind === "one") return { ...hit, guess: true };
+    several ??= hit;
   }
-  return { kind: "none" };
+  return several ?? { kind: "none" };
 }
 
 /** Matches every name; what didn't match (or matched several people) is listed for the directors. */
@@ -89,20 +95,34 @@ export function loadPast(
   list: PastDance[],
   members: MemberLike[],
   now: Date,
-): { loaded: PastLoaded; unmatched: string[]; several: { dance: string; name: string; userIds: string[] }[] } {
-  const unmatched: string[] = [];
-  const several: { dance: string; name: string; userIds: string[] }[] = [];
+): {
+  loaded: PastLoaded;
+  /** Each name once, with its dances. */
+  unmatched: string[];
+  several: { name: string; userIds: string[] }[];
+  guesses: { name: string; userId: string }[];
+} {
+  const unmatched = new Map<string, string[]>();
+  const several = new Map<string, string[]>();
+  const guesses = new Map<string, string>();
   const dances = list.map((d) => {
     const userIds: string[] = [];
     for (const name of d.names) {
       const m = matchName(name, members);
-      if (m.kind === "one") userIds.push(m.userId);
-      else if (m.kind === "many") several.push({ dance: d.dance, name, userIds: m.userIds });
-      else unmatched.push(`${name} (${d.dance})`);
+      if (m.kind === "one") {
+        userIds.push(m.userId);
+        if (m.guess) guesses.set(name, m.userId);
+      } else if (m.kind === "many") several.set(name, m.userIds);
+      else unmatched.set(name, [...(unmatched.get(name) ?? []), d.dance]);
     }
     return { dance: d.dance, month: d.month, userIds: [...new Set(userIds)] };
   });
-  return { loaded: { loadedAt: now.toISOString(), dances }, unmatched, several };
+  return {
+    loaded: { loadedAt: now.toISOString(), dances },
+    unmatched: [...unmatched].map(([name, ds]) => `${name} (${ds.join(", ")})`),
+    several: [...several].map(([name, userIds]) => ({ name, userIds })),
+    guesses: [...guesses].map(([name, userId]) => ({ name, userId })),
+  };
 }
 
 /** The last moment of a YYYY-MM month, in UTC: a past dance counts from then for 6 months. */

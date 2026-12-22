@@ -1573,7 +1573,7 @@ describe("past dances in the dance counts", () => {
     const env = makeEnv();
     const { loaded, unmatched } = await loadPastDances(env, new Date("2026-12-22T00:00:00Z"));
     expect(loaded.dances.find((d) => d.dance === "Hypnotize")?.userIds).toEqual(["200"]);
-    expect(unmatched).toContain("Ivy (Hypnotize)");
+    expect(unmatched).toContain("Ivy (La Vie en Rose, 2.0, Odd Eye, Hypnotize)");
     // Mimi: La Vie en Rose, 2.0 (June), Cliche, Odd Eye, GGWB, Hypnotize.
     expect((await danceCounts(env, "x", new Date("2026-12-22T00:00:00Z")))?.get("200")).toBe(6);
     // By late June 2027 only Hypnotize (December) is left.

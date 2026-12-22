@@ -24,10 +24,10 @@ describe("past dances", () => {
       { user: { id: "8", username: "botty", bot: true }, nick: "Tay" },
     ];
     expect(matchName("Seto Kaiba", members)).toEqual({ kind: "one", userId: "1" });
-    expect(matchName("Gabriel (Gary)", members)).toEqual({ kind: "one", userId: "2" });
+    expect(matchName("Gabriel (Gary)", members)).toEqual({ kind: "one", userId: "2", guess: true });
     expect(matchName("Mimi", members)).toEqual({ kind: "one", userId: "3" });
     expect(matchName("Carter:)", members)).toEqual({ kind: "one", userId: "4" });
-    expect(matchName("Lianna", members)).toEqual({ kind: "one", userId: "5" });
+    expect(matchName("Lianna", members)).toEqual({ kind: "one", userId: "5", guess: true });
     expect(matchName("Avi", members)).toEqual({ kind: "many", userIds: ["6", "7"] });
     expect(matchName("Tay", members)).toEqual({ kind: "none" });
     expect(matchName("Ro", members)).toEqual({ kind: "none" });
@@ -37,6 +37,7 @@ describe("past dances", () => {
     const res = loadPast([{ dance: "X", month: "2026-11", names: ["Mimi", "Nobody", "Mimi"] }], [m("3", "mimi")], new Date("2026-12-22T00:00:00Z"));
     expect(res.loaded.dances).toEqual([{ dance: "X", month: "2026-11", userIds: ["3"] }]);
     expect(res.unmatched).toEqual(["Nobody (X)"]);
+    expect(loadPast([{ dance: "Y", month: "2026-11", names: ["Lia"] }], [m("5", "lianna.dance")], new Date()).guesses).toEqual([{ name: "Lia", userId: "5" }]);
     expect(new Date(monthEnd("2026-11")).toISOString()).toBe("2026-11-30T23:59:59.999Z");
     expect(new Date(monthEnd("2026-12")).toISOString()).toBe("2026-12-31T23:59:59.999Z");
     expect(PAST_DANCES.every((d) => /^\d{4}-\d{2}$/.test(d.month) && d.names.length > 0)).toBe(true);
