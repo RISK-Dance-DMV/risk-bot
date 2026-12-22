@@ -265,6 +265,17 @@ export function readWhen2dance(
  * them one, gives that back (made: false). tab is null when every name is
  * taken. names: every person's tab, after.
  */
+/**
+ * Step 6: Venmo "paid you" emails in RISK's Gmail from the last `days` days,
+ * newest first, as plain text.
+ */
+export function readVenmo(
+  env: Env,
+  params: { days: number },
+): Promise<{ emails: { id: string; date: string; subject: string; body: string }[] }> {
+  return call(env, "readVenmo", params);
+}
+
 export function createWhen2danceTab(
   env: Env,
   params: { spreadsheet: string; names: string[]; userId: string },

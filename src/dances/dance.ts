@@ -100,8 +100,11 @@ export interface SignupRecord {
 export interface ReceiptRecord {
   danceId: string;
   userId: string;
+  /** The director who confirmed it, or "venmo" when step 6 ticked it from a Venmo email. */
   by: string;
   at: string;
+  /** Step 6: the Venmo payment it came from. */
+  venmo?: { paymentId: string; cents: number; payer: string };
 }
 
 export interface SignupView {
@@ -341,6 +344,8 @@ export type DanceAction =
   | "w2dtab" // step 5, dancer: picked their tab from a dropdown (the user slot holds the dropdown's number)
   | "w2dchange" // step 5, dancer: "Not my tab", shows the dropdowns
   | "w2dmake" // step 5, dancer: "Make my tab", copies TEMPLATE
+  | "vmsim" // step 6, test dances: opens the Simulate Venmo payment form
+  | "vmsimsave" // step 6: that form
   | LockAction; // step 3: see lock.ts
 
 const ACTIONS: readonly DanceAction[] = [
@@ -361,6 +366,8 @@ const ACTIONS: readonly DanceAction[] = [
   "w2dtab",
   "w2dchange",
   "w2dmake",
+  "vmsim",
+  "vmsimsave",
   "lock",
   "final",
   "add",
@@ -546,7 +553,12 @@ export function threadWelcome(dance: DanceRecord, memberIds: string[]): MessageP
  * checks when2dance and Venmo itself, dancers tick those off with Sign up.
  * A dance with no when2dance and no deposit needs only the Sign up press.
  */
-export function signupPostPayload(dance: DanceRecord, when2danceUrl?: string | null, opts: { closed?: boolean } = {}): MessagePayload {
+export function signupPostPayload(
+  dance: DanceRecord,
+  when2danceUrl?: string | null,
+  /** venmo: step 6 ticks Venmo payments by itself. */
+  opts: { closed?: boolean; venmo?: boolean } = {},
+): MessagePayload {
   const range = `${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`;
   const steps: string[] = [];
   if (!dance.noWhen2dance) {
@@ -554,7 +566,11 @@ export function signupPostPayload(dance: DanceRecord, when2danceUrl?: string | n
     steps.push(`Fill out ${w2d} for ${range}.`);
   }
   if (dance.deposit) {
-    steps.push(`Pay the $${dance.deposit} deposit: Venmo ${VENMO_HANDLE}, or Zelle ${ZELLE_HANDLE}.\n   **Use the note "${dance.name}" on Venmo**, then press Sign up → Paid by Venmo.`);
+    steps.push(
+      opts.venmo
+        ? `Pay the $${dance.deposit} deposit: Venmo ${VENMO_HANDLE}, or Zelle ${ZELLE_HANDLE}.\n   **Use the note "${dance.name}" on Venmo**: the bot ticks it off for you within about 15 minutes.`
+        : `Pay the $${dance.deposit} deposit: Venmo ${VENMO_HANDLE}, or Zelle ${ZELLE_HANDLE}.\n   **Use the note "${dance.name}" on Venmo**, then press Sign up → Paid by Venmo.`,
+    );
   }
   const how: string[] =
     steps.length === 0
@@ -601,7 +617,8 @@ export function reactorsPayload(dance: DanceRecord, ids: string[]): MessagePaylo
 export function signupViewPayload(
   dance: DanceRecord,
   view: SignupView,
-  opts: { now: Date; when2danceUrl?: string; w2d?: When2danceView },
+  /** venmo: step 6 ticks Venmo payments by itself (no Paid by Venmo; test dances get Simulate). */
+  opts: { now: Date; when2danceUrl?: string; w2d?: When2danceView; venmo?: boolean },
 ): MessagePayload {
   const s = view.signup;
   const tick = (done: boolean) => (done ? "✅" : "⬜");
@@ -645,7 +662,9 @@ export function signupViewPayload(
       ? "received ✔"
       : s.paid
         ? `you said you paid by ${s.paid.method === "zelle" ? "Zelle" : "Venmo"}; a director will confirm it soon`
-        : `Venmo ${VENMO_HANDLE} (note **"${dance.name}"**) or Zelle ${ZELLE_HANDLE}`;
+        : opts.venmo
+          ? `Venmo ${VENMO_HANDLE} (note **"${dance.name}"**, ticks by itself within about 15 minutes) or Zelle ${ZELLE_HANDLE}`
+          : `Venmo ${VENMO_HANDLE} (note **"${dance.name}"**) or Zelle ${ZELLE_HANDLE}`;
     lines.push(`${tick(!!view.receipt)} Pay the $${dance.deposit} deposit: ${depositState}.`);
   }
   const buttons = dance.noWhen2dance
@@ -671,7 +690,8 @@ export function signupViewPayload(
             button("My when2dance is already up to date", danceCustomId("dates", dance.id), choosing ? ButtonStyle.SECONDARY : ButtonStyle.PRIMARY),
           ];
   if (dance.deposit && !view.receipt) {
-    buttons.push(button("Paid by Venmo", danceCustomId("venmo", dance.id), ButtonStyle.SECONDARY, s.paid?.method === "venmo"));
+    if (!opts.venmo) buttons.push(button("Paid by Venmo", danceCustomId("venmo", dance.id), ButtonStyle.SECONDARY, s.paid?.method === "venmo"));
+    else if (dance.test) buttons.push(button("Simulate Venmo payment", danceCustomId("vmsim", dance.id), ButtonStyle.SECONDARY));
     buttons.push(button("Paid by Zelle", danceCustomId("zelle", dance.id), ButtonStyle.SECONDARY));
   }
   return {

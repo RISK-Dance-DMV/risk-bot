@@ -1,0 +1,280 @@
+/**
+ * Dance tools build step 6: Venmo deposits, ticked from RISK's Gmail.
+ *
+ * Every 15 minutes Apps Script hands over the Venmo "paid you" emails from the
+ * last 3 days. Each is read here (who paid, how much, the note), matched to a
+ * dance by its note and to a signed-up dancer by name, and ticked. Anything
+ * it can't tie down goes to #member-deposits for a director to pick who paid.
+ * Pure: the reading and writing is in venmoFlow.ts.
+ */
+import { ButtonStyle, ComponentType, type MessagePayload } from "../discord/types";
+import type { DanceRecord, SignupView } from "./dance";
+
+/** One email, as Apps Script hands it over. */
+export interface VenmoEmail {
+  id: string;
+  date: string;
+  subject: string;
+  body: string;
+}
+
+/** A payment, read from an email (or typed into Simulate Venmo payment). */
+export interface VenmoPayment {
+  /** The Venmo transaction id when the email has one, else the email's id. "sim-…" for a simulated one. */
+  id: string;
+  payer: string;
+  /** In cents, so $35.00 is 3500. */
+  cents: number;
+  note: string;
+  date: string;
+  simulated?: boolean;
+}
+
+/** How many days of emails Apps Script reads (Alina: only the last few days). */
+export const VENMO_DAYS = 3;
+
+/** Letters and digits only, lowercase: "Test-danger" and "Test Danger" are both "testdanger". */
+export function nameKey(s: string): string {
+  return s.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+/** Reads a Venmo "paid you" email, or null if it isn't one. */
+export function parseVenmoEmail(email: VenmoEmail): VenmoPayment | null {
+  const lines = email.body
+    .split(/\r?\n/)
+    .map((l) => l.replace(/\u00a0/g, " ").trim())
+    .filter((l) => l.length > 0);
+  const payerLine = /^(.+?) paid you\b/i.exec(email.subject)?.[1] ?? lines.map((l) => /^(.+?) paid you$/i.exec(l)?.[1]).find(Boolean);
+  if (!payerLine) return null;
+  const payer = payerLine.replace(/^Fwd?:\s*/i, "").trim();
+  let cents: number | null = null;
+  const fromSubject = /\$\s*([\d,]+)(?:\.(\d{2}))?/.exec(email.subject);
+  if (fromSubject) cents = Number(fromSubject[1]!.replace(/,/g, "")) * 100 + Number(fromSubject[2] ?? 0);
+  // The body shows "$", "35", "00" on lines of their own; the note comes right after.
+  const at = lines.findIndex((l) => /paid you$/i.test(l));
+  let i = at + 1;
+  let dollars: string | null = null;
+  let centsPart = "00";
+  if (at >= 0) {
+    if (lines[i] === "$") i++;
+    const one = /^\$?\s*([\d,]+)(?:\.(\d{2}))?$/.exec(lines[i] ?? "");
+    if (one) {
+      dollars = one[1]!;
+      i++;
+      if (one[2]) centsPart = one[2];
+      else if (/^\d{2}$/.test(lines[i] ?? "")) centsPart = lines[i++]!;
+    }
+  }
+  if (cents === null && dollars !== null) cents = Number(dollars.replace(/,/g, "")) * 100 + Number(centsPart);
+  if (cents === null || !Number.isFinite(cents) || cents <= 0) return null;
+  const next = dollars !== null ? lines[i] : undefined;
+  const note = next && !/^see transaction/i.test(next) && !/^transaction details$/i.test(next) ? next : "";
+  const txn = /Transaction ID\s*:?\s*([A-Z0-9]{6,})/i.exec(lines.join("\n"))?.[1];
+  return { id: txn ? `txn-${txn}` : `mail-${email.id}`, payer, cents, note, date: email.date };
+}
+
+export function money(cents: number): string {
+  return `$${(cents / 100).toFixed(2).replace(/\.00$/, "")}`;
+}
+
+/**
+ * Which open dance the note names: its name, ignoring capitals, spaces and
+ * dashes, anywhere in the note. The longest name wins ("Genie" vs "Genie 2");
+ * null if none, or two different dances fit equally.
+ */
+export function matchDance<D extends Pick<DanceRecord, "id" | "name">>(note: string, dances: D[]): D | null {
+  const k = nameKey(note);
+  if (!k) return null;
+  const fits = dances.filter((d) => nameKey(d.name).length >= 2 && k.includes(nameKey(d.name)));
+  if (fits.length === 0) return null;
+  const longest = Math.max(...fits.map((d) => nameKey(d.name).length));
+  const best = fits.filter((d) => nameKey(d.name).length === longest);
+  return best.length === 1 ? best[0]! : null;
+}
+
+/**
+ * Which signed-up dancer paid: someone this Venmo name was tied to before;
+ * else the same full name; else the only one with that first name.
+ */
+export function matchDancer(payer: string, views: SignupView[], remembered: string | null): SignupView | null {
+  if (remembered) return views.find((v) => v.signup.userId === remembered) ?? null;
+  const full = nameKey(payer);
+  const exact = views.filter((v) => nameKey(v.signup.name) === full);
+  if (exact.length === 1) return exact[0]!;
+  if (exact.length > 1) return null;
+  const first = nameKey(payer.trim().split(/\s+/)[0] ?? "");
+  if (!first) return null;
+  const byFirst = views.filter((v) => {
+    const theirs = nameKey(v.signup.name.trim().split(/\s+/)[0] ?? "");
+    return theirs === first || nameKey(v.signup.name) === first;
+  });
+  return byFirst.length === 1 ? byFirst[0]! : null;
+}
+
+export type VenmoOutcome =
+  | { kind: "ticked"; danceId: string; userId: string; extraCents: number }
+  | { kind: "ask"; danceId?: string; userId?: string; reason: string };
+
+/** What to do with one payment, once its dance's sign-ups are known. */
+export function decide(
+  payment: VenmoPayment,
+  dance: Pick<DanceRecord, "id" | "name" | "deposit"> | null,
+  views: SignupView[],
+  remembered: string | null,
+): VenmoOutcome {
+  if (!dance) {
+    return {
+      kind: "ask",
+      reason: payment.note ? `the note "${payment.note}" doesn't name an open dance` : "it has no note naming a dance",
+    };
+  }
+  if (!dance.deposit) return { kind: "ask", danceId: dance.id, reason: `${dance.name} has no deposit` };
+  const who = matchDancer(payment.payer, views, remembered);
+  if (!who) {
+    return {
+      kind: "ask",
+      danceId: dance.id,
+      reason: remembered
+        ? `${payment.payer} is someone who hasn't signed up for ${dance.name}`
+        : `no one signed up for ${dance.name} matches the name ${payment.payer}`,
+    };
+  }
+  const due = dance.deposit * 100;
+  if (who.receipt) return { kind: "ask", danceId: dance.id, userId: who.signup.userId, reason: `<@${who.signup.userId}>'s deposit was already received, so this may be a second payment` };
+  if (payment.cents < due) {
+    return { kind: "ask", danceId: dance.id, userId: who.signup.userId, reason: `it's ${money(payment.cents)}, but the deposit is ${money(due)}` };
+  }
+  return { kind: "ticked", danceId: dance.id, userId: who.signup.userId, extraCents: payment.cents - due };
+}
+
+/* -------------------------------------------------------------------------- */
+/* #member-deposits                                                            */
+/* -------------------------------------------------------------------------- */
+
+export type VenmoButton = "dance" | "who" | "skip";
+
+/** venmo|<action>|<payment id>|<dance id> */
+export function venmoCustomId(action: VenmoButton, paymentId: string, danceId?: string): string {
+  return ["venmo", action, paymentId, ...(danceId ? [danceId] : [])].join("|");
+}
+
+export function parseVenmoCustomId(customId: string): { action: VenmoButton; paymentId: string; danceId?: string } | null {
+  const [prefix, action, paymentId, danceId] = customId.split("|");
+  if (prefix !== "venmo" || !paymentId || !["dance", "who", "skip"].includes(action ?? "")) return null;
+  return { action: action as VenmoButton, paymentId, ...(danceId ? { danceId } : {}) };
+}
+
+const NO_PINGS = { parse: [] as string[] };
+const row = (...components: unknown[]) => ({ type: ComponentType.ACTION_ROW, components });
+
+function paymentLine(p: VenmoPayment): string {
+  const day = new Date(p.date);
+  const when = Number.isNaN(day.getTime()) ? "" : ` (${day.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/New_York" })})`;
+  return `**${p.payer}** paid ${money(p.cents)} on Venmo${p.note ? `, note "${p.note}"` : ", no note"}${when}`;
+}
+
+/** The bot ticked it: a line in #member-deposits, so directors can see what it did. */
+export function tickedPayload(p: VenmoPayment, dance: Pick<DanceRecord, "name" | "test">, userId: string, extraCents: number): MessagePayload {
+  return {
+    content: `${dance.test || p.simulated ? "🧪 " : ""}${p.simulated ? "Simulated: " : ""}✅ ${paymentLine(p)}. Ticked <@${userId}>'s **${dance.name}** deposit.${
+      extraCents > 0 ? ` That's ${money(extraCents)} more than the deposit.` : ""
+    }`,
+    allowed_mentions: NO_PINGS,
+  };
+}
+
+/** The bot couldn't tie it down: a director picks the dance (if needed), then who paid. */
+export function askPayload(
+  p: VenmoPayment,
+  reason: string,
+  dance: Pick<DanceRecord, "id" | "name" | "test"> | null,
+  openDances: Pick<DanceRecord, "id" | "name">[],
+): MessagePayload {
+  const pickDance = !dance && openDances.length > 0;
+  return {
+    content: [
+      `${dance?.test || p.simulated ? "🧪 " : ""}${p.simulated ? "Simulated: " : ""}💸 ${paymentLine(p)}.`,
+      `I couldn't tick it: ${reason}.`,
+      dance
+        ? `Directors: pick who paid for **${dance.name}** and it's ticked as received. Not a deposit? Press **Not a deposit**.`
+        : pickDance
+          ? "Directors: pick the dance, then who paid. Not a deposit? Press **Not a deposit**."
+          : "No dance is open for sign-ups right now. Not a deposit? Press **Not a deposit**.",
+    ].join("\n"),
+    components: [
+      ...(dance
+        ? [row({ type: ComponentType.USER_SELECT, custom_id: venmoCustomId("who", p.id, dance.id), placeholder: "Who paid?", min_values: 1, max_values: 1 })]
+        : pickDance
+          ? [
+              row({
+                type: ComponentType.STRING_SELECT,
+                custom_id: venmoCustomId("dance", p.id),
+                placeholder: "Which dance is it for?",
+                options: openDances.slice(0, 25).map((d) => ({ label: d.name.slice(0, 100), value: d.id })),
+              }),
+            ]
+          : []),
+      row({ type: ComponentType.BUTTON, style: ButtonStyle.SECONDARY, label: "Not a deposit", custom_id: venmoCustomId("skip", p.id) }),
+    ],
+    allowed_mentions: NO_PINGS,
+  };
+}
+
+/** After a director picked who paid. */
+export function pickedPayload(p: VenmoPayment, dance: Pick<DanceRecord, "name" | "test">, userId: string, by: string): MessagePayload {
+  return {
+    content: `${dance.test || p.simulated ? "🧪 " : ""}${p.simulated ? "Simulated: " : ""}✅ ${paymentLine(p)}. Ticked <@${userId}>'s **${dance.name}** deposit, picked by <@${by}>.`,
+    components: [],
+    allowed_mentions: NO_PINGS,
+  };
+}
+
+export function skippedPayload(p: VenmoPayment, by: string): MessagePayload {
+  return {
+    content: `${p.simulated ? "🧪 Simulated: " : ""}➖ ${paymentLine(p)}. Not a deposit, said <@${by}>.`,
+    components: [],
+    allowed_mentions: NO_PINGS,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Simulate Venmo payment (test dances)                                        */
+/* -------------------------------------------------------------------------- */
+
+export const SIM_PAYER = "payer";
+export const SIM_AMOUNT = "amount";
+export const SIM_NOTE = "note";
+
+export function simulateModal(dance: Pick<DanceRecord, "name" | "deposit">, payer: string, customId: string): unknown {
+  const field = (custom_id: string, label: string, value: string, max: number) => ({
+    type: ComponentType.ACTION_ROW,
+    components: [{ type: ComponentType.TEXT_INPUT, custom_id, label, style: 1, required: custom_id !== SIM_NOTE, max_length: max, value }],
+  });
+  return {
+    type: 9, // MODAL
+    data: {
+      custom_id: customId,
+      title: "Simulate a Venmo payment",
+      components: [
+        field(SIM_PAYER, "Name on Venmo", payer.slice(0, 60), 60),
+        field(SIM_AMOUNT, "Amount in dollars", String(dance.deposit), 10),
+        field(SIM_NOTE, "Note", dance.name.slice(0, 100), 100),
+      ],
+    },
+  };
+}
+
+/** The form's answers as a payment, or a reason it can't be one. */
+export function simulatedPayment(
+  fields: { payer?: string; amount?: string; note?: string },
+  id: string,
+  now: Date,
+): { ok: true; payment: VenmoPayment } | { ok: false; reason: string } {
+  const payer = (fields.payer ?? "").trim();
+  if (!payer) return { ok: false, reason: "Type the name on Venmo." };
+  const m = /^\$?\s*(\d{1,4})(?:\.(\d{1,2}))?$/.exec((fields.amount ?? "").trim());
+  if (!m) return { ok: false, reason: "Type the amount as a number of dollars, like 25 or 25.50." };
+  const cents = Number(m[1]) * 100 + Number((m[2] ?? "0").padEnd(2, "0"));
+  if (cents <= 0) return { ok: false, reason: "The amount has to be more than $0." };
+  return { ok: true, payment: { id, payer, cents, note: (fields.note ?? "").trim(), date: now.toISOString(), simulated: true } };
+}

@@ -27,7 +27,8 @@ export type Flag =
   | "dance_lineup"
   | "dance_lock"
   | "dance_calendar"
-  | "dance_when2dance";
+  | "dance_when2dance"
+  | "dance_venmo";
 
 const DEFAULTS: Record<Flag, boolean> = {
   applications: false,
@@ -136,6 +137,14 @@ const DEFAULTS: Record<Flag, boolean> = {
    * Needs `dances`.
    */
   dance_when2dance: false,
+  /**
+   * Dance tools build step 6: every 15 minutes (the Cloudflare timer) the bot
+   * reads the last 3 days of Venmo "paid you" emails in RISK's Gmail (through
+   * Apps Script), ticks deposits it can match, and asks directors in
+   * #member-deposits about the rest. Replaces the Paid by Venmo button; test
+   * dances get Simulate Venmo payment. Needs `dances`.
+   */
+  dance_venmo: false,
 };
 
 export async function isEnabled(env: Env, flag: Flag): Promise<boolean> {

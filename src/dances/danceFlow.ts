@@ -666,7 +666,8 @@ export async function publishDance(
   // The test mark the leader saw in the preview decides, not today's setting.
   const channel = signupChannel(env, { test: dance.test });
   try {
-    const post = await postToChannelByName(env, env.GUILD_DANCE_ID, channel, signupPostPayload(dance, settings.when2danceUrl));
+    const venmo = (await isEnabled(env, "dance_venmo")) && (await isEnabled(env, "dances"));
+    const post = await postToChannelByName(env, env.GUILD_DANCE_ID, channel, signupPostPayload(dance, settings.when2danceUrl, { venmo }));
     dance.signupPost = { channelId: post.channelId, messageId: post.id };
   } catch (err) {
     problems.push(`Couldn't post the sign-up message in #${channel} (${String(err)}).`);
@@ -778,6 +779,25 @@ export async function markPaid(
   const paid = { method, at: now.toISOString() };
   await put(env, paidKey(dance.id, user.id), JSON.stringify(paid));
   return { ...view, signup: { ...view.signup, paid } };
+}
+
+/**
+ * Step 6: a receipt from a Venmo payment, ticked by the bot or picked by a
+ * director in #member-deposits. Keeps an earlier receipt if there is one.
+ */
+export async function saveVenmoReceipt(
+  env: Env,
+  danceId: string,
+  userId: string,
+  by: string,
+  venmo: NonNullable<ReceiptRecord["venmo"]>,
+  now = new Date(),
+): Promise<ReceiptRecord> {
+  const existing = await getReceipt(env, danceId, userId);
+  if (existing) return existing;
+  const receipt: ReceiptRecord = { danceId, userId, by, at: now.toISOString(), venmo };
+  await put(env, `${receiptPrefix(danceId)}${userId}`, JSON.stringify(receipt));
+  return receipt;
 }
 
 /** A director confirming a deposit arrived. Directors only; checked here too. */

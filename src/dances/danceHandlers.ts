@@ -66,7 +66,9 @@ import {
   putW2dTabs,
 } from "./danceFlow";
 import { baselineDance, when2danceView } from "./when2danceFlow";
-import { createWhen2danceTab, readWhen2dance } from "../appsScript";
+import { createWhen2danceTab, readVenmo, readWhen2dance } from "../appsScript";
+import { SIM_AMOUNT, SIM_NOTE, SIM_PAYER, simulatedPayment, simulateModal, VENMO_DAYS } from "./venmo";
+import { checksVenmo, simulatePayment } from "./venmoFlow";
 import { guessTab } from "./when2dance";
 
 const OFF = "The dance tools are switched off.";
@@ -200,6 +202,24 @@ export async function handleDanceCommand(
               }
             }
           }
+          let venmoLine: { ok: boolean; line: string } | null = null;
+          if (o.has("venmo_switched_on")) {
+            const on = o.get("venmo_switched_on") === "true";
+            await env.KV.put("config:features.dance_venmo", on ? "true" : "false");
+            venmoLine = { ok: true, line: `The automatic Venmo check (step 6) is ${on ? "on" : "off"}.` };
+            if (on) {
+              // Read Gmail now, so a missing Apps Script update or Gmail permission shows up here.
+              try {
+                const { emails } = await readVenmo(env, { days: VENMO_DAYS });
+                venmoLine = {
+                  ok: true,
+                  line: `The automatic Venmo check (step 6) is on. Found ${emails.length} Venmo payment email${emails.length === 1 ? "" : "s"} from the last ${VENMO_DAYS} days. It checks every 15 minutes. Sign up no longer has Paid by Venmo; test dances get Simulate Venmo payment instead.`,
+                };
+              } catch (err) {
+                venmoLine = { ok: false, line: `The automatic Venmo check (step 6) is on, but reading Gmail failed: ${err instanceof Error ? err.message : String(err)}` };
+              }
+            }
+          }
           // Read straight back from what was just written: the flag read is
           // cached for a minute.
           const flagOn = o.has("switched_on") ? o.get("switched_on") === "true" : await isEnabled(env, "dances");
@@ -214,6 +234,7 @@ export async function handleDanceCommand(
             ...(lockOn || o.has("lock_switched_on") ? [{ ok: true, line: `Locking the lineup (step 3) is ${lockOn ? "on" : "off"}.` }] : []),
             ...(calendarLine ? [calendarLine] : []),
             ...(w2dLine ? [w2dLine] : []),
+            ...(venmoLine ? [venmoLine] : []),
             ...(lockOn ? [{ ok: !!settings2.bookingUrl, line: settings2.bookingUrl ? `Booking sheet link: ${settings2.bookingUrl}` : "No booking sheet link yet: set booking_sheet_link so the panel can link it." }] : []),
           ];
           payload = {
@@ -614,7 +635,8 @@ async function handle(
     return handleLock(env, interaction, ctx, action as LockAction, dance, who, targetUserId);
   }
   const settings = await getDanceSettings(env);
-  const baseOpts = { now: new Date(), ...(settings.when2danceUrl ? { when2danceUrl: settings.when2danceUrl } : {}) };
+  const venmoOn = await checksVenmo(env);
+  const baseOpts = { now: new Date(), venmo: venmoOn, ...(settings.when2danceUrl ? { when2danceUrl: settings.when2danceUrl } : {}) };
   // Step 5's part of the view (their tab, the list, a guess), or nothing while it's off.
   const optsFor = async (choosing = false) => {
     const w2d = await when2danceView(env, dance, who, choosing);
@@ -704,6 +726,42 @@ async function handle(
   }
 
   if (action === "zelle") return json(zelleModal(dance));
+
+  // Step 6, test dances: a made-up Venmo payment, run through the same matching as a real email.
+  if (action === "vmsim") {
+    if (!dance.test || !venmoOn) return json(ephemeral("Simulate Venmo payment is only for test dances, with the Venmo check on."));
+    return json(simulateModal(dance, who.name, danceCustomId("vmsimsave", dance.id)));
+  }
+  if (action === "vmsimsave") {
+    if (!dance.test || !venmoOn) return json(ephemeral("Simulate Venmo payment is only for test dances, with the Venmo check on."));
+    const fields = Object.fromEntries(
+      (interaction.data?.components ?? [])
+        .flatMap((r) => [...(r.components ?? []), ...(r.component ? [r.component] : [])])
+        .map((c) => [c.custom_id ?? "", c.value ?? ""]),
+    );
+    const sim = simulatedPayment(
+      { payer: fields[SIM_PAYER], amount: fields[SIM_AMOUNT], note: fields[SIM_NOTE] },
+      `sim-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      new Date(),
+    );
+    if (!sim.ok) return json(ephemeral(sim.reason));
+    ctx.waitUntil(
+      (async () => {
+        let content: string;
+        try {
+          const outcome = await simulatePayment(env, sim.payment);
+          content =
+            outcome.kind === "ticked"
+              ? `🧪 Simulated: the bot matched it and ticked <@${outcome.userId}>'s deposit. It's noted in #member-deposits.`
+              : `🧪 Simulated: the bot couldn't tick it (${outcome.reason}), so it asked the directors in #member-deposits.`;
+        } catch (err) {
+          content = errorText(err);
+        }
+        await editOriginalResponse(env, interaction.application_id, interaction.token, { content, allowed_mentions: { parse: [] } });
+      })(),
+    );
+    return deferred();
+  }
 
   if (action === "venmo" || action === "zelle-save") {
     let screenshot: { url: string; filename: string } | undefined;

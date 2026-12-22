@@ -76,6 +76,7 @@ import {
 import { runDancesDaily } from "./dances/lineupFlow";
 import { bookingsMorning, runBookingsTick } from "./dances/bookingsFlow";
 import { runWhen2danceTick } from "./dances/when2danceFlow";
+import { routeVenmoInteraction, runVenmoTick } from "./dances/venmoFlow";
 import { runAttendanceTick } from "./cycles/attendanceFlow";
 import { runCloseoutCheck } from "./cycles/closeoutFlow";
 import {
@@ -655,6 +656,9 @@ async function handleInteraction(
     const dance = routeDanceInteraction(env, interaction, ctx);
     if (dance) return dance;
 
+    const venmo = routeVenmoInteraction(env, interaction, ctx);
+    if (venmo) return venmo;
+
     const graduation = routeGraduationInteraction(env, interaction, ctx);
     if (graduation) return graduation;
 
@@ -702,6 +706,9 @@ async function handleInteraction(
 
     const dance = routeDanceInteraction(env, interaction, ctx);
     if (dance) return dance;
+
+    const venmo = routeVenmoInteraction(env, interaction, ctx);
+    if (venmo) return venmo;
 
     const graduation = routeGraduationInteraction(env, interaction, ctx);
     if (graduation) return graduation;
@@ -807,6 +814,15 @@ export default {
           if (result.ticked || result.baselines || result.moved) console.log("when2dance tick", result);
         },
         (err) => console.error("when2dance tick failed", err),
+      ),
+    );
+    // Dance tools step 6: Venmo deposits from RISK's Gmail. Off while dance_venmo is off.
+    ctx.waitUntil(
+      runVenmoTick(env).then(
+        (result) => {
+          if (result.ticked || result.asked) console.log("venmo tick", result);
+        },
+        (err) => console.error("venmo tick failed", err),
       ),
     );
   },

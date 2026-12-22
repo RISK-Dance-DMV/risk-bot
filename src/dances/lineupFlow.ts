@@ -246,6 +246,7 @@ export async function runDancesDaily(env: Env, now = new Date()): Promise<Record
   const settings = await getDanceSettings(env);
   // The reminder and the "deadline has passed" post are step 1's, so they run with step 2 off too.
   const lineupOn = await isEnabled(env, "dance_lineup");
+  const venmoOn = await isEnabled(env, "dance_venmo");
   const lockOn = lineupOn && (await isEnabled(env, "dance_lock"));
   const counts = { reminders: 0, postsClosed: 0, deadlineTags: 0, nudges: 0, scheduleReminders: 0, lockNudges: 0 };
   const failed: string[] = [];
@@ -283,7 +284,7 @@ export async function runDancesDaily(env: Env, now = new Date()): Promise<Record
           // A failed edit shouldn't stop the rest of the morning for this dance. A deleted
           // post counts as done; anything else (Discord busy) is tried again tomorrow.
           try {
-            await editMessage(env, dance.signupPost.channelId, dance.signupPost.messageId, signupPostPayload(dance, settings.when2danceUrl, { closed: true }));
+            await editMessage(env, dance.signupPost.channelId, dance.signupPost.messageId, signupPostPayload(dance, settings.when2danceUrl, { closed: true, venmo: venmoOn }));
             counts.postsClosed++;
             done = true;
           } catch (err) {

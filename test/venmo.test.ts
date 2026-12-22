@@ -1,0 +1,133 @@
+import { describe, expect, it } from "vitest";
+import type { SignupView } from "../src/dances/dance";
+import {
+  askPayload,
+  decide,
+  matchDance,
+  matchDancer,
+  nameKey,
+  parseVenmoCustomId,
+  parseVenmoEmail,
+  simulatedPayment,
+  tickedPayload,
+  venmoCustomId,
+  type VenmoPayment,
+} from "../src/dances/venmo";
+
+/** A "paid you" email as Gmail's plain text gives it (names changed). */
+const BODY = `Venmo logo
+Mia park image
+Mia park paid you
+
+$
+35
+00
+Test-danger
+
+See transaction
+
+Money credited to your Venmo account.
+Transaction details
+Date
+Dec 21, 2026
+
+Transaction ID
+7UC14716VV933733D
+
+Sent to
+@risky-aliners
+`;
+
+const view = (userId: string, name: string, received = false): SignupView => ({
+  signup: { danceId: "d1", userId, name, signedUpAt: "" },
+  ...(received ? { receipt: { danceId: "d1", userId, by: "x", at: "" } } : {}),
+});
+
+const pay = (over: Partial<VenmoPayment> = {}): VenmoPayment => ({ id: "txn-1", payer: "Mia park", cents: 3500, note: "Test-danger", date: "2026-12-21T20:00:00Z", ...over });
+
+describe("reading a Venmo email", () => {
+  it("finds who paid, how much, the note and the transaction", () => {
+    const p = parseVenmoEmail({ id: "m1", date: "2026-12-21T20:00:00Z", subject: "Mia park paid you $35.00", body: BODY });
+    expect(p).toEqual({ id: "txn-7UC14716VV933733D", payer: "Mia park", cents: 3500, note: "Test-danger", date: "2026-12-21T20:00:00Z" });
+  });
+
+  it("works from the body alone, and with no note", () => {
+    const p = parseVenmoEmail({ id: "m2", date: "", subject: "You got paid", body: BODY });
+    expect(p).toMatchObject({ payer: "Mia park", cents: 3500, note: "Test-danger" });
+    const noNote = parseVenmoEmail({ id: "m3", date: "", subject: "", body: "Mia park paid you\n$\n12\n50\nSee transaction\n" });
+    expect(noNote).toMatchObject({ id: "mail-m3", cents: 1250, note: "" });
+  });
+
+  it("ignores emails that aren't someone paying RISK", () => {
+    expect(parseVenmoEmail({ id: "m4", date: "", subject: "You paid Mia park $20.00", body: "You paid Mia park\n$\n20\n00" })).toBeNull();
+    expect(parseVenmoEmail({ id: "m5", date: "", subject: "Mia park requests $5.00", body: "Mia park requests $5.00" })).toBeNull();
+  });
+});
+
+describe("matching", () => {
+  const dances = [
+    { id: "d1", name: "test-danger", deposit: 35, test: true },
+    { id: "d2", name: "Genie", deposit: 25, test: false },
+    { id: "d3", name: "Genie 2", deposit: 25, test: false },
+  ];
+
+  it("the note names the dance, ignoring capitals, spaces and dashes; the longest name wins", () => {
+    expect(matchDance("Test-danger", dances)?.id).toBe("d1");
+    expect(matchDance("test danger deposit!", dances)?.id).toBe("d1");
+    expect(matchDance("genie 2", dances)?.id).toBe("d3");
+    expect(matchDance("for genie", dances)?.id).toBe("d2");
+    expect(matchDance("", dances)).toBeNull();
+    expect(matchDance("studio", dances)).toBeNull();
+    expect(nameKey("Test Danger")).toBe(nameKey("test-danger"));
+  });
+
+  it("the dancer: someone tied to this Venmo name before, else full name, else a unique first name", () => {
+    const views = [view("1", "Mia Park"), view("2", "Dana"), view("3", "Dana Lee")];
+    expect(matchDancer("mia park", views, null)?.signup.userId).toBe("1");
+    expect(matchDancer("Mia Kim", views, null)?.signup.userId).toBe("1");
+    expect(matchDancer("Dana Smith", views, null)).toBeNull();
+    expect(matchDancer("Anyone", views, "3")?.signup.userId).toBe("3");
+    expect(matchDancer("Mia Park", views, "9")).toBeNull();
+  });
+
+  it("ticks a full deposit; asks about short, doubled, unmatched or unnamed payments", () => {
+    const d = dances[0]!;
+    expect(decide(pay(), d, [view("1", "Mia Park")], null)).toEqual({ kind: "ticked", danceId: "d1", userId: "1", extraCents: 0 });
+    expect(decide(pay({ cents: 4000 }), d, [view("1", "Mia Park")], null)).toMatchObject({ kind: "ticked", extraCents: 500 });
+    expect(decide(pay({ cents: 2000 }), d, [view("1", "Mia Park")], null)).toMatchObject({ kind: "ask", reason: "it's $20, but the deposit is $35" });
+    expect(decide(pay(), d, [view("1", "Mia Park", true)], null)).toMatchObject({ kind: "ask", userId: "1" });
+    expect(decide(pay(), d, [view("2", "Dana")], null)).toMatchObject({ kind: "ask", danceId: "d1" });
+    expect(decide(pay({ note: "hi" }), null, [], null)).toMatchObject({ kind: "ask", reason: `the note "hi" doesn't name an open dance` });
+    expect(decide(pay(), { ...d, deposit: 0 }, [view("1", "Mia Park")], null)).toMatchObject({ kind: "ask" });
+  });
+});
+
+describe("#member-deposits", () => {
+  it("a ticked payment is a quiet line; an unmatched one asks for the dance, then who paid", () => {
+    const ticked = tickedPayload(pay(), { name: "test-danger", test: true }, "1", 0);
+    expect(ticked.content).toBe(`🧪 ✅ **Mia park** paid $35 on Venmo, note "Test-danger" (Dec 21). Ticked <@1>'s **test-danger** deposit.`);
+    expect(ticked.allowed_mentions).toEqual({ parse: [] });
+
+    const noDance = askPayload(pay({ note: "x" }), "the note doesn't name an open dance", null, [{ id: "d2", name: "Genie" }]);
+    expect(JSON.stringify(noDance.components)).toContain(venmoCustomId("dance", "txn-1"));
+    const withDance = askPayload(pay(), "no one matches", { id: "d2", name: "Genie", test: false }, []);
+    expect(JSON.stringify(withDance.components)).toContain(venmoCustomId("who", "txn-1", "d2"));
+    expect(JSON.stringify(withDance.components)).toContain(venmoCustomId("skip", "txn-1"));
+    expect(parseVenmoCustomId(venmoCustomId("who", "txn-1", "d2"))).toEqual({ action: "who", paymentId: "txn-1", danceId: "d2" });
+    expect(parseVenmoCustomId("dance|who|x")).toBeNull();
+    expect(venmoCustomId("who", "txn-7UC14716VV933733D", "d".repeat(40)).length).toBeLessThanOrEqual(100);
+  });
+});
+
+describe("Simulate Venmo payment", () => {
+  it("reads the form, or says what's wrong", () => {
+    const now = new Date("2026-12-21T20:00:00Z");
+    expect(simulatedPayment({ payer: "Mia", amount: "$25.5", note: "Genie" }, "sim-1", now)).toEqual({
+      ok: true,
+      payment: { id: "sim-1", payer: "Mia", cents: 2550, note: "Genie", date: now.toISOString(), simulated: true },
+    });
+    expect(simulatedPayment({ payer: "", amount: "25" }, "s", now)).toMatchObject({ ok: false });
+    expect(simulatedPayment({ payer: "Mia", amount: "lots" }, "s", now)).toMatchObject({ ok: false });
+    expect(simulatedPayment({ payer: "Mia", amount: "0" }, "s", now)).toMatchObject({ ok: false });
+  });
+});
