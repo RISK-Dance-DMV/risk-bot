@@ -2996,3 +2996,32 @@ describe("Start a dance form", () => {
     expect(other.data?.content).toContain("Only the leader who started this");
   });
 });
+
+describe("booking sheet switches in /dance setup", () => {
+  it("turns each booking sheet job on and off by its own flag", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    const { ctx, settle } = makeCtx();
+    await handleDanceCommand(
+      env,
+      command(
+        "setup",
+        [
+          { name: "season_tabs_switched_on", type: 5, value: true },
+          { name: "paid_column_switched_on", type: 5, value: false },
+          { name: "dance_loft_checkin_switched_on", type: 5, value: true },
+        ],
+        member(DIRECTOR),
+        "anywhere",
+      ),
+      ctx,
+    );
+    await settle();
+    expect(env.store.get("config:features.booking_sheet_auto")).toBe("true");
+    expect(env.store.get("config:features.booking_sheet_paid")).toBe("false");
+    expect(env.store.get("config:features.dance_loft_checkin")).toBe("true");
+    const report = rest.originals.at(-1)!.content ?? "";
+    expect(report).toContain("New season tabs and hiding old paid-up ones is on");
+    expect(report).toContain("Filling the Paid column (Covered, Short, Settled) is off");
+  });
+});
