@@ -124,7 +124,7 @@ export const isPaused = (row: DirectoryRow | undefined) => !!row && /paus/i.test
  * counts like activity, so time away never counts toward the 6 and 9 months
  * (decided Dec 22: the clock restarts from the month they come back).
  */
-export type Pauses = Record<string, { last: Month; back?: Month }>;
+export type Pauses = Record<string, { last: Month; back?: Month; /** The month this pause started (absent on records from before 9b). */ since?: Month }>;
 
 const handle = (s: string) => s.trim().replace(/^@/, "").toLowerCase();
 
@@ -234,6 +234,10 @@ export interface Snapshot {
   skipped: number;
   /** Paused in the Directory: off the clock. Absent on snapshots from before pauses. */
   paused?: { userId: string; name: string }[];
+  /** 9b: paused members set back to Active this morning. */
+  unpaused?: { userId: string; why: string }[];
+  /** 9b: what this morning's inactive steps did. */
+  steps?: { skipped?: string; headsUp?: number; pinged?: number; rolesGiven?: number; rolesTaken?: number; error?: string };
   /** M&M from YouTube crew lines, when that part is on. */
   youtube?: { videos: number; credited: number; nobody: { video: string; videoId?: string; role: string; name: string }[]; asked: number; error?: string };
 }
@@ -263,8 +267,11 @@ export function runClock(input: ClockInput): {
   oddDates: Snapshot["oddDates"];
   paused: NonNullable<Snapshot["paused"]>;
   pauses: Pauses;
+  /** Paused rows with new activity: 9b sets them back to Active (Alina: automatic). */
+  unpause: { userId: string; row: number; rowName: string; status: string; why: string }[];
 } {
   const pauses: Pauses = { ...(input.pauses ?? {}) };
+  const unpause: { userId: string; row: number; rowName: string; status: string; why: string }[] = [];
   const paused: NonNullable<Snapshot["paused"]> = [];
   const best = new Map<string, { dancer?: Credit; mm?: Credit }>();
   for (const c of input.credits) {
@@ -283,7 +290,14 @@ export function runClock(input: ClockInput): {
     if (row && isFloating(row)) continue;
     if (row && isPaused(row)) {
       // Paused again after coming back: the earlier comeback no longer matters.
-      pauses[userId] = { last: input.month };
+      const prev = pauses[userId];
+      const since = prev && !prev.back ? prev.since ?? prev.last : input.month;
+      pauses[userId] = { last: input.month, since };
+      // Unpaused by itself (9b): holding a dance role, or a credit the bot saw from the month the pause started on.
+      const mine = best.get(userId);
+      const credit = [mine?.dancer, mine?.mm].filter((c): c is Credit => !!c && c.month >= since).sort((a, b) => b.month.localeCompare(a.month))[0];
+      const holding = input.holding.get(userId);
+      if (holding || credit) unpause.push({ userId, row: row.row, rowName: row.name, status: row.status, why: holding ? `locked into ${holding}` : credit!.why });
       paused.push({ userId, name });
       continue;
     }
@@ -351,7 +365,7 @@ export function runClock(input: ClockInput): {
     });
   }
   lines.sort((a, b) => (b.months ?? 99) - (a.months ?? 99) || a.name.localeCompare(b.name));
-  return { lines, writes, notLinked, oddDates, paused, pauses };
+  return { lines, writes, notLinked, oddDates, paused, pauses, unpause };
 }
 
 function laterCredit(a?: Credit, b?: Credit): Credit | undefined {
@@ -398,6 +412,18 @@ export function majorsListText(snap: Snapshot): string {
     out.push("", "**Discord cells the bot can't use** (they should be the person's @username, on one row only):");
     for (const u of snap.unreadable) out.push(`Row ${u.row} (${u.name}): "${u.discord}"`);
   }
+  if (snap.steps) {
+    const st = snap.steps;
+    out.push(
+      "",
+      st.error
+        ? `**Inactive steps:** hit a problem: ${st.error}`
+        : st.skipped
+          ? `**Inactive steps:** ${st.skipped}.`
+          : `**Inactive steps** this morning: ${[st.headsUp ? `heads-up for ${st.headsUp}` : "", st.pinged ? `${st.pinged} pinged in #inactive-members` : "", st.rolesGiven ? `Inactive role given to ${st.rolesGiven}` : "", st.rolesTaken ? `taken off ${st.rolesTaken}` : ""].filter(Boolean).join(", ") || "nothing due"}.`,
+    );
+  }
+  if (snap.unpaused?.length) out.push("", `**Unpaused** (new activity): ${snap.unpaused.map((u) => `<@${u.userId}> (${u.why})`).join(", ")}`);
   if (snap.youtube) {
     const y = snap.youtube;
     out.push(

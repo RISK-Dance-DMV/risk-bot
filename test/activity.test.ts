@@ -23,7 +23,8 @@ const sheet = vi.hoisted(() => ({
 }));
 const rest = vi.hoisted(() => ({
   members: [] as { user: { id: string; username: string }; nick?: string; roles: string[]; joined_at?: string }[],
-  posts: [] as { channel: string; payload: { content?: string; components?: unknown[] } }[],
+  posts: [] as { channel: string; payload: { content?: string; components?: unknown[]; allowed_mentions?: unknown } }[],
+  log: [] as string[],
 }));
 
 vi.mock("../src/appsScript", () => ({
@@ -48,7 +49,17 @@ vi.mock("../src/appsScript", () => ({
 }));
 vi.mock("../src/discord/rest", () => ({
   listGuildMembers: vi.fn(async () => rest.members),
+  addRole: vi.fn(async (_e: unknown, _g: string, user: string, role: string) => {
+    rest.log.push(`add ${user} ${role}`);
+    rest.members.find((m) => m.user.id === user)?.roles.push(role);
+  }),
+  removeRole: vi.fn(async (_e: unknown, _g: string, user: string, role: string) => {
+    rest.log.push(`remove ${user} ${role}`);
+    const m = rest.members.find((x) => x.user.id === user);
+    if (m) m.roles = m.roles.filter((r) => r !== role);
+  }),
   postToChannelByName: vi.fn(async (_e: unknown, _g: string, channel: string, payload: { content?: string; components?: unknown[] }) => {
+    rest.log.push(`post ${channel}`);
     rest.posts.push({ channel, payload });
     return { id: `m${rest.posts.length}`, channelId: channel };
   }),
@@ -56,6 +67,7 @@ vi.mock("../src/discord/rest", () => ({
   followUp: vi.fn(async () => {}),
 }));
 
+import { pauseFromHeadsUp } from "../src/activity/stepsFlow";
 import { answerCrew, answerCrewName, forgetCrewName, linkFromSuggestion, linkMember, runClockMorning, getSnapshot } from "../src/activity/clockFlow";
 
 const row = (n: number, name: string, extra: Partial<DirectoryRow> = {}): DirectoryRow => ({
@@ -155,18 +167,18 @@ describe("the clock", () => {
     const dec = opts(paused, "2026-12");
     expect(dec.lines.find((l) => l.userId === "1")).toBeUndefined();
     expect(dec.paused.map((p) => p.userId)).toEqual(["1"]);
-    expect(dec.pauses["1"]).toEqual({ last: "2026-12" });
+    expect(dec.pauses["1"]).toEqual({ last: "2026-12", since: "2026-12" });
     expect(majorsListText({ at: "2026-12-22T13:40:00Z", month: "2026-12", lines: dec.lines, notLinked: [], unreadable: [], oddDates: [], wrote: 0, skipped: 0, paused: dec.paused })).toContain("**Paused** (1)");
     expect(statusText(undefined, "2026-12-22", true)).toContain("You're paused");
     // A broken link (no row found) doesn't end the pause.
-    expect(opts([row(2, "Someone Else", { lastDancer: "May 2026", status: "Active" })], "2027-01", dec.pauses).pauses["1"]).toEqual({ last: "2026-12" });
+    expect(opts([row(2, "Someone Else", { lastDancer: "May 2026", status: "Active" })], "2027-01", dec.pauses).pauses["1"]).toEqual({ last: "2026-12", since: "2026-12" });
     // Back in March: the clock counts from March, not May 2026, and nothing is written to the sheet.
     const back = [row(2, "Alina", { lastDancer: "May 2026", status: "Active", discord: "@alina.y" })];
     const mar = opts(back, "2027-03", dec.pauses);
     const line = mar.lines.find((l) => l.userId === "1")!;
     expect(line).toMatchObject({ months: 0, stage: "active", back: "2027-03", why: "back from a pause" });
     expect(mar.writes).toEqual([]);
-    expect(mar.pauses["1"]).toEqual({ last: "2026-12", back: "2027-03" });
+    expect(mar.pauses["1"]).toEqual({ last: "2026-12", since: "2026-12", back: "2027-03" });
     // Months later it keeps counting from March.
     expect(opts(back, "2027-08", mar.pauses).lines.find((l) => l.userId === "1")).toMatchObject({ months: 5, stage: "warning" });
     // Newer real activity wins over the comeback month.
@@ -252,6 +264,7 @@ describe("the morning run", () => {
     sheet.writes = [];
     sheet.videos = [];
     rest.posts = [];
+    rest.log = [];
     rest.members = [m("1", "alina.y", "Alina"), m("2", "tay913", "Tay"), m("4", "coachy", "Coachy", ["111", "222"]), m("9", "dir", "Dir"), m("7", "newbie", "Newbie", [])];
   });
 
@@ -391,6 +404,78 @@ describe("the morning run", () => {
     await runClockMorning(env, new Date("2026-12-24T13:40:00Z"));
     expect(sheet.rows.find((r) => r.row === 3)!.lastMM).toBe("Nov 2026");
     expect(majorsListText((await getSnapshot(env))!)).toContain("YouTube (M&M)");
+  });
+
+  it("9b: off by default; heads-up with Pause, three days later the role and then the pings; unpause and role off by themselves", async () => {
+    const env = makeEnv();
+    // Three more: 6 months, 5 months, and someone Paused.
+    sheet.rows.push(row(6, "Six", { lastDancer: "Jun 2026", discord: "@six" }), row(7, "Five", { lastDancer: "Jul 2026", discord: "@five" }), row(8, "Paws", { lastDancer: "Jan 2026", discord: "@paws", status: "Paused" }));
+    rest.members.push(m("60", "six", "Six"), m("50", "five", "Five"), m("80", "paws", "Paws"));
+    rest.members.find((x) => x.user.id === "1")!.roles.push("999");
+    await runClockMorning(env, new Date("2026-12-01T13:40:00Z"));
+    expect(rest.posts).toEqual([]);
+
+    env.store.set("config:features.activity_steps", "true");
+    env.store.set("config:role.inactive", "999");
+    env.store.set("dance:d1", JSON.stringify({ id: "d1", name: "Genie", test: false, stage: "signups" }));
+    env.store.set("dance-cast:d1", JSON.stringify({ danceId: "d1", final: ["80"], locked: { by: "9", at: "" } }));
+    await runClockMorning(env, new Date("2026-12-01T14:40:00Z"));
+    // Alina (Nov 2026, active) loses the Inactive role quietly.
+    expect(rest.log).toContain("remove 1 999");
+    // Paws is locked into Genie: set back to Active in the Directory.
+    expect(sheet.rows.find((r) => r.row === 8)!.status).toBe("Active");
+    // The heads-up: everyone due, a Pause button each (not for 9+).
+    const heads = rest.posts.filter((p) => p.channel === "directors-bot-confirmation");
+    expect(heads).toHaveLength(1);
+    expect(heads[0]!.payload.content).toContain("<@50>: 5 months");
+    expect(heads[0]!.payload.content).toContain("<@60>: 6 months, last active Jun 2026, deadline March 1, 2027");
+    const ids = JSON.stringify(heads[0]!.payload.components);
+    expect(ids).toContain("majors|pause|60");
+    expect(ids).toContain("majors|pause|50");
+    // Two days on: nothing sent yet.
+    await runClockMorning(env, new Date("2026-12-03T13:40:00Z"));
+    expect(rest.posts.filter((p) => p.channel === "inactive-members")).toEqual([]);
+    // Three days on: the role first, then the ping; 5 months gets nothing.
+    rest.log = [];
+    await runClockMorning(env, new Date("2026-12-04T13:40:00Z"));
+    const pings = rest.posts.filter((p) => p.channel === "inactive-members");
+    expect(pings).toHaveLength(1);
+    expect(pings[0]!.payload.content).toContain("Hi <@60>!");
+    expect(pings[0]!.payload.content).toContain("**MARCH 1, 2027**");
+    expect(pings[0]!.payload.allowed_mentions).toEqual({ parse: [], users: ["60"] });
+    expect(rest.log.indexOf("add 60 999")).toBeLessThan(rest.log.indexOf("post inactive-members"));
+    expect(rest.log).not.toContain("add 50 999");
+    // Nothing again this month.
+    await runClockMorning(env, new Date("2026-12-05T13:40:00Z"));
+    expect(rest.posts.filter((p) => p.channel === "inactive-members")).toHaveLength(1);
+  });
+
+  it("9b: Pause on the heads-up sets Paused and keeps them off this month's pings", async () => {
+    const env = makeEnv();
+    sheet.rows.push(row(6, "Six", { lastDancer: "Jun 2026", discord: "@six", status: "Active" }), row(7, "Seven", { lastDancer: "Jun 2026", discord: "@seven" }));
+    rest.members.push(m("60", "six", "Six"), m("70", "seven", "Seven"));
+    env.store.set("config:features.activity_steps", "true");
+    env.store.set("config:role.inactive", "999");
+    await runClockMorning(env, new Date("2026-12-01T13:40:00Z"));
+    expect(await pauseFromHeadsUp(env, "60", "https://sheet", "2026-12", rest.members)).toMatchObject({ ok: true, message: expect.stringContaining("is paused") });
+    expect(sheet.rows.find((r) => r.row === 6)!.status).toBe("Paused");
+    rest.log = [];
+    await runClockMorning(env, new Date("2026-12-04T13:40:00Z"));
+    const pings = rest.posts.filter((p) => p.channel === "inactive-members");
+    expect(pings.map((p) => p.payload.content?.slice(0, 14))).toEqual(["Hi <@70>! Just"]);
+    expect(rest.log).not.toContain("add 60 999");
+  });
+
+  it("9b: someone who becomes active before send day gets nothing", async () => {
+    const env = makeEnv();
+    sheet.rows.push(row(6, "Six", { lastDancer: "Jun 2026", discord: "@six" }));
+    rest.members.push(m("60", "six", "Six"));
+    env.store.set("config:features.activity_steps", "true");
+    env.store.set("config:role.inactive", "999");
+    await runClockMorning(env, new Date("2026-12-01T13:40:00Z"));
+    sheet.rows.find((r) => r.row === 6)!.lastDancer = "Dec 2026";
+    await runClockMorning(env, new Date("2026-12-04T13:40:00Z"));
+    expect(rest.posts.filter((p) => p.channel === "inactive-members")).toEqual([]);
   });
 
   it("a person's edit made between the read and the write wins", async () => {

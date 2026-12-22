@@ -37,6 +37,7 @@ import {
   type Pauses,
   type Snapshot,
 } from "./clock";
+import { runSteps } from "./stepsFlow";
 import { crewCandidates, crewKey, isPrimarilyMM, nameKey, parseCrew, unlinkedFits, type Video } from "./youtube";
 
 export const DIRECTORY_URL_KEY = "config:activity.directory_url";
@@ -331,7 +332,12 @@ export async function runClockMorning(env: Env, now = new Date()): Promise<Clock
   if (JSON.stringify(result.pauses) !== JSON.stringify(pauses)) await env.KV.put(PAUSES_KEY, JSON.stringify(result.pauses));
   // Status writes go on their own: an Apps Script from before Dec 22 refuses that column, and
   // mustn't take the date and Discord writes down with it.
-  const statusWrites = result.writes.filter((w) => w.column === STATUS_COLUMN);
+  const stepsOn = await isEnabled(env, "activity_steps");
+  const statusWrites = [
+    ...result.writes.filter((w) => w.column === STATUS_COLUMN),
+    // 9b: a paused member with new activity goes back to Active by themselves.
+    ...(stepsOn ? result.unpause.map((u) => ({ row: u.row, column: STATUS_COLUMN, value: "Active", expect: u.status, name: u.rowName })) : []),
+  ];
   const writes = [...links.filled, ...result.writes.filter((w) => w.column !== STATUS_COLUMN)];
   const written = writes.length ? await writeDirectory(env, url, writes) : { wrote: 0, skipped: 0 };
   if (statusWrites.length) {
@@ -360,7 +366,17 @@ export async function runClockMorning(env: Env, now = new Date()): Promise<Clock
     paused: result.paused,
     ...(yt ? { youtube: { videos: yt.videos, credited: yt.credited, nobody: yt.nobody.slice(0, 30), asked: yt.asks.length, ...(yt.error ? { error: yt.error } : {}) } } : {}),
   };
+  if (stepsOn && result.unpause.length) snap.unpaused = result.unpause.map((u) => ({ userId: u.userId, why: u.why }));
   await env.KV.put(SNAPSHOT_KEY, JSON.stringify(snap));
+  if (stepsOn) {
+    try {
+      snap.steps = await runSteps(env, snap, members, now);
+    } catch (err) {
+      console.error("activity steps failed", err);
+      snap.steps = { error: err instanceof Error ? err.message : String(err) };
+    }
+    await env.KV.put(SNAPSHOT_KEY, JSON.stringify(snap));
+  }
   await saveRowNames(env, rows, new Set([...links.byUser.values()].map((r) => r.row)));
   return { onClock: result.lines.length, wrote: written.wrote, skippedWrites: written.skipped, notLinked: result.notLinked.length };
 }

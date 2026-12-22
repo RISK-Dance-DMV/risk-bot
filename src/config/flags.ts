@@ -32,7 +32,8 @@ export type Flag =
   | "dance_finish"
   | "dance_money"
   | "activity_clock"
-  | "activity_youtube";
+  | "activity_youtube"
+  | "activity_steps";
 
 const DEFAULTS: Record<Flag, boolean> = {
   applications: false,
@@ -173,6 +174,12 @@ const DEFAULTS: Record<Flag, boolean> = {
    * Media), and "Primarily M&M" rows on the clock. Needs `activity_clock`.
    */
   activity_youtube: false,
+  /**
+   * The activity clock, part 9b: the directors' monthly heads-up (with Pause),
+   * pings in #inactive-members at 5, 6 and 8 months, the Inactive role, and
+   * automatic unpausing. Needs `activity_clock`.
+   */
+  activity_steps: false,
 };
 
 export async function isEnabled(env: Env, flag: Flag): Promise<boolean> {

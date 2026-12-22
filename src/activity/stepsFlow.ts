@@ -1,0 +1,177 @@
+/**
+ * The activity clock, part 9b: the heads-up, the pings, the Inactive role.
+ * Runs at the end of the morning clock run, behind `activity_steps`.
+ *
+ *   heads-up   first morning of a month with anyone due: #directors-bot-confirmation, a Pause button each
+ *   send day   the first morning SEND_AFTER_DAYS later, only for people who were in the heads-up and are
+ *              still due (not paused, no new credit): the Inactive role at 6+ months, then the pings in
+ *              #inactive-members (6 and 8 months), one post per stage and deadline
+ *   role off   once someone is active again
+ */
+import { readDirectory, writeDirectory } from "../appsScript";
+import { isEnabled } from "../config/flags";
+import { addRole, listGuildChannels, postToChannelByName, removeRole } from "../discord/rest";
+import { ButtonStyle, ComponentType } from "../discord/types";
+import { splitContent } from "../discord/split";
+import type { Env } from "../env";
+import type { MemberLike } from "../dances/pastDances";
+import { matchChannel } from "../discord/channelName";
+import { REMOVAL_AT, STATUS_COLUMN, memberForCell, type Snapshot } from "./clock";
+import { SEND_AFTER_DAYS, dueSteps, headsUpText, markSent, pingPosts, type Due, type StepsDone } from "./steps";
+
+export const INACTIVE_ROLE_KEY = "config:role.inactive";
+export const INACTIVE_CHANNEL_KEY = "config:activity.inactive_channel";
+export const REMOVAL_MONTHS_KEY = "config:activity.removal_months";
+export const STEPS_DONE_KEY = "activity:steps-done";
+const headsUpKey = (month: string) => `activity:headsup:${month}`;
+/** One key per paused-from-the-heads-up person, so two directors pressing at once never overwrite each other. */
+const skipKey = (month: string, userId: string) => `activity:headsup-skip:${month}:${userId}`;
+
+export interface HeadsUp {
+  postedAt: string;
+  userIds: string[];
+  sentAt?: string;
+}
+
+export interface StepsResult {
+  skipped?: string;
+  headsUp?: number;
+  pinged?: number;
+  rolesGiven?: number;
+  rolesTaken?: number;
+}
+
+export async function inactiveChannelName(env: Env): Promise<string> {
+  return (await env.KV.get(INACTIVE_CHANNEL_KEY))?.trim() || "inactive-members";
+}
+
+export async function removalMonths(env: Env): Promise<number> {
+  const n = Number((await env.KV.get(REMOVAL_MONTHS_KEY))?.trim());
+  return Number.isInteger(n) && n >= 7 && n <= 24 ? n : REMOVAL_AT;
+}
+
+/** The New York calendar day ("2026-12-04"): the daily job runs at varying hours, so the send day is a date, not 72 hours. */
+const nyDay = (t: number) => new Date(t).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+export function isSendDay(postedAt: string, now: Date): boolean {
+  return nyDay(now.getTime()) >= nyDay(Date.parse(postedAt) + SEND_AFTER_DAYS * 86_400_000);
+}
+
+function sendOnLabel(postedAt: string): string {
+  return new Date(Date.parse(postedAt) + SEND_AFTER_DAYS * 86_400_000).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "America/New_York" });
+}
+
+export async function runSteps(env: Env, snap: Snapshot, members: (MemberLike & { roles?: string[] })[], now: Date): Promise<StepsResult> {
+  if (!(await isEnabled(env, "activity_steps"))) return { skipped: "switched off" };
+  const roleId = (await env.KV.get(INACTIVE_ROLE_KEY))?.trim();
+  if (!roleId) return { skipped: "no Inactive role: /majors setup inactive_role:" };
+  const out: StepsResult = {};
+  const hasRole = (id: string) => !!members.find((m) => m.user?.id === id)?.roles?.includes(roleId);
+
+  // The Inactive role comes off once someone is active again (Alina: quietly, no message).
+  const activeNow = snap.lines.filter((l) => l.months !== null && l.months < 6 && hasRole(l.userId));
+  for (const l of activeNow) {
+    try {
+      await removeRole(env, env.GUILD_DANCE_ID, l.userId, roleId);
+      out.rolesTaken = (out.rolesTaken ?? 0) + 1;
+    } catch (err) {
+      console.error("activity steps: Inactive role off failed", l.userId, err);
+    }
+  }
+
+  const done = (await env.KV.get<StepsDone>(STEPS_DONE_KEY, "json")) ?? {};
+  const due = dueSteps(snap.lines, done, snap.month, await removalMonths(env));
+  const key = headsUpKey(snap.month);
+  const heads = await env.KV.get<HeadsUp>(key, "json");
+
+  if (!heads) {
+    if (!due.length) return out;
+    await postHeadsUp(env, due, now);
+    await env.KV.put(key, JSON.stringify({ postedAt: now.toISOString(), userIds: due.map((d) => d.userId) } satisfies HeadsUp));
+    out.headsUp = due.length;
+    return out;
+  }
+  if (heads.sentAt || !isSendDay(heads.postedAt, now)) return out;
+
+  // Send day: only people the directors saw, still due, and not paused from the heads-up.
+  const send: Due[] = [];
+  for (const d of due) {
+    if (!heads.userIds.includes(d.userId)) continue;
+    if (await env.KV.get(skipKey(snap.month, d.userId))) continue;
+    send.push(d);
+  }
+  // The role first: only the Inactive role can see #inactive-members, so the ping must come after it.
+  for (const d of send) {
+    if (!d.giveRole || hasRole(d.userId)) continue;
+    try {
+      await addRole(env, env.GUILD_DANCE_ID, d.userId, roleId);
+      out.rolesGiven = (out.rolesGiven ?? 0) + 1;
+    } catch (err) {
+      console.error("activity steps: Inactive role failed", d.userId, err);
+    }
+  }
+  const channel = await inactiveChannelName(env);
+  // 5 months and 9+ months have no ping: they count as done once the heads-up's send day passes.
+  const sent: Due[] = send.filter((d) => d.stage === "warning" || d.stage === "past");
+  for (const post of pingPosts(send)) {
+    try {
+      await postToChannelByName(env, env.GUILD_DANCE_ID, channel, { content: post.content, allowed_mentions: { parse: [], users: post.userIds } });
+      sent.push(...send.filter((d) => post.userIds.includes(d.userId)));
+      out.pinged = (out.pinged ?? 0) + post.userIds.length;
+    } catch (err) {
+      console.error("activity steps: ping post failed", err);
+    }
+  }
+  await env.KV.put(STEPS_DONE_KEY, JSON.stringify(markSent(done, sent)));
+  await env.KV.put(key, JSON.stringify({ ...heads, sentAt: now.toISOString() } satisfies HeadsUp));
+  return out;
+}
+
+async function postHeadsUp(env: Env, due: Due[], now: Date): Promise<void> {
+  const parts = splitContent(headsUpText(due, sendOnLabel(now.toISOString())));
+  // Up to 25 Pause buttons (5 rows of 5); anyone past that is paused in the Directory by hand.
+  const pausable = due.filter((d) => d.stage !== "past").slice(0, 25);
+  const rows = [];
+  for (let i = 0; i < pausable.length; i += 5) {
+    rows.push({
+      type: ComponentType.ACTION_ROW,
+      components: pausable.slice(i, i + 5).map((d) => ({ type: ComponentType.BUTTON, style: ButtonStyle.SECONDARY, label: `Pause ${d.name}`.slice(0, 80), emoji: { name: "⏸️" }, custom_id: `majors|pause|${d.userId}` })),
+    });
+  }
+  for (let i = 0; i < parts.length; i++) {
+    const last = i === parts.length - 1;
+    await postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_DIRECTORS_CONFIRMATION, { content: parts[i]!, allowed_mentions: { parse: [] }, ...(last ? { components: rows } : {}) });
+  }
+}
+
+export type PauseOutcome = { ok: true; message: string } | { ok: false; reason: string };
+
+/**
+ * The heads-up's Pause button: Paused in the Member Directory (only over the
+ * status the cell had when read), and off this month's pings straight away.
+ */
+export async function pauseFromHeadsUp(env: Env, userId: string, url: string, month: string, members: MemberLike[]): Promise<PauseOutcome> {
+  const dir = await readDirectory(env, url);
+  const row = dir.rows.find((r) => r.discord.trim() && memberForCell(r.discord, members) === userId);
+  await env.KV.put(skipKey(month, userId), "1", { expirationTtl: 60 * 86_400 });
+  if (!row) return { ok: true, message: `<@${userId}> is off this month's pings, but has no linked Directory row, so set them to Paused there by hand.` };
+  if (/paus/i.test(row.status)) return { ok: true, message: `<@${userId}> (row ${row.row}) is already Paused.` };
+  const res = await writeDirectory(env, url, [{ row: row.row, column: STATUS_COLUMN, value: "Paused", expect: row.status, name: row.name }]);
+  if (!res.wrote) return { ok: true, message: `<@${userId}> is off this month's pings, but row ${row.row} changed while the bot was writing: set it to Paused by hand.` };
+  return { ok: true, message: `<@${userId}> is paused (row ${row.row}, ${row.name}). Their clock stops, and they're off this month's pings.` };
+}
+
+/** For `/majors setup`: whether people at 5 months, who don't have the Inactive role yet, can see #inactive-members. */
+export async function inactiveChannelCheck(env: Env, clockRoleIds: string[], inactiveRoleId: string | null): Promise<string> {
+  const name = await inactiveChannelName(env);
+  const channels = (await listGuildChannels(env, env.GUILD_DANCE_ID)) as ({ id: string; name: string; type: number; permission_overwrites?: { id: string; type: number; allow: string; deny: string }[] })[];
+  const match = matchChannel(channels.filter((c) => c.type === 0 || c.type === 5), name);
+  if (!match.ok) return `⚠️ Couldn't find #${name} in the dance server: set it with \`inactive_channel:\`.`;
+  const ch = channels.find((c) => c.id === match.id)!;
+  const VIEW = 1n << 10n;
+  const ow = ch.permission_overwrites ?? [];
+  const everyoneHidden = ow.some((o) => o.id === env.GUILD_DANCE_ID && (BigInt(o.deny) & VIEW) !== 0n);
+  const inactiveSees = !!inactiveRoleId && ow.some((o) => o.id === inactiveRoleId && (BigInt(o.allow) & VIEW) !== 0n);
+  if (!everyoneHidden) return `✅ #${ch.name}: everyone in the dance server can see it.`;
+  if (inactiveSees) return `✅ #${ch.name}: only the Inactive role sees it, and the bot gives the role before pinging.`;
+  return `⚠️ #${ch.name} is hidden from @everyone, and the Inactive role isn't let in, so pinged people won't see it.`;
+}
