@@ -22,8 +22,9 @@ import {
 import { splitPayload } from "../discord/split";
 import type { Env } from "../env";
 import { firstRehearsal } from "./bookings";
-import type { DanceRecord } from "./dance";
+import { danceCustomId, type DanceRecord } from "./dance";
 import {
+  clearButtons,
   getBookings,
   getCast,
   getDanceSettings,
@@ -32,6 +33,7 @@ import {
   listSignups,
   putJobMarks,
   refreshDance,
+  rememberButtons,
   updateCast,
 } from "./danceFlow";
 import {
@@ -263,6 +265,7 @@ export async function lockLineup(env: Env, dance: DanceRecord, by: string, now =
   }
   problems.push(...(await postOwed(env, dance, "locked", final.final)));
   await refreshDance(env, dance, { cast: final }, now);
+  await clearButtons(env, dance.id, ["lock"]);
   return {
     ok: true,
     message: `Locked! ${final.final.length} dancers have the <@&${roleId}> role.${problems.length ? ` But: ${problems.join("; ")}.` : ""}`,
@@ -297,6 +300,7 @@ export async function cancelDance(env: Env, dance: DanceRecord, by: string, now 
   }
   problems.push(...(await postOwed(env, dance, "cancelled", [])));
   await refreshDance(env, dance, { cast: cancelled }, now);
+  await clearButtons(env, dance.id, ["lock"]);
   return { ok: true, message: `Cancelled.${problems.length ? ` But: ${problems.join("; ")}.` : ""}` };
 }
 
@@ -331,7 +335,9 @@ export async function lockMorning(env: Env, dance: DanceRecord, now: Date): Prom
   }
   const nudge = actions.find((a) => a === "lock-nudge" || a === "lock-nudge-ad");
   if (nudge) {
-    await postMessage(env, dance.threadId, lockNudgePayload(dance, nudge === "lock-nudge-ad", settings.adIds, panelUrl(env, dance)));
+    // The Lock button rides on the nudge itself; it comes off once the dance is locked or cancelled.
+    const msg = await postMessage(env, dance.threadId, lockNudgePayload(dance, nudge === "lock-nudge-ad", settings.adIds, panelUrl(env, dance), danceCustomId("lock", dance.id)));
+    await rememberButtons(env, dance.id, { channelId: dance.threadId, messageId: msg.id, action: "lock" });
     next.lockNudgeDay = now.toISOString().slice(0, 10);
     out.nudges++;
   }

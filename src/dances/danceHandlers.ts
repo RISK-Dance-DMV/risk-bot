@@ -258,6 +258,7 @@ export async function handleDanceCommand(
       coLeaderIds: [...new Set([o.get("co_leader"), o.get("co_leader_2")].filter((v): v is string => !!v))],
       ...(o.get("supporting_leader") ? { supportingLeaderId: o.get("supporting_leader")! } : {}),
       usesWhen2dance: o.get("uses_when2dance") !== "false",
+      artist: (o.get("artist") ?? "").trim(),
     };
     const trial = trialLeader && !leader && !director;
     const check = checkNewDance(input, { trial, test: settings.test, leaderId: who.id });
@@ -265,6 +266,7 @@ export async function handleDanceCommand(
 
     const draft = await saveDraft(env, {
       name: check.name,
+      ...(input.artist ? { artist: input.artist } : {}),
       test: settings.test,
       ...(input.dumpUrl ? { dumpUrl: input.dumpUrl } : {}),
       ...(input.castSize !== undefined ? { castSize: input.castSize } : {}),

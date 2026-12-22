@@ -455,12 +455,14 @@ export function lockNudgePayload(
   withAd: boolean,
   adIds: string[],
   panelUrl: string,
+  lockId?: string,
 ): MessagePayload {
   const leaders = leaderIds(dance);
   return {
+    ...(lockId ? { components: [row(btn("Lock lineup & create dance role", lockId, ButtonStyle.SUCCESS))] } : {}),
     content: [
       `${mention(leaders)}${withAd ? ` (and ${adName(dance, adIds)})` : ""}: rehearsals for **${dance.name}** have started, but the lineup isn't locked yet. Until it is, the dancers don't have the role, so the dance doesn't count toward staying active, and unpicked deposits are stuck.`,
-      `When every dancer has confirmed, press **Lock lineup & create dance role**. [Jump to your panel](${panelUrl})`,
+      `When every dancer has confirmed, press **Lock lineup & create dance role**${lockId ? " below" : ""}. [Jump to your panel](${panelUrl})`,
     ].join("\n"),
     allowed_mentions: pings(dance, [...leaders, ...(withAd ? adIds : [])]),
   };

@@ -59,6 +59,14 @@ describe("ticking", () => {
     expect(options.options.map((o) => !!o.default)).toEqual([true, false]);
   });
 
+  it("each person shows their dance count, and the picker says sign-ups keep coming until Lock", () => {
+    const cands = [{ ...menu(["a"])[0]!, dances: 2 }, { ...menu(["b"])[0]!, dances: 1 }, menu(["c"])[0]!];
+    const picker = pickerPayload({ id: "d", name: "Genie" }, cands, null, (p) => `p${p}`);
+    const opts = (picker.components as { components: { options: { description: string }[] }[] }[])[0]!.components[0]!.options;
+    expect(opts.map((o) => o.description)).toEqual(["2 dances · ✅ Signed up, all done", "1 dance · ✅ Signed up, all done", "✅ Signed up, all done"]);
+    expect(picker.content).toContain("Sign-ups can still roll in until the lineup is locked");
+  });
+
   it("more than 25 people spread over several dropdowns, at most 5", () => {
     const many = menu(Array.from({ length: 130 }, (_, i) => `u${i}`));
     const picker = pickerPayload({ id: "d", name: "Genie" }, many, null, (p) => `p${p}`);
@@ -109,6 +117,10 @@ describe("the channel", () => {
     expect(channelNameFor("test-Danger", [])).toBe("test-danger");
     expect(channelNameFor("Love Dive!", ["love-dive"])).toBe("love-dive-2");
     expect(channelNameFor("Love Dive", ["love-dive", "love-dive-2"])).toBe("love-dive-3");
+    expect(channelNameFor("Genie", ["genie"], "SNSD")).toBe("snsd-genie");
+    expect(channelNameFor("Genie", ["genie", "snsd-genie"], "SNSD")).toBe("snsd-genie-2");
+    expect(channelNameFor("Genie", [], "SNSD")).toBe("genie");
+    expect(channelNameFor("test-Genie", ["test-genie"], "Girls' Generation")).toBe("test-girls-generation-genie");
   });
 
   it("the lineup post pings the dancers, except on a test dance", () => {

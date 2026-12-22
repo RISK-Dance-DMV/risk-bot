@@ -16,6 +16,7 @@ import { lockMorning } from "./lockFlow";
 import { danceCustomId, dayLabel, isReady, lineupCustomId, missing, parseMessageLink, signupPostPayload, type DanceRecord } from "./dance";
 import {
   clearButtons,
+  getCast,
   getDanceSettings,
   getJobMarks,
   getLineup,
@@ -31,6 +32,7 @@ import {
   approvedPayload,
   candidates,
   channelNameFor,
+  DANCE_COUNT_DAYS,
   deadlineTagPayload,
   isApproved,
   lineupPostPayload,
@@ -62,9 +64,31 @@ export async function interestedPeople(env: Env, dance: Pick<DanceRecord, "dumpU
   return [...all].map(([id, name]) => ({ id, name }));
 }
 
-export async function loadCandidates(env: Env, dance: DanceRecord, lineup: LineupRecord | null): Promise<Candidate[]> {
-  const [views, interested] = await Promise.all([listSignups(env, dance.id), interestedPeople(env, dance)]);
-  return candidates(views, (v) => missing(dance, v), interested, lineup);
+export async function loadCandidates(env: Env, dance: DanceRecord, lineup: LineupRecord | null, now = new Date()): Promise<Candidate[]> {
+  const [views, interested, counts] = await Promise.all([listSignups(env, dance.id), interestedPeople(env, dance), danceCounts(env, dance.id, now)]);
+  const list = candidates(views, (v) => missing(dance, v), interested, lineup);
+  return counts ? list.map((c) => ({ ...c, dances: counts.get(c.id) ?? 0 })) : list;
+}
+
+/**
+ * How many dances each person was in over the last 6 months: the final dancers of
+ * every locked, not-cancelled, non-test dance. Null if it couldn't be worked out.
+ */
+export async function danceCounts(env: Env, exceptId: string, now: Date): Promise<Map<string, number> | null> {
+  try {
+    const since = now.getTime() - DANCE_COUNT_DAYS * 24 * 3600e3;
+    const dances = (await listDances(env)).filter((d) => !d.test && d.id !== exceptId);
+    const casts = await Promise.all(dances.map((d) => getCast(env, d.id)));
+    const counts = new Map<string, number>();
+    for (const cast of casts) {
+      if (!cast?.locked || cast.cancelled || Date.parse(cast.locked.at) < since) continue;
+      for (const id of new Set(cast.final)) counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    return counts;
+  } catch (err) {
+    console.error("danceCounts failed", err);
+    return null;
+  }
 }
 
 /** The Pick dancers dropdowns, as they stand now. */
@@ -186,7 +210,7 @@ export async function createDanceChannel(env: Env, dance: DanceRecord, now = new
         return { ok: false, reason: `Couldn't find the ${CONFIRMING_CATEGORY} category: ${category.reason}` };
       }
       categoryName = category.name;
-      const name = channelNameFor(dance.name, channels.map((c) => c.name));
+      const name = channelNameFor(dance.name, channels.map((c) => c.name), dance.artist);
       channel = await createTextChannel(env, env.GUILD_DANCE_ID, name, category.id, channelMarker(dance));
     }
   } catch (err) {

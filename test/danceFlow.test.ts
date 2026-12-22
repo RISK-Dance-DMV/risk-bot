@@ -113,7 +113,8 @@ vi.mock("../src/appsScript", () => apps);
 
 import { handleDanceAutocomplete, handleDanceCommand, routeDanceInteraction } from "../src/dances/danceHandlers";
 import { danceCustomId, ZELLE_UPLOAD_ID } from "../src/dances/dance";
-import { getDance, getLineup, listSignups, refreshDance } from "../src/dances/danceFlow";
+import { getCast, getDance, getLineup, listSignups, refreshDance } from "../src/dances/danceFlow";
+import { danceCounts } from "../src/dances/lineupFlow";
 import { runDancesDaily } from "../src/dances/lineupFlow";
 import { bookingsMorning, runBookingsTick } from "../src/dances/bookingsFlow";
 import { runWhen2danceTick } from "../src/dances/when2danceFlow";
@@ -1013,6 +1014,22 @@ describe("step 3: scheduling and lock", () => {
     expect(await runDancesDaily(env, new Date("2099-01-10T18:00:00Z"))).toMatchObject({ lockNudges: 0 });
     expect(await runDancesDaily(env, new Date("2099-01-12T13:40:00Z"))).toMatchObject({ lockNudges: 1 });
     expect(thread().at(-1)).toContain(`(and <@${AD}>)`);
+
+    // Dance counts: a locked, real dance counts for its final dancers; test dances and this dance don't.
+    expect((await danceCounts(env, "other", new Date("2099-01-12T13:40:00Z")))?.size ?? 0).toBe(0);
+    // The nudge carries the Lock button; pressing it locks, and the button comes off.
+    const nudge = rest.posts.filter((p) => p.channel === dance.threadId).at(-1)!;
+    expect(JSON.stringify(nudge.payload.components)).toContain(danceCustomId("lock", dance.id));
+    const { ctx, settle } = makeCtx();
+    await routeDanceInteraction(env, press(danceCustomId("lock", dance.id), member(LEADER)), ctx);
+    await settle();
+    expect((await getCast(env, dance.id))?.locked).toBeTruthy();
+    // Locked just now (real time), so counted from now and gone 7 months on.
+    const lockedAt = Date.parse((await getCast(env, dance.id))!.locked!.at);
+    expect((await danceCounts(env, "other", new Date(lockedAt + 1000)))?.get("200")).toBe(1);
+    expect((await danceCounts(env, dance.id, new Date(lockedAt + 1000)))?.get("200")).toBeUndefined();
+    expect((await danceCounts(env, "other", new Date(lockedAt + 210 * 24 * 3600e3)))?.get("200")).toBeUndefined();
+    expect([...rest.edits.entries()].some(([k, v]) => k.startsWith(`${dance.threadId}/`) && Array.isArray((v as { components?: unknown[] }).components) && (v as { components: unknown[] }).components.length === 0)).toBe(true);
   });
   describe("step 4: the booking sheet", () => {
     const HEADER = ["Paid", "Dance", "Leader", "Date", "Start Time", "End Time", "Studio & Room", "Cost"];
@@ -1119,7 +1136,9 @@ describe("step 3: scheduling and lock", () => {
       await settle();
       const dance = (await getDance(env, id))!;
       sheet([["", dance.name, "Mia", "1/12/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"]]);
-      expect(await bookingsMorning(env, NOW)).toMatchObject({ posted: 1, baselines: 0 });
+      // Seen by the evening check; the morning job holds edits from the last 12 hours.
+      expect(await bookingsMorning(env, NOW)).toMatchObject({ posted: 0, waiting: 1 });
+      expect(await bookingsMorning(env, new Date(NOW.getTime() + 24 * 3600e3))).toMatchObject({ posted: 1, baselines: 0 });
       const channel = (await getLineup(env, id))!.channel!.id;
       expect(rest.posts.filter((p) => p.channel === channel).at(-1)!.payload.content).toContain("New rehearsal: **Mon Jan 12 7-9pm Dance Loft Studio 4**");
     });
@@ -1163,9 +1182,12 @@ describe("step 3: scheduling and lock", () => {
       sheet([jan12]);
       expect(await bookingsMorning(env, new Date("2099-01-06T13:40:00Z"))).toMatchObject({ posted: 0, baselines: 0 });
 
-      // Moved for real: posted once, tagging the final dancers.
+      // Moved for real: posted once, tagging the final dancers. An edit from the last
+      // 12 hours waits for the next morning.
       sheet([["", dance.name, "Mia", "1/14/2099", "6:00 PM", "8:30 PM", "DX - DX Lab 3", "20"]]);
-      expect(await bookingsMorning(env, new Date("2099-01-07T13:40:00Z"))).toMatchObject({ posted: 1, baselines: 0 });
+      await runBookingsTick(env, new Date("2099-01-07T03:00:00Z"));
+      expect(await bookingsMorning(env, new Date("2099-01-07T13:00:00Z"))).toMatchObject({ posted: 0, waiting: 1 });
+      expect(await bookingsMorning(env, new Date("2099-01-07T15:40:00Z"))).toMatchObject({ posted: 1, baselines: 0 });
       const post = inChannel().at(-1)!.payload as { content: string; allowed_mentions: unknown };
       expect(post.content).toContain("<@200> <@201>");
       expect(post.content).toContain("Rehearsal moved: Mon Jan 12 7-9pm Dance Loft Studio 4 → **Wed Jan 14 6-8:30pm Dance Exchange DX Lab 3**");
@@ -1190,6 +1212,7 @@ describe("step 3: scheduling and lock", () => {
         ["", dance.name, "Mia", "1/8/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "20"],
         ["", dance.name, "Mia", "1/15/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "20"],
       ]);
+      await runBookingsTick(env, new Date("2099-01-08T20:00:00Z"));
       expect(await bookingsMorning(env, new Date("2099-01-09T13:40:00Z"))).toMatchObject({ posted: 1, baselines: 0 });
       const channel = (await getLineup(env, dance.id))!.channel!.id;
       const post = rest.posts.filter((p) => p.channel === channel).at(-1)!.payload as { content: string; allowed_mentions: unknown };
@@ -1210,7 +1233,11 @@ describe("step 3: scheduling and lock", () => {
         const other = ["", "Loco", "Lianna", "1/13/2099", "7:30", "9:30", "DX - DX Lab 3", "48"];
         sheet([other]);
         let told: string | null = null;
+        // What the bot last read, and when it changed: the morning holds edits under 12 hours old.
+        let seen = JSON.stringify([]);
+        let seenAt = 0;
         let day = 5;
+        const key = () => JSON.stringify([...current].map((c) => `${c[3]}${c[4]}${c[6]}`).sort());
         for (let step = 0; step < 25; step++) {
           const r = rand();
           if (r < 0.5) {
@@ -1221,21 +1248,29 @@ describe("step 3: scheduling and lock", () => {
             else current = [["", dance.name, "Mia", days[Math.floor(rand() * 4)]!, "6:00 PM", "8:00 PM", "DX - DX Lab 3", "20"], ...current.slice(1)];
             sheet([other, ...current]);
           } else if (r < 0.7) {
-            await runBookingsTick(env, new Date(`2099-01-${String(day).padStart(2, "0")}T15:00:00Z`));
+            const at = new Date(`2099-01-${String(day).padStart(2, "0")}T15:00:00Z`);
+            await runBookingsTick(env, at);
+            if (key() !== seen) [seen, seenAt] = [key(), at.getTime()];
           } else {
             const before = rest.posts.filter((p) => p.channel === channel).length;
             day++;
-            const res = await bookingsMorning(env, new Date(`2099-01-${String(day).padStart(2, "0")}T13:40:00Z`));
+            const at = new Date(`2099-01-${String(day).padStart(2, "0")}T13:40:00Z`);
+            const res = await bookingsMorning(env, at);
             const posted = rest.posts.filter((p) => p.channel === channel).length - before;
-            const now = JSON.stringify([...current].map((c) => `${c[3]}${c[4]}${c[6]}`).sort());
+            if (key() !== seen) [seen, seenAt] = [key(), at.getTime()];
             if (told === null) {
               // Scheduling before step 4 came on: the first morning only notes where things stand.
               expect(res.baselines).toBe(1);
               expect(posted).toBe(0);
+              told = seen;
+            } else if (seen === told) {
+              expect(posted).toBe(0);
+            } else if (at.getTime() - seenAt < 12 * 3600e3) {
+              expect(posted).toBe(0);
             } else {
-              expect(posted).toBe(now === told ? 0 : 1);
+              expect(posted).toBe(1);
+              told = seen;
             }
-            told = now;
           }
         }
       }

@@ -49,7 +49,12 @@ export interface Candidate {
   missing: string[];
   /** Reacted to the dump post. */
   interested: boolean;
+  /** Dances in the last 6 months (locked lineups), when it could be counted. */
+  dances?: number;
 }
+
+/** How far back Pick dancers counts someone's dances. */
+export const DANCE_COUNT_DAYS = 183;
 
 export function emptyLineup(danceId: string): LineupRecord {
   return { danceId, picked: [], names: {}, updatedAt: "", updatedBy: "" };
@@ -129,9 +134,10 @@ export const PER_MENU = 25;
 export const MAX_MENUS = 5;
 
 function candidateNote(c: Candidate): string {
-  if (c.signedUp) return c.missing.length ? `⚠️ Signed up, still to do: ${c.missing.join(", ")}` : "✅ Signed up, all done";
-  if (c.interested) return "🤍 Reacted, hasn't signed up";
-  return "Picked earlier";
+  const count = c.dances === undefined ? "" : `${c.dances} dance${c.dances === 1 ? "" : "s"} · `;
+  if (c.signedUp) return count + (c.missing.length ? `⚠️ Signed up, still to do: ${c.missing.join(", ")}` : "✅ Signed up, all done");
+  if (c.interested) return `${count}🤍 Reacted, hasn't signed up`;
+  return `${count}Picked earlier`;
 }
 
 /**
@@ -169,7 +175,7 @@ export function pickerPayload(
   const lines = [
     `**Pick dancers for ${dance.name}** · ${picked.size} picked${dance.castSize ? ` (you planned ${dance.castSize} paying dancers; any number is fine)` : ""}`,
     cands.length
-      ? "Tick everyone who's in. Changes save as you go, and the pinned panel updates. ✅ done · ⚠️ still to do · 🤍 only reacted."
+      ? "Tick everyone who's in. Changes save as you go, and the pinned panel updates. ✅ done · ⚠️ still to do · 🤍 only reacted · the number is their dances in the last 6 months.\nSign-ups can still roll in until the lineup is locked, so check back if you're picking early."
       : "Nobody has signed up or reacted to the dump post yet.",
     ...(left > 0 ? [`Only the first ${PER_MENU * MAX_MENUS} fit here; ${left} more aren't shown.`] : []),
   ];
@@ -347,19 +353,30 @@ export function lineupPostPayload(
   };
 }
 
-/** The channel's name: lowercase, dashes, and "-2", "-3"… if it's taken. */
-export function channelNameFor(name: string, taken: string[]): string {
-  const base =
-    name
-      .toLowerCase()
-      .normalize("NFKD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^\p{L}\p{N}]+/gu, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 90) || "dance";
+function slug(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/**
+ * The channel's name: lowercase with dashes. If it's taken, the artist goes in
+ * front (#snsd-genie); "-2", "-3"… only as a last resort.
+ */
+export function channelNameFor(name: string, taken: string[], artist?: string): string {
+  const base = slug(name).slice(0, 90) || "dance";
   const used = new Set(taken.map((t) => t.toLowerCase()));
   if (!used.has(base)) return base;
-  for (let n = 2; ; n++) if (!used.has(`${base}-${n}`)) return `${base}-${n}`;
+  const art = artist ? slug(artist) : "";
+  // A test dance keeps "test-" in front: test-snsd-genie.
+  const [pre, rest] = base.startsWith("test-") ? ["test-", base.slice(5)] : ["", base];
+  const withArtist = art && !rest.startsWith(`${art}-`) ? `${pre}${art}-${rest}`.slice(0, 90) : "";
+  if (withArtist && !used.has(withArtist)) return withArtist;
+  const root = withArtist || base;
+  for (let n = 2; ; n++) if (!used.has(`${root}-${n}`)) return `${root}-${n}`;
 }
 
 /* -------------------------------------------------------------------------- */
