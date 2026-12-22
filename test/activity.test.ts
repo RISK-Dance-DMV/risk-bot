@@ -121,6 +121,26 @@ describe("the clock", () => {
   const base = (rows: DirectoryRow[], credits: Parameters<typeof runClock>[0]["credits"] = [], holding = new Map<string, string>()) =>
     runClock({ onClock: members.map((member) => ({ member, name: member.nick! })), rows, links: linkRows(rows, members), credits, holding, month: "2026-12" });
 
+  it("new members count from the month they joined; an old join date with no other date stays under No date", () => {
+    const people = [
+      { ...m("1", "alina.y", "Alina"), joined_at: "2026-12-20T10:00:00Z" },
+      { ...m("2", "tay913", "Tay"), joined_at: "2023-02-01T10:00:00Z" },
+      { ...m("3", "ivyy", "Ivy"), joined_at: "2026-11-02T10:00:00Z" },
+    ];
+    const rows = [row(2, "Alina", { discord: "@alina.y" }), row(3, "Tay", { discord: "@tay913" }), row(4, "Ivy", { discord: "@ivyy", lastDancer: "Jun 2026" })];
+    const out = runClock({ onClock: people.map((member) => ({ member, name: member.nick! })), rows, links: linkRows(rows, people), credits: [], holding: new Map(), month: "2026-12" });
+    const by = Object.fromEntries(out.lines.map((l) => [l.userId, l]));
+    expect(by["1"]).toMatchObject({ months: 0, stage: "active", joined: "2026-12", why: "new to the dance server" });
+    expect(by["2"]!.months).toBeNull();
+    // Rejoined after an older date: counts from rejoining.
+    expect(by["3"]).toMatchObject({ months: 1, joined: "2026-11" });
+    // Nothing about joining is written to the sheet.
+    expect(out.writes).toEqual([]);
+    const text = majorsListText({ at: "2026-12-22T13:40:00Z", month: "2026-12", lines: out.lines, notLinked: [], unreadable: [], oddDates: [], wrote: 0, skipped: 0 });
+    expect(text).toContain("joined Dec 2026");
+    expect(text).toContain("**No date anywhere** (1)");
+  });
+
   it("Paused: off the clock, then restarts from the month they come back; the sheet's dates are untouched", () => {
     const opts = (rows: DirectoryRow[], month: string, pauses?: Record<string, { last: string; back?: string }>) =>
       runClock({ onClock: members.map((member) => ({ member, name: member.nick! })), rows, links: linkRows(rows, members), credits: [], holding: new Map(), month, pauses });

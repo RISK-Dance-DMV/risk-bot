@@ -39,6 +39,8 @@ export interface PastLoaded {
 export interface MemberLike {
   user?: { id: string; username?: string; global_name?: string | null; bot?: boolean };
   nick?: string | null;
+  /** When they joined the server (Discord sends it with every member). */
+  joined_at?: string;
 }
 
 /**

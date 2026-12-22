@@ -212,6 +212,8 @@ export interface ClockLine {
   holding?: string;
   /** Came back from a pause this month: the clock counts from here. */
   back?: Month;
+  /** Joined the dance server recently, with nothing later: the clock counts from joining. */
+  joined?: Month;
 }
 
 export interface Snapshot {
@@ -311,7 +313,14 @@ export function runClock(input: ClockInput): {
     const activity = laterMonth(lastDancer, lastMM);
     // The month they came back from a pause counts like activity, but only in the bot: the sheet's dates stay real activity.
     const fromPause = !!back && (!activity || back > activity);
-    const last = fromPause ? back : activity;
+    // Joining the server counts like activity, only if it was within the last 6 months: a new member
+    // (or someone readmitted) starts fresh, but a long-time member with a blank date isn't made overdue
+    // by an old join date. They stay under "No date anywhere" for a director to fill in.
+    const joinMonth = member.joined_at ? monthOf(member.joined_at) : null;
+    const recentJoin = joinMonth && monthsBetween(joinMonth, input.month) < INACTIVE_AT ? joinMonth : null;
+    const before = fromPause ? back : activity;
+    const fromJoin = !!recentJoin && (!before || recentJoin > before);
+    const last = fromJoin ? recentJoin : before;
     const months = last ? monthsBetween(last, input.month) : null;
     lines.push({
       userId,
@@ -323,8 +332,10 @@ export function runClock(input: ClockInput): {
       stage: months === null ? null : stageFor(months),
       ...(holding
         ? { holding, why: `holding the ${holding} role` }
-        : fromPause
-          ? { back: back!, why: "back from a pause" }
+        : fromJoin
+          ? { joined: recentJoin!, why: "new to the dance server" }
+          : fromPause
+            ? { back: back!, why: "back from a pause" }
           : mine.dancer || mine.mm
             ? { why: laterCredit(mine.dancer, mine.mm)!.why }
             : {}),
@@ -367,7 +378,7 @@ export function majorsListText(snap: Snapshot): string {
   }
   const none = groups.get("none");
   if (none?.length) {
-    out.push("", `**No date anywhere** (${none.length}): no Last Active date in the Directory and no credit the bot can see.`);
+    out.push("", `**No date anywhere** (${none.length}): no Last Active date in the Directory, no credit the bot can see, and they joined over ${INACTIVE_AT} months ago. Fill in their Last Active date in the Directory.`);
     out.push(none.map(who).join(", "));
   }
   if (snap.notLinked.length) {
@@ -390,6 +401,7 @@ function lastText(l: ClockLine): string {
     l.lastDancer ? `dancer ${sheetMonth(l.lastDancer)}` : null,
     l.lastMM ? `M&M ${sheetMonth(l.lastMM)}` : null,
     l.back ? `back ${sheetMonth(l.back)}` : null,
+    l.joined ? `joined ${sheetMonth(l.joined)}` : null,
   ].filter(Boolean);
   return parts.join(", ");
 }
