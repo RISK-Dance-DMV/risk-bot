@@ -1,0 +1,140 @@
+/**
+ * `/majors` (directors) and `/status` (anyone): the activity clock, part 9a.
+ *
+ *   /majors list    directors: everyone on the clock, from the last morning's run
+ *   /majors link    directors: which Member Directory row is someone's
+ *   /majors setup   directors: the switch, the Directory link, the Diamond role, run now
+ *   /status         anyone: their own line
+ */
+import { readDirectory } from "../appsScript";
+import { subcommandOf } from "../commands/options";
+import { getDirectorIds, isDirector } from "../config/directors";
+import { isEnabled } from "../config/flags";
+import { ephemeral, json } from "../discord/respond";
+import { editOriginalResponse, followUp } from "../discord/rest";
+import { splitContent } from "../discord/split";
+import { InteractionResponseType, MessageFlags, type Interaction } from "../discord/types";
+import type { Env } from "../env";
+import { majorsListText, statusText } from "./clock";
+import { CLOCK_ROLES, DIRECTORY_URL_KEY, clockRoles, getDirectoryUrl, getSnapshot, linkMember, rowChoices, runClockMorning } from "./clockFlow";
+
+const OFF = "The activity clock is switched off. A director can turn it on with `/majors setup switched_on:true`.";
+
+function deferred(): Response {
+  return json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE, data: { flags: MessageFlags.EPHEMERAL } });
+}
+
+const errText = (err: unknown) => `That didn't go through: ${err instanceof Error ? err.message : String(err)}`;
+
+/** Sends a long reply as the deferred answer plus ephemeral follow-ups. */
+async function answer(env: Env, interaction: Interaction, text: string): Promise<void> {
+  const [first, ...rest] = splitContent(text);
+  await editOriginalResponse(env, interaction.application_id, interaction.token, { content: first ?? "", allowed_mentions: { parse: [] } });
+  for (const part of rest) await followUp(env, interaction.application_id, interaction.token, { content: part, flags: MessageFlags.EPHEMERAL, allowed_mentions: { parse: [] } });
+}
+
+export async function handleStatusCommand(env: Env, interaction: Interaction): Promise<Response> {
+  const userId = (interaction.member?.user ?? interaction.user)?.id;
+  if (!userId) return json(ephemeral("Couldn't tell who ran that."));
+  if (!(await isEnabled(env, "activity_clock"))) return json(ephemeral("The activity clock isn't switched on yet."));
+  const snap = await getSnapshot(env);
+  const reply = ephemeral(statusText(snap?.lines.find((l) => l.userId === userId), snap?.at));
+  return json({ ...reply, data: { ...reply.data, allowed_mentions: { parse: [] } } });
+}
+
+export async function handleMajorsAutocomplete(env: Env, interaction: Interaction): Promise<Response> {
+  if (!isDirector(await getDirectorIds(env), (interaction.member?.user ?? interaction.user)?.id)) {
+    return json({ type: InteractionResponseType.APPLICATION_COMMAND_AUTOCOMPLETE_RESULT, data: { choices: [] } });
+  }
+  const sub = interaction.data?.options?.[0] as { options?: { name: string; value?: unknown; focused?: boolean }[] } | undefined;
+  const focused = sub?.options?.find((o) => o.focused);
+  const choices = focused?.name === "row" ? await rowChoices(env, String(focused.value ?? "")) : [];
+  return json({ type: InteractionResponseType.APPLICATION_COMMAND_AUTOCOMPLETE_RESULT, data: { choices } });
+}
+
+export async function handleMajorsCommand(env: Env, interaction: Interaction, ctx: ExecutionContext): Promise<Response> {
+  const userId = (interaction.member?.user ?? interaction.user)?.id;
+  if (!isDirector(await getDirectorIds(env), userId)) return json(ephemeral("`/majors` is for directors."));
+  const sub = subcommandOf(interaction);
+
+  if (sub?.name === "list") {
+    if (!(await isEnabled(env, "activity_clock"))) return json(ephemeral(OFF));
+    const snap = await getSnapshot(env);
+    if (!snap) return json(ephemeral("The clock hasn't been worked out yet. Run `/majors setup run_now:true`, or wait for the morning."));
+    ctx.waitUntil(answer(env, interaction, majorsListText(snap)).catch((err) => console.error("majors list failed", err)));
+    return deferred();
+  }
+
+  if (sub?.name === "link") {
+    if (!(await isEnabled(env, "activity_clock"))) return json(ephemeral(OFF));
+    const member = sub.options.get("member");
+    const row = sub.options.get("row");
+    if (!member || !row) return json(ephemeral("Pick the member and their row."));
+    ctx.waitUntil(
+      (async () => {
+        try {
+          const out = await linkMember(env, member, row);
+          await answer(env, interaction, out.ok ? out.message : out.reason);
+        } catch (err) {
+          await answer(env, interaction, errText(err)).catch(() => {});
+        }
+      })(),
+    );
+    return deferred();
+  }
+
+  if (sub?.name === "setup") {
+    const o = sub.options;
+    const link = o.get("directory_link");
+    if (link && !/^https:\/\/docs\.google\.com\/spreadsheets\//.test(link)) return json(ephemeral("The Member Directory link should be a Google Sheets link (https://docs.google.com/spreadsheets/…)."));
+    ctx.waitUntil(
+      (async () => {
+        const lines: string[] = ["**Activity clock setup** (part 9a: watch only. Nobody is messaged, given a role or removed.)"];
+        try {
+          if (link) await env.KV.put(DIRECTORY_URL_KEY, link);
+          const diamond = o.get("diamond_role");
+          if (diamond) {
+            // The same setting Diamonds uses for its own role, so it's only set here when it's empty.
+            const current = await env.KV.get("config:role.diamonds");
+            if (!current?.trim()) await env.KV.put("config:role.diamonds", diamond);
+            else if (current.trim() !== diamond) lines.push(`⚠️ The Diamond role is already set to <@&${current.trim()}>, which Diamonds auditions use too, so it wasn't changed here. Ask whoever set up Diamonds if that's wrong.`);
+          }
+          if (o.has("switched_on")) await env.KV.put("config:features.activity_clock", o.get("switched_on") === "true" ? "true" : "false");
+          const on = o.has("switched_on") ? o.get("switched_on") === "true" : await isEnabled(env, "activity_clock");
+          lines.push(on ? "✅ Switched on: it runs each morning." : "⚠️ Switched off. Turn it on with `switched_on:true`.");
+          const roles = await clockRoles(env);
+          for (const r of CLOCK_ROLES) {
+            const id = roles.on[r];
+            lines.push(id ? `✅ ${r[0]!.toUpperCase()}${r.slice(1)} role: <@&${id}>.` : `⚠️ The ${r} role isn't set${r === "diamonds" ? ": use `diamond_role:`" : ` (\`config:role.${r}\`)`}, so nobody is on the clock through it.`);
+          }
+          lines.push(roles.coach ? `✅ Coaches (<@&${roles.coach}>) and directors are left off the clock.` : "⚠️ The Coach role isn't set (`config:role.coach`), so coaches would be on the clock.");
+          const url = await getDirectoryUrl(env);
+          if (!url) lines.push("⚠️ No Member Directory link yet: use `directory_link:`.");
+          else {
+            try {
+              const dir = await readDirectory(env, url);
+              const linked = dir.rows.filter((r) => r.discord.trim()).length;
+              lines.push(`✅ Member Directory: read ${dir.rows.length} rows from the "${dir.tab}" tab; ${linked} have a Discord cell filled in.`);
+            } catch (err) {
+              lines.push(`⚠️ Couldn't read the Member Directory: ${err instanceof Error ? err.message : String(err)}. Paste the latest Code.gs into Apps Script and redeploy.`);
+            }
+          }
+          if (o.get("run_now") === "true") {
+            const r = await runClockMorning(env);
+            lines.push(
+              r.skipped
+                ? `⚠️ Didn't run: ${r.skipped}.`
+                : `✅ Ran now: ${r.onClock} people on the clock, ${r.wrote} cells filled in the Directory${r.skippedWrites ? ` (${r.skippedWrites} skipped because someone had just changed them)` : ""}, ${r.notLinked} not linked. See \`/majors list\`.`,
+            );
+          }
+        } catch (err) {
+          lines.push(errText(err));
+        }
+        await answer(env, interaction, lines.join("\n")).catch((err) => console.error("majors setup failed", err));
+      })(),
+    );
+    return deferred();
+  }
+
+  return json(ephemeral("Unknown subcommand."));
+}

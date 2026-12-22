@@ -1,0 +1,257 @@
+/**
+ * The activity clock, part 9a (watch only): the rules, and a morning run end
+ * to end against a pretend Member Directory and dance server.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  linkRows,
+  majorsListText,
+  memberForCell,
+  monthsBetween,
+  parseSheetMonth,
+  runClock,
+  sheetMonth,
+  stageFor,
+  statusText,
+  type DirectoryRow,
+} from "../src/activity/clock";
+
+const sheet = vi.hoisted(() => ({
+  rows: [] as { row: number; name: string; subunit: string; status: string; lastDancer: string; lastMM: string; discord: string }[],
+  writes: [] as { row: number; column: string; value: string }[],
+}));
+const rest = vi.hoisted(() => ({
+  members: [] as { user: { id: string; username: string }; nick?: string; roles: string[] }[],
+}));
+
+vi.mock("../src/appsScript", () => ({
+  readDirectory: vi.fn(async () => ({ tab: "Form Responses 1", rows: sheet.rows.map((r) => ({ ...r })) })),
+  writeDirectory: vi.fn(async (_e: unknown, _u: string, writes: { row: number; column: string; value: string; expect: string; name: string }[]) => {
+    let wrote = 0;
+    let skipped = 0;
+    for (const w of writes) {
+      const r = sheet.rows.find((x) => x.row === w.row)!;
+      const key = w.column === "Discord" ? "discord" : w.column === "Last Active as Dancer" ? "lastDancer" : "lastMM";
+      if (r[key] !== w.expect || r.name !== w.name) {
+        skipped++;
+        continue;
+      }
+      r[key] = w.value;
+      sheet.writes.push(w);
+      wrote++;
+    }
+    return { wrote, skipped };
+  }),
+}));
+vi.mock("../src/discord/rest", () => ({
+  listGuildMembers: vi.fn(async () => rest.members),
+  editOriginalResponse: vi.fn(async () => {}),
+  followUp: vi.fn(async () => {}),
+}));
+
+import { linkMember, runClockMorning, getSnapshot } from "../src/activity/clockFlow";
+
+const row = (n: number, name: string, extra: Partial<DirectoryRow> = {}): DirectoryRow => ({
+  row: n,
+  name,
+  subunit: "Heart",
+  status: "Active",
+  lastDancer: "",
+  lastMM: "",
+  discord: "",
+  ...extra,
+});
+const m = (id: string, username: string, nick?: string, roles: string[] = ["111"]) => ({ user: { id, username }, ...(nick ? { nick } : {}), roles });
+
+describe("months", () => {
+  it("reads the Directory's months and writes them back the same way", () => {
+    expect(parseSheetMonth("Nov 2026")).toBe("2026-11");
+    expect(parseSheetMonth("November 2026")).toBe("2026-11");
+    expect(parseSheetMonth("11/1/2026")).toBe("2026-11");
+    expect(parseSheetMonth("2026-11-05")).toBe("2026-11");
+    expect(parseSheetMonth("??")).toBeNull();
+    expect(parseSheetMonth("")).toBeNull();
+    expect(sheetMonth("2026-11")).toBe("Nov 2026");
+    expect(monthsBetween("2026-11", "2026-12")).toBe(1);
+    expect(monthsBetween("2025-12", "2026-12")).toBe(12);
+    expect(monthsBetween("2027-01", "2026-12")).toBe(0);
+  });
+
+  it("the steps of One process", () => {
+    expect([4, 5, 6, 7, 8, 9, 12].map(stageFor)).toEqual(["active", "warning", "inactive", "inactive", "last-warning", "removal", "removal"]);
+  });
+});
+
+describe("linking Directory rows to members", () => {
+  const members = [m("1", "alina.y", "Alina"), m("2", "tay913", "Tay"), m("3", "ivyy", "Ivy"), m("4", "ivy.two", "Ivy Two")];
+
+  it("believes a filled cell (ID, @username or name) and guesses blank ones only on an exact, unique match", () => {
+    const rows = [row(2, "Alina"), row(3, "Tay", { discord: "@TAY913" }), row(4, "Ivy"), row(5, "Gabby"), row(6, "Someone", { discord: "@nobody" })];
+    const links = linkRows(rows, members);
+    expect(links.byUser.get("2")?.row).toBe(3);
+    expect(links.byUser.get("1")?.row).toBe(2);
+    // "Ivy" is exactly one member's nickname ("Ivy Two" isn't "Ivy").
+    expect(links.byUser.get("3")?.row).toBe(4);
+    expect(links.filled).toEqual([
+      { row: 2, column: "Discord", value: "@alina.y", expect: "", name: "Alina" },
+      { row: 4, column: "Discord", value: "@ivyy", expect: "", name: "Ivy" },
+    ]);
+    expect(links.unreadable.map((r) => r.row)).toEqual([6]);
+  });
+
+  it("never guesses a member already named on another row, or two rows with the same name", () => {
+    const links = linkRows([row(2, "Alina"), row(3, "Alina 2", { discord: "@alina.y" }), row(4, "Tay"), row(5, "Tay")], members);
+    expect(links.filled).toEqual([]);
+    expect(links.byUser.get("1")?.row).toBe(3);
+    expect(links.byUser.has("2")).toBe(false);
+  });
+
+  it("a starts-with guess, a part in brackets, or a nickname in the cell isn't enough; a member on two rows is flagged", () => {
+    expect(linkRows([row(2, "Al")], members).filled).toEqual([]);
+    expect(linkRows([row(2, "Gabriel (Tay)")], members).filled).toEqual([]);
+    expect(memberForCell("Tay", members)).toBeNull();
+    expect(linkRows([row(2, "A", { discord: "@tay913" }), row(3, "B", { discord: "@tay913" })], members).unreadable.map((r) => r.row)).toEqual([3]);
+    expect(memberForCell("@Ivy.Two", members)).toBe("4");
+    expect(memberForCell("<@999999999999999999>", members)).toBeNull();
+  });
+});
+
+describe("the clock", () => {
+  const members = [m("1", "alina.y", "Alina"), m("2", "tay913", "Tay"), m("3", "ivyy", "Ivy")];
+  const base = (rows: DirectoryRow[], credits: Parameters<typeof runClock>[0]["credits"] = [], holding = new Map<string, string>()) =>
+    runClock({ onClock: members.map((member) => ({ member, name: member.nick! })), rows, links: linkRows(rows, members), credits, holding, month: "2026-12" });
+
+  it("months from the later of the sheet and the bot's credits; dates only move forward", () => {
+    const rows = [row(2, "Alina", { lastDancer: "Nov 2026" }), row(3, "Tay", { lastDancer: "Sep 2026" }), row(4, "Ivy", { lastDancer: "Jun 2026" })];
+    const out = base(rows, [
+      { userId: "1", month: "2026-06", kind: "dancer", why: "Mirotic" },
+      { userId: "2", month: "2026-10", kind: "dancer", why: "Cliche" },
+    ]);
+    const by = Object.fromEntries(out.lines.map((l) => [l.userId, l]));
+    expect(by["1"]!.months).toBe(1);
+    expect(by["2"]!.months).toBe(2);
+    expect(by["3"]!.months).toBe(6);
+    expect(by["3"]!.stage).toBe("inactive");
+    // Alina's Jun credit is older than the sheet's Nov: not written back.
+    expect(out.writes).toEqual([{ row: 3, column: "Last Active as Dancer", value: "Oct 2026", expect: "Sep 2026", name: "Tay" }]);
+    // Furthest along first.
+    expect(out.lines.map((l) => l.userId)).toEqual(["3", "2", "1"]);
+  });
+
+  it("holding a dance role stands the clock still; Floating rows are left out; '??' is never overwritten", () => {
+    const rows = [row(2, "Alina", { lastDancer: "Jan 2026" }), row(3, "Tay", { status: "Floating" }), row(4, "Ivy", { lastMM: "??" })];
+    const out = base(rows, [{ userId: "3", month: "2026-11", kind: "mm", why: "a director" }], new Map([["1", "Genie"]]));
+    expect(out.lines.find((l) => l.userId === "1")).toMatchObject({ months: 0, holding: "Genie" });
+    expect(out.lines.find((l) => l.userId === "2")).toBeUndefined();
+    expect(out.oddDates).toEqual([{ row: 4, name: "Ivy", column: "Last Active as M&M", value: "??" }]);
+    expect(out.writes).toEqual([{ row: 2, column: "Last Active as Dancer", value: "Dec 2026", expect: "Jan 2026", name: "Alina" }]);
+  });
+
+  it("someone with no row is listed as not linked", () => {
+    const out = base([row(2, "Alina")]);
+    expect(out.notLinked.map((n) => n.userId).sort()).toEqual(["2", "3"]);
+  });
+
+  it("/status and /majors list read plainly", () => {
+    const out = base([row(2, "Alina", { lastDancer: "Jun 2026" }), row(3, "Tay", { lastDancer: "Oct 2026" })]);
+    const tay = out.lines.find((l) => l.userId === "2");
+    expect(statusText(tay, "2026-12-22T13:40:00Z")).toContain("2 months ago");
+    expect(statusText(tay, undefined)).toContain("4 months");
+    expect(statusText(undefined, undefined)).toContain("not on the activity clock");
+    const text = majorsListText({ at: "2026-12-22T13:40:00Z", month: "2026-12", lines: out.lines, notLinked: out.notLinked, unreadable: [], oddDates: [], wrote: 0, skipped: 0 });
+    expect(text).toContain("watch only");
+    expect(text).toContain("**Inactive (6+ months)** (1)");
+    expect(text).toContain("**Not linked** (1)");
+  });
+});
+
+describe("the morning run", () => {
+  function makeEnv() {
+    const store = new Map<string, string>([
+      ["config:features.activity_clock", "true"],
+      ["config:director_ids", "9"],
+      ["config:role.hearts", "111"],
+      ["config:role.coach", "222"],
+      ["config:activity.directory_url", "https://docs.google.com/spreadsheets/d/x/edit"],
+    ]);
+    return {
+      store,
+      KV: {
+        get: async (k: string, t?: unknown) => {
+          const raw = store.get(k);
+          if (raw === undefined) return null;
+          return t === "json" ? JSON.parse(raw) : raw;
+        },
+        put: async (k: string, v: string) => void store.set(k, v),
+        delete: async (k: string) => void store.delete(k),
+        list: async ({ prefix }: { prefix: string }) => ({ keys: [...store.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true }),
+      },
+      GUILD_DANCE_ID: "g",
+    } as unknown as Parameters<typeof runClockMorning>[0] & { store: Map<string, string> };
+  }
+
+  beforeEach(() => {
+    sheet.rows = [row(2, "Alina", { lastDancer: "Nov 2026" }), row(3, "Tay", { lastDancer: "Sep 2026" }), row(4, "Coachy"), row(5, "Gabby", { lastDancer: "Dec 2025" })];
+    sheet.writes = [];
+    rest.members = [m("1", "alina.y", "Alina"), m("2", "tay913", "Tay"), m("4", "coachy", "Coachy", ["111", "222"]), m("9", "dir", "Dir"), m("7", "newbie", "Newbie", [])];
+  });
+
+  it("is off by default", async () => {
+    const env = makeEnv();
+    env.store.delete("config:features.activity_clock");
+    expect(await runClockMorning(env)).toEqual({ skipped: "switched off" });
+    expect(sheet.writes).toEqual([]);
+  });
+
+  it("fills Discord cells, counts past dances, Club cycles and finished dances, and never touches test dances", async () => {
+    const env = makeEnv();
+    env.store.set("dance-past", JSON.stringify({ loadedAt: "", dances: [{ dance: "Cliche", month: "2026-10", userIds: ["2"] }] }));
+    env.store.set("cycle:rec:c1", JSON.stringify({ cycleId: "c1", name: "SEP–OCT 2026", startsOn: "2026-09-01", endsOn: "2026-10-31", status: "closed" }));
+    env.store.set("cycle:closeout:c1", JSON.stringify({ cycleId: "c1", completed: ["1"], excused: [], postedAt: "", channelId: "", messageId: "", closedAt: "x" }));
+    env.store.set("dance:t1", JSON.stringify({ id: "t1", name: "test-Danger", test: true, stage: "signups" }));
+    env.store.set("dance-cast:t1", JSON.stringify({ danceId: "t1", final: ["2"], locked: { by: "9", at: "" } }));
+    env.store.set("dance:d1", JSON.stringify({ id: "d1", name: "Genie", test: false, stage: "signups" }));
+    env.store.set("dance-cast:d1", JSON.stringify({ danceId: "d1", final: ["1"], locked: { by: "9", at: "" }, finished: { by: "9", at: "2026-12-10T00:00:00Z" } }));
+    const out = await runClockMorning(env, new Date("2026-12-22T13:40:00Z"));
+    expect(out).toMatchObject({ onClock: 2, notLinked: 0 });
+    expect(sheet.rows.find((r) => r.row === 2)).toMatchObject({ discord: "@alina.y", lastDancer: "Dec 2026" });
+    expect(sheet.rows.find((r) => r.row === 3)).toMatchObject({ discord: "@tay913", lastDancer: "Oct 2026" });
+    // The coach's row gets a Discord cell (that's just who they are), but they're off the clock.
+    const snap = (await getSnapshot(env))!;
+    expect(snap.lines.map((l) => l.userId).sort()).toEqual(["1", "2"]);
+    // Newbie has no clock role: not on the clock, so not "not linked" either.
+    expect(snap.notLinked).toEqual([]);
+    // The test dance gave Tay nothing: Oct is from Cliche.
+    expect(snap.lines.find((l) => l.userId === "2")!.why).toBe("Cliche");
+  });
+
+  it("a finished dance counts in the crew's month, not UTC's", async () => {
+    const env = makeEnv();
+    env.store.set("dance:d1", JSON.stringify({ id: "d1", name: "Genie", test: false, stage: "signups" }));
+    // 9 PM on Nov 30 in New York is Dec 1 in UTC.
+    env.store.set("dance-cast:d1", JSON.stringify({ danceId: "d1", final: ["2"], locked: { by: "9", at: "" }, finished: { by: "9", at: "2026-12-01T02:00:00Z" } }));
+    await runClockMorning(env, new Date("2026-12-22T13:40:00Z"));
+    expect(sheet.rows.find((r) => r.row === 3)!.lastDancer).toBe("Nov 2026");
+  });
+
+  it("a person's edit made between the read and the write wins", async () => {
+    const env = makeEnv();
+    const { writeDirectory } = await import("../src/appsScript");
+    vi.mocked(writeDirectory).mockImplementationOnce(async () => ({ wrote: 0, skipped: 2 }));
+    expect(await runClockMorning(env, new Date("2026-12-22T13:40:00Z"))).toMatchObject({ wrote: 0, skippedWrites: 2 });
+  });
+
+  it("/majors link writes the @username, and refuses a row that names someone else or a member already on a row", async () => {
+    const env = makeEnv();
+    rest.members.push(m("8", "gab", "G"));
+    expect(await linkMember(env, "8", "Gabby")).toMatchObject({ ok: true });
+    expect(sheet.rows.find((r) => r.row === 5)!.discord).toBe("@gab");
+    expect(await linkMember(env, "8", "Gabby")).toMatchObject({ ok: true, message: expect.stringContaining("already") });
+    expect(await linkMember(env, "7", "Gabby")).toMatchObject({ ok: false, reason: expect.stringContaining("already says") });
+    expect(await linkMember(env, "8", "Tay")).toMatchObject({ ok: false, reason: expect.stringContaining("already on row 5") });
+    expect(await linkMember(env, "7", "Nobody")).toMatchObject({ ok: false });
+    // "row 3: Tay" from autocomplete, but the sheet was sorted since: row 3 is someone else now.
+    sheet.rows.find((r) => r.row === 3)!.name = "Zed";
+    expect(await linkMember(env, "7", "row 3: Tay")).toMatchObject({ ok: false, reason: expect.stringContaining("sorted") });
+  });
+});

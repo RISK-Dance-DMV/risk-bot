@@ -282,3 +282,22 @@ export function createWhen2danceTab(
 ): Promise<{ tab: string | null; gid: number; made: boolean; names: string[] }> {
   return call(env, "createWhen2danceTab", params);
 }
+
+/** The Member Directory's columns the activity clock uses (step 9), and nothing else from the sheet. */
+export interface DirectoryData {
+  tab: string;
+  rows: { row: number; name: string; subunit: string; status: string; lastDancer: string; lastMM: string; discord: string }[];
+}
+
+export function readDirectory(env: Env, spreadsheet: string): Promise<DirectoryData> {
+  return call<DirectoryData>(env, "readDirectory", { spreadsheet });
+}
+
+/** Writes Discord / Last Active cells; each is skipped if the cell changed since it was read. */
+export function writeDirectory(
+  env: Env,
+  spreadsheet: string,
+  writes: { row: number; column: string; value: string; expect: string; name: string }[],
+): Promise<{ wrote: number; skipped: number }> {
+  return call<{ wrote: number; skipped: number }>(env, "writeDirectory", { spreadsheet, writes });
+}
