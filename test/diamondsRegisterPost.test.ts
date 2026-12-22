@@ -12,7 +12,10 @@ const discord = vi.hoisted(() => {
     pinned: [] as string[],
     originals: [] as { content?: string; components?: unknown[] }[],
     dms: [] as string[],
-    sendDirectMessage: async (_e: unknown, to: string) => void discord.dms.push(to) ?? true,
+    sendDirectMessage: async (_e: unknown, to: string) => {
+      discord.dms.push(to);
+      return true;
+    },
     postToChannelByName: async () => ({ id: `msg${++n}`, channelId: "chan" }),
     postMessage: async (_e: unknown, channel: string, payload: { content?: string; components?: unknown[] }) => {
       discord.posts.push({ channel, ...payload });
