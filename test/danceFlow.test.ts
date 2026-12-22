@@ -2266,7 +2266,6 @@ describe("Diamonds sets", () => {
     { name: "starts", type: 3, value: "2099-01-10" },
     { name: "ends", type: 3, value: "2099-03-14" },
     { name: "deposit", type: 4, value: 30 },
-    { name: "diamonds", type: 5, value: true },
     { name: "signup_post", type: 3, value: `https://discord.com/channels/${GUILD}/${POST}` },
   ];
   const buttonIds = (payload: { components?: unknown[]; content?: string } | undefined) => [...JSON.stringify(payload?.components ?? []).matchAll(/"custom_id":"([^"]+)"/g)].map((m) => m[1]!);
@@ -2292,7 +2291,7 @@ describe("Diamonds sets", () => {
     rest.channels.set(POST, { id: POST, name: "Comp season", type: 11, guild_id: "g", thread_metadata: { archived: true } });
     const { ctx, settle } = makeCtx();
     const all = opts.anyone ? [...options, { name: "open_to", type: 3, value: "anyone" }] : options;
-    const preview = await body(await handleDanceCommand(env, command("new", all, member(DIRECTOR)), ctx));
+    const preview = await body(await handleDanceCommand(env, command("diamonds", all, member(DIRECTOR)), ctx));
     expect(preview.data?.content).toContain("Diamonds set");
     const id = JSON.stringify(preview.data?.components).match(/dance\|post\|([a-z0-9-]+)/)![1]!;
     await routeDanceInteraction(env, press(danceCustomId("post", id), member(DIRECTOR)), ctx);
@@ -2305,15 +2304,49 @@ describe("Diamonds sets", () => {
     env.store.set("config:role.diamonds", DIAMOND_ROLE);
     await setUp(env);
     const { ctx } = makeCtx();
-    expect((await body(await handleDanceCommand(env, command("new", SET, member(DIRECTOR)), ctx))).data?.content).toContain("switched off");
+    expect((await body(await handleDanceCommand(env, command("diamonds", SET, member(DIRECTOR)), ctx))).data?.content).toContain("switched off");
     env.store.set("config:features.dance_diamonds", "true");
-    expect((await body(await handleDanceCommand(env, command("new", SET), ctx))).data?.content).toContain("Only directors");
-    // signup_post without diamonds is a mistake, said so.
-    const majors = [...NEW, { name: "signup_post", type: 3, value: `https://discord.com/channels/${GUILD}/${POST}` }];
-    expect((await body(await handleDanceCommand(env, command("new", majors), ctx))).data?.content).toContain("only for Diamonds sets");
-    // A Majors dance still needs paying_dancers.
-    const noPayers = NEW.filter((o) => o.name !== "paying_dancers");
-    expect((await body(await handleDanceCommand(env, command("new", noPayers), ctx))).data?.content).toContain("paying_dancers");
+    expect((await body(await handleDanceCommand(env, command("diamonds", SET), ctx))).data?.content).toContain("Only directors");
+  });
+
+  it("over 25 sign-ups: a second Final dancers list, and someone on it can be unticked", async () => {
+    const { env, id, ctx, settle } = await started(SET, { anyone: true });
+    const people = Array.from({ length: 30 }, (_, i) => String(400 + i));
+    for (const p of people) await routeDanceInteraction(env, press(danceCustomId("signup", id), member(p)), ctx);
+    await settle();
+    const panel = await panelOf(env, id);
+    const second = danceCustomId("final", id, "p2");
+    expect(buttonIds(panel)).toContain(danceCustomId("final", id));
+    expect(buttonIds(panel)).toContain(second);
+    const page2 = people.slice(25);
+    await routeDanceInteraction(env, pick(second, member(DIRECTOR), page2, page2.filter((p) => p !== "427")), ctx);
+    await settle();
+    const cast = (await getCast(env, id))!;
+    expect(cast.final).toHaveLength(29);
+    expect(cast.final).not.toContain("427");
+  });
+
+  it("two songs added one after the other both stay, and Finish deletes both roles", async () => {
+    const { env, id, ctx, settle } = await started();
+    await routeDanceInteraction(env, press(danceCustomId("signup", id), diamond("200")), ctx);
+    await settle();
+    await routeDanceInteraction(env, press(danceCustomId("lock", id), member(DIRECTOR)), ctx);
+    await settle();
+    for (const name of ["Bad", "Chaser"]) {
+      const form = { ...press(danceCustomId("songnew", id), member(DIRECTOR)), type: 5 } as Interaction;
+      (form.data as { components?: unknown }).components = [{ type: 1, components: [{ type: 4, custom_id: "song", value: name }] }];
+      await routeDanceInteraction(env, form, ctx);
+    }
+    await settle();
+    expect([...env.store.keys()].filter((k) => k.startsWith(`dance-song:${id}:`))).toHaveLength(2);
+    expect((await panelOf(env, id)).content).toContain("Chaser");
+    await routeDanceInteraction(env, press(danceCustomId("fcheck", id), member(DIRECTOR)), ctx);
+    await settle();
+    await routeDanceInteraction(env, press(danceCustomId("confirm", id), member(DIRECTOR)), ctx);
+    await settle();
+    await routeDanceInteraction(env, press(danceCustomId("finishyes", id), member(DIRECTOR)), ctx);
+    await settle();
+    expect(rest.deletedRoles.sort()).toEqual(["role-1", "role-2", "role-3"]);
   });
 
   it("refuses a locked post, a post the bot can't see, and Diamonds-only with no Diamond role set", async () => {
@@ -2321,7 +2354,7 @@ describe("Diamonds sets", () => {
     env.store.set("config:features.dance_diamonds", "true");
     await setUp(env);
     const { ctx } = makeCtx();
-    const say = async (opts = SET) => (await body(await handleDanceCommand(env, command("new", opts, member(DIRECTOR)), ctx))).data?.content ?? "";
+    const say = async (opts = SET) => (await body(await handleDanceCommand(env, command("diamonds", opts, member(DIRECTOR)), ctx))).data?.content ?? "";
     expect(await say()).toContain("Diamond role isn't set");
     env.store.set("config:role.diamonds", DIAMOND_ROLE);
     expect(await say()).toContain("Couldn't open that post");
@@ -2355,7 +2388,7 @@ describe("Diamonds sets", () => {
     env.store.set("config:role.diamonds", DIAMOND_ROLE);
     await setUp(env, false);
     const { ctx, settle } = makeCtx();
-    const preview = await body(await handleDanceCommand(env, command("new", SET.filter((o) => o.name !== "signup_post"), member(DIRECTOR)), ctx));
+    const preview = await body(await handleDanceCommand(env, command("diamonds", SET.filter((o) => o.name !== "signup_post"), member(DIRECTOR)), ctx));
     expect(preview.data?.content).toContain("a new post in #perf-opportunities");
     const id = JSON.stringify(preview.data?.components).match(/dance\|post\|([a-z0-9-]+)/)![1]!;
     await routeDanceInteraction(env, press(danceCustomId("post", id), member(DIRECTOR)), ctx);
@@ -2517,7 +2550,7 @@ describe("Diamonds sets", () => {
       if (cast?.locked && cast.roleId) {
         expect([...(rest.holders.get(cast.roleId) ?? [])].sort()).toEqual([...cast.final].sort());
       }
-      const songs = JSON.parse(env.store.get(`dance-songs:${id}`) ?? "[]") as { roleId: string; members: string[] }[];
+      const songs = [...env.store].filter(([k]) => k.startsWith(`dance-song:${id}:`)).map(([, v]) => JSON.parse(v) as { roleId: string; members: string[] });
       for (const song of songs) {
         expect([...(rest.holders.get(song.roleId) ?? [])].sort()).toEqual([...song.members].sort());
         for (const m of song.members) expect(cast?.final).toContain(m);

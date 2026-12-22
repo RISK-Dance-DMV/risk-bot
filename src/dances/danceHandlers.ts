@@ -2,7 +2,7 @@
  * `/dance` and the dance buttons (build step 1). Who may do what:
  *
  *   /dance new       directors, Dance Leaders and Trial Leaders, in #dance-leader-bot
- *                    (diamonds:true, a Diamonds set: directors only)
+ *   /dance diamonds  directors only, in #dance-leader-bot: a Diamonds set
  *   /dance setup     directors, anywhere, even while the tools are switched off
  *   Post / Discard   the leader who ran /dance new, or a director
  *   Sign up …        anyone (a Diamonds-only set: the Diamond role, or a director)
@@ -77,7 +77,7 @@ import { guessTab } from "./when2dance";
 import { getDiamondsRoleId } from "../diamonds/config";
 import { parseChannelLink, songChooserPayload, songModal, songPickerPayload, SONG_INPUT_ID, type SetAction, type SetSetup } from "./diamondSet";
 import { addSong, openFinalCheck, removeSong, saveSongDancers, setCast } from "./diamondSetFlow";
-import { findPerfForum, getSignup, getSongs } from "./danceFlow";
+import { findPerfForum, getCast, getSignup, getSongs } from "./danceFlow";
 
 const OFF = "The dance tools are switched off.";
 
@@ -253,7 +253,7 @@ export async function handleDanceCommand(
           if (o.has("diamonds_switched_on")) {
             const on = o.get("diamonds_switched_on") === "true";
             await env.KV.put("config:features.dance_diamonds", on ? "true" : "false");
-            diamondsLines = [{ ok: true, line: `Diamonds sets are ${on ? "on: directors can run `/dance new diamonds:true`" : "off"}.` }];
+            diamondsLines = [{ ok: true, line: `Diamonds sets are ${on ? "on: directors can run `/dance diamonds`" : "off"}.` }];
             if (on) {
               const role = await getDiamondsRoleId(env);
               diamondsLines.push(
@@ -348,15 +348,11 @@ export async function handleDanceCommand(
     return deferred();
   }
 
-  if (sub?.name === "new") {
+  if (sub?.name === "new" || sub?.name === "diamonds") {
     if (!(await isEnabled(env, "dances"))) return json(ephemeral(OFF));
     const settings = await getDanceSettings(env);
     const roles = interaction.member?.roles ?? [];
-    const o0 = sub.options;
-    const diamonds = o0.get("diamonds") === "true";
-    if (!diamonds && (o0.get("signup_post") || o0.get("open_to"))) {
-      return json(ephemeral("`signup_post` and `open_to` are only for Diamonds sets: add `diamonds:true`, or leave them out."));
-    }
+    const diamonds = sub.name === "diamonds";
     if (diamonds) {
       if (!director) return json(ephemeral("Only directors can start a Diamonds set."));
       if (!(await isEnabled(env, "dance_diamonds"))) return json(ephemeral("Diamonds sets are switched off for now. A director can turn them on with `/dance setup diamonds_switched_on:true`."));
@@ -394,8 +390,6 @@ export async function handleDanceCommand(
       delete (input as { dumpUrl?: string }).dumpUrl;
       delete (input as { castSize?: number }).castSize;
       delete (input as { supportingLeaderId?: string }).supportingLeaderId;
-    } else if (input.castSize === undefined) {
-      return json(ephemeral("Add `paying_dancers`: how many dancers split the studio costs."));
     }
     const check = checkNewDance(input, { trial, test: settings.test, leaderId: who.id });
     if (!check.ok) return json(ephemeral(check.reason));
@@ -751,8 +745,10 @@ async function handleSet(
   action: SetAction,
   dance: DanceRecord,
   who: { id: string; name: string },
-  songId?: string,
+  slot?: string,
 ): Promise<Response> {
+  // A song's second dropdown carries "~2" after the song's id.
+  const songId = slot?.split("~")[0];
   if (!dance.diamonds) return json(ephemeral("That's only for Diamonds sets."));
   if (!(await isEnabled(env, "dance_diamonds"))) return json(ephemeral("Diamonds sets are switched off for now."));
   if (!leaderIds(dance).includes(who.id) && !isDirector(await getDirectorIds(env), who.id)) {
@@ -804,7 +800,10 @@ async function handleSet(
       const id = interaction.data?.values?.[0];
       const song = (await getSongs(env, dance.id)).find((x) => x.id === id);
       if (!song) return json(ephemeral("That song was removed. Press Edit a song again."));
-      return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: asEdit(picker(await setCast(env, dance), song)) });
+      // Read quickly (this answers at once): after the role is made, sign-ups never change who's ticked.
+      const cast = await getCast(env, dance.id);
+      if (!cast) return json(ephemeral("Couldn't read the dancers."));
+      return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: asEdit(picker(cast, song)) });
     }
     case "songsel": {
       if (!songId) return json(ephemeral("That list is missing which song it's for."));
@@ -934,7 +933,7 @@ async function handle(
     return handleSet(env, interaction, ctx, action as SetAction, dance, who, targetUserId);
   }
   // A Diamonds-only set: someone without the Diamond role can't sign up (anyone already signed up carries on).
-  if (dance.diamonds?.openTo === "diamonds" && action !== "recv") {
+  if (dance.diamonds?.openTo === "diamonds" && action !== "recv" && action !== "vmsim" && action !== "vmsimsave") {
     const refusal = await diamondsOnly(env, interaction, dance, who.id);
     if (refusal) return json(ephemeral(refusal));
   }

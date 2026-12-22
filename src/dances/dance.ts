@@ -633,7 +633,7 @@ function setPanel(dance: DanceRecord, views: SignupView[], now: Date, view: SetV
       signedUp: views.map((v) => v.signup.userId),
     },
     view?.bookingUrl ?? null,
-    (a) => danceCustomId(a, dance.id),
+    (a, extra) => danceCustomId(a, dance.id, extra),
     panelCost(dance, cast, b),
     free,
     b ? { cost: b.cost, count: b.rehearsals.length } : null,

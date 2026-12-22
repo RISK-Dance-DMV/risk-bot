@@ -23,7 +23,7 @@
  * two can't undo each other.
  *
  * Diamonds sets add:
- *   dance-songs:<id>             a set's songs and their roles. Only the set's leaders and directors write it.
+ *   dance-song:<id>:<song>       one song of a set and its role. Only the set's leaders and directors write it.
  *
  * Dates and payment are separate keys so a quick "dates" then "Venmo" can't
  * have the second write erase the first. KV also refuses more than about one
@@ -386,22 +386,32 @@ export async function updateCast(
   return next;
 }
 
-const songsKey = (id: string) => `dance-songs:${id}`;
-
-/** A Diamonds set's songs, oldest first. */
-export async function getSongs(env: Env, danceId: string): Promise<SongRecord[]> {
-  return ((await env.KV.get(songsKey(danceId), "json")) as SongRecord[] | null) ?? [];
-}
+const songPrefix = (id: string) => `dance-song:${id}:`;
 
 /**
- * Changes a set's songs, re-reading them right before writing. Returns the
- * songs as saved, or null (nothing written) if `change` does.
+ * A Diamonds set's songs, oldest first. Each song is its own key, so two
+ * directors adding or changing different songs at once never undo each
+ * other. KV lists can be a minute behind, so `fresh` (what was just written
+ * or deleted) wins over what the list says.
  */
-export async function updateSongs(env: Env, danceId: string, change: (songs: SongRecord[]) => SongRecord[] | null): Promise<SongRecord[] | null> {
-  const next = change(await getSongs(env, danceId));
-  if (!next) return null;
-  await put(env, songsKey(danceId), JSON.stringify(next));
-  return next;
+export async function getSongs(env: Env, danceId: string, fresh: { song?: SongRecord; gone?: string } = {}): Promise<SongRecord[]> {
+  const ids = new Set((await listKeys(env, songPrefix(danceId))).map((k) => k.slice(songPrefix(danceId).length)));
+  if (fresh.song) ids.add(fresh.song.id);
+  if (fresh.gone) ids.delete(fresh.gone);
+  const songs = await Promise.all([...ids].map((id) => (fresh.song?.id === id ? fresh.song : getSong(env, danceId, id))));
+  return songs.filter((x): x is SongRecord => !!x).sort((a, b) => a.at.localeCompare(b.at) || a.name.localeCompare(b.name));
+}
+
+export async function getSong(env: Env, danceId: string, songId: string): Promise<SongRecord | null> {
+  return (await env.KV.get(`${songPrefix(danceId)}${songId}`, "json")) as SongRecord | null;
+}
+
+export async function putSong(env: Env, danceId: string, song: SongRecord): Promise<void> {
+  await put(env, `${songPrefix(danceId)}${song.id}`, JSON.stringify(song));
+}
+
+export async function deleteSong(env: Env, danceId: string, songId: string): Promise<void> {
+  await env.KV.delete(`${songPrefix(danceId)}${songId}`);
 }
 
 /** What a Diamonds set's card and panel are drawn with. */

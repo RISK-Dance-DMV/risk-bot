@@ -170,7 +170,7 @@ const DEFAULTS: Record<Flag, boolean> = {
    */
   dance_money: false,
   /**
-   * Diamonds sets on the dance tools: `/dance new diamonds:true` (directors
+   * Diamonds sets on the dance tools: `/dance diamonds` (directors
    * only), sign-ups in a #perf-opportunities post, Create dance role straight
    * from the sign-ups, songs with their own roles, and Final check / Finish
    * dance on the panel. No channel, no AD, no category moves. Needs `dances`;

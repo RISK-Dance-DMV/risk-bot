@@ -6,7 +6,7 @@
  * a Majors dance, but the bot does only four jobs: sign-ups (deposit and
  * when2dance), booked studio costs, roles, and activity credit.
  *
- *   /dance new diamonds:true   directors only. Sign-ups go in an existing
+ *   /dance diamonds            directors only. Sign-ups go in an existing
  *                              #perf-opportunities post (or a new one).
  *                              Open to Diamonds only, or anyone.
  *   Final dancers              starts with everyone who signed up, ticked.
@@ -24,7 +24,7 @@
 import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
 import type { BookingSnapshot, PanelCost } from "./bookings";
 import type { DanceRecord } from "./dance";
-import { castLinesFor, finalMenu, FINAL_MAX, sheetButton, type CastRecord, type LockAction } from "./lock";
+import { castLinesFor, FINAL_MAX, sheetButton, type CastRecord, type LockAction } from "./lock";
 
 /** What /dance new saved about a Diamonds set. */
 export interface SetSetup {
@@ -80,6 +80,42 @@ export const SONG_NAME_MAX = 40;
 /** Discord: 5 rows a message, and the panel's rows are spoken for, but a set rarely has many songs. */
 export const SONGS_MAX = 25;
 export const SONG_INPUT_ID = "song";
+
+/** Two dropdowns of 25: a set open to anyone can pass 25 sign-ups. Past 50, Add a dancer still works. */
+export const SET_MENUS = 2;
+export const SET_LIST_MAX = FINAL_MAX * SET_MENUS;
+
+/** The ids split into dropdown pages of 25, at most two. */
+export function pages(ids: string[]): string[][] {
+  const out: string[][] = [];
+  for (let i = 0; i < ids.length && out.length < SET_MENUS; i += FINAL_MAX) out.push(ids.slice(i, i + FINAL_MAX));
+  return out.length ? out : [[]];
+}
+
+/** The Final dancers dropdowns: one per 25 people. */
+function finalMenus(cast: CastRecord, customId: (page: number) => string, placeholder: string): unknown[] {
+  const all = pages(cast.pool);
+  return all.map((page, i) =>
+    ({
+      type: ComponentType.ACTION_ROW,
+      components: [
+        {
+          type: ComponentType.STRING_SELECT,
+          custom_id: customId(i),
+          placeholder: all.length > 1 ? `${placeholder} (${i * FINAL_MAX + 1} to ${i * FINAL_MAX + page.length})`.slice(0, 150) : placeholder,
+          min_values: 0,
+          max_values: Math.max(1, page.length),
+          options: (page.length ? page : ["none"]).map((id) => ({
+            label: (cast.names[id] ?? id).slice(0, 100),
+            value: id,
+            ...(cast.final.includes(id) ? { default: true } : {}),
+          })),
+          ...(page.length ? {} : { disabled: true }),
+        },
+      ],
+    }),
+  );
+}
 
 const mention = (ids: string[]) => ids.map((id) => `<@${id}>`).join(", ");
 const row = (...components: unknown[]) => ({ type: ComponentType.ACTION_ROW, components });
@@ -267,7 +303,7 @@ export function setPanelPayload(
   songs: SongRecord[],
   words: SetPanelWords,
   bookingUrl: string | null,
-  customId: (a: LockAction | SetAction) => string,
+  customId: (a: LockAction | SetAction, extra?: string) => string,
   cost: PanelCost | undefined,
   free: boolean,
   bookingsRead: { cost: number; count: number } | null,
@@ -283,7 +319,7 @@ export function setPanelPayload(
     btn("Add a dancer not on the list", customId("add"), ButtonStyle.SECONDARY),
     ...(free ? [] : [btn("Manually adjust payment", customId("adjust"), ButtonStyle.SECONDARY)]),
   );
-  const menu = (placeholder: string) => finalMenu(cast, customId("final"), placeholder);
+  const menu = (placeholder: string) => finalMenus(cast, (i) => customId("final", i ? `p${i + 1}` : undefined), placeholder);
 
   let body: (compact: boolean) => string[];
   let components: unknown[];
@@ -324,7 +360,7 @@ export function setPanelPayload(
         btn("Finish dance", customId("finish"), ButtonStyle.PRIMARY, !confirmed),
         ...sheetButton(bookingUrl),
       ),
-      menu("Final dancers: untick anyone who didn't dance"),
+      ...menu("Final dancers: untick anyone who didn't dance"),
       changeRow,
     ];
   } else if (cast.locked) {
@@ -354,7 +390,7 @@ export function setPanelPayload(
         ...(songs.length ? [btn("Edit a song", customId("songedit"), ButtonStyle.SECONDARY)] : []),
         ...sheetButton(bookingUrl),
       ),
-      menu("Final dancers: untick anyone who isn't dancing"),
+      ...menu("Final dancers: untick anyone who isn't dancing"),
       changeRow,
     ];
   } else {
@@ -378,11 +414,11 @@ export function setPanelPayload(
       "• **Add a dancer not on the list**: for someone who never signed up.",
       ...(free ? [] : ["• **Manually adjust payment**: for someone who pays less, or nothing."]),
       "• **Cancel dance**: if the set isn't happening.",
-      ...(cast.pool.length > FINAL_MAX ? [`-# Only the first ${FINAL_MAX} fit in the Final dancers list.`] : []),
+      ...(cast.pool.length > SET_LIST_MAX ? [`-# Only the first ${SET_LIST_MAX} fit in the Final dancers lists.`] : []),
     ];
     components = [
       row(btn("Create dance role", customId("lock"), ButtonStyle.SUCCESS, cast.final.length === 0), ...sheetButton(bookingUrl)),
-      menu("Final dancers: untick anyone who isn't dancing"),
+      ...menu("Final dancers: untick anyone who isn't dancing"),
       changeRow,
       row(btn("Cancel dance", customId("cancel"), ButtonStyle.DANGER)),
     ];
@@ -462,7 +498,7 @@ export function songPickerPayload(
   song: SongRecord,
   ids: { select: string; remove: string },
 ): MessagePayload {
-  const final = cast.final.slice(0, FINAL_MAX);
+  const final = cast.final.slice(0, SET_LIST_MAX);
   const role = song.roleId ? `<@&${song.roleId}>` : `**${songRoleName(dance.name, song.name)}**`;
   return {
     content: [
@@ -470,20 +506,21 @@ export function songPickerPayload(
       final.length
         ? `Tick everyone in ${song.name}: they get the ${role} role, just for pinging. They keep the ${dance.name} role too. It saves as you go.`
         : "There are no final dancers to pick from yet.",
-      ...(cast.final.length > FINAL_MAX ? [`-# Only the first ${FINAL_MAX} final dancers fit here.`] : []),
+      ...(cast.final.length > SET_LIST_MAX ? [`-# Only the first ${SET_LIST_MAX} final dancers fit here.`] : []),
     ].join("\n"),
     components: [
       ...(final.length
-        ? [
+        ? pages(final).map((page, i) =>
             row({
               type: ComponentType.STRING_SELECT,
-              custom_id: ids.select,
-              placeholder: `Who's in ${song.name}`.slice(0, 150),
+              // A second page carries "~2" after the song's id.
+              custom_id: i ? `${ids.select}~${i + 1}` : ids.select,
+              placeholder: `Who's in ${song.name}${final.length > FINAL_MAX ? ` (${i * FINAL_MAX + 1} to ${i * FINAL_MAX + page.length})` : ""}`.slice(0, 150),
               min_values: 0,
-              max_values: final.length,
-              options: final.map((id) => ({ label: (cast.names[id] ?? id).slice(0, 100), value: id, ...(song.members.includes(id) ? { default: true } : {}) })),
+              max_values: page.length,
+              options: page.map((id) => ({ label: (cast.names[id] ?? id).slice(0, 100), value: id, ...(song.members.includes(id) ? { default: true } : {}) })),
             }),
-          ]
+          )
         : []),
       row(btn("Remove this song", ids.remove, ButtonStyle.DANGER)),
     ],

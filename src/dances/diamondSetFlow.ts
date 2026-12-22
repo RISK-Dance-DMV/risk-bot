@@ -3,14 +3,15 @@
  * diamondSet.ts; who may press what is checked in danceHandlers.ts.
  *
  * The set's cast is the same `dance-cast:<id>` record a Majors dance uses
- * (so money, the activity clock and the dance counts read it unchanged). Its
- * songs live under their own key, `dance-songs:<id>`, so a song change never
- * rewrites the cast and a cast change never loses a song.
+ * (so money, the activity clock and the dance counts read it unchanged). Each
+ * song lives under its own key, `dance-song:<id>:<song>`, so a song change
+ * never rewrites the cast, and two directors changing different songs at once
+ * never undo each other.
  */
 import { addRole, createRole, deleteRole, removeRole } from "../discord/rest";
 import type { Env } from "../env";
 import type { DanceRecord } from "./dance";
-import { getCast, getSongs, listSignups, refreshDance, updateCast, updateSongs } from "./danceFlow";
+import { deleteSong, getCast, getSong, getSongs, listSignups, putSong, refreshDance, updateCast } from "./danceFlow";
 import { checkSongName, mergeSignups, setSongMembers, songRoleName, startCast, type SongRecord } from "./diamondSet";
 import type { CastRecord } from "./lock";
 
@@ -64,27 +65,13 @@ export async function addSong(
   }
   const id = crypto.getRandomValues(new Uint32Array(1))[0]!.toString(36);
   const song: SongRecord = { id, name: check.name, roleId, members: [], by, at: now.toISOString() };
-  let refusal: string | null = null;
-  let saved: SongRecord[] | null;
   try {
-    saved = await updateSongs(env, dance.id, (songs) => {
-      // Someone added the same song a moment ago: keep theirs.
-      const again = checkSongName(check.name, songs);
-      if (!again.ok) {
-        refusal = again.reason;
-        return null;
-      }
-      return [...songs, song];
-    });
+    await putSong(env, dance.id, song);
   } catch (err) {
     await deleteRole(env, env.GUILD_DANCE_ID, roleId).catch(() => {});
     return { ok: false, reason: `Couldn't save the song (${errText(err)}). Try again.` };
   }
-  if (!saved) {
-    await deleteRole(env, env.GUILD_DANCE_ID, roleId).catch(() => {});
-    return { ok: false, reason: refusal ?? "Couldn't save the song." };
-  }
-  await refreshDance(env, dance, { songs: saved }, now);
+  await refreshDance(env, dance, { songs: await getSongs(env, dance.id, { song }) }, now);
   return { ok: true, song, cast };
 }
 
@@ -100,42 +87,35 @@ export async function saveSongDancers(
   const cast = await getCast(env, dance.id);
   if (!cast?.locked) return { ok: false, reason: "Press Create dance role first." };
   if (cast.finished || cast.cancelled) return { ok: false, reason: "This set is over, so its songs can't change." };
-  let before: SongRecord | undefined;
-  let after: SongRecord | undefined;
-  const saved = await updateSongs(env, dance.id, (songs) => {
-    const i = songs.findIndex((s) => s.id === songId);
-    if (i < 0) return null;
-    before = songs[i]!;
-    after = { ...before, members: setSongMembers(before, cast, shown, ticked) };
-    return songs.map((s, j) => (j === i ? after! : s));
-  });
-  if (!saved || !before || !after) return { ok: false, reason: "That song was removed." };
+  const before = await getSong(env, dance.id, songId);
+  if (!before) return { ok: false, reason: "That song was removed." };
+  const after: SongRecord = { ...before, members: setSongMembers(before, cast, shown, ticked) };
+  await putSong(env, dance.id, after);
   const problems: string[] = [];
   if (after.roleId) {
-    for (const id of after.members.filter((m) => !before!.members.includes(m))) {
+    for (const id of after.members.filter((m) => !before.members.includes(m))) {
       await addRole(env, env.GUILD_DANCE_ID, id, after.roleId).catch(() => problems.push(`couldn't give <@${id}> the role`));
     }
-    for (const id of before.members.filter((m) => !after!.members.includes(m))) {
+    for (const id of before.members.filter((m) => !after.members.includes(m))) {
       await removeRole(env, env.GUILD_DANCE_ID, id, after.roleId).catch(() => problems.push(`couldn't take the role off <@${id}>`));
     }
   }
-  await refreshDance(env, dance, { songs: saved }, now);
+  await refreshDance(env, dance, { songs: await getSongs(env, dance.id, { song: after }) }, now);
   return { ok: true, song: after, cast, problems };
 }
 
 /** Remove this song: its role is deleted. */
 export async function removeSong(env: Env, dance: DanceRecord, songId: string, now = new Date()): Promise<Outcome> {
-  let gone: SongRecord | undefined;
-  const saved = await updateSongs(env, dance.id, (songs) => {
-    gone = songs.find((s) => s.id === songId);
-    return gone ? songs.filter((s) => s.id !== songId) : null;
-  });
-  if (!saved || !gone) return { ok: false, reason: "That song was already removed." };
+  const cast = await getCast(env, dance.id);
+  if (cast?.finished || cast?.cancelled) return { ok: false, reason: "This set is over: its song roles were already deleted." };
+  const gone = await getSong(env, dance.id, songId);
+  if (!gone) return { ok: false, reason: "That song was already removed." };
+  await deleteSong(env, dance.id, songId);
   const problems: string[] = [];
   if (gone.roleId) {
-    await deleteRole(env, env.GUILD_DANCE_ID, gone.roleId).catch((err) => problems.push(`couldn't delete its role <@&${gone!.roleId}> (${errText(err)}); a director can delete it by hand`));
+    await deleteRole(env, env.GUILD_DANCE_ID, gone.roleId).catch((err) => problems.push(`couldn't delete its role <@&${gone.roleId}> (${errText(err)}); a director can delete it by hand`));
   }
-  await refreshDance(env, dance, { songs: saved }, now);
+  await refreshDance(env, dance, { songs: await getSongs(env, dance.id, { gone: songId }) }, now);
   return problems.length ? { ok: false, reason: `Removed **${gone.name}**, but ${problems.join("; ")}.` } : { ok: true, message: `Removed **${gone.name}** and its role.` };
 }
 
@@ -144,14 +124,16 @@ export async function removeSong(env: Env, dance: DanceRecord, songId: string, n
  * role taken off. Returns what failed.
  */
 export async function dropFromSongs(env: Env, danceId: string, removed: string[]): Promise<string[]> {
-  const songs = await getSongs(env, danceId);
-  if (!songs.some((s) => s.members.some((m) => removed.includes(m)))) return [];
   const failed: string[] = [];
-  const before = songs;
-  await updateSongs(env, danceId, (cur) => cur.map((s) => ({ ...s, members: s.members.filter((m) => !removed.includes(m)) })));
-  for (const song of before) {
+  for (const listed of await getSongs(env, danceId)) {
+    if (!listed.members.some((m) => removed.includes(m))) continue;
+    // Read again right before writing: only this song's key is touched.
+    const song = (await getSong(env, danceId, listed.id)) ?? listed;
+    const leaving = song.members.filter((m) => removed.includes(m));
+    if (!leaving.length) continue;
+    await putSong(env, danceId, { ...song, members: song.members.filter((m) => !removed.includes(m)) });
     if (!song.roleId) continue;
-    for (const id of song.members.filter((m) => removed.includes(m))) {
+    for (const id of leaving) {
       await removeRole(env, env.GUILD_DANCE_ID, id, song.roleId).catch(() => failed.push(`couldn't take the ${song.name} role off <@${id}>`));
     }
   }
