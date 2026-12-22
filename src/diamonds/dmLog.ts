@@ -23,8 +23,9 @@ function heading(discordId: string, kind: CopyKind): string {
   const who = `<@${discordId}>`;
   if (kind === "undelivered") {
     return (
-      `⚠️ **Didn't reach ${who}**: their DMs are closed, so this was **not** ` +
-      `delivered. It's what they would have got:`
+      `⚠️ **Didn't reach ${who}**: Discord wouldn't deliver it (almost always ` +
+      `because their DMs are closed), so they may not have seen it. This is ` +
+      `what they would have got:`
     );
   }
   if (kind === "reply") return `📨 **Shown to ${who}** (a reply only they could see):`;

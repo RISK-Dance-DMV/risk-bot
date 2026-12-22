@@ -545,6 +545,12 @@ async function play(seed: number): Promise<{ seed: number; trail: string[]; brok
       if (was?.reviewThreadId && now?.reviewThreadId && auditionNo(was) === auditionNo(now) && was.reviewThreadId !== now.reviewThreadId) {
         broke.push(`dancer ${who.slice(-1)}: a second thread was started`);
       }
+      // A card that went up after the copies started a thread went into it.
+      const raw = await env.KV.get(`diamonds:logthread:${who}`);
+      const log = raw ? (JSON.parse(raw) as { thread: string; audition: number }) : undefined;
+      if (now?.reviewThreadId && log && log.audition === auditionNo(now) && log.thread !== now.reviewThreadId) {
+        broke.push(`dancer ${who.slice(-1)}: their card started a thread beside the copies' one`);
+      }
     }
 
     // 12. Round 2's piece reaches everyone waiting for it, practice included.

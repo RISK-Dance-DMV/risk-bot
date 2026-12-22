@@ -1606,6 +1606,8 @@ async function handleDiamondsComponentInner(
         }
         if (replaces) await answer(env, interaction, payload);
         else await replyBeside(env, interaction, payload, done);
+        // Their next panel, piece and dates included: copied for the directors.
+        if (done) await logToThread(env, userId, payload, "reply");
       })(),
     );
     return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
@@ -1643,6 +1645,8 @@ async function handleDiamondsComponentInner(
         }
         if (replaces) await answer(env, interaction, payload);
         else await replyBeside(env, interaction, payload, done);
+        // The piece and their deadline, as they saw them: copied for the directors.
+        if (done) await logToThread(env, userId, payload, "reply");
       })(),
     );
     return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });

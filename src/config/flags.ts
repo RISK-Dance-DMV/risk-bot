@@ -180,8 +180,9 @@ const DEFAULTS: Record<Flag, boolean> = {
    */
   dance_diamonds: false,
   /**
-   * A copy of every DM the bot sends a Diamonds dancer, and the reply they see
-   * when they register, in their "Name · Diamonds" thread in #audition-review,
+   * A copy of every DM the bot sends a Diamonds dancer, and of the replies that
+   * carry their audition (registering, Start, taking practice), in their
+   * "Name · Diamonds" thread in #audition-review,
    * so directors can read exactly what each dancer was told. No pings, no live
    * buttons. A dancer with no thread yet gets one started by the first copy.
    */

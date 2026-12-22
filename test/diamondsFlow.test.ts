@@ -6048,14 +6048,21 @@ describe("the directors' copy of what a dancer was sent", () => {
 
   it("starts a thread for someone who has none, and their card goes into it later", async () => {
     postToChannelByName.mockClear();
-    const { env } = envWith(LOG_ON);
+    const { env, store } = envWith(LOG_ON);
     await grantMembership(env, "200", "Jo", "2028-07-01T23:59:00.000Z", OPEN);
     const starter = postToChannelByName.mock.calls.at(-1)!;
     expect(starter[2]).toBe("audition-review");
     expect((starter[3] as { allowed_mentions: { parse: string[] } }).allowed_mentions).toEqual({ parse: [] });
     expect(createThreadOnMessage).toHaveBeenCalledTimes(1);
-    expect((await getRecord(env, "200"))!.reviewThreadId).toBe("thread1");
+    // Kept beside the record, never written onto it: the grant's own fields stand.
+    expect(JSON.parse(store.get("diamonds:logthread:200")!)).toEqual({ thread: "thread1", audition: 1 });
+    expect((await getRecord(env, "200"))!.enforcedAt).toBe("2028-07-01T23:59:00.000Z");
     expect(copies("thread1")[0]!.content).toContain("Sent to <@200> by DM");
+
+    // A second message goes into the same thread.
+    await grantMembership(env, "200", "Jo", "2028-08-01T23:59:00.000Z", OPEN);
+    expect(createThreadOnMessage).toHaveBeenCalledTimes(1);
+    expect(copies("thread1")).toHaveLength(2);
 
     // Registering puts the Round 0 card into that same thread, not a new one.
     postToChannelByName.mockClear();
@@ -6066,8 +6073,31 @@ describe("the directors' copy of what a dancer was sent", () => {
     expect((await getRecord(env, "200"))!.reviewThreadId).toBe("thread1");
   });
 
+  it("starts the thread on an older card that never had one recorded", async () => {
+    postToChannelByName.mockClear();
+    const { env } = envWith({
+      ...LOG_ON,
+      ...Object.fromEntries([seed(dancer({ rounds: { 0: { reviewMessageId: "card0", reviewChannelId: "review" } } }))]),
+    });
+    await grantMembership(env, "100", "Ada", "2028-07-01T23:59:00.000Z", OPEN);
+    expect(createThreadOnMessage).toHaveBeenCalledWith(env, "review", "card0", expect.any(String));
+    expect(postToChannelByName).not.toHaveBeenCalled();
+    expect(copies("thread1")).toHaveLength(1);
+  });
+
+  it("posts loose in the channel when the thread refuses it", async () => {
+    postToChannelByName.mockClear();
+    postMessage.mockRejectedValueOnce(new Error("thread locked"));
+    const { env } = envWith({ ...LOG_ON, ...Object.fromEntries([seed(dancer({ reviewThreadId: "t9" }))]) });
+    await grantMembership(env, "100", "Ada", "2028-07-01T23:59:00.000Z", OPEN);
+    const loose = postToChannelByName.mock.calls.at(-1)!;
+    expect(loose[2]).toBe("audition-review");
+    expect((loose[3] as { content: string }).content).toContain("Sent to <@100>");
+  });
+
   it("never costs the DM when the copy fails", async () => {
     postMessage.mockRejectedValueOnce(new Error("thread locked"));
+    postToChannelByName.mockRejectedValueOnce(new Error("channel gone"));
     const { env } = envWith({ ...LOG_ON, ...Object.fromEntries([seed(dancer({ reviewThreadId: "t9" }))]) });
     const result = await grantMembership(env, "100", "Ada", "2028-07-01T23:59:00.000Z", OPEN);
     expect(result.ok).toBe(true);

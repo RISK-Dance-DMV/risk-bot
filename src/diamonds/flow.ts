@@ -63,6 +63,7 @@ import {
   ballotComplete,
   ballotSplits,
   auditionFinished,
+  auditionNumber,
   auditionResulted,
   retryBlocked,
   retryBlockedUntil,
@@ -470,6 +471,7 @@ export async function addEntry(
   // The Round 0 card, as `register` posts one, so a returning dancer added by
   // hand has somewhere for the directors to call it. A newcomer's goes up when
   // their cover arrives, as it always has. Only if there isn't one already.
+  let latest = record;
   if (
     record.cohort === "returning" &&
     !roundOf(record, 0).reviewMessageId &&
@@ -477,9 +479,11 @@ export async function addEntry(
   ) {
     const carded = await postReviewCard(env, record, 0, policy);
     if (carded !== record) await putRecord(env, carded);
+    latest = carded;
   }
 
-  const reached = await tell(env, record, round, timeline, policy, now);
+  // The carded record, so the DM's copy goes into the thread just started.
+  const reached = await tell(env, latest, round, timeline, policy, now);
   return {
     ok: true,
     record,
@@ -784,7 +788,8 @@ async function postReviewCard(
       // Their thread: the one on record, else one started on the card. If the
       // card already has a thread we never recorded, Discord refuses a second —
       // and a thread started on a message has that message's id, so that's it.
-      let thread = moved.reviewThreadId;
+      let thread = await threadOf(env, moved);
+      if (thread && !moved.reviewThreadId) moved = { ...moved, reviewThreadId: thread };
       if (!thread) {
         try {
           thread = await createThreadOnMessage(
@@ -848,7 +853,7 @@ async function postReviewCard(
       {
         guildId: env.GUILD_COMMUNITY_ID,
         channel: env.CH_AUDITION_REVIEW,
-        thread: record.reviewThreadId,
+        thread: await threadOf(env, record),
         threadName: `${record.displayName ?? record.discordId} · Diamonds`,
       },
       card,
@@ -1135,15 +1140,48 @@ async function dmDancer(
 }
 
 /**
+ * The thread the copies started for someone with no thread on their record.
+ *
+ * Kept under its own key rather than written onto their record, because KV has
+ * no compare-and-set: a whole-record write from here, moments after the
+ * caller's own, could put back a stale copy of everything else — and a caller
+ * writing its own copy afterwards would drop the thread and start a second.
+ * Tagged with the audition it belongs to, so a new audition gets a new thread
+ * the way `reAudition` clearing `reviewThreadId` gives one.
+ */
+const logThreadKey = (discordId: string) => `diamonds:logthread:${discordId}`;
+
+interface LogThread {
+  thread: string;
+  audition: number;
+}
+
+/** This audition's copies thread, if one was started for it. */
+async function logThreadOf(env: Env, record: DiamondsRecord): Promise<string | undefined> {
+  const saved = await env.KV.get<LogThread>(logThreadKey(record.discordId), "json");
+  return saved && saved.audition === auditionNumber(record) ? saved.thread : undefined;
+}
+
+/**
+ * Their thread: the one on record, else one the copies started for this
+ * audition. What `postReviewCard` posts a new card into, so the card joins the
+ * copies rather than starting a second thread.
+ */
+async function threadOf(env: Env, record: DiamondsRecord): Promise<string | undefined> {
+  return record.reviewThreadId ?? (await logThreadOf(env, record));
+}
+
+/**
  * Posts a copy of what a dancer was sent or shown into their thread, behind
  * `diamonds_dm_log`. Never throws.
  *
- * Their thread is the one under their review card. A dancer who has none yet —
- * a member being sent renewal notices, someone a director added before their
- * cover — gets one started here, in #audition-review, and it is saved on their
- * record so the review card goes into it later rather than starting a second.
- * If even that fails the copy goes into the channel on its own, which directors
- * can still read; a copy lost to a Discord hiccup is only logged.
+ * Their thread is the one under their review card. A card from before threads
+ * were recorded gets its thread started on it, as `postReviewCard` does. A
+ * dancer with no card at all — a member being sent renewal notices, someone a
+ * director added before their cover — gets one started in #audition-review,
+ * and their card goes into it later. If no thread can be started, the starter
+ * message itself is used, as a card's own id is. A copy lost to a Discord
+ * hiccup is only logged.
  */
 export async function logToThread(
   env: Env,
@@ -1155,35 +1193,42 @@ export async function logToThread(
   try {
     if (!(await isEnabled(env, "diamonds_dm_log"))) return;
     const parts = dmCopy(discordId, payload, kind);
-    const fresh = known?.reviewThreadId ? known : await getRecord(env, discordId);
-    let thread = fresh?.reviewThreadId;
+    const record = known?.reviewThreadId ? known : ((await getRecord(env, discordId)) ?? known);
+    if (!record) return;
+    let thread = await threadOf(env, record);
 
     if (!thread) {
-      const starter = await postToChannelByName(
-        env,
-        env.GUILD_COMMUNITY_ID,
-        env.CH_AUDITION_REVIEW,
-        logThreadStarter(discordId),
-      );
+      const name = `${record.displayName ?? discordId} · Diamonds`;
+      // Their newest card, if they have one with no thread recorded on it.
+      const card = ([2, 1, 0] as Round[])
+        .map((round) => roundOf(record, round))
+        .find((entry) => entry.reviewMessageId && entry.reviewChannelId);
+      const anchor = card
+        ? { id: card.reviewMessageId!, channelId: card.reviewChannelId! }
+        : await postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_AUDITION_REVIEW, logThreadStarter(discordId));
       try {
-        thread = await createThreadOnMessage(
-          env,
-          starter.channelId,
-          starter.id,
-          `${fresh?.displayName ?? known?.displayName ?? discordId} · Diamonds`,
-        );
+        thread = await createThreadOnMessage(env, anchor.channelId, anchor.id, name);
       } catch (err) {
-        console.error("diamonds dm log: couldn't start a thread; posting in the channel", err);
-        for (const part of parts) await postMessage(env, starter.channelId, part);
-        return;
+        // A message that already has a thread: that thread has its id.
+        console.error("diamonds dm log: couldn't start a thread; using the message's own", err);
+        thread = anchor.id;
       }
-      // Saved onto the record as it is now, and only if nothing else gave them
-      // a thread in the meantime, so no other field is written back stale.
-      const now = await getRecord(env, discordId);
-      if (now && !now.reviewThreadId) await putRecord(env, { ...now, reviewThreadId: thread });
+      await env.KV.put(
+        logThreadKey(discordId),
+        JSON.stringify({ thread, audition: auditionNumber(record) } satisfies LogThread),
+        { expirationTtl: RECORD_TTL },
+      );
     }
 
-    for (const part of parts) await postMessage(env, thread, part);
+    try {
+      for (const part of parts) await postMessage(env, thread, part);
+    } catch (err) {
+      // Deleted or locked: loose in the channel beats lost.
+      console.error("diamonds dm log: thread refused it; posting in the channel", thread, err);
+      for (const part of parts) {
+        await postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_AUDITION_REVIEW, part);
+      }
+    }
   } catch (err) {
     console.error("diamonds dm log", discordId, err);
   }
