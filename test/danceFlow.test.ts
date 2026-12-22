@@ -1871,7 +1871,7 @@ describe("step 7: Active, the final check, and finishing", () => {
     expect(check.payload.content).toContain("**test-Genie** moved to Promoting");
     expect(check.payload.content).toContain("**Final dancers (2)**: <@200>, <@201>");
     expect(check.payload.content).toContain("Sat Jan 10 2-4:30pm Dance Loft Studio 4 · $145");
-    expect(check.payload.content).toContain("YouTube description's Members list");
+    expect(check.payload.content).not.toContain("YouTube");
     // The confirm button is on the control panel, not on this message.
     expect(JSON.stringify(check.payload.components ?? [])).not.toContain("dance|confirm|");
     expect(check.payload.content).toContain("on your control panel");

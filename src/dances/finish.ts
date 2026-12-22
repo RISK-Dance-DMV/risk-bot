@@ -122,7 +122,6 @@ export function finalCheckPayload(
   ];
   const tail = [
     "",
-    "Also check the YouTube description's Members list has everyone in Final dancers.",
     "Then press **I confirm the dancers and booked studios are accurate** on your control panel. Someone missing or extra? Change Final dancers there first.",
     ...(panelUrl ? [`🎛️ [Go to your control panel](${panelUrl})`] : []),
   ];
