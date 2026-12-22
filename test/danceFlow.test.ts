@@ -1831,7 +1831,12 @@ describe("step 7: Active, the final check, and finishing", () => {
     env.store.set(`dance-bookings:${id}`, JSON.stringify({ danceId: id, rehearsals: [{ date: "2099-01-10", start: "14:00", end: "16:30", studio: "DL - Studio 4", cost: 60 }], cost: 60, readAt: "2099-01-09T00:00:00Z" }));
     expect(await lines("2099-01-09T15:00:00Z")).toContain("first rehearsal day, 2099-01-10");
     expect(await lines("2099-01-10T15:00:00Z")).toContain("moves to Active at the next 15-minute check");
+    expect(await lines("2099-01-10T15:00:00Z")).toContain("hasn't run since this update");
+    rest.moveChannel.mockRejectedValueOnce(new Error("Missing Permissions"));
     await runFinishTick(env, new Date("2099-01-10T15:00:00Z"));
+    expect(await lines("2099-01-10T15:05:00Z")).toContain("hit a problem: test-Genie: Missing Permissions");
+    await runFinishTick(env, new Date("2099-01-10T15:00:00Z"));
+    expect(await lines("2099-01-10T15:05:00Z")).toContain("ran 5 min ago");
     rest.parents.set("new-test-genie", "5");
     expect(await lines("2099-01-11T15:00:00Z")).toContain("already moved it to Active once");
     rest.parents.set("new-test-genie", "7");

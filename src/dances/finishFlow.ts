@@ -168,8 +168,13 @@ export async function runFinishTick(env: Env, now = new Date()): Promise<FinishT
       console.error("finish tick failed", dance.id, action, err);
     }
   }
+  // Kept for /dance setup, so a failure here isn't only in the Worker's logs.
+  await env.KV.put(LAST_TICK_KEY, JSON.stringify({ at: now.toISOString(), ...out })).catch(() => {});
   return out.failed.length ? out : { activated: out.activated, checks: out.checks, finished: out.finished, bounced: out.bounced };
 }
+
+const LAST_TICK_KEY = "dance-finish:last";
+
 
 /** I confirm the dancers and booked studios are accurate. */
 export async function confirmFinalCheck(env: Env, dance: DanceRecord, by: string, now = new Date()): Promise<Outcome> {
@@ -266,6 +271,17 @@ export async function finishDiagnosis(
     if (cast?.locked && !cast.cancelled && !cast.finished) open.push({ dance, channelId: lineup?.channel?.id, cast });
   }
   if (!open.length) return out;
+  const last = (await env.KV.get(LAST_TICK_KEY, "json")) as (FinishTickResult & { at: string }) | null;
+  if (finish) {
+    const mins = last ? Math.round((now.getTime() - Date.parse(last.at)) / 60000) : null;
+    out.push(
+      !last
+        ? { ok: false, line: "The 15-minute check hasn't run since this update. Give it 15 minutes and run setup again." }
+        : last.failed?.length
+          ? { ok: false, line: `The last 15-minute check (${mins} min ago) hit a problem: ${last.failed.slice(0, 3).join("; ").slice(0, 600)}` }
+          : { ok: mins! <= 40, line: `The last 15-minute check ran ${mins} min ago${mins! > 40 ? ", which is longer than it should be" : ""}.` },
+    );
+  }
   let channels: Awaited<ReturnType<typeof listGuildChannels>> = [];
   try {
     channels = await listGuildChannels(env, env.GUILD_DANCE_ID);
@@ -279,7 +295,7 @@ export async function finishDiagnosis(
     const say = (ok: boolean, why: string) => out.push({ ok, line: `**${dance.name}**: ${why}` });
     if (!channelId) { say(false, "locked, but the bot has no channel saved for it."); continue; }
     const channel = channels.find((c) => c.id === channelId);
-    if (!channel) { say(false, `its channel (<#${channelId}>) wasn't found; it may have been deleted.`); continue; }
+    if (!channel) { say(false, `its channel was deleted, so the bot leaves it alone. If it's an old test, press Cancel on its panel to clear it from this list.`); continue; }
     const cat = channel.parent_id ? catName.get(channel.parent_id) : undefined;
     const where = whereIs(cat);
     const place = cat ? `in ${cat}` : "not in a category";
