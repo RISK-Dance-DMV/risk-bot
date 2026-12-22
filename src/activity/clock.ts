@@ -101,10 +101,12 @@ export interface DirectoryRow {
 export const DISCORD_COLUMN = "Discord";
 export const LAST_DANCER_COLUMN = "Last Active as Dancer";
 export const LAST_MM_COLUMN = "Last Active as M&M";
+/** Written only when blank, and only as "Active" (Alina, Dec 22: new form rows start Active). */
+export const STATUS_COLUMN = "Current Activity Status";
 
 export interface DirectoryWrite {
   row: number;
-  column: typeof DISCORD_COLUMN | typeof LAST_DANCER_COLUMN | typeof LAST_MM_COLUMN;
+  column: typeof DISCORD_COLUMN | typeof LAST_DANCER_COLUMN | typeof LAST_MM_COLUMN | typeof STATUS_COLUMN;
   value: string;
   /** What the cell said when it was read: the write is skipped if someone changed it since. */
   expect: string;
@@ -322,6 +324,11 @@ export function runClock(input: ClockInput): {
     const fromJoin = !!recentJoin && (!before || recentJoin > before);
     const last = fromJoin ? recentJoin : before;
     const months = last ? monthsBetween(last, input.month) : null;
+    // A new form row has no status yet: it starts Active. Never over a status someone chose, and
+    // never for someone the clock says is 6+ months along or has no date for.
+    if (row && !row.status.trim() && months !== null && stageFor(months) === "active") {
+      writes.push({ row: row.row, column: STATUS_COLUMN, value: "Active", expect: "", name: row.name });
+    }
     lines.push({
       userId,
       name,
@@ -419,5 +426,57 @@ export function statusText(line: ClockLine | undefined, snapAt: string | undefin
     left > 0
       ? `That's ${line.months} month${line.months === 1 ? "" : "s"} ago. You'll count as inactive after ${INACTIVE_AT} months, so you have ${left} month${left === 1 ? "" : "s"} to be in a dance or a reel, do M&M work, or (for Clubs) complete a trainee cycle.`
       : `That's ${line.months} months ago, so you count as inactive. Being in a dance or a reel, M&M work, or (for Clubs) a completed trainee cycle makes you active again.`,
+  ].join("\n");
+}
+
+/** How long after joining someone with no Directory row is worth a directors' post: time to fill in the form. */
+export const NO_ROW_GRACE_DAYS = 7;
+/** Only people who joined this recently get a post; anyone longer unlinked is in /majors list. */
+export const NEW_MEMBER_DAYS = 90;
+
+export interface LinkSuggestion {
+  userId: string;
+  name: string;
+  joinedAt: string;
+  /** The suggested Directory row, if there's one left to suggest. */
+  row?: { row: number; name: string };
+}
+
+/**
+ * New members the morning's linking couldn't match, each paired with a
+ * suggested row: the newest joiner with the newest unmatched form row, the
+ * next newest with the next, and so on (Alina, Dec 22). A row counts as
+ * unmatched when its Discord cell and both Last Active cells are blank and
+ * it isn't Floating or Paused. A director confirms each pair: two people
+ * joining the same week could be swapped. Someone with no row left to pair
+ * is listed only after NO_ROW_GRACE_DAYS, since the role comes before the form.
+ */
+export function suggestLinks(rows: DirectoryRow[], links: Links, onClock: { member: MemberLike; name: string }[], now: Date): LinkSuggestion[] {
+  const day = 24 * 3600e3;
+  const taken = new Set([...links.byUser.values()].map((r) => r.row));
+  const fresh = onClock
+    .filter(({ member }) => member.joined_at && !links.byUser.has(member.user!.id) && now.getTime() - Date.parse(member.joined_at) <= NEW_MEMBER_DAYS * day)
+    .sort((a, b) => Date.parse(b.member.joined_at!) - Date.parse(a.member.joined_at!));
+  const free = rows
+    .filter((r) => r.name.trim() && !r.discord.trim() && !taken.has(r.row) && !r.lastDancer.trim() && !r.lastMM.trim() && !isFloating(r) && !isPaused(r))
+    .sort((a, b) => b.row - a.row);
+  const out: LinkSuggestion[] = [];
+  fresh.forEach(({ member, name }, i) => {
+    const row = free[i];
+    const joinedAt = member.joined_at!;
+    if (!row && now.getTime() - Date.parse(joinedAt) < NO_ROW_GRACE_DAYS * day) return;
+    out.push({ userId: member.user!.id, name, joinedAt, ...(row ? { row: { row: row.row, name: row.name } } : {}) });
+  });
+  return out;
+}
+
+/** The post in #directors-bot-confirmation for one suggestion. */
+export function linkSuggestionText(s: LinkSuggestion): string {
+  const joined = new Date(s.joinedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  return [
+    `🔗 **New member to link:** <@${s.userId}> joined the dance server on ${joined}, but the bot couldn't match them to a Member Directory row by name.`,
+    s.row
+      ? `Best guess: **row ${s.row.row}, ${s.row.name}** (the newest form row not matched to anyone). Press **Link** if that's them, or use \`/majors link\` to pick another row.`
+      : "There's no unmatched form row left for them. Ask them to fill in the Member Directory form, then use `/majors link`.",
   ].join("\n");
 }

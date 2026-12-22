@@ -17,12 +17,17 @@ import type { CycleCloseout } from "../cycles/closeout";
 import { getCast, listDances } from "../dances/danceFlow";
 import { PAST_KEY } from "../dances/lineupFlow";
 import type { MemberLike, PastLoaded } from "../dances/pastDances";
-import { listGuildMembers } from "../discord/rest";
+import { listGuildMembers, postToChannelByName } from "../discord/rest";
+import { ButtonStyle, ComponentType } from "../discord/types";
 import type { Env } from "../env";
 import {
   DISCORD_COLUMN,
   discordCell,
   linkRows,
+  linkSuggestionText,
+  STATUS_COLUMN,
+  suggestLinks,
+  type LinkSuggestion,
   memberForCell,
   monthOf,
   runClock,
@@ -35,6 +40,9 @@ import {
 export const DIRECTORY_URL_KEY = "config:activity.directory_url";
 export const SNAPSHOT_KEY = "activity:snapshot";
 export const PAUSES_KEY = "activity:pauses";
+/** New members already posted to #directors-bot-confirmation, so each is posted once (again only once a row turns up). */
+export const LINK_ASKED_KEY = "activity:link-asked";
+export type LinkAsked = Record<string, { row?: number; name?: string; at: string }>;
 /** The roles that put someone on the clock, by their `config:role.<name>` key. */
 export const CLOCK_ROLES = ["hearts", "spades", "clubs", "diamonds"] as const;
 
@@ -133,8 +141,22 @@ export async function runClockMorning(env: Env, now = new Date()): Promise<Clock
   const result = runClock({ onClock: onTheClock(members, roles), rows, links, credits: gathered.credits, holding: gathered.holding, month, pauses });
   // Pauses first: a failed sheet write mustn't move someone's comeback month.
   if (JSON.stringify(result.pauses) !== JSON.stringify(pauses)) await env.KV.put(PAUSES_KEY, JSON.stringify(result.pauses));
-  const writes = [...links.filled, ...result.writes];
+  // Status writes go on their own: an Apps Script from before Dec 22 refuses that column, and
+  // mustn't take the date and Discord writes down with it.
+  const statusWrites = result.writes.filter((w) => w.column === STATUS_COLUMN);
+  const writes = [...links.filled, ...result.writes.filter((w) => w.column !== STATUS_COLUMN)];
   const written = writes.length ? await writeDirectory(env, url, writes) : { wrote: 0, skipped: 0 };
+  if (statusWrites.length) {
+    try {
+      const s = await writeDirectory(env, url, statusWrites);
+      written.wrote += s.wrote;
+      written.skipped += s.skipped;
+    } catch (err) {
+      console.error("activity clock: status writes refused (paste the new Code.gs?)", err);
+    }
+  }
+  const onClock = onTheClock(members, roles);
+  await postLinkSuggestions(env, suggestLinks(rows, links, onClock, now), now);
   const snap: Snapshot = {
     at: now.toISOString(),
     month,
@@ -149,6 +171,39 @@ export async function runClockMorning(env: Env, now = new Date()): Promise<Clock
   await env.KV.put(SNAPSHOT_KEY, JSON.stringify(snap));
   await saveRowNames(env, rows, new Set([...links.byUser.values()].map((r) => r.row)));
   return { onClock: result.lines.length, wrote: written.wrote, skippedWrites: written.skipped, notLinked: result.notLinked.length };
+}
+
+/** One post per new member in #directors-bot-confirmation, with a Link button when there's a suggested row. */
+async function postLinkSuggestions(env: Env, suggestions: LinkSuggestion[], now: Date): Promise<void> {
+  if (!suggestions.length) return;
+  const asked = (await env.KV.get<LinkAsked>(LINK_ASKED_KEY, "json")) ?? {};
+  let changed = false;
+  for (const s of suggestions) {
+    const before = asked[s.userId];
+    if (before && (before.row || !s.row)) continue;
+    try {
+      await postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_DIRECTORS_CONFIRMATION, {
+        content: linkSuggestionText(s),
+        allowed_mentions: { parse: [] },
+        components: s.row
+          ? [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: ButtonStyle.SUCCESS, label: `Link to row ${s.row.row} (${s.row.name})`.slice(0, 80), custom_id: `majors|link|${s.userId}` }] }]
+          : [],
+      });
+      asked[s.userId] = { ...(s.row ? { row: s.row.row, name: s.row.name } : {}), at: now.toISOString() };
+      changed = true;
+    } catch (err) {
+      console.error("activity clock: link suggestion post failed", err);
+    }
+  }
+  if (changed) await env.KV.put(LINK_ASKED_KEY, JSON.stringify(asked));
+}
+
+/** The Link button: the suggested row, as posted. */
+export async function linkFromSuggestion(env: Env, userId: string): Promise<LinkOutcome> {
+  const asked = (await env.KV.get<LinkAsked>(LINK_ASKED_KEY, "json")) ?? {};
+  const s = asked[userId];
+  if (!s?.row || !s.name) return { ok: false, reason: "The bot no longer has a suggested row for them. Use `/majors link`." };
+  return linkMember(env, userId, `row ${s.row}: ${s.name}`);
 }
 
 export type LinkOutcome = { ok: true; message: string } | { ok: false; reason: string };

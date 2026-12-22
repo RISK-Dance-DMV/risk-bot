@@ -1084,7 +1084,8 @@ var DIRECTORY_COLUMNS = {
   discord: function (h) { return h === "discord"; },
 };
 /** The only columns writeDirectory may change. */
-var DIRECTORY_WRITABLE = ["discord", "last active as dancer", "last active as m&m"];
+// Current Activity Status: the bot only ever writes "Active" into a blank cell (a new form row).
+var DIRECTORY_WRITABLE = ["discord", "last active as dancer", "last active as m&m", "current activity status"];
 var MAX_DIRECTORY_ROWS = 2000;
 
 function directorySheet_(spreadsheet) {
@@ -1157,7 +1158,7 @@ function writeDirectory_(params) {
       if (String(current[col]) !== String(w.expect || "") || String(current[nameCol]).trim() !== String(w.name || "").trim()) { skipped++; continue; }
       var cell = sheet.getRange(row, col + 1);
       // Sheets turns "Nov 2026" into a date; keep it reading "Nov 2026".
-      if (header !== "discord") cell.setNumberFormat("mmm yyyy");
+      if (header === "last active as dancer" || header === "last active as m&m") cell.setNumberFormat("mmm yyyy");
       cell.setValue(String(w.value));
       current[col] = String(w.value);
       wrote++;

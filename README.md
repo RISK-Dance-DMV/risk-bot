@@ -504,6 +504,15 @@ automatic when2dance and Venmo checks, money) build on it.
   `/majors list`, `/majors link`, `/majors setup` (`directory_link`,
   `diamond_role`, `run_now`); anyone: `/status`. Nobody is messaged, given a
   role or removed: that's 9b and 9c.
+  Paused rows are off the clock; the month the bot first sees them not Paused
+  counts like activity (KV `activity:pauses`, never written to the sheet).
+  New members: joining the dance server counts like activity if it was within
+  6 months (Discord's join date; not written to the sheet). A blank Current
+  Activity Status becomes "Active" once the row is linked and the clock says
+  active. A new joiner (90 days) the name match missed gets one post in
+  #directors-bot-confirmation, paired newest-with-newest with unmatched form
+  rows (blank Discord and Last Active), with a Link button (`majors|link|<id>`,
+  directors only; KV `activity:link-asked`). No row yet: posted after 7 days.
 - `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the
   Artistic Director(s), the when2dance link and test mode, and checks the
   channels. Test mode names new dances `test-…`, sends sign-ups to

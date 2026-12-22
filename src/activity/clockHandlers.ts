@@ -16,7 +16,7 @@ import { splitContent } from "../discord/split";
 import { InteractionResponseType, MessageFlags, type Interaction } from "../discord/types";
 import type { Env } from "../env";
 import { majorsListText, statusText } from "./clock";
-import { CLOCK_ROLES, DIRECTORY_URL_KEY, clockRoles, getDirectoryUrl, getSnapshot, linkMember, rowChoices, runClockMorning } from "./clockFlow";
+import { CLOCK_ROLES, DIRECTORY_URL_KEY, clockRoles, getDirectoryUrl, getSnapshot, linkFromSuggestion, linkMember, rowChoices, runClockMorning } from "./clockFlow";
 
 const OFF = "The activity clock is switched off. A director can turn it on with `/majors setup switched_on:true`.";
 
@@ -137,4 +137,36 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
   }
 
   return json(ephemeral("Unknown subcommand."));
+}
+
+/** The Link button on a new-member post in #directors-bot-confirmation: `majors|link|<userId>`. */
+export function routeMajorsInteraction(env: Env, interaction: Interaction, ctx: ExecutionContext): Promise<Response> | null {
+  const m = /^majors\|link\|(\d{1,25})$/.exec(interaction.data?.custom_id ?? "");
+  if (!m) return null;
+  return pressLink(env, interaction, ctx, m[1]!);
+}
+
+async function pressLink(env: Env, interaction: Interaction, ctx: ExecutionContext, memberId: string): Promise<Response> {
+  const userId = (interaction.member?.user ?? interaction.user)?.id;
+  if (!isDirector(await getDirectorIds(env), userId)) return json(ephemeral("Only directors can link members."));
+  if (!(await isEnabled(env, "activity_clock"))) return json(ephemeral(OFF));
+  const original = interaction.message?.content ?? "";
+  ctx.waitUntil(
+    (async () => {
+      const res = await linkFromSuggestion(env, memberId);
+      if (res.ok) {
+        await editOriginalResponse(env, interaction.application_id, interaction.token, {
+          content: `${original}\n✅ ${res.message} (by <@${userId}>)`,
+          components: [],
+          allowed_mentions: { parse: [] },
+        });
+      } else {
+        await followUp(env, interaction.application_id, interaction.token, { content: res.reason, flags: MessageFlags.EPHEMERAL, allowed_mentions: { parse: [] } });
+      }
+    })().catch(async (err) => {
+      console.error("majors link button failed", err);
+      await followUp(env, interaction.application_id, interaction.token, { content: errText(err), flags: MessageFlags.EPHEMERAL }).catch(() => {});
+    }),
+  );
+  return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
 }
