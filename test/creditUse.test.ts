@@ -58,3 +58,14 @@ describe("Use my credit", () => {
     expect(await useCredit(env, dance("b"), "u1", env.now())).toMatchObject({ ok: true, usedCents: 1000, covered: false });
   });
 });
+
+describe("Use my credit, same dance twice", () => {
+  it("is refused the second time by the existing guard, not the wait", async () => {
+    const env = makeEnv();
+    await env.KV.put("dance-credit:u1:final:old", JSON.stringify({ id: "final:old", danceId: "old", danceName: "Old", cents: 500, at: "" }));
+    env.advance(120_000);
+    expect(await useCredit(env, dance("a"), "u1", env.now())).toMatchObject({ ok: true, usedCents: 500, covered: false });
+    env.advance(2_000);
+    expect(await useCredit(env, dance("a"), "u1", env.now())).toMatchObject({ ok: false, reason: "You've already used credit for this dance." });
+  });
+});

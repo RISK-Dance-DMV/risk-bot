@@ -49,7 +49,7 @@ const choiceKey = (danceId: string, kind: SettleKind, userId: string) => `dance-
 const creditPrefix = (userId: string) => `dance-credit:${userId}:`;
 const creditKey = (userId: string, entryId: string) => `${creditPrefix(userId)}${entryId}`;
 const usedKey = (danceId: string, userId: string) => `dance-creditused:${danceId}:${userId}`;
-/** The last time someone used credit: read directly, so it's current where a list of keys may not be. */
+/** The last time someone used credit: one key read directly, which keeps up with writes far better than a list of keys. */
 const lastUseKey = (userId: string) => `dance-credit-lastuse:${userId}`;
 /** Cloudflare's list of keys can lag a write by up to a minute: a second use waits this long. */
 export const CREDIT_SETTLE_MS = 90_000;
@@ -139,14 +139,14 @@ export async function useCredit(
   // same credit twice. Wait until it shows.
   const last = (await env.KV.get(lastUseKey(userId), "json")) as { at: string; danceId: string } | null;
   if (last && last.danceId !== dance.id && now.getTime() - Date.parse(last.at) < CREDIT_SETTLE_MS) {
-    return { ok: false, reason: "You used credit on another dance a moment ago. Give it a minute to update, then press **Use my credit** again." };
+    return { ok: false, reason: "You just used credit on another dance. Wait a minute, then press **Use my credit** again to use whatever is left." };
   }
   const entries = await getCredit(env, userId);
   const have = balance(entries, !!dance.test);
   if (have <= 0) return { ok: false, reason: "You don't have any credit." };
   const due = dance.deposit * 100;
   const use = Math.min(have, due);
-  await put(env, lastUseKey(userId), JSON.stringify({ at: now.toISOString(), danceId: dance.id }));
+  await env.KV.put(lastUseKey(userId), JSON.stringify({ at: now.toISOString(), danceId: dance.id }), { expirationTtl: 300 });
   await addCredit(env, userId, { id: `use:${dance.id}`, danceId: dance.id, danceName: dance.name, cents: -use, at: now.toISOString(), ...(dance.test ? { test: true } : {}) });
   await put(env, usedKey(dance.id, userId), JSON.stringify({ cents: use, at: now.toISOString() }));
   if (use < due) return { ok: true, usedCents: use, covered: false };
