@@ -234,6 +234,8 @@ export interface Snapshot {
   skipped: number;
   /** Paused in the Directory: off the clock. Absent on snapshots from before pauses. */
   paused?: { userId: string; name: string }[];
+  /** M&M from YouTube crew lines, when that part is on. */
+  youtube?: { videos: number; credited: number; nobody: { video: string; role: string; name: string }[]; asked: number; error?: string };
 }
 
 export interface ClockInput {
@@ -395,6 +397,19 @@ export function majorsListText(snap: Snapshot): string {
   if (snap.unreadable.length) {
     out.push("", "**Discord cells the bot can't use** (they should be the person's @username, on one row only):");
     for (const u of snap.unreadable) out.push(`Row ${u.row} (${u.name}): "${u.discord}"`);
+  }
+  if (snap.youtube) {
+    const y = snap.youtube;
+    out.push(
+      "",
+      y.error
+        ? `**YouTube (M&M):** couldn't read the channel: ${y.error}`
+        : `**YouTube (M&M):** read ${y.videos} videos from the last year; ${y.credited} crew credits counted${y.asked ? `, ${y.asked} names waiting on a director in #directors-bot-confirmation` : ""}.`,
+    );
+    if (y.nobody.length) {
+      out.push("Crew names nobody linked in the Directory fits (not counted):");
+      for (const n of y.nobody) out.push(`"${n.name}": ${n.role} on ${n.video}`);
+    }
   }
   if (snap.oddDates.length) {
     out.push("", "**Dates the bot couldn't read, left as they are:**");

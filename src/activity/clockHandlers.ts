@@ -16,7 +16,7 @@ import { splitContent } from "../discord/split";
 import { InteractionResponseType, MessageFlags, type Interaction } from "../discord/types";
 import type { Env } from "../env";
 import { majorsListText, statusText } from "./clock";
-import { CLOCK_ROLES, DIRECTORY_URL_KEY, clockRoles, getDirectoryUrl, getSnapshot, linkFromSuggestion, linkMember, rowChoices, runClockMorning } from "./clockFlow";
+import { CLOCK_ROLES, DIRECTORY_URL_KEY, YT_CHANNEL_KEY, answerCrew, clockRoles, getDirectoryUrl, getSnapshot, linkFromSuggestion, linkMember, rowChoices, runClockMorning } from "./clockFlow";
 
 const OFF = "The activity clock is switched off. A director can turn it on with `/majors setup switched_on:true`.";
 
@@ -100,6 +100,9 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
             else if (current.trim() !== diamond) lines.push(`⚠️ The Diamond role is already set to <@&${current.trim()}>, which Diamonds auditions use too, so it wasn't changed here. Ask whoever set up Diamonds if that's wrong.`);
           }
           if (o.has("switched_on")) await env.KV.put("config:features.activity_clock", o.get("switched_on") === "true" ? "true" : "false");
+          if (o.has("youtube_switched_on")) await env.KV.put("config:features.activity_youtube", o.get("youtube_switched_on") === "true" ? "true" : "false");
+          const channel = o.get("youtube_channel")?.trim();
+          if (channel) await env.KV.put(YT_CHANNEL_KEY, channel);
           const on = o.has("switched_on") ? o.get("switched_on") === "true" : await isEnabled(env, "activity_clock");
           lines.push(on ? "✅ Switched on: it runs each morning." : "⚠️ Switched off. Turn it on with `switched_on:true`.");
           const roles = await clockRoles(env);
@@ -107,6 +110,13 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
             const id = roles.on[r];
             lines.push(id ? `✅ ${r[0]!.toUpperCase()}${r.slice(1)} role: <@&${id}>.` : `⚠️ The ${r} role isn't set${r === "diamonds" ? ": use `diamond_role:`" : ` (\`config:role.${r}\`)`}, so nobody is on the clock through it.`);
           }
+          const yt = o.has("youtube_switched_on") ? o.get("youtube_switched_on") === "true" : await isEnabled(env, "activity_youtube");
+          const ytChannel = (await env.KV.get(YT_CHANNEL_KEY))?.trim();
+          lines.push(
+            yt
+              ? `✅ M&M from YouTube is on (${ytChannel ? ytChannel : "the Apps Script account's own channel"}): crew lines count, and Primarily M&M rows are on the clock.`
+              : "M&M from YouTube is off. Turn it on with `youtube_switched_on:true`.",
+          );
           lines.push(roles.coach ? `✅ Coaches (<@&${roles.coach}>) and directors are left off the clock.` : "⚠️ The Coach role isn't set (`config:role.coach`), so coaches would be on the clock.");
           const url = await getDirectoryUrl(env);
           if (!url) lines.push("⚠️ No Member Directory link yet: use `directory_link:`.");
@@ -165,6 +175,33 @@ async function pressLink(env: Env, interaction: Interaction, ctx: ExecutionConte
       }
     })().catch(async (err) => {
       console.error("majors link button failed", err);
+      await followUp(env, interaction.application_id, interaction.token, { content: errText(err), flags: MessageFlags.EPHEMERAL }).catch(() => {});
+    }),
+  );
+  return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+}
+
+/** A crew-name button: `majors|yt|<userId or none>|<videoId>|<name key>`. */
+export function routeCrewInteraction(env: Env, interaction: Interaction, ctx: ExecutionContext): Promise<Response> | null {
+  const m = /^majors\|yt\|(\d{1,25}|none)\|(.+)$/.exec(interaction.data?.custom_id ?? "");
+  if (!m) return null;
+  return pressCrew(env, interaction, ctx, m[1]!, m[2]!);
+}
+
+async function pressCrew(env: Env, interaction: Interaction, ctx: ExecutionContext, pick: string, key: string): Promise<Response> {
+  const userId = (interaction.member?.user ?? interaction.user)?.id;
+  if (!isDirector(await getDirectorIds(env), userId)) return json(ephemeral("Only directors can answer this."));
+  const original = interaction.message?.content ?? "";
+  ctx.waitUntil(
+    (async () => {
+      await answerCrew(env, key, pick);
+      await editOriginalResponse(env, interaction.application_id, interaction.token, {
+        content: `${original}\n✅ ${pick === "none" ? "Not any of them, so nobody gets credit for it" : `<@${pick}>: counts from the next morning`} (answered by <@${userId}>).`,
+        components: [],
+        allowed_mentions: { parse: [] },
+      });
+    })().catch(async (err) => {
+      console.error("majors crew button failed", err);
       await followUp(env, interaction.application_id, interaction.token, { content: errText(err), flags: MessageFlags.EPHEMERAL }).catch(() => {});
     }),
   );

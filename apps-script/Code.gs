@@ -184,6 +184,8 @@ function doPost(e) {
         return reply_({ ok: true, data: readVenmo_(params) });
       case "readDirectory":
         return reply_({ ok: true, data: readDirectory_(params) });
+      case "readYouTube":
+        return reply_({ ok: true, data: readYouTube_(params) });
       case "writeDirectory":
         return reply_({ ok: true, data: writeDirectory_(params) });
       default:
@@ -1167,4 +1169,45 @@ function writeDirectory_(params) {
   } finally {
     lock.releaseLock();
   }
+}
+
+
+/**
+ * M&M credit (activity clock): RISK's YouTube uploads with their descriptions,
+ * so the bot can read the crew lines (Videography, Editing, Social Media).
+ * Needs the YouTube Data API v3 service: Services > + > YouTube Data API v3 > Add,
+ * then run authorizeYouTube once. `channel` is a handle (@name) or a channel id;
+ * blank means the channel this Google account owns.
+ */
+function readYouTube_(params) {
+  if (typeof YouTube === "undefined") fail_("Add the YouTube Data API v3 service in Apps Script (Services > + > YouTube Data API v3), then run authorizeYouTube once.");
+  var days = Math.max(1, Math.min(400, Number(params.days) || 400));
+  var channel = String(params.channel || "").trim();
+  var opts = !channel ? { mine: true } : /^UC[\w-]{22}$/.test(channel) ? { id: channel } : { forHandle: channel.replace(/^@?/, "@") };
+  var found = YouTube.Channels.list("contentDetails", opts);
+  if (!found.items || !found.items.length) fail_("YouTube channel not found: " + (channel || "this account's own channel"));
+  var uploads = found.items[0].contentDetails.relatedPlaylists.uploads;
+  var since = Date.now() - days * 24 * 60 * 60 * 1000;
+  var videos = [];
+  var token = null;
+  for (var page = 0; page < 10; page++) {
+    var res = YouTube.PlaylistItems.list("snippet", { playlistId: uploads, maxResults: 50, pageToken: token || undefined });
+    var items = res.items || [];
+    var older = false;
+    for (var i = 0; i < items.length; i++) {
+      var s = items[i].snippet;
+      var at = Date.parse(s.publishedAt);
+      if (at < since) { older = true; continue; }
+      videos.push({ id: s.resourceId.videoId, title: s.title, publishedAt: s.publishedAt, description: String(s.description || "").slice(0, 5000) });
+    }
+    token = res.nextPageToken;
+    if (!token || older) break;
+  }
+  return { videos: videos };
+}
+
+/** Run once from the editor after adding the YouTube service, so Google asks for permission. */
+function authorizeYouTube() {
+  var found = YouTube.Channels.list("snippet", { mine: true });
+  Logger.log("YouTube channels this account owns: " + (found.items || []).map(function (c) { return c.snippet.title; }).join(", "));
 }

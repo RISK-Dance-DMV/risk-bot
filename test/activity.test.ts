@@ -19,6 +19,7 @@ import {
 const sheet = vi.hoisted(() => ({
   rows: [] as { row: number; name: string; subunit: string; status: string; lastDancer: string; lastMM: string; discord: string }[],
   writes: [] as { row: number; column: string; value: string }[],
+  videos: [] as { id: string; title: string; publishedAt: string; description: string }[],
 }));
 const rest = vi.hoisted(() => ({
   members: [] as { user: { id: string; username: string }; nick?: string; roles: string[]; joined_at?: string }[],
@@ -26,6 +27,7 @@ const rest = vi.hoisted(() => ({
 }));
 
 vi.mock("../src/appsScript", () => ({
+  readYouTube: vi.fn(async () => ({ videos: sheet.videos })),
   readDirectory: vi.fn(async () => ({ tab: "Form Responses 1", rows: sheet.rows.map((r) => ({ ...r })) })),
   writeDirectory: vi.fn(async (_e: unknown, _u: string, writes: { row: number; column: string; value: string; expect: string; name: string }[]) => {
     let wrote = 0;
@@ -54,7 +56,7 @@ vi.mock("../src/discord/rest", () => ({
   followUp: vi.fn(async () => {}),
 }));
 
-import { linkFromSuggestion, linkMember, runClockMorning, getSnapshot } from "../src/activity/clockFlow";
+import { answerCrew, linkFromSuggestion, linkMember, runClockMorning, getSnapshot } from "../src/activity/clockFlow";
 
 const row = (n: number, name: string, extra: Partial<DirectoryRow> = {}): DirectoryRow => ({
   row: n,
@@ -248,6 +250,7 @@ describe("the morning run", () => {
   beforeEach(() => {
     sheet.rows = [row(2, "Alina", { lastDancer: "Nov 2026" }), row(3, "Tay", { lastDancer: "Sep 2026" }), row(4, "Coachy"), row(5, "Gabby", { lastDancer: "Dec 2025" })];
     sheet.writes = [];
+    sheet.videos = [];
     rest.posts = [];
     rest.members = [m("1", "alina.y", "Alina"), m("2", "tay913", "Tay"), m("4", "coachy", "Coachy", ["111", "222"]), m("9", "dir", "Dir"), m("7", "newbie", "Newbie", [])];
   });
@@ -323,6 +326,42 @@ describe("the morning run", () => {
     expect(sheet.rows.find((r) => r.row === 6)!.discord).toBe("@jessi");
     expect(await linkFromSuggestion(env, "21", 6)).toMatchObject({ ok: false });
     expect(await linkFromSuggestion(env, "21", 99)).toMatchObject({ ok: false });
+  });
+
+  it("M&M from YouTube: off by default; on, crew names that fit one person count, ambiguous ones are asked once", async () => {
+    const env = makeEnv();
+    sheet.rows.push(row(6, "Mimi Chen", { subunit: "Primarily M&M", discord: "@mimi" }), row(7, "Tay Two", { discord: "@tay2" }));
+    rest.members.push(m("30", "mimi", "Mimi", []), m("31", "tay2", "T2"));
+    sheet.videos = [
+      { id: "vid1", title: "Genie cover", publishedAt: "2026-11-15T18:00:00Z", description: "Videography:\n📸 Mimi\n\nEditing:\n🎞 Tay\n\nSocial Media:\n📱 Nomar" },
+    ];
+    await runClockMorning(env, new Date("2026-12-22T13:40:00Z"));
+    // Off: Mimi (no dance role) isn't on the clock, nothing asked.
+    expect((await getSnapshot(env))!.lines.find((l) => l.userId === "30")).toBeUndefined();
+    expect(rest.posts).toEqual([]);
+
+    env.store.set("config:features.activity_youtube", "true");
+    await runClockMorning(env, new Date("2026-12-22T13:40:00Z"));
+    const snap = (await getSnapshot(env))!;
+    // Mimi: Primarily M&M, on the clock, credited for November.
+    expect(snap.lines.find((l) => l.userId === "30")).toMatchObject({ lastMM: "2026-11", why: 'Videography on "Genie cover"' });
+    expect(sheet.rows.find((r) => r.row === 6)!.lastMM).toBe("Nov 2026");
+    // "Tay" fits two linked rows: asked once, with a button for each and "None of them".
+    expect(rest.posts).toHaveLength(1);
+    expect(rest.posts[0]!.payload.content).toContain('Who is "Tay"?');
+    const ids = JSON.stringify(rest.posts[0]!.payload.components);
+    expect(ids).toContain("majors|yt|2|vid1|tay");
+    expect(ids).toContain("majors|yt|31|vid1|tay");
+    expect(ids).toContain("majors|yt|none|vid1|tay");
+    // "Nomar" fits nobody: listed, not asked.
+    expect(snap.youtube).toMatchObject({ videos: 1, credited: 1, asked: 1, nobody: [{ name: "Nomar" }] });
+    await runClockMorning(env, new Date("2026-12-23T13:40:00Z"));
+    expect(rest.posts).toHaveLength(1);
+    // A director answers: Tay (user 2) gets M&M credit next morning.
+    await answerCrew(env, "vid1|tay", "2");
+    await runClockMorning(env, new Date("2026-12-24T13:40:00Z"));
+    expect(sheet.rows.find((r) => r.row === 3)!.lastMM).toBe("Nov 2026");
+    expect(majorsListText((await getSnapshot(env))!)).toContain("YouTube (M&M)");
   });
 
   it("a person's edit made between the read and the write wins", async () => {

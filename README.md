@@ -513,6 +513,16 @@ automatic when2dance and Venmo checks, money) build on it.
   #directors-bot-confirmation offering the 3 newest unmatched form rows (blank
   Discord and Last Active) as buttons (`majors|link|<id>|<row>`, directors
   only; KV `activity:link-asked`); at most 5 posts a morning.
+  **M&M from YouTube** (`config:features.activity_youtube`, `/majors setup
+  youtube_switched_on`, `youtube_channel`): Apps Script `readYouTube` (YouTube
+  Data API v3 advanced service, the account's own channel or a handle) returns
+  the last year's uploads; the crew lines (Videography, Editing, Social Media;
+  label on its own line, names under it) credit Last Active as M&M in the
+  month posted. A name counts only when exactly one linked Directory row fits
+  (full name or first name); several → one post in #directors-bot-confirmation
+  with a button each (`majors|yt|…`, KV `activity:yt-answers`/`yt-asked`);
+  none → listed in `/majors list`. "Primarily M&M" rows are on the clock
+  without a dance role while this is on.
 - `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the
   Artistic Director(s), the when2dance link and test mode, and checks the
   channels. Test mode names new dances `test-…`, sends sign-ups to

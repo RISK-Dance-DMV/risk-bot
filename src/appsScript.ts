@@ -289,6 +289,11 @@ export interface DirectoryData {
   rows: { row: number; name: string; subunit: string; status: string; lastDancer: string; lastMM: string; discord: string }[];
 }
 
+/** RISK's YouTube uploads from the last `days` days: title, date, description (for the M&M crew lines). */
+export function readYouTube(env: Env, channel: string | null, days = 400): Promise<{ videos: { id: string; title: string; publishedAt: string; description: string }[] }> {
+  return call(env, "readYouTube", { channel: channel ?? "", days });
+}
+
 export function readDirectory(env: Env, spreadsheet: string): Promise<DirectoryData> {
   return call<DirectoryData>(env, "readDirectory", { spreadsheet });
 }

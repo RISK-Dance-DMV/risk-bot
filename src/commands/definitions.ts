@@ -957,6 +957,8 @@ export const MAJORS_COMMAND = {
         { type: ApplicationCommandOptionType.STRING, name: "directory_link", description: "The Member Directory sheet's link", required: false },
         { type: ApplicationCommandOptionType.ROLE, name: "diamond_role", description: "The Diamond role", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "run_now", description: "Work out the clock now instead of waiting for the morning", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "youtube_switched_on", description: "Count M&M work from YouTube crew lines, and put Primarily M&M rows on the clock", required: false },
+        { type: ApplicationCommandOptionType.STRING, name: "youtube_channel", description: "RISK's YouTube handle, like @riskdancedmv (blank = the Apps Script account's own)", required: false },
       ],
     },
   ],
