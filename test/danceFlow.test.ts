@@ -1587,17 +1587,16 @@ describe("step 6: Venmo", () => {
     const notDirector = await body((await routeVenmoInteraction(env, press(`venmo|dance|${pid}`, member("200"), { values: [id] }), ctx))!);
     expect(notDirector.data?.content).toContain("Only directors");
 
-    const picked = await body((await routeVenmoInteraction(env, press(`venmo|dance|${pid}`, member(DIRECTOR), { values: [id] }), ctx))!);
-    expect(JSON.stringify(picked.data?.components)).toContain(`venmo|who|${pid}|${id}`);
-    const who = await body(
-      (await routeVenmoInteraction(
-        env,
-        press(`venmo|who|${pid}|${id}`, member(DIRECTOR), { values: ["201"], resolved: { users: { "201": { id: "201", username: "u201" } } } }),
-        ctx,
-      ))!,
-    );
+    await routeVenmoInteraction(env, press(`venmo|dance|${pid}`, member(DIRECTOR), { values: [id] }), ctx);
     await settle();
-    expect(who.data?.content).toContain(`Ticked <@201>'s **${dance.name}** deposit, picked by <@${DIRECTOR}>`);
+    expect(JSON.stringify(rest.originals.at(-1)?.components)).toContain(`venmo|who|${pid}|${id}`);
+    const who = await body((await routeVenmoInteraction(env, press(`venmo|who|${pid}|${id}`, member(DIRECTOR), { values: ["201"] }), ctx))!);
+    expect(who.type).toBe(6);
+    await settle();
+    expect(rest.originals.at(-1)?.content).toContain(`Ticked <@201>'s **${dance.name}** deposit, picked by <@${DIRECTOR}>`);
+    // Sorted out: a second pick is refused.
+    const again = await body((await routeVenmoInteraction(env, press(`venmo|skip|${pid}`, member(DIRECTOR)), ctx))!);
+    expect(again.data?.content).toContain("already sorted");
     expect((await listSignups(env, id)).find((v) => v.signup.userId === "201")?.receipt).toMatchObject({ by: DIRECTOR });
     expect(env.store.get("venmo-name:josmith")).toBe("201");
   });

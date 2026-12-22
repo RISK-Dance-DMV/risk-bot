@@ -12,11 +12,11 @@ import { getDirectorIds, isDirector } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import { readVenmo } from "../appsScript";
 import { ephemeral, json } from "../discord/respond";
-import { postToChannelByName } from "../discord/rest";
-import { InteractionResponseType, type Interaction } from "../discord/types";
+import { editMessage, editOriginalResponse, followUp, postToChannelByName } from "../discord/rest";
+import { InteractionResponseType, MessageFlags, type Interaction } from "../discord/types";
 import type { Env } from "../env";
-import type { DanceRecord } from "./dance";
-import { getCast, getDance, listDances, listSignups, refreshDance, saveVenmoReceipt, signUp } from "./danceFlow";
+import { signupPostPayload, type DanceRecord, type SignupView } from "./dance";
+import { getCast, getDanceSettings, getJobMarks, listDances, listSignups, refreshDance, saveVenmoReceipt, signUp } from "./danceFlow";
 import {
   askPayload,
   decide,
@@ -27,6 +27,7 @@ import {
   pickedPayload,
   skippedPayload,
   tickedPayload,
+  unreadablePayload,
   VENMO_DAYS,
   type VenmoOutcome,
   type VenmoPayment,
@@ -36,10 +37,23 @@ const seenKey = (id: string) => `venmo-seen:${id}`;
 const payKey = (id: string) => `venmo-pay:${id}`;
 const nameMapKey = (payer: string) => `venmo-name:${nameKey(payer)}`;
 
+async function markSeen(env: Env, id: string, what: string): Promise<void> {
+  await env.KV.put(seenKey(id), what, { expirationTtl: 14 * 24 * 3600 });
+}
+
+/** The "Who paid?" list: sign-ups whose deposit hasn't come in first. */
+function signupChoices(views: SignupView[]): { id: string; name: string }[] {
+  return [...views]
+    .sort((a, b) => Number(!!a.receipt) - Number(!!b.receipt) || a.signup.name.localeCompare(b.signup.name))
+    .map((v) => ({ id: v.signup.userId, name: `${v.signup.name}${v.receipt ? " (already received)" : ""}` }));
+}
+
 interface WaitingPayment {
   payment: VenmoPayment;
   reason: string;
   danceId?: string;
+  /** Set once a director picked who paid, or said it isn't a deposit. */
+  done?: { by: string; at: string };
 }
 
 /** Whether Venmo payments are ticked from Gmail (and Paid by Venmo is gone). */
@@ -54,8 +68,10 @@ async function openDances(env: Env): Promise<DanceRecord[]> {
   return posted.filter((_, i) => !casts[i]?.cancelled);
 }
 
-async function rememberName(env: Env, payer: string, userId: string): Promise<void> {
-  if (!nameKey(payer)) return;
+async function rememberName(env: Env, payment: VenmoPayment, userId: string): Promise<void> {
+  const payer = payment.payer;
+  // A made-up payment never teaches the bot whose real Venmo a name is.
+  if (payment.simulated || !nameKey(payer)) return;
   try {
     if ((await env.KV.get(nameMapKey(payer))) !== userId) await env.KV.put(nameMapKey(payer), userId);
   } catch (err) {
@@ -81,17 +97,45 @@ export async function processPayment(
   const outcome = decide(payment, dance, views, remembered);
   if (outcome.kind === "ticked" && dance) {
     const receipt = await saveVenmoReceipt(env, dance.id, outcome.userId, "venmo", { paymentId: payment.id, cents: payment.cents, payer: payment.payer }, now);
-    await rememberName(env, payment.payer, outcome.userId);
-    await postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_MEMBER_DEPOSITS, tickedPayload(payment, dance, outcome.userId, outcome.extraCents));
+    // Handled as soon as the receipt is saved: a failed post below mustn't
+    // make the next check see it again as a second payment.
+    await markSeen(env, payment.id, "ticked");
+    await rememberName(env, payment, outcome.userId);
+    try {
+      await postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_MEMBER_DEPOSITS, tickedPayload(payment, dance, outcome.userId, outcome.extraCents));
+    } catch (err) {
+      console.error("venmo ticked post failed", payment.id, err);
+    }
     await refreshDance(env, dance, { receipt }, now);
     return outcome;
   }
   if (outcome.kind === "ask") {
     const waiting: WaitingPayment = { payment, reason: outcome.reason, ...(dance ? { danceId: dance.id } : {}) };
     await env.KV.put(payKey(payment.id), JSON.stringify(waiting), { expirationTtl: 60 * 24 * 3600 });
-    await postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_MEMBER_DEPOSITS, askPayload(payment, outcome.reason, dance, pool));
+    await postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_MEMBER_DEPOSITS, askPayload(payment, outcome.reason, dance, pool, signupChoices(views)));
+    await markSeen(env, payment.id, "asked");
   }
   return outcome;
+}
+
+/**
+ * After the check is switched on or off: open dances' sign-up posts say how
+ * Venmo is ticked now (by itself, or "press Sign up → Paid by Venmo").
+ */
+export async function redrawSignupPosts(env: Env, venmo: boolean): Promise<number> {
+  const settings = await getDanceSettings(env);
+  let n = 0;
+  for (const dance of await openDances(env)) {
+    if (!dance.signupPost || !dance.deposit) continue;
+    try {
+      const marks = await getJobMarks(env, dance.id);
+      await editMessage(env, dance.signupPost.channelId, dance.signupPost.messageId, signupPostPayload(dance, settings.when2danceUrl, { venmo, closed: !!marks.postClosedAt }));
+      n++;
+    } catch (err) {
+      console.error("venmo redraw post failed", dance.id, err);
+    }
+  }
+  return n;
 }
 
 /** Simulate Venmo payment: the same handling, against open test dances only. */
@@ -109,7 +153,15 @@ export async function runVenmoTick(env: Env, now = new Date()): Promise<Record<s
   for (const email of emails) {
     const payment = parseVenmoEmail(email);
     if (!payment) {
-      out.unreadable++;
+      // Shown once, so a payment the bot can't read still reaches a director.
+      if (await env.KV.get(seenKey(`mail-${email.id}`))) continue;
+      try {
+        await postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_MEMBER_DEPOSITS, unreadablePayload(email));
+        await markSeen(env, `mail-${email.id}`, "unreadable");
+        out.unreadable++;
+      } catch (err) {
+        failed.push(`unreadable email ${email.id}: ${err instanceof Error ? err.message : String(err)}`);
+      }
       continue;
     }
     if (await env.KV.get(seenKey(payment.id))) continue;
@@ -118,7 +170,6 @@ export async function runVenmoTick(env: Env, now = new Date()): Promise<Record<s
       const outcome = await processPayment(env, payment, open, { now });
       if (outcome.kind === "ticked") out.ticked++;
       else out.asked++;
-      await env.KV.put(seenKey(payment.id), outcome.kind, { expirationTtl: 14 * 24 * 3600 });
     } catch (err) {
       failed.push(`${payment.payer} ${payment.id}: ${err instanceof Error ? err.message : String(err)}`);
       console.error("venmo payment failed", payment.id, err);
@@ -150,30 +201,55 @@ async function handleVenmo(
   if (!isDirector(await getDirectorIds(env), who.id)) return json(ephemeral("Only directors can sort out Venmo payments."));
   const waiting = (await env.KV.get(payKey(paymentId), "json")) as WaitingPayment | null;
   if (!waiting) return json(ephemeral("This payment is too old to sort out here. Tick it with Received on the dancer's own message, or by hand."));
+  if (waiting.done) return json(ephemeral(`<@${waiting.done.by}> already sorted this one out.`));
   const p = waiting.payment;
+  const finish = (by: string) => env.KV.put(payKey(paymentId), JSON.stringify({ ...waiting, done: { by, at: new Date().toISOString() } }), { expirationTtl: 60 * 24 * 3600 });
 
   if (action === "skip") {
+    await finish(who.id);
     return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: skippedPayload(p, who.id) });
   }
-  if (action === "dance") {
-    const picked = await getDance(env, interaction.data?.values?.[0] ?? "");
-    if (!picked) return json(ephemeral("Couldn't find that dance."));
-    const open = await openDances(env);
-    const pool = p.simulated ? open.filter((d) => d.test) : open;
-    return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: askPayload(p, waiting.reason, picked, pool) });
-  }
-  // "who": the director picked the member who paid.
-  const dance = danceId ? await getDance(env, danceId) : null;
-  if (!dance) return json(ephemeral("Couldn't find that dance."));
-  const userId = interaction.data?.values?.[0];
-  const user = userId ? interaction.data?.resolved?.users?.[userId] : undefined;
-  if (!userId || !user || user.bot) return json(ephemeral("Pick the member who paid."));
-  const member = interaction.data?.resolved?.members?.[userId];
-  const name = member?.nick || user.global_name || user.username || userId;
-  // Someone who paid without pressing Sign up is signed up now: they've paid.
-  const { view } = await signUp(env, dance, { id: userId, name });
-  const receipt = await saveVenmoReceipt(env, dance.id, userId, who.id, { paymentId: p.id, cents: p.cents, payer: p.payer });
-  await rememberName(env, p.payer, userId);
-  ctx.waitUntil(refreshDance(env, dance, { signup: view.signup, receipt }).catch((err) => console.error("venmo refresh failed", err)));
-  return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: pickedPayload(p, dance, userId, who.id) });
+  // The rest reads and writes several records: answered at once, finished after.
+  ctx.waitUntil(
+    (async () => {
+      try {
+        const open = await openDances(env);
+        const pool = p.simulated ? open.filter((d) => d.test) : open;
+        if (action === "dance") {
+          const picked = pool.find((d) => d.id === interaction.data?.values?.[0]);
+          if (!picked) throw new Error("that dance isn't open for sign-ups any more");
+          const views = await listSignups(env, picked.id);
+          await editOriginalResponse(env, interaction.application_id, interaction.token, askPayload(p, waiting.reason, picked, pool, signupChoices(views)));
+          return;
+        }
+        const dance = pool.find((d) => d.id === danceId);
+        if (!dance) throw new Error("that dance isn't open for sign-ups any more");
+        const userId = interaction.data?.values?.[0];
+        if (!userId) throw new Error("pick who paid");
+        let name: string | undefined;
+        if (action === "whou") {
+          const user = interaction.data?.resolved?.users?.[userId];
+          if (!user || user.bot) throw new Error("pick a member, not a bot");
+          name = interaction.data?.resolved?.members?.[userId]?.nick || user.global_name || user.username || userId;
+        } else {
+          name = (await listSignups(env, dance.id)).find((v) => v.signup.userId === userId)?.signup.name;
+          if (!name) throw new Error("they're not signed up any more");
+        }
+        // Someone who paid without pressing Sign up is signed up now: they've paid.
+        const { view } = await signUp(env, dance, { id: userId, name });
+        const receipt = await saveVenmoReceipt(env, dance.id, userId, who.id, { paymentId: p.id, cents: p.cents, payer: p.payer });
+        await finish(who.id);
+        await rememberName(env, p, userId);
+        await editOriginalResponse(env, interaction.application_id, interaction.token, pickedPayload(p, dance, userId, who.id));
+        await refreshDance(env, dance, { signup: view.signup, receipt });
+      } catch (err) {
+        await followUp(env, interaction.application_id, interaction.token, {
+          content: `That didn't go through: ${err instanceof Error ? err.message : String(err)}.`,
+          flags: MessageFlags.EPHEMERAL,
+          allowed_mentions: { parse: [] },
+        }).catch(() => {});
+      }
+    })(),
+  );
+  return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
 }

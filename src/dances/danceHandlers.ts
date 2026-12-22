@@ -68,7 +68,7 @@ import {
 import { baselineDance, when2danceView } from "./when2danceFlow";
 import { createWhen2danceTab, readVenmo, readWhen2dance } from "../appsScript";
 import { SIM_AMOUNT, SIM_NOTE, SIM_PAYER, simulatedPayment, simulateModal, VENMO_DAYS } from "./venmo";
-import { checksVenmo, simulatePayment } from "./venmoFlow";
+import { checksVenmo, redrawSignupPosts, simulatePayment } from "./venmoFlow";
 import { guessTab } from "./when2dance";
 
 const OFF = "The dance tools are switched off.";
@@ -207,6 +207,8 @@ export async function handleDanceCommand(
             const on = o.get("venmo_switched_on") === "true";
             await env.KV.put("config:features.dance_venmo", on ? "true" : "false");
             venmoLine = { ok: true, line: `The automatic Venmo check (step 6) is ${on ? "on" : "off"}.` };
+            // Open sign-up posts say how Venmo is ticked now.
+            await redrawSignupPosts(env, on);
             if (on) {
               // Read Gmail now, so a missing Apps Script update or Gmail permission shows up here.
               try {

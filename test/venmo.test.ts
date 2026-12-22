@@ -58,6 +58,12 @@ describe("reading a Venmo email", () => {
     expect(noNote).toMatchObject({ id: "mail-m3", cents: 1250, note: "" });
   });
 
+  it("reads a paid request, and keeps an unverified email for a director", () => {
+    const p = parseVenmoEmail({ id: "r", date: "", subject: "Mia park paid your $35.00 request", body: "", verified: false });
+    expect(p).toMatchObject({ payer: "Mia park", cents: 3500, unverified: true });
+    expect(decide({ ...p!, note: "Genie" }, { id: "d", name: "Genie", deposit: 35 }, [view("1", "Mia Park")], null)).toMatchObject({ kind: "ask" });
+  });
+
   it("ignores emails that aren't someone paying RISK", () => {
     expect(parseVenmoEmail({ id: "m4", date: "", subject: "You paid Mia park $20.00", body: "You paid Mia park\n$\n20\n00" })).toBeNull();
     expect(parseVenmoEmail({ id: "m5", date: "", subject: "Mia park requests $5.00", body: "Mia park requests $5.00" })).toBeNull();
@@ -77,6 +83,8 @@ describe("matching", () => {
     expect(matchDance("genie 2", dances)?.id).toBe("d3");
     expect(matchDance("for genie", dances)?.id).toBe("d2");
     expect(matchDance("", dances)).toBeNull();
+    expect(matchDance("donation", [{ id: "x", name: "On" }])).toBeNull();
+    expect(matchDance("on stage", [{ id: "x", name: "On" }])?.id).toBe("x");
     expect(matchDance("studio", dances)).toBeNull();
     expect(nameKey("Test Danger")).toBe(nameKey("test-danger"));
   });
@@ -84,10 +92,14 @@ describe("matching", () => {
   it("the dancer: someone tied to this Venmo name before, else full name, else a unique first name", () => {
     const views = [view("1", "Mia Park"), view("2", "Dana"), view("3", "Dana Lee")];
     expect(matchDancer("mia park", views, null)?.signup.userId).toBe("1");
-    expect(matchDancer("Mia Kim", views, null)?.signup.userId).toBe("1");
-    expect(matchDancer("Dana Smith", views, null)).toBeNull();
+    // A different last name never matches; a one-word server name matches the payer's first name.
+    expect(matchDancer("Mia Kim", views, null)).toBeNull();
+    expect(matchDancer("Dana Smith", views, null)?.signup.userId).toBe("2");
+    expect(matchDancer("Mia", views, null)?.signup.userId).toBe("1");
+    // A director's earlier pick, unless the full name matches someone.
     expect(matchDancer("Anyone", views, "3")?.signup.userId).toBe("3");
-    expect(matchDancer("Mia Park", views, "9")).toBeNull();
+    expect(matchDancer("Mia Park", views, "9")?.signup.userId).toBe("1");
+    expect(matchDancer("Someone", views, "9")).toBeNull();
   });
 
   it("ticks a full deposit; asks about short, doubled, unmatched or unnamed payments", () => {
@@ -110,7 +122,8 @@ describe("#member-deposits", () => {
 
     const noDance = askPayload(pay({ note: "x" }), "the note doesn't name an open dance", null, [{ id: "d2", name: "Genie" }]);
     expect(JSON.stringify(noDance.components)).toContain(venmoCustomId("dance", "txn-1"));
-    const withDance = askPayload(pay(), "no one matches", { id: "d2", name: "Genie", test: false }, []);
+    const withDance = askPayload(pay(), "no one matches", { id: "d2", name: "Genie", test: false }, [], [{ id: "1", name: "Mia" }]);
+    expect(JSON.stringify(withDance.components)).toContain(venmoCustomId("whou", "txn-1", "d2"));
     expect(JSON.stringify(withDance.components)).toContain(venmoCustomId("who", "txn-1", "d2"));
     expect(JSON.stringify(withDance.components)).toContain(venmoCustomId("skip", "txn-1"));
     expect(parseVenmoCustomId(venmoCustomId("who", "txn-1", "d2"))).toEqual({ action: "who", paymentId: "txn-1", danceId: "d2" });

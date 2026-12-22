@@ -1034,13 +1034,17 @@ function readVenmo_(params) {
   threads.forEach(function (thread) {
     thread.getMessages().forEach(function (m) {
       if (m.getDate().getTime() < since) return;
-      if (!/@venmo\.com>?\s*$/i.test(m.getFrom())) return;
+      if (!/venmo\.com>?\s*$/i.test(m.getFrom())) return;
       if (!/paid you/i.test(m.getSubject())) return;
+      // Gmail's own check that Venmo really sent it. The bot only ticks verified
+      // payments by itself; anything else goes to the directors.
+      var auth = String(m.getHeader("Authentication-Results") || "");
       emails.push({
         id: m.getId(),
         date: m.getDate().toISOString(),
         subject: m.getSubject(),
         body: String(m.getPlainBody() || "").slice(0, 4000),
+        verified: /dkim=pass[^;]*header\.[di]=@?([a-z0-9-]+\.)*venmo\.com/i.test(auth),
       });
     });
   });

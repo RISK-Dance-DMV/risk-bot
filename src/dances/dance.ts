@@ -754,7 +754,7 @@ export function depositReceivedPayload(
   by: string,
 ): MessagePayload {
   return {
-    content: `${dance.test ? "🧪 Test dance. " : ""}✅ <@${userId}>'s $${dance.deposit} deposit for **${dance.name}**${method ? ` (${method === "zelle" ? "Zelle" : "Venmo"})` : ""} was received, confirmed by <@${by}>.`,
+    content: `${dance.test ? "🧪 Test dance. " : ""}✅ <@${userId}>'s $${dance.deposit} deposit for **${dance.name}**${method ? ` (${method === "zelle" ? "Zelle" : "Venmo"})` : ""} was received, ${by === "venmo" ? "ticked from Venmo" : `confirmed by <@${by}>`}.`,
     components: [],
     allowed_mentions: NO_PINGS,
   };

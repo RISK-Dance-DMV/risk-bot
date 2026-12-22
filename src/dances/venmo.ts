@@ -16,6 +16,8 @@ export interface VenmoEmail {
   date: string;
   subject: string;
   body: string;
+  /** Gmail checked Venmo's signature on it. */
+  verified?: boolean;
 }
 
 /** A payment, read from an email (or typed into Simulate Venmo payment). */
@@ -28,6 +30,8 @@ export interface VenmoPayment {
   note: string;
   date: string;
   simulated?: boolean;
+  /** Only a payment Gmail confirmed came from Venmo is ticked without a director. */
+  unverified?: boolean;
 }
 
 /** How many days of emails Apps Script reads (Alina: only the last few days). */
@@ -44,14 +48,16 @@ export function parseVenmoEmail(email: VenmoEmail): VenmoPayment | null {
     .split(/\r?\n/)
     .map((l) => l.replace(/\u00a0/g, " ").trim())
     .filter((l) => l.length > 0);
-  const payerLine = /^(.+?) paid you\b/i.exec(email.subject)?.[1] ?? lines.map((l) => /^(.+?) paid you$/i.exec(l)?.[1]).find(Boolean);
+  // "Mia paid you $35.00", or "Mia paid your $35.00 request".
+  const payerLine =
+    /^(.+?) paid your?\b/i.exec(email.subject)?.[1] ?? lines.map((l) => /^(.+?) paid your?\b/i.exec(l)?.[1]).find(Boolean);
   if (!payerLine) return null;
   const payer = payerLine.replace(/^Fwd?:\s*/i, "").trim();
   let cents: number | null = null;
   const fromSubject = /\$\s*([\d,]+)(?:\.(\d{2}))?/.exec(email.subject);
   if (fromSubject) cents = Number(fromSubject[1]!.replace(/,/g, "")) * 100 + Number(fromSubject[2] ?? 0);
   // The body shows "$", "35", "00" on lines of their own; the note comes right after.
-  const at = lines.findIndex((l) => /paid you$/i.test(l));
+  const at = lines.findIndex((l) => /^(.+?) paid your?\b/i.test(l));
   let i = at + 1;
   let dollars: string | null = null;
   let centsPart = "00";
@@ -70,22 +76,34 @@ export function parseVenmoEmail(email: VenmoEmail): VenmoPayment | null {
   const next = dollars !== null ? lines[i] : undefined;
   const note = next && !/^see transaction/i.test(next) && !/^transaction details$/i.test(next) ? next : "";
   const txn = /Transaction ID\s*:?\s*([A-Z0-9]{6,})/i.exec(lines.join("\n"))?.[1];
-  return { id: txn ? `txn-${txn}` : `mail-${email.id}`, payer, cents, note, date: email.date };
+  return { id: txn ? `txn-${txn}` : `mail-${email.id}`, payer, cents, note, date: email.date, ...(email.verified === false ? { unverified: true } : {}) };
 }
 
 export function money(cents: number): string {
   return `$${(cents / 100).toFixed(2).replace(/\.00$/, "")}`;
 }
 
+/** Every run of whole words in the note, each squashed like nameKey: "test danger dep" → test, testdanger, … */
+function wordRuns(note: string): Set<string> {
+  const words = note.split(/[^\p{L}\p{N}]+/u).map(nameKey).filter(Boolean);
+  const runs = new Set<string>();
+  for (let i = 0; i < words.length; i++) {
+    let run = "";
+    for (let j = i; j < words.length && j < i + 8; j++) runs.add((run += words[j]));
+  }
+  return runs;
+}
+
 /**
- * Which open dance the note names: its name, ignoring capitals, spaces and
- * dashes, anywhere in the note. The longest name wins ("Genie" vs "Genie 2");
- * null if none, or two different dances fit equally.
+ * Which open dance the note names: its name as whole words, ignoring
+ * capitals, spaces and dashes ("Test Danger" is test-danger; "donation" isn't
+ * "On"). The longest name wins ("Genie" vs "Genie 2"); null if none, or two
+ * different dances fit equally.
  */
 export function matchDance<D extends Pick<DanceRecord, "id" | "name">>(note: string, dances: D[]): D | null {
-  const k = nameKey(note);
-  if (!k) return null;
-  const fits = dances.filter((d) => nameKey(d.name).length >= 2 && k.includes(nameKey(d.name)));
+  const runs = wordRuns(note);
+  if (runs.size === 0) return null;
+  const fits = dances.filter((d) => nameKey(d.name).length >= 2 && runs.has(nameKey(d.name)));
   if (fits.length === 0) return null;
   const longest = Math.max(...fits.map((d) => nameKey(d.name).length));
   const best = fits.filter((d) => nameKey(d.name).length === longest);
@@ -93,20 +111,24 @@ export function matchDance<D extends Pick<DanceRecord, "id" | "name">>(note: str
 }
 
 /**
- * Which signed-up dancer paid: someone this Venmo name was tied to before;
- * else the same full name; else the only one with that first name.
+ * Which signed-up dancer paid: the same full name; else someone this Venmo
+ * name was tied to before (a director's pick); else the only one whose
+ * one-word server name is the payer's first name ("Mia" for "Mia Park", but
+ * never "Sam Park" for "Sam Lee").
  */
 export function matchDancer(payer: string, views: SignupView[], remembered: string | null): SignupView | null {
-  if (remembered) return views.find((v) => v.signup.userId === remembered) ?? null;
   const full = nameKey(payer);
   const exact = views.filter((v) => nameKey(v.signup.name) === full);
   if (exact.length === 1) return exact[0]!;
   if (exact.length > 1) return null;
-  const first = nameKey(payer.trim().split(/\s+/)[0] ?? "");
+  if (remembered) return views.find((v) => v.signup.userId === remembered) ?? null;
+  const words = payer.trim().split(/\s+/);
+  const first = nameKey(words[0] ?? "");
   if (!first) return null;
   const byFirst = views.filter((v) => {
-    const theirs = nameKey(v.signup.name.trim().split(/\s+/)[0] ?? "");
-    return theirs === first || nameKey(v.signup.name) === first;
+    const theirs = v.signup.name.trim().split(/\s+/);
+    if (words.length === 1) return nameKey(theirs[0] ?? "") === first;
+    return theirs.length === 1 && nameKey(theirs[0]!) === first;
   });
   return byFirst.length === 1 ? byFirst[0]! : null;
 }
@@ -140,6 +162,9 @@ export function decide(
     };
   }
   const due = dance.deposit * 100;
+  if (payment.unverified) {
+    return { kind: "ask", danceId: dance.id, userId: who.signup.userId, reason: "Gmail couldn't confirm the email really came from Venmo, so check Venmo itself first" };
+  }
   if (who.receipt) return { kind: "ask", danceId: dance.id, userId: who.signup.userId, reason: `<@${who.signup.userId}>'s deposit was already received, so this may be a second payment` };
   if (payment.cents < due) {
     return { kind: "ask", danceId: dance.id, userId: who.signup.userId, reason: `it's ${money(payment.cents)}, but the deposit is ${money(due)}` };
@@ -151,7 +176,8 @@ export function decide(
 /* #member-deposits                                                            */
 /* -------------------------------------------------------------------------- */
 
-export type VenmoButton = "dance" | "who" | "skip";
+/** dance: pick the dance · who: pick from its sign-ups · whou: pick any member · skip: Not a deposit */
+export type VenmoButton = "dance" | "who" | "whou" | "skip";
 
 /** venmo|<action>|<payment id>|<dance id> */
 export function venmoCustomId(action: VenmoButton, paymentId: string, danceId?: string): string {
@@ -160,7 +186,7 @@ export function venmoCustomId(action: VenmoButton, paymentId: string, danceId?: 
 
 export function parseVenmoCustomId(customId: string): { action: VenmoButton; paymentId: string; danceId?: string } | null {
   const [prefix, action, paymentId, danceId] = customId.split("|");
-  if (prefix !== "venmo" || !paymentId || !["dance", "who", "skip"].includes(action ?? "")) return null;
+  if (prefix !== "venmo" || !paymentId || !["dance", "who", "whou", "skip"].includes(action ?? "")) return null;
   return { action: action as VenmoButton, paymentId, ...(danceId ? { danceId } : {}) };
 }
 
@@ -189,6 +215,8 @@ export function askPayload(
   reason: string,
   dance: Pick<DanceRecord, "id" | "name" | "test"> | null,
   openDances: Pick<DanceRecord, "id" | "name">[],
+  /** The dance's sign-ups, not yet received first. */
+  signups: { id: string; name: string }[] = [],
 ): MessagePayload {
   const pickDance = !dance && openDances.length > 0;
   return {
@@ -196,14 +224,26 @@ export function askPayload(
       `${dance?.test || p.simulated ? "🧪 " : ""}${p.simulated ? "Simulated: " : ""}💸 ${paymentLine(p)}.`,
       `I couldn't tick it: ${reason}.`,
       dance
-        ? `Directors: pick who paid for **${dance.name}** and it's ticked as received. Not a deposit? Press **Not a deposit**.`
+        ? `Directors: pick who paid for **${dance.name}** and it's ticked as received (the second list is anyone in this server, for someone who hasn't pressed Sign up). Not a deposit? Press **Not a deposit**.`
         : pickDance
           ? "Directors: pick the dance, then who paid. Not a deposit? Press **Not a deposit**."
           : "No dance is open for sign-ups right now. Not a deposit? Press **Not a deposit**.",
     ].join("\n"),
     components: [
       ...(dance
-        ? [row({ type: ComponentType.USER_SELECT, custom_id: venmoCustomId("who", p.id, dance.id), placeholder: "Who paid?", min_values: 1, max_values: 1 })]
+        ? [
+            ...(signups.length
+              ? [
+                  row({
+                    type: ComponentType.STRING_SELECT,
+                    custom_id: venmoCustomId("who", p.id, dance.id),
+                    placeholder: "Who paid? (signed up)",
+                    options: signups.slice(0, 25).map((s) => ({ label: s.name.slice(0, 100) || s.id, value: s.id })),
+                  }),
+                ]
+              : []),
+            row({ type: ComponentType.USER_SELECT, custom_id: venmoCustomId("whou", p.id, dance.id), placeholder: "Someone who hasn't signed up", min_values: 1, max_values: 1 }),
+          ]
         : pickDance
           ? [
               row({
@@ -225,6 +265,14 @@ export function pickedPayload(p: VenmoPayment, dance: Pick<DanceRecord, "name" |
   return {
     content: `${dance.test || p.simulated ? "🧪 " : ""}${p.simulated ? "Simulated: " : ""}✅ ${paymentLine(p)}. Ticked <@${userId}>'s **${dance.name}** deposit, picked by <@${by}>.`,
     components: [],
+    allowed_mentions: NO_PINGS,
+  };
+}
+
+/** An email from Venmo that couldn't be read: shown once, so nobody's payment slips by unseen. */
+export function unreadablePayload(email: Pick<VenmoEmail, "subject" | "date">): MessagePayload {
+  return {
+    content: `💸 A Venmo email the bot couldn't read: "${email.subject.slice(0, 200)}" (${email.date.slice(0, 10)}). Check it in RISK's Gmail and tick the deposit by hand if it is one.`,
     allowed_mentions: NO_PINGS,
   };
 }
