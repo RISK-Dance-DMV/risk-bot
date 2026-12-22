@@ -68,6 +68,16 @@ describe("reading a Venmo email", () => {
     expect(noNote).toMatchObject({ id: "mail-m3", cents: 1250, note: "" });
   });
 
+  it("finds the note whichever way the body lays out the amount", () => {
+    const subject = "Alina Yu paid $35.00 to your Venmo account. Leave it in Venmo or transfer it to your bank account.";
+    const inline = parseVenmoEmail({ id: "a", date: "", subject, body: "Venmo\nAlina Yu paid you $35.00\nTest-danger\nSee transaction\nTransaction ID\n7UC14716VV933733D\n" });
+    expect(inline).toMatchObject({ payer: "Alina Yu", cents: 3500, note: "Test-danger", id: "txn-7UC14716VV933733D" });
+    const oneLine = parseVenmoEmail({ id: "b", date: "", subject, body: "Alina Yu paid you\n+ $35.00\nTest-danger\nTransaction details\n" });
+    expect(oneLine).toMatchObject({ cents: 3500, note: "Test-danger" });
+    const noteFirst = parseVenmoEmail({ id: "c", date: "", subject, body: "Alina Yu paid you\nTest-danger\nSee transaction\n" });
+    expect(noteFirst).toMatchObject({ cents: 3500, note: "Test-danger" });
+  });
+
   it("reads a paid request, and keeps an unverified email for a director", () => {
     const p = parseVenmoEmail({ id: "r", date: "", subject: "Mia park paid your $35.00 request", body: "", verified: false });
     expect(p).toMatchObject({ payer: "Mia park", cents: 3500, unverified: true });
@@ -101,6 +111,15 @@ describe("matching", () => {
     expect(matchDance("on stage", [{ id: "x", name: "On" }])?.id).toBe("x");
     expect(matchDance("studio", dances)).toBeNull();
     expect(nameKey("Test Danger")).toBe(nameKey("test-danger"));
+  });
+
+  it("a test dance's name counts without its test- prefix, unless a real dance fits", () => {
+    const test = { id: "t", name: "test-Test Danger" };
+    const real = { id: "g", name: "Genie" };
+    const testGenie = { id: "tg", name: "test-Genie" };
+    expect(matchDance("Test-danger", [test, real])).toBe(test);
+    expect(matchDance("genie deposit", [real, testGenie])).toBe(real);
+    expect(matchDance("genie", [testGenie])).toBe(testGenie);
   });
 
   it("the dancer: someone tied to this Venmo name before, else full name, else a unique first name", () => {
