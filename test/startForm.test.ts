@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildDraft } from "../src/dances/startFormFlow";
-import { deadlineOptions, depositOptions, page1Modal, page2Modal, splitDates, startCustomId, parseStartCustomId } from "../src/dances/startForm";
+import { deadlineOptions, depositOptions, depositStepPayload, page1Modal, page2Modal, splitDates, startCustomId, parseStartCustomId } from "../src/dances/startForm";
 
 type Modal = { type: number; data: { title: string; custom_id: string; components: { label: string; description?: string; component: { options?: unknown[] } }[] } };
 
@@ -73,5 +73,38 @@ describe("Start a dance form", () => {
     const set = buildDraft("diamonds", { name: "INFINITE", deadline: "2099-01-09", dates: "Jan 10 to Feb 22", deposit: "0" }, { ...p2, artist: "x", dump: "https://discord.com/channels/1/2/3", supportingLeaderId: "5", openTo: "anyone" }, { test: true, leaderId: "1" });
     expect(set).toMatchObject({ ok: true, fields: { name: "test-INFINITE", diamonds: { openTo: "anyone" } } });
     expect(JSON.stringify(set)).not.toMatch(/artist|dumpUrl|supportingLeaderId|castSize/);
+  });
+});
+
+describe("Start a dance form: deposit estimates", () => {
+  type Field = { label: string; description?: string; component: { custom_id: string; required?: boolean; options?: { label: string; description?: string }[] } };
+  const fields = (modal: unknown) => (modal as { data: { components: Field[] } }).data.components;
+  const today = new Date("2027-01-02T17:00:00Z");
+
+  it("page 1 of a Majors dance asks who splits the costs, and leaves the deposit for the next step", () => {
+    const page = fields(page1Modal("majors", startCustomId("p1n", "majors"), today));
+    expect(page.map((f) => f.component.custom_id)).toEqual(["name", "deadline", "dates", "cast"]);
+    expect(page.find((f) => f.component.custom_id === "dates")!.description).toContain("rough range");
+    for (const f of page) expect((f.description ?? "").length).toBeLessThanOrEqual(100);
+  });
+
+  it("the deposit step says what each amount covers for their dancers, and keeps the draft's amount picked", () => {
+    const step = depositStepPayload("new", 8);
+    expect(step.content).toContain("your 8 dancers");
+    const select = (step.components[0] as { components: { custom_id: string; options: { label: string; description?: string; default?: boolean }[] }[] }).components[0]!;
+    expect(select.custom_id).toBe("dstart|dep|new");
+    expect(select.options.find((o) => o.label === "$25")!.description).toBe("8 dancers: $200 total, about 1 to 3 studio practices");
+    expect(select.options[0]!.description).toBeUndefined();
+    for (const o of select.options) expect((o.description ?? "").length).toBeLessThanOrEqual(100);
+    const again = depositStepPayload("genie-ab12", 5, 20);
+    const picked = (again.components[0] as { components: { options: { label: string; default?: boolean }[] }[] }).components[0]!.options.find((o) => o.default);
+    expect(picked?.label).toBe("$20");
+  });
+
+  it("a Diamonds set asks the deposit and the #perf-opportunities post on page 1, both required", () => {
+    const page = fields(page1Modal("diamonds", startCustomId("p1n", "diamonds"), today));
+    expect(page.map((f) => f.component.custom_id)).toEqual(["name", "deadline", "dates", "deposit", "post"]);
+    expect(page.find((f) => f.component.custom_id === "post")!.component.required).toBe(true);
+    expect(depositOptions(25).every((o) => !o.description)).toBe(true);
   });
 });
