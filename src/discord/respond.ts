@@ -31,3 +31,20 @@ export function modalValue(interaction: Interaction, inputId: string): string {
   }
   return "";
 }
+
+/**
+ * One field of a modal, whichever way it was laid out: a text box in an action
+ * row, or anything inside a label (a text box, a dropdown, a member picker, a
+ * radio group). Text and radio answers come back in `value`, dropdowns and
+ * pickers in `values`.
+ */
+export function formField(interaction: Interaction, id: string): { value?: string; values: string[] } {
+  for (const row of interaction.data?.components ?? []) {
+    const inLabel = row.component;
+    if (inLabel?.custom_id === id) return { ...(typeof inLabel.value === "string" ? { value: inLabel.value } : {}), values: inLabel.values ?? [] };
+    for (const c of row.components ?? []) {
+      if (c.custom_id === id) return { ...(typeof c.value === "string" ? { value: c.value } : {}), values: [] };
+    }
+  }
+  return { values: [] };
+}

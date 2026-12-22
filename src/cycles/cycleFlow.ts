@@ -5,6 +5,7 @@
  * of record is the Cycles tab of the RISK Training Program sheet, which doesn't
  * exist yet; when it does, this moves and KV goes back to being markers.
  */
+import { clubsButtons } from "../trainees/clubsButtons";
 import { withRetry } from "../auditions/send";
 import { getNumber } from "../config/settings";
 import { getSubunitRoleId } from "../config/directors";
@@ -1975,7 +1976,7 @@ export function sessionReminderCard(
   };
 }
 
-export function videoReminderCard(session: CycleSession): MessagePayload {
+export function videoReminderCard(session: CycleSession, forms = false): MessagePayload {
   const to = session.lead ? `**${session.lead}**` : "the coach leading it";
   return {
     content: [
@@ -1983,8 +1984,9 @@ export function videoReminderCard(session: CycleSession): MessagePayload {
       "",
       `Send your videos to ${to} for feedback today, so they can watch them before the session.`,
       "",
-      "Auditioning this cycle? `/clubs submit` if yours is ready.",
+      forms ? "Auditioning this cycle? Press **Submit my video** if yours is ready." : "Auditioning this cycle? `/clubs submit` if yours is ready.",
     ].join("\n"),
+    ...(forms ? { components: clubsButtons("submit") } : {}),
     allowed_mentions: { parse: [] },
   };
 }
@@ -2048,7 +2050,7 @@ export async function runSessionReminders(env: Env): Promise<ReminderResult> {
       env,
       env.GUILD_DANCE_ID,
       env.CH_CLUB_ANNOUNCEMENTS,
-      videoReminderCard(session),
+      videoReminderCard(session, await isEnabled(env, "clubs_forms")),
     );
     sessions = sessions.map((s) =>
       s.date === session.date ? { ...s, remindedVideoAt: stamp } : s,
@@ -2076,6 +2078,7 @@ export function auditionsOpenCard(
   cycle: CycleRecord,
   window: { opensOn: string; closesOn: string },
   traineeChannel: string,
+  forms = false,
 ): MessagePayload {
   const closes = Math.floor(new Date(`${window.closesOn}T23:59:00Z`).getTime() / 1000);
   return {
@@ -2085,8 +2088,9 @@ export function auditionsOpenCard(
       "Auditioning for Hearts or Spades? Put a song forward and a coach will",
       `approve it or suggest another. Proposals close <t:${closes}:D> (<t:${closes}:R>).`,
       "",
-      `\`/clubs propose\` in #${traineeChannel}`,
+      forms ? "Press **Propose my audition** below." : `\`/clubs propose\` in #${traineeChannel}`,
     ].join("\n"),
+    ...(forms ? { components: clubsButtons("propose") } : {}),
     allowed_mentions: { parse: [] },
   };
 }
@@ -2129,7 +2133,7 @@ export async function runAuditionsOpen(env: Env): Promise<AuditionsOpenResult> {
     env,
     env.GUILD_DANCE_ID,
     env.CH_CLUB_ANNOUNCEMENTS,
-    auditionsOpenCard(cycle, window, env.CH_TRAINEE_BOT),
+    auditionsOpenCard(cycle, window, env.CH_TRAINEE_BOT, await isEnabled(env, "clubs_forms")),
   );
   await putCycle(env, { ...cycle, auditionsAnnouncedAt: new Date().toISOString() });
   return { announced: true };

@@ -49,7 +49,7 @@ the process works.
 | --- | --- |
 | Worker routes, Discord verify | `src/index.ts`, `src/discord/` |
 | Applications | `src/applications/`, `src/drafts/`, `src/email/` |
-| Trainee auditions (`/clubs`, and `/coach reopen`) | `src/trainees/` |
+| Trainee auditions (`/clubs`, and `/coach reopen`; the same steps as buttons and forms, flag `clubs_forms`, in `clubsButtons.ts` · `clubsForms.ts`) | `src/trainees/` |
 | Trainee list (morning check, `/coach list` · `add` · `edit`) | `src/trainees/roster.ts` (rules) · `rosterFlow.ts` · `coachHandlers.ts` |
 | Training cycles: dates and next cycle (`cycle.ts`, `cycleFlow.ts`) · what trainees see about the schedule (`announce.ts`) · attendance checklist (`attendance.ts` rules, `attendanceFlow.ts`) · closing a cycle and counting who completed (`closeout.ts` rules, `closeoutFlow.ts`) · `/cycle` (`cycleHandlers.ts`) | `src/cycles/` |
 | Diamonds: rules (pure) · flow (does things) · cards/messages · buttons and commands | `src/diamonds/audition.ts` · `flow.ts` · `card.ts` · `handlers.ts` |

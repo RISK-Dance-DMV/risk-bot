@@ -15,6 +15,7 @@
  * runs in #trainee-bot with every reply ephemeral and there is nowhere else to
  * say it.
  */
+import { clubsButtons } from "./clubsButtons";
 import { markSubunitDue } from "../activity/subunitsFlow";
 import {
   getCoachRoleId,
@@ -262,9 +263,10 @@ function whenUnix(iso: string): number {
  * A trainee with DMs closed is common and is not a reason to leave them
  * uninformed — it's a reason for a human to go and tell them.
  */
-async function tell(env: Env, audition: AuditionRecord, body: string): Promise<void> {
+async function tell(env: Env, audition: AuditionRecord, body: string, components?: unknown[]): Promise<void> {
   const delivered = await sendDirectMessage(env, audition.discordId, {
     content: body,
+    ...(components ? { components } : {}),
     allowed_mentions: { parse: [] },
   });
   if (delivered) return;
@@ -353,7 +355,7 @@ export async function proposeAudition(
         state === "proposed"
           ? "You already have a proposal waiting on a coach. They'll get back to you."
           : state === "approved"
-            ? "Your audition is approved and still open — use `/clubs submit` when you're ready."
+            ? "Your audition is approved and still open. Submit your video when you're ready."
             : "Your audition is submitted and waiting on a result.",
     };
   }
@@ -419,16 +421,22 @@ export async function decideProposal(
   const now = new Date().toISOString();
   let updated: AuditionRecord;
   let body: string;
+  let buttons: unknown[] | undefined;
+  const forms = await isEnabled(env, "clubs_forms");
 
   if (decision === "approve") {
     const days = await getNumber(env, "audition_days");
     const dueOn = dueDateFrom(now, days);
     updated = { ...audition, proposalStatus: "approved", approvedOn: now, dueOn, decidedBy: coachId };
     const unix = Math.floor(new Date(dueOn).getTime() / 1000);
-    body =
-      `✅ **Your audition song is approved** — *${audition.song}*.\n` +
-      `Submit by <t:${unix}:D> (<t:${unix}:R>) with \`/clubs submit\` in #${env.CH_TRAINEE_BOT}.\n` +
-      "Need longer? `/clubs extend` and say why.";
+    body = forms
+      ? `✅ **Your audition song is approved**: *${audition.song}*.\n` +
+        `Submit by <t:${unix}:D> (<t:${unix}:R>) with the **Submit my video** button below.\n` +
+        "Need longer? Press **Ask for more time** and say why."
+      : `✅ **Your audition song is approved** — *${audition.song}*.\n` +
+        `Submit by <t:${unix}:D> (<t:${unix}:R>) with \`/clubs submit\` in #${env.CH_TRAINEE_BOT}.\n` +
+        "Need longer? `/clubs extend` and say why.";
+    if (forms) buttons = clubsButtons("submit", "extend");
   } else if (decision === "another-song") {
     updated = {
       ...audition,
@@ -439,7 +447,10 @@ export async function decideProposal(
     body =
       `🔁 **A coach would like a different song** — *${audition.song}* isn't the one.\n` +
       (note.trim() ? `\n> ${note.trim().split("\n").join("\n> ")}\n\n` : "") +
-      "Nothing's been auditioned yet, so there's nothing to redo — just propose another whenever you're ready with `/clubs propose`.";
+      (forms
+        ? "Nothing's been auditioned yet, so there's nothing to redo. Propose another whenever you're ready with the button below."
+        : "Nothing's been auditioned yet, so there's nothing to redo — just propose another whenever you're ready with `/clubs propose`.");
+    if (forms) buttons = clubsButtons("propose");
   } else {
     updated = {
       ...audition,
@@ -461,7 +472,7 @@ export async function decideProposal(
         : `🚫 <@${coachId}> declined this proposal.${quoted(note)}`;
 
   await commit(env, updated, line);
-  await tell(env, updated, body);
+  await tell(env, updated, body, buttons);
   return { ok: true, audition: updated };
 }
 
@@ -473,7 +484,7 @@ export async function submitAudition(
   url: string,
 ): Promise<FlowResult> {
   const audition = await currentAudition(env, discordId);
-  if (!audition) return { ok: false, reason: "You don't have an audition open. Start with `/clubs propose`." };
+  if (!audition) return { ok: false, reason: "You don't have an audition open. Propose one first." };
 
   const state = auditionState(audition);
   if (state === "proposed") {
@@ -948,10 +959,14 @@ export async function runAuditionDeadlines(env: Env): Promise<DeadlineResult> {
         await commit(env, updated, "⏰ Reminder DM'd — due within the day.");
         const due = deadline(updated);
         const unix = due ? Math.floor(new Date(due).getTime() / 1000) : 0;
+        const forms = await isEnabled(env, "clubs_forms");
         await tell(
           env,
           updated,
-          `⏰ **Your audition is due <t:${unix}:R>.** Submit with \`/clubs submit\` in #${env.CH_TRAINEE_BOT}.`,
+          forms
+            ? `⏰ **Your audition is due <t:${unix}:R>.** Submit with the button below.`
+            : `⏰ **Your audition is due <t:${unix}:R>.** Submit with \`/clubs submit\` in #${env.CH_TRAINEE_BOT}.`,
+          forms ? clubsButtons("submit", "extend") : undefined,
         );
         reminded++;
       }
