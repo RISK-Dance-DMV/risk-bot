@@ -16,6 +16,7 @@ import { splitContent } from "../discord/split";
 import { InteractionResponseType, MessageFlags, type Interaction } from "../discord/types";
 import type { Env } from "../env";
 import { majorsListText, statusText } from "./clock";
+import { mayUpdate, syncSubunit } from "./subunitsFlow";
 import { INACTIVE_CHANNEL_KEY, INACTIVE_ROLE_KEY, REMOVAL_MONTHS_KEY, inactiveChannelCheck, pauseFromHeadsUp, removalMonths } from "./stepsFlow";
 import type { MemberLike } from "../dances/pastDances";
 import { CLOCK_ROLES, DIRECTORY_URL_KEY, YT_CHANNEL_KEY, answerCrew, answerCrewName, forgetCrewName, clockRoles, getDirectoryUrl, getSnapshot, linkFromSuggestion, linkMember, rowChoices, runClockMorning } from "./clockFlow";
@@ -103,6 +104,7 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
           }
           if (o.has("switched_on")) await env.KV.put("config:features.activity_clock", o.get("switched_on") === "true" ? "true" : "false");
           if (o.has("youtube_switched_on")) await env.KV.put("config:features.activity_youtube", o.get("youtube_switched_on") === "true" ? "true" : "false");
+          if (o.has("subunits_switched_on")) await env.KV.put("config:features.subunit_sync", o.get("subunits_switched_on") === "true" ? "true" : "false");
           if (o.has("steps_switched_on")) await env.KV.put("config:features.activity_steps", o.get("steps_switched_on") === "true" ? "true" : "false");
           const inactiveRole = o.get("inactive_role");
           if (inactiveRole) await env.KV.put(INACTIVE_ROLE_KEY, inactiveRole);
@@ -134,6 +136,12 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
             yt
               ? `✅ M&M from YouTube is on (${ytChannel ? ytChannel : "the Apps Script account's own channel"}): crew lines count, and Primarily M&M rows are on the clock.`
               : "M&M from YouTube is off. Turn it on with `youtube_switched_on:true`.",
+          );
+          const subOn = o.has("subunits_switched_on") ? o.get("subunits_switched_on") === "true" : await isEnabled(env, "subunit_sync");
+          lines.push(
+            subOn
+              ? "✅ Subunit sync is on: the bot updates the Directory's subunit column when it changes a role, and asks in #directors-bot-confirmation about any other difference."
+              : "Subunit sync is off. Turn it on with `subunits_switched_on:true` (paste the new Code.gs first).",
           );
           const stepsOn = o.has("steps_switched_on") ? o.get("steps_switched_on") === "true" : await isEnabled(env, "activity_steps");
           const inactiveId = (await env.KV.get(INACTIVE_ROLE_KEY))?.trim() || null;
@@ -308,6 +316,34 @@ async function pressPause(env: Env, interaction: Interaction, ctx: ExecutionCont
       });
     })().catch(async (err) => {
       console.error("majors pause failed", err);
+      await followUp(env, interaction.application_id, interaction.token, { content: errText(err), flags: MessageFlags.EPHEMERAL }).catch(() => {});
+    }),
+  );
+  return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+}
+
+/** The morning subunit check's button: `majors|sub|<userId>`. */
+export function routeSubunitInteraction(env: Env, interaction: Interaction, ctx: ExecutionContext): Promise<Response> | null {
+  const m = /^majors\|sub\|(\d{1,25})$/.exec(interaction.data?.custom_id ?? "");
+  if (!m) return null;
+  return pressSubunit(env, interaction, ctx, m[1]!);
+}
+
+async function pressSubunit(env: Env, interaction: Interaction, ctx: ExecutionContext, memberId: string): Promise<Response> {
+  const userId = (interaction.member?.user ?? interaction.user)?.id;
+  if (!(await mayUpdate(env, userId))) return json(ephemeral("Only directors can update the Directory."));
+  const msg = interaction.message;
+  ctx.waitUntil(
+    (async () => {
+      const res = await syncSubunit(env, memberId);
+      const note = res.wrote ? `✅ Row ${res.row} now says **${res.to}** (by <@${userId}>).` : `ℹ️ Nothing written: ${res.why}.`;
+      await editOriginalResponse(env, interaction.application_id, interaction.token, {
+        content: `${msg?.content ?? ""}\n${note}`.slice(0, 2000),
+        components: res.wrote ? [] : ((msg?.components ?? []) as unknown[]),
+        allowed_mentions: { parse: [] },
+      });
+    })().catch(async (err) => {
+      console.error("subunit update failed", err);
       await followUp(env, interaction.application_id, interaction.token, { content: errText(err), flags: MessageFlags.EPHEMERAL }).catch(() => {});
     }),
   );

@@ -38,6 +38,7 @@ import {
   type Snapshot,
 } from "./clock";
 import { runSteps } from "./stepsFlow";
+import { checkSubunits } from "./subunitsFlow";
 import { crewCandidates, crewKey, isPrimarilyMM, nameKey, parseCrew, unlinkedFits, type Video } from "./youtube";
 
 export const DIRECTORY_URL_KEY = "config:activity.directory_url";
@@ -350,6 +351,11 @@ export async function runClockMorning(env: Env, now = new Date()): Promise<Clock
     }
   }
   await postLinkSuggestions(env, suggestLinks(rows, links, onClock, now), now);
+  try {
+    await checkSubunits(env, links, members);
+  } catch (err) {
+    console.error("subunit check failed", err);
+  }
   if (yt) {
     await postCrewAsks(env, yt.asks, now);
     await postNameAsks(env, yt.nobody, now);

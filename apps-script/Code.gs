@@ -1087,7 +1087,7 @@ var DIRECTORY_COLUMNS = {
 };
 /** The only columns writeDirectory may change. */
 // Current Activity Status: the bot only ever writes "Active" into a blank cell (a new form row).
-var DIRECTORY_WRITABLE = ["discord", "last active as dancer", "last active as m&m", "current activity status"];
+var DIRECTORY_WRITABLE = ["discord", "last active as dancer", "last active as m&m", "current activity status", "what subunit have you been admitted into?"];
 var MAX_DIRECTORY_ROWS = 2000;
 
 function directorySheet_(spreadsheet) {

@@ -33,7 +33,8 @@ export type Flag =
   | "dance_money"
   | "activity_clock"
   | "activity_youtube"
-  | "activity_steps";
+  | "activity_steps"
+  | "subunit_sync";
 
 const DEFAULTS: Record<Flag, boolean> = {
   applications: false,
@@ -180,6 +181,11 @@ const DEFAULTS: Record<Flag, boolean> = {
    * automatic unpausing. Needs `activity_clock`.
    */
   activity_steps: false,
+  /**
+   * The Member Directory's subunit column follows the Heart/Spade/Club/Diamond
+   * roles: written when the bot changes a role, asked about each morning otherwise.
+   */
+  subunit_sync: false,
 };
 
 export async function isEnabled(env: Env, flag: Flag): Promise<boolean> {

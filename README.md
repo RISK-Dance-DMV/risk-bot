@@ -539,6 +539,17 @@ automatic when2dance and Venmo checks, money) build on it.
   where the bot gave it. A Paused row locked into a new dance, or with a credit
   from a month after the pause began, is set back to Active by itself.
   Removal is 9c.
+  **Subunit sync** (`config:features.subunit_sync`, `/majors setup
+  subunits_switched_on`; `src/activity/subunits.ts` rules, `subunitsFlow.ts`):
+  the Directory's "What subunit have you been admitted into?" column follows
+  the Heart/Spade/Club/Diamond roles, in the sheet's words ("Heart, Club"),
+  keeping each row's order and adding new ones at the end. Written straight
+  away when the bot changes a role (audition pass, graduation); any other
+  difference gets one post in #directors-bot-confirmation with **Update
+  Directory** (`majors|sub|<id>`, KV `activity:subunit-asked:<id>`), at most 5
+  a morning. Left alone: other words in the cell ("Primarily M&M", "Here to
+  help…"), Floating rows, anyone with none of the four roles. Needs the new
+  Code.gs (the column is writable).
 - `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the
   Artistic Director(s), the when2dance link and test mode, and checks the
   channels. Test mode names new dances `test-…`, sends sign-ups to
