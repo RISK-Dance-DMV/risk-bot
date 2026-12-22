@@ -9,7 +9,8 @@
  */
 import { isEnabled } from "../config/flags";
 import { matchChannel } from "../discord/channelName";
-import { createTextChannel, DiscordError, editMessage, listGuildChannels, postMessage, reactionUsers } from "../discord/rest";
+import { createTextChannel, DiscordError, editMessage, listGuildChannels, listGuildMembers, postMessage, reactionUsers } from "../discord/rest";
+import { loadPast, monthEnd, PAST_DANCES, type MemberLike, type PastLoaded } from "./pastDances";
 import { splitPayload } from "../discord/split";
 import type { Env } from "../env";
 import { lockMorning } from "./lockFlow";
@@ -84,11 +85,31 @@ export async function danceCounts(env: Env, exceptId: string, now: Date): Promis
       if (!cast?.locked || cast.cancelled || Date.parse(cast.locked.at) < since) continue;
       for (const id of new Set(cast.final)) counts.set(id, (counts.get(id) ?? 0) + 1);
     }
+    // Dances from before the bot, once a director loaded them.
+    const past = (await env.KV.get(PAST_KEY, "json")) as PastLoaded | null;
+    for (const d of past?.dances ?? []) {
+      if (monthEnd(d.month) < since) continue;
+      for (const id of new Set(d.userIds)) counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
     return counts;
   } catch (err) {
     console.error("danceCounts failed", err);
     return null;
   }
+}
+
+/** Where the loaded past dances are kept. */
+export const PAST_KEY = "dance-past";
+
+/**
+ * /dance setup load_past_dances: matches the past-dance names to dance-server
+ * members and saves them for the dance counts. Says which names didn't match.
+ */
+export async function loadPastDances(env: Env, now = new Date()): Promise<ReturnType<typeof loadPast>> {
+  const members = (await listGuildMembers(env, env.GUILD_DANCE_ID)) as MemberLike[];
+  const result = loadPast(PAST_DANCES, members, now);
+  await env.KV.put(PAST_KEY, JSON.stringify(result.loaded));
+  return result;
 }
 
 /** The Pick dancers dropdowns, as they stand now. */
