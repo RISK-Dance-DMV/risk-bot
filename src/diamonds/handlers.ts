@@ -11,7 +11,7 @@
  * subcommands are for everyone, so the director check is per-subcommand here.
  */
 import { sendForm, SEND_FORM_INPUT } from "../auditions/sendForm";
-import { getDirectorIds, getSubunitRoleId, isDirector } from "../config/directors";
+import { getDirectorIds, isDirector } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import { ephemeral, json, modalValue } from "../discord/respond";
 import { editOriginalResponse, followUp, resolveChannelId } from "../discord/rest";
@@ -27,6 +27,10 @@ import {
   type MessagePayload,
 } from "../discord/types";
 import type { Env } from "../env";
+import { answer, cohortOf, displayNameOf } from "./interaction";
+import { editPinnedButton } from "../discord/pinnedPost";
+import { REGISTER_PIN_KEY } from "./registerPost";
+import { switchRegisterPost } from "./registerPostFlow";
 import {
   DIMENSIONS,
   DIMENSION_LABEL,
@@ -118,39 +122,6 @@ import {
 
 export const diamondsComponent = parseDiamondsCustomId;
 
-/**
- * Replaces a deferred response with what the work produced.
- *
- * Two jobs the bare edit didn't do. Content over Discord's 2000-character limit
- * goes out as the edit plus ephemeral follow-ups, with any buttons under the
- * last part, so a result with long feedback can still be read back. And if
- * Discord refuses the reply anyway, the refusal is shown in its place — a
- * failure inside `waitUntil` has nowhere else to go, and left alone it leaves
- * "Risky Bot is thinking…" on screen for good.
- */
-async function answer(env: Env, interaction: Interaction, payload: MessagePayload): Promise<void> {
-  const [first, ...rest] = splitPayload(payload);
-  try {
-    await editOriginalResponse(env, interaction.application_id, interaction.token, first!);
-    for (const part of rest) {
-      await followUp(env, interaction.application_id, interaction.token, {
-        ...part,
-        flags: MessageFlags.EPHEMERAL,
-      });
-    }
-  } catch (err) {
-    console.error("diamonds reply", err);
-    const reason = err instanceof Error ? err.message : String(err);
-    try {
-      await editOriginalResponse(env, interaction.application_id, interaction.token, {
-        content: `❌ Discord wouldn't show the reply: ${reason.slice(0, 1500)}`,
-        components: [],
-      });
-    } catch (again) {
-      console.error("diamonds reply fallback", again);
-    }
-  }
-}
 
 /**
  * Whether a message is one of the bot's round panels — the only messages a
@@ -261,10 +232,6 @@ function callerId(interaction: Interaction): string | undefined {
   return interaction.member?.user?.id ?? interaction.user?.id;
 }
 
-function displayNameOf(interaction: Interaction): string {
-  const user = interaction.member?.user ?? interaction.user;
-  return interaction.member?.nick ?? user?.global_name ?? user?.username ?? "";
-}
 
 /**
  * What putting a piece up says back. When the piece is held for a result that
@@ -321,20 +288,6 @@ async function wrongChannel(env: Env, interaction: Interaction): Promise<string 
   return interaction.channel_id === allowed ? null : `Use this in #${env.CH_DIAMONDS_BOT}.`;
 }
 
-/**
- * Returning or new, read off the clicker's own roles.
- *
- * Off the roles rather than asked, because the answer decides whether Round 0
- * wants a video from them — and someone who gets it wrong about themselves
- * either films something nobody needed or misses the one thing Round 0 asked
- * for. With no Diamonds role configured everyone is new, which is the safe way
- * round: it asks for a video that won't be held against them.
- */
-async function cohortOf(env: Env, interaction: Interaction): Promise<Cohort> {
-  const roleId = await getSubunitRoleId(env, "Diamonds");
-  if (!roleId) return "new";
-  return (interaction.member?.roles ?? []).includes(roleId) ? "returning" : "new";
-}
 
 /** A 0–10 score, or undefined when the option wasn't given. */
 function scoreOption(
@@ -928,7 +881,16 @@ async function runSubcommand(
     }
     // Read back from what was just written: KV can lag, so the role shown is the one picked.
     const readout = await inspectDiamondsConfig(env);
-    return configReadout(/^\d{5,25}$/.test(role) ? { ...readout, roleConfigured: true, roleId: role, ...(roleChangedFrom ? { roleChangedFrom } : {}) } : readout);
+    const shown = configReadout(/^\d{5,25}$/.test(role) ? { ...readout, roleConfigured: true, roleId: role, ...(roleChangedFrom ? { roleChangedFrom } : {}) } : readout);
+    // The pinned Register post: switched here, and its words editable by directors.
+    const buttons = option(interaction, "config", "register_buttons_switched_on");
+    if (!buttons) return shown;
+    const line = await switchRegisterPost(env, buttons === "true");
+    return {
+      ...shown,
+      content: `${shown.content ?? ""}\n\n${line}`,
+      ...(buttons === "true" ? { components: [{ type: ComponentType.ACTION_ROW, components: [editPinnedButton(REGISTER_PIN_KEY, "Edit the Register post")] }] } : {}),
+    };
   }
 
   if (sub === "schedule") {

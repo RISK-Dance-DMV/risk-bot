@@ -21,6 +21,7 @@ export type Flag =
   | "simulate_votes"
   | "diamonds"
   | "diamonds_dm_log"
+  | "diamonds_register_post"
   | "dances"
   | "dance_lineup"
   | "dance_lock"
@@ -119,6 +120,7 @@ const DEFAULTS: Record<Flag, boolean> = {
    * buttons. A dancer with no thread yet gets one started by the first copy.
    */
   diamonds_dm_log: false,
+  diamonds_register_post: false,
   /**
    * Dance leader tools: `/dance`, the dance card and leader thread, sign-ups
    * and deposits. While off, every `/dance` subcommand and dance button
