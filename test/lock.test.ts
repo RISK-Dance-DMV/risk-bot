@@ -127,6 +127,7 @@ describe("the control panel's intro with a big cast (Discord's 2000 limit)", () 
     const out = draw(big(6, 1));
     expect(out).toContain("**This pinned message is your control panel.**");
     expect(out).toContain("🏠 **Booking a studio:**");
+    expect(out).toContain("**Why log your dance here?** 1️⃣ **Your dancers get credit:**");
     expect(out).toContain("👉 **What to do now**");
   });
 

@@ -505,6 +505,10 @@ export const WHY_LOG = [
   "Not booking a studio? You only need your list of dancers. Calendar events, reminders, and the channel & role are bonuses.",
 ];
 
+/** The same two reasons in one paragraph, for the panel, which must fit Discord's limit. */
+export const WHY_LOG_SHORT =
+  "**Why log your dance here?** 1️⃣ **Your dancers get credit:** a locked dance keeps them active in RISK. 2️⃣ **Money stays clear:** if you book studios, the bot tracks deposits, payments and costs. No studio? You only need your list of dancers.";
+
 /**
  * The top of the control panel (Alina's wording, Dec 22): what it is, why the
  * bot tracks what it tracks, and how to book a studio. `short` is used when
@@ -518,8 +522,7 @@ export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string 
     head,
     "**This pinned message is your control panel.** Come back here to do every next step in the bot.",
     "",
-    ...WHY_LOG,
-    "",
+    WHY_LOG_SHORT,
     `🏠 **Booking a studio:** 1️⃣ how-to in <#${LEADER_RESOURCES_CHANNEL}> 2️⃣ log it in the ${sheet} with Dance = ${dance.name}, so its cost is counted and split fairly. *Every rehearsal in the sheet goes on the calendar*, so feel free to add them all.`,
     "",
   ];
