@@ -32,6 +32,7 @@ export type Flag =
   | "dance_finish"
   | "dance_money"
   | "dance_diamonds"
+  | "diamonds_dm_log"
   | "activity_clock"
   | "activity_youtube"
   | "activity_steps"
@@ -178,6 +179,13 @@ const DEFAULTS: Record<Flag, boolean> = {
    * money, Venmo, when2dance and the calendar follow their own switches.
    */
   dance_diamonds: false,
+  /**
+   * A copy of every DM the bot sends a Diamonds dancer, and the reply they see
+   * when they register, in their "Name · Diamonds" thread in #audition-review,
+   * so directors can read exactly what each dancer was told. No pings, no live
+   * buttons. A dancer with no thread yet gets one started by the first copy.
+   */
+  diamonds_dm_log: false,
   /** The activity clock, part 9a: watch only (fills the Member Directory, /majors list, /status). */
   activity_clock: false,
   /**

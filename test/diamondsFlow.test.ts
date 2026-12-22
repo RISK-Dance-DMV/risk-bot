@@ -6010,3 +6010,66 @@ describe("a returning Diamond's Round 0 is feedback only", () => {
     expect(roundOf((await getRecord(env, "100"))!, 0).outcome).toBe("passed");
   });
 });
+
+describe("the directors' copy of what a dancer was sent", () => {
+  const LOG_ON = { "config:features.diamonds_dm_log": "true" };
+  const copies = (thread: string) =>
+    postMessage.mock.calls
+      .filter((call) => call[1] === thread)
+      .map((call) => call[2] as { content: string; components?: unknown; allowed_mentions?: { parse: string[] } });
+
+  beforeEach(() => {
+    postMessage.mockClear();
+    createThreadOnMessage.mockClear();
+  });
+
+  it("does nothing while the switch is off", async () => {
+    const { env } = envWith(Object.fromEntries([seed(dancer({ reviewThreadId: "t9" }))]));
+    await grantMembership(env, "100", "Ada", "2028-07-01T23:59:00.000Z", OPEN);
+    expect(sendDirectMessage).toHaveBeenCalled();
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  it("copies a DM into their thread, quoted, with nobody pinged", async () => {
+    const { env } = envWith({ ...LOG_ON, ...Object.fromEntries([seed(dancer({ reviewThreadId: "t9" }))]) });
+    await grantMembership(env, "100", "Ada", "2028-07-01T23:59:00.000Z", OPEN);
+    const [copy] = copies("t9");
+    expect(copy!.content).toMatch(/^📨 \*\*Sent to <@100> by DM:\*\*\n> 💎/);
+    expect(copy!.allowed_mentions).toEqual({ parse: [] });
+    expect(postToChannelByName).not.toHaveBeenCalled();
+  });
+
+  it("says so when the DM didn't arrive", async () => {
+    sendDirectMessage.mockResolvedValue(false);
+    const { env } = envWith({ ...LOG_ON, ...Object.fromEntries([seed(dancer({ reviewThreadId: "t9" }))]) });
+    await grantMembership(env, "100", "Ada", "2028-07-01T23:59:00.000Z", OPEN);
+    expect(copies("t9")[0]!.content).toContain("Didn't reach <@100>");
+  });
+
+  it("starts a thread for someone who has none, and their card goes into it later", async () => {
+    postToChannelByName.mockClear();
+    const { env } = envWith(LOG_ON);
+    await grantMembership(env, "200", "Jo", "2028-07-01T23:59:00.000Z", OPEN);
+    const starter = postToChannelByName.mock.calls.at(-1)!;
+    expect(starter[2]).toBe("audition-review");
+    expect((starter[3] as { allowed_mentions: { parse: string[] } }).allowed_mentions).toEqual({ parse: [] });
+    expect(createThreadOnMessage).toHaveBeenCalledTimes(1);
+    expect((await getRecord(env, "200"))!.reviewThreadId).toBe("thread1");
+    expect(copies("thread1")[0]!.content).toContain("Sent to <@200> by DM");
+
+    // Registering puts the Round 0 card into that same thread, not a new one.
+    postToChannelByName.mockClear();
+    const result = await register(env, "200", "Jo", "returning", undefined, TIMELINE, POLICY, OPEN);
+    expect(result.ok).toBe(true);
+    expect(createThreadOnMessage).toHaveBeenCalledTimes(1);
+    expect(postToChannelByName).not.toHaveBeenCalled();
+    expect((await getRecord(env, "200"))!.reviewThreadId).toBe("thread1");
+  });
+
+  it("never costs the DM when the copy fails", async () => {
+    postMessage.mockRejectedValueOnce(new Error("thread locked"));
+    const { env } = envWith({ ...LOG_ON, ...Object.fromEntries([seed(dancer({ reviewThreadId: "t9" }))]) });
+    const result = await grantMembership(env, "100", "Ada", "2028-07-01T23:59:00.000Z", OPEN);
+    expect(result.ok).toBe(true);
+  });
+});

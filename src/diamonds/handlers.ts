@@ -79,6 +79,7 @@ import {
   assignToAll,
   fileFeedback,
   getRecord,
+  logToThread,
   answerAsk,
   askForDays,
   grantMembership,
@@ -683,7 +684,9 @@ async function runSubcommand(
     // The panel for whichever round is live, not Round 0's: someone registering
     // the day the pieces go up shouldn't be told to film a cover.
     const live = activeRound(result.record, now);
-    return roundPanel(result.record, live.ok ? live.round : 0, ctx, now);
+    const panel = roundPanel(result.record, live.ok ? live.round : 0, ctx, now);
+    await logToThread(env, userId, panel, "reply", result.record);
+    return panel;
   }
 
   // Asked rather than done. Withdrawing used to be reversible by registering
