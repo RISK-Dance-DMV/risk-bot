@@ -21,6 +21,7 @@ export const ApplicationCommandOptionType = {
   BOOLEAN: 5,
   USER: 6,
   ROLE: 8,
+  CHANNEL: 7,
   NUMBER: 10,
 } as const;
 
@@ -962,7 +963,7 @@ export const MAJORS_COMMAND = {
         { type: ApplicationCommandOptionType.BOOLEAN, name: "subunits_switched_on", description: "Keep the Directory's subunit column in step with the Heart/Spade/Club/Diamond roles", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "steps_switched_on", description: "Turn the inactive steps on or off: heads-up, pings in #inactive-members, Inactive role", required: false },
         { type: ApplicationCommandOptionType.ROLE, name: "inactive_role", description: "The Inactive role", required: false },
-        { type: ApplicationCommandOptionType.STRING, name: "inactive_channel", description: "Where the pings go (default: inactive-members)", required: false },
+        { type: ApplicationCommandOptionType.CHANNEL, name: "inactive_channel", description: "Where the pings go: pick the channel (default: one named inactive-members)", required: false, channel_types: [0, 5] },
         { type: ApplicationCommandOptionType.INTEGER, name: "removal_months", description: "Months until removal; the deadline is the 1st of that month (default 9)", required: false, min_value: 8, max_value: 24 },
         { type: ApplicationCommandOptionType.STRING, name: "youtube_forget", description: "Undo the answer for a YouTube crew name, so it's asked again", required: false },
       ],

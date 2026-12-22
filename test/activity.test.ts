@@ -25,6 +25,8 @@ const rest = vi.hoisted(() => ({
   members: [] as { user: { id: string; username: string }; nick?: string; roles: string[]; joined_at?: string }[],
   posts: [] as { channel: string; payload: { content?: string; components?: unknown[]; allowed_mentions?: unknown } }[],
   log: [] as string[],
+  channels: [] as { id: string; name: string; type: number }[],
+  hidden: [] as string[],
 }));
 
 vi.mock("../src/appsScript", () => ({
@@ -65,9 +67,28 @@ vi.mock("../src/discord/rest", () => ({
   }),
   editOriginalResponse: vi.fn(async () => {}),
   followUp: vi.fn(async () => {}),
+  DiscordError: class extends Error {
+    constructor(public status: number, body: string) {
+      super(body);
+    }
+  },
+  listGuildChannels: vi.fn(async () => rest.channels),
+  getChannel: vi.fn(async (_e: unknown, id: string) => {
+    if (rest.hidden.includes(id)) {
+      const { DiscordError } = await import("../src/discord/rest");
+      throw new DiscordError(403, "Missing Access");
+    }
+    return rest.channels.find((c) => c.id === id)!;
+  }),
+  postMessage: vi.fn(async (_e: unknown, channelId: string, payload: { content?: string; components?: unknown[] }) => {
+    const channel = rest.channels.find((c) => c.id === channelId)?.name ?? channelId;
+    rest.log.push(`post ${channel}`);
+    rest.posts.push({ channel, payload });
+    return { id: `m${rest.posts.length}` };
+  }),
 }));
 
-import { pauseFromHeadsUp } from "../src/activity/stepsFlow";
+import { findInactiveChannel, pauseFromHeadsUp } from "../src/activity/stepsFlow";
 import { syncSubunit } from "../src/activity/subunitsFlow";
 import { answerCrew, answerCrewName, forgetCrewName, linkFromSuggestion, linkMember, runClockMorning, getSnapshot } from "../src/activity/clockFlow";
 
@@ -266,6 +287,8 @@ describe("the morning run", () => {
     sheet.videos = [];
     rest.posts = [];
     rest.log = [];
+    rest.channels = [{ id: "555000000000000000", name: "inactive-members", type: 0 }];
+    rest.hidden = [];
     rest.members = [m("1", "alina.y", "Alina"), m("2", "tay913", "Tay"), m("4", "coachy", "Coachy", ["111", "222"]), m("9", "dir", "Dir"), m("7", "newbie", "Newbie", [])];
   });
 
@@ -537,6 +560,27 @@ describe("the morning run", () => {
     env.store.delete("dance-cast:d1");
     await runClockMorning(env, new Date("2026-12-12T13:40:00Z"));
     expect(sheet.rows.find((r) => r.row === 8)!.status).toBe("Active");
+  });
+
+  it("9b: the pings channel: a picked channel (saved as <#id> by the old text box, or as its id), a decorated name, and plain reasons", async () => {
+    const env = makeEnv();
+    rest.channels = [{ id: "555000000000000000", name: "🚫・inactive-members", type: 0 }, { id: "666000000000000000", name: "general", type: 0 }];
+    // The default name still finds a decorated channel.
+    expect(await findInactiveChannel(env)).toMatchObject({ ok: true, channel: { id: "555000000000000000" } });
+    // What the old text option saved when Alina picked the channel from Discord's list.
+    env.store.set("config:activity.inactive_channel", "<#555000000000000000>");
+    expect(await findInactiveChannel(env)).toMatchObject({ ok: true, channel: { id: "555000000000000000" } });
+    env.store.set("config:activity.inactive_channel", "555000000000000000");
+    expect(await findInactiveChannel(env)).toMatchObject({ ok: true });
+    // The bot can't see it.
+    rest.hidden = ["555000000000000000"];
+    expect(await findInactiveChannel(env)).toMatchObject({ ok: false, reason: expect.stringContaining("The bot can't see #🚫・inactive-members") });
+    // A saved channel that's gone.
+    env.store.set("config:activity.inactive_channel", "777000000000000000");
+    expect(await findInactiveChannel(env)).toMatchObject({ ok: false, reason: expect.stringContaining("isn't in the dance server any more") });
+    // A name with no match.
+    env.store.set("config:activity.inactive_channel", "inactives");
+    expect(await findInactiveChannel(env)).toMatchObject({ ok: false, reason: expect.stringContaining("close: #🚫・inactive-members") });
   });
 
   it("9b: someone who becomes active before send day gets nothing", async () => {

@@ -10,7 +10,7 @@
  */
 import { readDirectory, writeDirectory } from "../appsScript";
 import { isEnabled } from "../config/flags";
-import { addRole, listGuildChannels, postToChannelByName, removeRole } from "../discord/rest";
+import { DiscordError, addRole, getChannel, listGuildChannels, postMessage, postToChannelByName, removeRole } from "../discord/rest";
 import { ButtonStyle, ComponentType } from "../discord/types";
 import { splitContent } from "../discord/split";
 import type { Env } from "../env";
@@ -43,10 +43,52 @@ export interface StepsResult {
   rolesGiven?: number;
   rolesTaken?: number;
   roleFailed?: string[];
+  channelError?: string;
 }
 
+/** The saved setting: a channel id (picked in /majors setup), or a name. "<#id>" (a pasted mention) counts as the id. */
 export async function inactiveChannelName(env: Env): Promise<string> {
-  return (await env.KV.get(INACTIVE_CHANNEL_KEY))?.trim() || "inactive-members";
+  const raw = (await env.KV.get(INACTIVE_CHANNEL_KEY))?.trim() || "inactive-members";
+  return raw.replace(/^<#(\d+)>$/, "$1").replace(/^#/, "");
+}
+
+const isId = (v: string) => /^\d{15,25}$/.test(v);
+
+type ChannelFull = { id: string; name: string; type: number; permission_overwrites?: { id: string; type: number; allow: string; deny: string }[] };
+export type ChannelFound = { ok: true; channel: ChannelFull } | { ok: false; reason: string };
+
+/**
+ * Finds the pings channel in the dance server and says plainly why not:
+ * a saved channel that's gone, a name with no match (with near names), or
+ * one the bot can't see.
+ */
+export async function findInactiveChannel(env: Env): Promise<ChannelFound> {
+  const setting = await inactiveChannelName(env);
+  const channels = (await listGuildChannels(env, env.GUILD_DANCE_ID)) as ChannelFull[];
+  let ch: ChannelFull | undefined;
+  if (isId(setting)) {
+    ch = channels.find((c) => c.id === setting);
+    if (!ch) return { ok: false, reason: `The saved pings channel (<#${setting}>) isn't in the dance server any more. Pick it again with \`inactive_channel:\`.` };
+  } else {
+    const match = matchChannel(channels.filter((c) => c.type === 0 || c.type === 5), setting);
+    if (!match.ok) {
+      const near = channels.filter((c) => (c.type === 0 || c.type === 5) && /inactive/i.test(c.name)).map((c) => `#${c.name}`);
+      return {
+        ok: false,
+        reason: `No text channel in the dance server is named #${setting}${near.length ? ` (close: ${near.slice(0, 5).join(", ")})` : ""}. Pick the channel with \`inactive_channel:\` in /majors setup; the bot then remembers it by id.`,
+      };
+    }
+    ch = channels.find((c) => c.id === match.id)!;
+  }
+  // The channel list shows every channel; reading this one shows whether the bot itself can see it.
+  try {
+    await getChannel(env, ch.id);
+  } catch (err) {
+    const status = err instanceof DiscordError ? err.status : 0;
+    if (status === 403) return { ok: false, reason: `The bot can't see #${ch.name}: give the bot's role View Channel and Send Messages there.` };
+    throw err;
+  }
+  return { ok: true, channel: ch };
 }
 
 export async function removalMonths(env: Env): Promise<number> {
@@ -135,12 +177,18 @@ export async function runSteps(env: Env, snap: Snapshot, members: (MemberLike & 
     }
     ready.push(d);
   }
-  const channel = await inactiveChannelName(env);
+  const found = await findInactiveChannel(env);
+  if (!found.ok) {
+    // No pings this time, nothing marked done: the next send day tries again. The heads-up record says why.
+    console.error("activity steps: pings channel", found.reason);
+    out.channelError = found.reason;
+  }
   // 5 months and 9+ months have no ping: done once the send day passes (9+ with the role on).
   const sent: Due[] = ready.filter((d) => d.stage === "warning" || d.stage === "past");
-  for (const post of pingPosts(ready)) {
+  const pingChannelId = found.ok ? found.channel.id : null;
+  for (const post of pingChannelId ? pingPosts(ready) : []) {
     try {
-      await postToChannelByName(env, env.GUILD_DANCE_ID, channel, { content: post.content, allowed_mentions: { parse: [], users: post.userIds } });
+      await postMessage(env, pingChannelId!, { content: post.content, allowed_mentions: { parse: [], users: post.userIds } });
       sent.push(...ready.filter((d) => post.userIds.includes(d.userId)));
       out.pinged = (out.pinged ?? 0) + post.userIds.length;
     } catch (err) {
@@ -194,17 +242,15 @@ export async function pauseFromHeadsUp(env: Env, userId: string, url: string, me
 }
 
 /** For `/majors setup`: whether people at 5 months, who don't have the Inactive role yet, can see #inactive-members. */
-export async function inactiveChannelCheck(env: Env, clockRoleIds: string[], inactiveRoleId: string | null): Promise<string> {
-  const name = await inactiveChannelName(env);
-  const channels = (await listGuildChannels(env, env.GUILD_DANCE_ID)) as ({ id: string; name: string; type: number; permission_overwrites?: { id: string; type: number; allow: string; deny: string }[] })[];
-  const match = matchChannel(channels.filter((c) => c.type === 0 || c.type === 5), name);
-  if (!match.ok) return `⚠️ Couldn't find #${name} in the dance server: set it with \`inactive_channel:\`.`;
-  const ch = channels.find((c) => c.id === match.id)!;
+export async function inactiveChannelCheck(env: Env, _clockRoleIds: string[], inactiveRoleId: string | null): Promise<string> {
+  const found = await findInactiveChannel(env);
+  if (!found.ok) return `⚠️ ${found.reason}`;
+  const ch = found.channel;
   const VIEW = 1n << 10n;
   const ow = ch.permission_overwrites ?? [];
   const everyoneHidden = ow.some((o) => o.id === env.GUILD_DANCE_ID && (BigInt(o.deny) & VIEW) !== 0n);
   const inactiveSees = !!inactiveRoleId && ow.some((o) => o.id === inactiveRoleId && (BigInt(o.allow) & VIEW) !== 0n);
-  if (!everyoneHidden) return `✅ #${ch.name}: everyone in the dance server can see it.`;
-  if (inactiveSees) return `✅ #${ch.name}: only the Inactive role sees it, and the bot gives the role before pinging.`;
-  return `⚠️ #${ch.name} is hidden from @everyone, and the Inactive role isn't let in, so pinged people won't see it.`;
+  if (!everyoneHidden) return `✅ Pings go to <#${ch.id}>: everyone in the dance server can see it.`;
+  if (inactiveSees) return `✅ Pings go to <#${ch.id}>: only the Inactive role sees it, and the bot gives the role before pinging.`;
+  return `⚠️ Pings go to <#${ch.id}>, but it's hidden from @everyone and the Inactive role isn't let in, so pinged people won't see it.`;
 }
