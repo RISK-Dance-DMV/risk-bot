@@ -37,7 +37,8 @@ export type Flag =
   | "activity_youtube"
   | "activity_steps"
   | "subunit_sync"
-  | "activity_removal";
+  | "activity_removal"
+  | "clubs_forms";
 
 const DEFAULTS: Record<Flag, boolean> = {
   applications: false,
@@ -209,6 +210,12 @@ const DEFAULTS: Record<Flag, boolean> = {
    * with Stop. Needs `activity_clock` and `activity_steps`.
    */
   activity_removal: false,
+  /**
+   * Clubs auditions as buttons and forms: Propose my audition, Submit my
+   * video and Ask for more time on the messages trainees already get, each
+   * opening a pop-up. `/clubs` keeps working. Needs `auditions`.
+   */
+  clubs_forms: false,
 };
 
 export async function isEnabled(env: Env, flag: Flag): Promise<boolean> {

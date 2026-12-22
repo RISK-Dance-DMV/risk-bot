@@ -80,6 +80,7 @@ import { routeVenmoInteraction, runVenmoTick } from "./dances/venmoFlow";
 import { runFinishTick } from "./dances/finishFlow";
 import { routeStartInteraction } from "./dances/startFormFlow";
 import { keepPinnedPosts, routePinnedInteraction } from "./pinnedPosts";
+import { routeClubsForm } from "./trainees/clubsForms";
 import { handleMajorsAutocomplete, handleMajorsCommand, handleStatusCommand, routeCrewInteraction, routeMajorsInteraction, routePauseInteraction, routeStopInteraction, routeSubunitInteraction } from "./activity/clockHandlers";
 import { runClockMorning } from "./activity/clockFlow";
 import { moneyMorning, routeMoneyInteraction } from "./dances/moneyFlow";
@@ -660,6 +661,9 @@ async function handleInteraction(
       );
     }
 
+    const clubsForm = routeClubsForm(env, interaction, ctx);
+    if (clubsForm) return clubsForm;
+
     const cycle = routeCycleInteraction(env, interaction, ctx);
     if (cycle) return cycle;
 
@@ -719,6 +723,9 @@ async function handleInteraction(
         diamonds.arg,
       );
     }
+
+    const clubsForm = routeClubsForm(env, interaction, ctx);
+    if (clubsForm) return clubsForm;
 
     const cycle = routeCycleInteraction(env, interaction, ctx);
     if (cycle) return cycle;

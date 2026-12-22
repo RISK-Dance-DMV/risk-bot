@@ -28,6 +28,7 @@ import {
 } from "../discord/types";
 import { modalValue } from "../discord/respond";
 import { sendForm } from "../auditions/sendForm";
+import { proposeRefusal } from "./clubsForms";
 import type { Env } from "../env";
 import {
   auditionCustomId,
@@ -164,6 +165,8 @@ async function runSubcommand(
   userId: string,
 ): Promise<MessagePayload> {
   if (sub === "propose") {
+    const refused = await proposeRefusal(env, interaction, userId);
+    if (refused) return { content: refused };
     const result = await proposeAudition(env, userId, {
       targetSubunit: option(interaction, "propose", "subunit"),
       song: option(interaction, "propose", "song"),
