@@ -237,7 +237,7 @@ export interface Snapshot {
   /** 9b: paused members set back to Active this morning. */
   unpaused?: { userId: string; why: string }[];
   /** 9b: what this morning's inactive steps did. */
-  steps?: { skipped?: string; headsUp?: number; pinged?: number; rolesGiven?: number; rolesTaken?: number; error?: string };
+  steps?: { skipped?: string; headsUp?: number; pinged?: number; rolesGiven?: number; rolesTaken?: number; roleFailed?: string[]; pingFailed?: number; channelError?: string; error?: string };
   /** M&M from YouTube crew lines, when that part is on. */
   youtube?: { videos: number; credited: number; nobody: { video: string; videoId?: string; role: string; name: string }[]; asked: number; error?: string };
 }
@@ -425,7 +425,7 @@ export function majorsListText(snap: Snapshot): string {
         ? `**Inactive steps:** hit a problem: ${st.error}`
         : st.skipped
           ? `**Inactive steps:** ${st.skipped}.`
-          : `**Inactive steps** this morning: ${[st.headsUp ? `heads-up for ${st.headsUp}` : "", st.pinged ? `${st.pinged} pinged in #inactive-members` : "", st.rolesGiven ? `Inactive role given to ${st.rolesGiven}` : "", st.rolesTaken ? `taken off ${st.rolesTaken}` : ""].filter(Boolean).join(", ") || "nothing due"}.`,
+          : `**Inactive steps** this morning: ${[st.headsUp ? `heads-up for ${st.headsUp}` : "", st.pinged ? `${st.pinged} pinged` : "", st.rolesGiven ? `Inactive role given to ${st.rolesGiven}` : "", st.rolesTaken ? `taken off ${st.rolesTaken}` : "", st.roleFailed?.length ? `⚠️ the role wouldn't go on for ${st.roleFailed.length} (not pinged)` : "", st.pingFailed ? `⚠️ ${st.pingFailed} not pinged: Discord refused the post (can the bot send messages there?)` : "", st.channelError ? `⚠️ on hold: ${st.channelError}` : ""].filter(Boolean).join(", ") || "nothing due"}.`,
     );
   }
   if (snap.unpaused?.length) out.push("", `**Unpaused** (new activity): ${snap.unpaused.map((u) => `<@${u.userId}> (${u.why})`).join(", ")}`);

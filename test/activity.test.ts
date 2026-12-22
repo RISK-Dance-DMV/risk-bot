@@ -583,6 +583,28 @@ describe("the morning run", () => {
     expect(await findInactiveChannel(env)).toMatchObject({ ok: false, reason: expect.stringContaining("close: #🚫・inactive-members") });
   });
 
+  it("9b: a pings channel that can't be used puts send day on hold: no roles, directors told once, then it goes ahead once fixed", async () => {
+    const env = makeEnv();
+    sheet.rows.push(row(6, "Six", { lastDancer: "Jun 2026", discord: "@six" }));
+    rest.members.push(m("60", "six", "Six"));
+    env.store.set("config:features.activity_steps", "true");
+    env.store.set("config:role.inactive", "999");
+    await runClockMorning(env, new Date("2026-12-01T13:40:00Z"));
+    rest.hidden = ["555000000000000000"];
+    await runClockMorning(env, new Date("2026-12-04T13:40:00Z"));
+    await runClockMorning(env, new Date("2026-12-05T13:40:00Z"));
+    const holds = rest.posts.filter((p) => p.payload.content?.includes("on hold"));
+    expect(holds).toHaveLength(1);
+    expect(holds[0]!.payload.content).toContain("the bot can't see #inactive-members");
+    expect(rest.log).not.toContain("add 60 999");
+    expect(rest.posts.filter((p) => p.channel === "inactive-members")).toEqual([]);
+    // Fixed: the next morning sends.
+    rest.hidden = [];
+    await runClockMorning(env, new Date("2026-12-06T13:40:00Z"));
+    expect(rest.log).toContain("add 60 999");
+    expect(rest.posts.filter((p) => p.channel === "inactive-members")).toHaveLength(1);
+  });
+
   it("9b: someone who becomes active before send day gets nothing", async () => {
     const env = makeEnv();
     sheet.rows.push(row(6, "Six", { lastDancer: "Jun 2026", discord: "@six" }));

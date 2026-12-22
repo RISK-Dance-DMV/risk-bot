@@ -34,6 +34,8 @@ export interface HeadsUp {
   postedAt: string;
   userIds: string[];
   sentAt?: string;
+  /** The last pings-channel problem the directors were told about, so it's posted once. */
+  channelWarned?: string;
 }
 
 export interface StepsResult {
@@ -44,6 +46,7 @@ export interface StepsResult {
   rolesTaken?: number;
   roleFailed?: string[];
   channelError?: string;
+  pingFailed?: number;
 }
 
 /** The saved setting: a channel id (picked in /majors setup), or a name. "<#id>" (a pasted mention) counts as the id. */
@@ -146,8 +149,29 @@ export async function runSteps(env: Env, snap: Snapshot, members: (MemberLike & 
     return out;
   }
   if (!isSendDay(heads.postedAt, now)) return out;
+  // The pings channel first: if it can't be used, nothing happens today (no roles, no claim), the
+  // directors are told once, and every morning tries again until it's fixed.
+  let found: ChannelFound;
+  try {
+    found = await findInactiveChannel(env);
+  } catch (err) {
+    found = { ok: false, reason: `Discord didn't answer when the bot looked for the pings channel (${err instanceof Error ? err.message : String(err)}). It tries again tomorrow.` };
+  }
+  if (!found.ok) {
+    console.error("activity steps: pings channel", found.reason);
+    out.channelError = found.reason;
+    if (heads.channelWarned !== found.reason) {
+      await postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_DIRECTORS_CONFIRMATION, {
+        content: `⚠️ **Inactive steps are on hold:** today was the day for the Inactive role and the pings, but ${found.reason.charAt(0).toLowerCase()}${found.reason.slice(1)} The bot tries again every morning, and nothing is sent until the channel works.`,
+        allowed_mentions: { parse: [] },
+      }).catch((err) => console.error("activity steps: channel warning failed", err));
+      await env.KV.put(HEADS_UP_KEY, JSON.stringify({ ...heads, channelWarned: found.reason } satisfies HeadsUp));
+    }
+    return out;
+  }
+  const pingChannelId = found.channel.id;
   // Claimed before anything is sent, so a second run (run_now, a late daily job) doesn't send twice.
-  await env.KV.put(HEADS_UP_KEY, JSON.stringify({ ...heads, sentAt: now.toISOString() } satisfies HeadsUp));
+  await env.KV.put(HEADS_UP_KEY, JSON.stringify({ ...heads, sentAt: now.toISOString(), channelWarned: undefined } satisfies HeadsUp));
 
   // Send day: only people the directors saw, still due, and not paused from the heads-up.
   const send: Due[] = [];
@@ -177,22 +201,16 @@ export async function runSteps(env: Env, snap: Snapshot, members: (MemberLike & 
     }
     ready.push(d);
   }
-  const found = await findInactiveChannel(env);
-  if (!found.ok) {
-    // No pings this time, nothing marked done: the next send day tries again. The heads-up record says why.
-    console.error("activity steps: pings channel", found.reason);
-    out.channelError = found.reason;
-  }
   // 5 months and 9+ months have no ping: done once the send day passes (9+ with the role on).
   const sent: Due[] = ready.filter((d) => d.stage === "warning" || d.stage === "past");
-  const pingChannelId = found.ok ? found.channel.id : null;
-  for (const post of pingChannelId ? pingPosts(ready) : []) {
+  for (const post of pingPosts(ready)) {
     try {
-      await postMessage(env, pingChannelId!, { content: post.content, allowed_mentions: { parse: [], users: post.userIds } });
+      await postMessage(env, pingChannelId, { content: post.content, allowed_mentions: { parse: [], users: post.userIds } });
       sent.push(...ready.filter((d) => post.userIds.includes(d.userId)));
       out.pinged = (out.pinged ?? 0) + post.userIds.length;
     } catch (err) {
       console.error("activity steps: ping post failed", err);
+      out.pingFailed = (out.pingFailed ?? 0) + post.userIds.length;
     }
   }
   await env.KV.put(STEPS_DONE_KEY, JSON.stringify(markSent(done, sent)));
