@@ -108,7 +108,8 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
           if (o.has("steps_switched_on")) await env.KV.put("config:features.activity_steps", o.get("steps_switched_on") === "true" ? "true" : "false");
           const inactiveRole = o.get("inactive_role");
           if (inactiveRole) await env.KV.put(INACTIVE_ROLE_KEY, inactiveRole);
-          const inactiveChannel = o.get("inactive_channel")?.trim().replace(/^#/, "");
+          // A picked channel arrives as its id; the id is saved, so a renamed or decorated channel still works.
+          const inactiveChannel = o.get("inactive_channel")?.trim().replace(/^<#(\d+)>$/, "$1").replace(/^#/, "");
           if (inactiveChannel) await env.KV.put(INACTIVE_CHANNEL_KEY, inactiveChannel);
           const removal = o.get("removal_months");
           if (removal) await env.KV.put(REMOVAL_MONTHS_KEY, removal);

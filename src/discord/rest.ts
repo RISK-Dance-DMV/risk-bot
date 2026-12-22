@@ -640,3 +640,10 @@ export async function postMessageWithFileFrom(
   if (!res.ok) throw new DiscordError(res.status, await res.text());
   return (await res.json()) as { id: string };
 }
+
+/** One channel, as the bot sees it: a 403 means the bot can't view it, a 404 that it's gone. */
+export async function getChannel(env: Env, channelId: string): Promise<{ id: string; name: string; type: number }> {
+  const res = await discordFetch(env, `/channels/${channelId}`);
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
+  return (await res.json()) as { id: string; name: string; type: number };
+}
