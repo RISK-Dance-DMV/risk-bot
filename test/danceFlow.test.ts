@@ -936,7 +936,8 @@ describe("step 3: scheduling and lock", () => {
     expect(panel.content).toContain("## 📅 Scheduling in <#new-test-genie>");
     expect(panel.content).toContain("# 🎛️ test-Genie: control panel");
     expect(panel.content).toContain("<#1373168436347408404>");
-    expect(panel.content).toContain("👉 **What to do now**");
+    expect(panel.content).toContain("👉 **What to do now: scheduling**");
+    expect(panel.content).toContain("1️⃣ **Pick times** most dancers can make on when2dance.");
     expect(panel.content).toContain("**Final dancers (2)**: <@200>, <@201>");
     const ids = JSON.stringify(panel.components);
     for (const a of ["lock", "final", "add", "adjust", "cancel"]) expect(ids).toContain(`dance|${a}|`);

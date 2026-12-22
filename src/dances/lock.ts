@@ -199,6 +199,24 @@ function bookingLine(dance: Pick<DanceRecord, "name">, bookingUrl: string | null
 }
 
 /**
+ * The scheduling stage's how-to (Alina, Dec 22): leaders schedule however they
+ * like; these are the foolproof steps. Logging booked studios isn't optional.
+ * Details that change (spaces, prices, how to book) stay in the resources channel.
+ */
+export function schedulingSteps(dance: Pick<DanceRecord, "name" | "noWhen2dance">, channelId: string, bookingUrl: string | null): string[] {
+  const sheet = bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet";
+  return [
+    `Schedule however works for you. Whatever you do, **log every booked studio in the ${sheet}**: costs and the calendar come from it. For a foolproof way:`,
+    `1️⃣ **Pick times** ${dance.noWhen2dance ? "most dancers can make (ask in the channel)" : "most dancers can make on when2dance"}.`,
+    `2️⃣ **Find a space**: the sheet's Spaces tab has spaces (free ones too), prices and how to book. Logins: <#${LEADER_RESOURCES_CHANNEL}>.`,
+    "3️⃣ **Book it and log it** in the sheet the same day.",
+    `4️⃣ **Post it** in <#${channelId}> (date, time, studio) and ask dancers to confirm.`,
+    "5️⃣ **Plans change?** Cancel in time and delete its row (or fix the date or time if it moved).",
+    "• **When every dancer has confirmed**, press the green button.",
+  ];
+}
+
+/**
  * `compact`: counts instead of names, for when the control panel's intro and
  * a big lineup together would pass Discord's limit. The names are still ticked
  * in the Final dancers list under the panel.
@@ -339,10 +357,8 @@ export function schedulingPanel(
       "",
       ...castLines(cast),
       "",
-      "👉 **What to do now**",
-      `• ${bookingLine(dance, bookingUrl)}`,
-      `• Post your rehearsal times in <#${channelId}> and ask dancers to confirm.`,
-      "• **When every dancer has confirmed**, press the green button.",
+      "👉 **What to do now: scheduling**",
+      ...schedulingSteps(dance, channelId, bookingUrl),
       "",
       "🛠️ **Only if the lineup needs to change:**",
       ...changeList,

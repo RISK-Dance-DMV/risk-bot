@@ -121,14 +121,19 @@ describe("the control panel's intro with a big cast (Discord's 2000 limit)", () 
     return cast({ pool: ids, final: ids, pays: Object.fromEntries(ids.slice(0, adjusted).map((id) => [id, 0])), ...over });
   };
   const money = { line: "💸 Studios booked so far (from the booking sheet): **$480** · Deposits cover: **$700** ($35 × 20 paying dancers)", warning: "⚠ couldn't read Winter 2027 rows 7, 9, 12 (date)" };
-  const draw = (c: CastRecord) => withIntro(dance, url, (compact) => schedulingPanel(dance, c, "ch", url, (a) => a, money, compact).content ?? "");
+  // As panelPayload draws it: while scheduling, the steps stand in for the intro's booking line.
+  const draw = (c: CastRecord) => withIntro(dance, url, (compact) => schedulingPanel(dance, c, "ch", url, (a) => a, money, compact).content ?? "", undefined, !!(c.locked || c.cancelled));
 
-  it("small cast: the full intro, with the booking how-to", () => {
+  it("small cast: the full intro; while scheduling, the steps replace the intro's booking line", () => {
     const out = draw(big(6, 1));
     expect(out).toContain("**This pinned message is your control panel.**");
-    expect(out).toContain("🏠 **Booking a studio:**");
+    expect(out).not.toContain("🏠 **Booking a studio:**");
+    expect(out).toContain("Schedule however works for you. Whatever you do, **log every booked studio in the");
+    expect(out).toContain("4️⃣ **Post it** in <#ch>");
+    // Once locked, the intro's booking line is back.
+    expect(draw(big(6, 1, { locked: { by: "1", at: "x" } }))).toContain("🏠 **Booking a studio:**");
     expect(out).toContain("**Why log it here?** 1️⃣ A locked dance keeps your dancers active in RISK.");
-    expect(out).toContain("👉 **What to do now**");
+    expect(out).toContain("👉 **What to do now: scheduling**");
   });
 
   it("big casts at every stage: always fits, never cut, and the steps still show", () => {
