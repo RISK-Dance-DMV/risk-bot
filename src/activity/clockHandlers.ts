@@ -11,11 +11,13 @@ import { subcommandOf } from "../commands/options";
 import { getDirectorIds, isDirector } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import { ephemeral, json } from "../discord/respond";
-import { editOriginalResponse, followUp } from "../discord/rest";
+import { editOriginalResponse, followUp, listGuildMembers } from "../discord/rest";
 import { splitContent } from "../discord/split";
 import { InteractionResponseType, MessageFlags, type Interaction } from "../discord/types";
 import type { Env } from "../env";
 import { majorsListText, statusText } from "./clock";
+import { INACTIVE_CHANNEL_KEY, INACTIVE_ROLE_KEY, REMOVAL_MONTHS_KEY, inactiveChannelCheck, pauseFromHeadsUp, removalMonths } from "./stepsFlow";
+import type { MemberLike } from "../dances/pastDances";
 import { CLOCK_ROLES, DIRECTORY_URL_KEY, YT_CHANNEL_KEY, answerCrew, answerCrewName, forgetCrewName, clockRoles, getDirectoryUrl, getSnapshot, linkFromSuggestion, linkMember, rowChoices, runClockMorning } from "./clockFlow";
 
 const OFF = "The activity clock is switched off. A director can turn it on with `/majors setup switched_on:true`.";
@@ -101,6 +103,13 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
           }
           if (o.has("switched_on")) await env.KV.put("config:features.activity_clock", o.get("switched_on") === "true" ? "true" : "false");
           if (o.has("youtube_switched_on")) await env.KV.put("config:features.activity_youtube", o.get("youtube_switched_on") === "true" ? "true" : "false");
+          if (o.has("steps_switched_on")) await env.KV.put("config:features.activity_steps", o.get("steps_switched_on") === "true" ? "true" : "false");
+          const inactiveRole = o.get("inactive_role");
+          if (inactiveRole) await env.KV.put(INACTIVE_ROLE_KEY, inactiveRole);
+          const inactiveChannel = o.get("inactive_channel")?.trim().replace(/^#/, "");
+          if (inactiveChannel) await env.KV.put(INACTIVE_CHANNEL_KEY, inactiveChannel);
+          const removal = o.get("removal_months");
+          if (removal) await env.KV.put(REMOVAL_MONTHS_KEY, removal);
           const forget = o.get("youtube_forget")?.trim();
           if (forget) {
             lines.push(
@@ -126,6 +135,20 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
               ? `✅ M&M from YouTube is on (${ytChannel ? ytChannel : "the Apps Script account's own channel"}): crew lines count, and Primarily M&M rows are on the clock.`
               : "M&M from YouTube is off. Turn it on with `youtube_switched_on:true`.",
           );
+          const stepsOn = o.has("steps_switched_on") ? o.get("steps_switched_on") === "true" : await isEnabled(env, "activity_steps");
+          const inactiveId = (await env.KV.get(INACTIVE_ROLE_KEY))?.trim() || null;
+          const months = await removalMonths(env);
+          lines.push(
+            stepsOn
+              ? `✅ Inactive steps are on: heads-up in #directors-bot-confirmation, pings 3 days later, deadline the 1st of the month someone reaches ${months} months.`
+              : "Inactive steps (heads-up, pings, Inactive role) are off. Turn them on with `steps_switched_on:true`.",
+          );
+          lines.push(inactiveId ? `✅ Inactive role: <@&${inactiveId}>.` : "⚠️ The Inactive role isn't set: use `inactive_role:`.");
+          try {
+            lines.push(await inactiveChannelCheck(env, Object.values(roles.on).filter((v): v is string => !!v), inactiveId));
+          } catch (err) {
+            lines.push(`⚠️ Couldn't check #inactive-members: ${err instanceof Error ? err.message : String(err)}`);
+          }
           lines.push(roles.coach ? `✅ Coaches (<@&${roles.coach}>) and directors are left off the clock.` : "⚠️ The Coach role isn't set (`config:role.coach`), so coaches would be on the clock.");
           const url = await getDirectoryUrl(env);
           if (!url) lines.push("⚠️ No Member Directory link yet: use `directory_link:`.");
@@ -246,6 +269,45 @@ async function pressCrew(env: Env, interaction: Interaction, ctx: ExecutionConte
       });
     })().catch(async (err) => {
       console.error("majors crew button failed", err);
+      await followUp(env, interaction.application_id, interaction.token, { content: errText(err), flags: MessageFlags.EPHEMERAL }).catch(() => {});
+    }),
+  );
+  return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+}
+
+/** The heads-up's Pause button: `majors|pause|<userId>`. */
+export function routePauseInteraction(env: Env, interaction: Interaction, ctx: ExecutionContext): Promise<Response> | null {
+  const m = /^majors\|pause\|(\d{1,25})$/.exec(interaction.data?.custom_id ?? "");
+  if (!m) return null;
+  return pressPause(env, interaction, ctx, m[1]!);
+}
+
+async function pressPause(env: Env, interaction: Interaction, ctx: ExecutionContext, memberId: string): Promise<Response> {
+  const userId = (interaction.member?.user ?? interaction.user)?.id;
+  if (!isDirector(await getDirectorIds(env), userId)) return json(ephemeral("Only directors can pause someone."));
+  if (!(await isEnabled(env, "activity_clock")) || !(await isEnabled(env, "activity_steps"))) return json(ephemeral("The inactive steps are switched off."));
+  const url = await getDirectoryUrl(env);
+  if (!url) return json(ephemeral("Set the Member Directory link first: `/majors setup directory_link:`."));
+  const msg = interaction.message;
+  ctx.waitUntil(
+    (async () => {
+      const members = (await listGuildMembers(env, env.GUILD_DANCE_ID)) as (MemberLike & { roles?: string[] })[];
+      const res = await pauseFromHeadsUp(env, memberId, url, members);
+      const rows = (msg?.components ?? [])
+        .map((row) => ({ ...row, components: (row.components ?? []).filter((c) => c.custom_id !== `majors|pause|${memberId}`) }))
+        .filter((row) => row.components.length);
+      await editOriginalResponse(env, interaction.application_id, interaction.token, {
+        content: (() => {
+          const note = `\n⏸️ ${res.ok ? res.message : res.reason} (by <@${userId}>)`;
+          const base = msg?.content ?? "";
+          // Keep the confirmation whole; trim the list above it if the post is full.
+          return base.length + note.length <= 2000 ? base + note : `${base.slice(0, 1990 - note.length)}…${note}`;
+        })(),
+        components: rows as unknown[],
+        allowed_mentions: { parse: [] },
+      });
+    })().catch(async (err) => {
+      console.error("majors pause failed", err);
       await followUp(env, interaction.application_id, interaction.token, { content: errText(err), flags: MessageFlags.EPHEMERAL }).catch(() => {});
     }),
   );
