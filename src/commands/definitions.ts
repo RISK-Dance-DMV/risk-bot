@@ -521,6 +521,12 @@ const DIAMONDS_SUBCOMMANDS = [
           required: false,
         },
         {
+          type: ApplicationCommandOptionType.BOOLEAN,
+          name: "register_buttons_switched_on",
+          description: "Pin Register and Where am I in the process? buttons in #diamonds-bot (on or off)",
+          required: false,
+        },
+        {
           type: ApplicationCommandOptionType.ROLE,
           name: "diamond_role",
           description: "The Diamond role, given on a pass (also used by Diamonds sets and the activity clock)",

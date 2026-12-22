@@ -51,6 +51,7 @@ vi.mock("../src/diamonds/config", async (importOriginal) => ({
 import { routeRegisterInteraction, switchRegisterPost } from "../src/diamonds/registerPostFlow";
 import { registerCustomId, registerModal, REGISTER_PIN_KEY } from "../src/diamonds/registerPost";
 import { getRecord } from "../src/diamonds/flow";
+import { handleDiamondsCommand } from "../src/diamonds/handlers";
 import type { Env } from "../src/env";
 import type { Interaction } from "../src/discord/types";
 
@@ -203,5 +204,33 @@ describe("Diamonds Register pinned post", () => {
         expect((c.description ?? "").length).toBeLessThanOrEqual(100);
       }
     }
+  });
+
+  it("/director diamonds config register_buttons_switched_on switches it, directors only", async () => {
+    const env = makeEnv(false);
+    env.store.set("config:director_ids", "900000000000000009");
+    const config = (userId: string, on: boolean) =>
+      ({
+        type: 2,
+        application_id: "app",
+        token: "tok",
+        guild_id: "g",
+        channel_id: "ch-diamonds-bot",
+        member: { user: { id: userId, username: "d" }, roles: [] },
+        data: { name: "diamonds", options: [{ name: "config", options: [{ name: "register_buttons_switched_on", value: on }] }] },
+      }) as unknown as Interaction;
+    let run = makeCtx();
+    await handleDiamondsCommand(env, config(DANCER, true), run.ctx);
+    await run.settle();
+    expect(env.store.get("config:features.diamonds_register_post")).toBeUndefined();
+
+    run = makeCtx();
+    await handleDiamondsCommand(env, config("900000000000000009", true), run.ctx);
+    await run.settle();
+    expect(env.store.get("config:features.diamonds_register_post")).toBe("true");
+    expect(discord.posts).toHaveLength(1);
+    const reply = discord.originals.at(-1)!;
+    expect(reply.content).toContain("Register buttons are on");
+    expect(JSON.stringify(reply.components)).toContain("pin|edit|diamonds-register");
   });
 });

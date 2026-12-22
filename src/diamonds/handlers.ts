@@ -27,6 +27,9 @@ import {
   type MessagePayload,
 } from "../discord/types";
 import type { Env } from "../env";
+import { editPinnedButton } from "../discord/pinnedPost";
+import { REGISTER_PIN_KEY } from "./registerPost";
+import { switchRegisterPost } from "./registerPostFlow";
 import {
   DIMENSIONS,
   DIMENSION_LABEL,
@@ -928,7 +931,16 @@ async function runSubcommand(
     }
     // Read back from what was just written: KV can lag, so the role shown is the one picked.
     const readout = await inspectDiamondsConfig(env);
-    return configReadout(/^\d{5,25}$/.test(role) ? { ...readout, roleConfigured: true, roleId: role, ...(roleChangedFrom ? { roleChangedFrom } : {}) } : readout);
+    const shown = configReadout(/^\d{5,25}$/.test(role) ? { ...readout, roleConfigured: true, roleId: role, ...(roleChangedFrom ? { roleChangedFrom } : {}) } : readout);
+    // The pinned Register post: switched here, and its words editable by directors.
+    const buttons = option(interaction, "config", "register_buttons_switched_on");
+    if (!buttons) return shown;
+    const line = await switchRegisterPost(env, buttons === "true");
+    return {
+      ...shown,
+      content: `${shown.content ?? ""}\n\n${line}`,
+      ...(buttons === "true" ? { components: [{ type: ComponentType.ACTION_ROW, components: [editPinnedButton(REGISTER_PIN_KEY, "Edit the Register post")] }] } : {}),
+    };
   }
 
   if (sub === "schedule") {

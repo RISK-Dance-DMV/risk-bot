@@ -56,6 +56,7 @@ the process works.
 | Trainee list (morning check, `/coach list` · `add` · `edit`; `/coach setup` holds the trainee switches) | `src/trainees/roster.ts` (rules) · `rosterFlow.ts` · `coachHandlers.ts` |
 | Training cycles: dates and next cycle (`cycle.ts`, `cycleFlow.ts`) · what trainees see about the schedule (`announce.ts`) · attendance checklist (`attendance.ts` rules, `attendanceFlow.ts`) · closing a cycle and counting who completed (`closeout.ts` rules, `closeoutFlow.ts`) · `/cycle` (`cycleHandlers.ts`) | `src/cycles/` |
 | Diamonds: rules (pure) · flow (does things) · cards/messages · buttons and commands | `src/diamonds/audition.ts` · `flow.ts` · `card.ts` · `handlers.ts` |
+| Diamonds pinned Register and Where am I in the process? buttons, with the Register form (flag `diamonds_register_post`, `/director diamonds config register_buttons_switched_on`) | `src/diamonds/registerPost.ts` (rules) · `registerPostFlow.ts` |
 | Dance leader tools (`/dance`, the dance card, sign-ups, deposits): rules · flow · buttons and commands. Spec: "One process" and "Build plan" tabs of the Majors Claude Doc | `src/dances/dance.ts` · `danceFlow.ts` · `danceHandlers.ts` |
 | Start a dance as a form (pinned button in #dance-leader-bot, two-page pop-up, flag `dance_start_form`) · pinned button posts any part can keep (`src/discord/pinnedPost.ts`, `src/pinnedPosts.ts`) | `src/dances/startForm.ts` (rules) · `startFormFlow.ts` |
 | Dance lineup (step 2: Pick dancers, AD approval, the dance channel, the morning job) | `src/dances/lineup.ts` (rules) · `lineupFlow.ts` |

@@ -81,6 +81,7 @@ import { runFinishTick } from "./dances/finishFlow";
 import { routeStartInteraction } from "./dances/startFormFlow";
 import { keepPinnedPosts, routePinnedInteraction } from "./pinnedPosts";
 import { routeClubsForm } from "./trainees/clubsForms";
+import { routeRegisterInteraction } from "./diamonds/registerPostFlow";
 import { handleMajorsAutocomplete, handleMajorsCommand, handleStatusCommand, routeCrewInteraction, routeMajorsInteraction, routePauseInteraction, routeStopInteraction, routeSubunitInteraction } from "./activity/clockHandlers";
 import { runClockMorning } from "./activity/clockFlow";
 import { moneyMorning, routeMoneyInteraction } from "./dances/moneyFlow";
@@ -667,6 +668,9 @@ async function handleInteraction(
       );
     }
 
+    const diamondsRegister = routeRegisterInteraction(env, interaction, ctx);
+    if (diamondsRegister) return diamondsRegister;
+
     const clubsForm = routeClubsForm(env, interaction, ctx);
     if (clubsForm) return clubsForm;
 
@@ -729,6 +733,9 @@ async function handleInteraction(
         diamonds.arg,
       );
     }
+
+    const diamondsRegister = routeRegisterInteraction(env, interaction, ctx);
+    if (diamondsRegister) return diamondsRegister;
 
     const clubsForm = routeClubsForm(env, interaction, ctx);
     if (clubsForm) return clubsForm;
