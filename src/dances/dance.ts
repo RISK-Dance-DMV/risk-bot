@@ -227,9 +227,9 @@ export function danceIdFor(name: string, random: string): string {
 /* Money                                                                       */
 /* -------------------------------------------------------------------------- */
 
-/** A practice is counted as 2.5 hours at $24 to $58 an hour. */
+/** A practice is counted as 2.5 hours at $24 to $58.50 an hour. */
 export const PRACTICE_LOW = 60;
-export const PRACTICE_HIGH = 145;
+export const PRACTICE_HIGH = 146;
 
 /**
  * Roughly how many practices the deposits cover, since a dance can mix cheap
@@ -276,12 +276,12 @@ export function depositLine(dance: Pick<DanceRecord, "deposit" | "castSize">): s
       const { low, high } = practicesCovered(dance.deposit, n);
       return `${n} dancers: $${dance.deposit * n}, ${practiceRange(low, high)}`;
     });
-    return `$${dance.deposit} per dancer covers roughly (a studio practice is 2.5 hours of studio booking at $24 to $58 an hour): ${rough.join("; ")}.`;
+    return `$${dance.deposit} per dancer covers roughly (a studio practice is 2.5 hours of studio booking at $24 to $58.50 an hour): ${rough.join("; ")}.`;
   }
   const { low, high } = practicesCovered(dance.deposit, dance.castSize);
   const total = dance.deposit * dance.castSize;
   const range = practiceRange(low, high);
-  return `$${dance.deposit} per dancer × ${dance.castSize} = $${total}, which covers ${range} (a studio practice is 2.5 hours of studio booking at $24 to $58 an hour).`;
+  return `$${dance.deposit} per dancer × ${dance.castSize} = $${total}, which covers ${range} (a studio practice is 2.5 hours of studio booking at $24 to $58.50 an hour).`;
 }
 
 /* -------------------------------------------------------------------------- */
