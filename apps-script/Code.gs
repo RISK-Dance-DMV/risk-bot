@@ -180,6 +180,8 @@ function doPost(e) {
         return reply_({ ok: true, data: readWhen2dance_(params) });
       case "createWhen2danceTab":
         return reply_({ ok: true, data: createWhen2danceTab_(params) });
+      case "readVenmo":
+        return reply_({ ok: true, data: readVenmo_(params) });
       default:
         return reply_({ ok: false, error: "unknown action: " + body.action });
     }
@@ -1012,4 +1014,47 @@ function addToSelectPeople_(ss, name) {
   } catch (err) {
     console.error("couldn't add " + name + " to Select People: " + err);
   }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Dance tools step 6: Venmo deposits                                          */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * params: { days: number }
+ * The Venmo "paid you" emails in this account's Gmail from the last few days
+ * (at most 7), as plain text. The Worker reads and matches them; nothing here
+ * changes the mailbox.
+ */
+function readVenmo_(params) {
+  var days = Math.max(1, Math.min(7, Number(params.days) || 3));
+  var threads = GmailApp.search('from:venmo.com subject:"paid you" newer_than:' + days + 'd', 0, 100);
+  var since = Date.now() - days * 24 * 60 * 60 * 1000;
+  var emails = [];
+  threads.forEach(function (thread) {
+    thread.getMessages().forEach(function (m) {
+      if (m.getDate().getTime() < since) return;
+      if (!/venmo\.com>?\s*$/i.test(m.getFrom())) return;
+      if (!/paid you/i.test(m.getSubject())) return;
+      // Gmail's own check that Venmo really sent it. The bot only ticks verified
+      // payments by itself; anything else goes to the directors.
+      var auth = String(m.getHeader("Authentication-Results") || "");
+      emails.push({
+        id: m.getId(),
+        date: m.getDate().toISOString(),
+        subject: m.getSubject(),
+        body: String(m.getPlainBody() || "").slice(0, 4000),
+        verified: /dkim=pass[^;]*header\.[di]=@?([a-z0-9-]+\.)*venmo\.com/i.test(auth),
+      });
+    });
+  });
+  return { emails: emails };
+}
+
+/**
+ * Run this once from the editor after pasting step 6, so Google asks for
+ * permission to read Gmail. It only counts the Venmo emails it can see.
+ */
+function authorizeVenmo() {
+  Logger.log("Venmo emails in the last 3 days: " + readVenmo_({ days: 3 }).emails.length);
 }

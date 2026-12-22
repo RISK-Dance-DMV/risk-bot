@@ -260,6 +260,17 @@ export function readWhen2dance(
 }
 
 /**
+ * Step 6: Venmo "paid you" emails in RISK's Gmail from the last `days` days,
+ * as plain text. verified: Gmail checked Venmo's signature (DKIM) on it.
+ */
+export function readVenmo(
+  env: Env,
+  params: { days: number },
+): Promise<{ emails: { id: string; date: string; subject: string; body: string; verified?: boolean }[] }> {
+  return call(env, "readVenmo", params);
+}
+
+/**
  * Makes a dancer's when2dance tab from TEMPLATE, named with the first of
  * `names` that's free, and marked as theirs. If an earlier press already made
  * them one, gives that back (made: false). tab is null when every name is

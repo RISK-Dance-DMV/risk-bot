@@ -441,6 +441,24 @@ automatic when2dance and Venmo checks, money) build on it.
   when2dance is already up to date" ticks it by hand. The list of tab names
   (`w2d-tabs`) is re-read every 15 minutes while any sign-ups are open. Off,
   dancers tick it themselves as in step 1.
+- **Automatic Venmo check (build step 6)**, behind
+  `config:features.dance_venmo` (`/dance setup venmo_switched_on`). Every 15
+  minutes (the Cloudflare timer) Apps Script `readVenmo` hands over the Venmo
+  "paid you" emails in RISK's Gmail from the last 3 days. Each is read (who
+  paid, how much, the note) and handled once (`venmo-seen:<payment>`, by
+  Venmo's transaction id). The note names the dance (capitals, spaces and
+  dashes ignored; the longest name wins). The payer is matched to a signed-up
+  dancer: a Venmo name tied to someone before (`venmo-name:<name>`), else the
+  same full name, else the only one with that first name. A full deposit is
+  ticked (`dance-receipt`, by "venmo") with a line in #member-deposits.
+  Anything else (no dance in the note, no matching dancer, less than the
+  deposit, a second payment) is posted there for a director to pick the dance
+  and who paid (`venmo-pay:<payment>`); that ticks it, signs the person up if
+  they hadn't pressed Sign up, and remembers their Venmo name. **Not a
+  deposit** clears it. With the check on, Sign up has no Paid by Venmo, and
+  test dances get **Simulate Venmo payment** (a form with name, amount and
+  note, run through the same matching, against test dances only). Apps Script
+  needs Gmail permission once: run `authorizeVenmo` in the editor.
 - `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the
   Artistic Director(s), the when2dance link and test mode, and checks the
   channels. Test mode names new dances `test-…`, sends sign-ups to

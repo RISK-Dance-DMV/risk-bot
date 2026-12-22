@@ -97,6 +97,9 @@ const apps = vi.hoisted(() => ({
     apps.owners.set(name, params.userId);
     return { tab: name, gid: 77, made: true, names: [...apps.w2d.keys()] };
   }),
+  /** Step 6: the Venmo emails Gmail hands over. */
+  venmo: [] as { id: string; date: string; subject: string; body: string }[],
+  readVenmo: vi.fn(async () => ({ emails: apps.venmo })),
   readWhen2dance: vi.fn(async (_e: unknown, params: { dates: string[]; tabs?: string[] }) => {
     apps.w2dReads.push(params);
     const names = [...apps.w2d.keys()];
@@ -118,6 +121,7 @@ import { danceCounts } from "../src/dances/lineupFlow";
 import { runDancesDaily } from "../src/dances/lineupFlow";
 import { bookingsMorning, runBookingsTick } from "../src/dances/bookingsFlow";
 import { runWhen2danceTick } from "../src/dances/when2danceFlow";
+import { routeVenmoInteraction, runVenmoTick } from "../src/dances/venmoFlow";
 import type { Env } from "../src/env";
 import type { Interaction } from "../src/discord/types";
 
@@ -1563,3 +1567,138 @@ describe("step 5: the automatic when2dance check", () => {
     expect(JSON.stringify(v2.data?.components ?? [])).not.toContain("w2d");
   });
 });
+
+describe("step 6: Venmo", () => {
+  const email = (id: string, payer: string, dollars: number, note: string) => ({
+    id,
+    date: "2026-12-21T20:00:00Z",
+    subject: `${payer} paid you $${dollars}.00`,
+    body: `${payer} paid you\n\n$\n${dollars}\n00\n${note}\n\nSee transaction\nTransaction ID\n${id.toUpperCase()}XYZ123\n`,
+  });
+  const deposits = () => rest.posts.filter((p) => p.channel === "member-deposits");
+
+  async function venmoDance(test = false) {
+    const env = makeEnv();
+    env.store.set("config:features.dance_venmo", "true");
+    await setUp(env, test);
+    const id = await startDance(env);
+    const dance = (await getDance(env, id))!;
+    const { ctx, settle } = makeCtx();
+    for (const d of ["200", "201"]) {
+      await routeDanceInteraction(env, press(danceCustomId("signup", id), member(d)), ctx);
+      await settle();
+    }
+    apps.venmo = [];
+    rest.posts.length = 0;
+    return { env, id, dance, ctx, settle };
+  }
+
+  it("off by default: nothing is read", async () => {
+    const env = makeEnv();
+    expect(await runVenmoTick(env)).toEqual({ skipped: "switched off" });
+  });
+
+  it("ticks a matching payment once, says so in #member-deposits, and the sign-up post tells dancers it's automatic", async () => {
+    const { env, id, dance } = await venmoDance();
+    apps.venmo = [email("a1", "u200", 25, dance.name)];
+    expect(await runVenmoTick(env)).toMatchObject({ ticked: 1, asked: 0 });
+    const views = await listSignups(env, id);
+    expect(views.find((v) => v.signup.userId === "200")?.receipt).toMatchObject({ by: "venmo", venmo: { cents: 2500, payer: "u200" } });
+    expect(deposits().at(-1)!.payload.content).toContain("Ticked <@200>'s **Genie** deposit");
+    // Read again on the next check: already handled.
+    expect(await runVenmoTick(env)).toMatchObject({ ticked: 0, asked: 0 });
+    expect(deposits()).toHaveLength(1);
+  });
+
+  it("an unmatched payment asks the directors; picking the dance, then who paid, ticks it and remembers the name", async () => {
+    const { env, id, dance, ctx, settle } = await venmoDance();
+    apps.venmo = [email("b1", "Jo Smith", 25, "for the dance")];
+    expect(await runVenmoTick(env)).toMatchObject({ ticked: 0, asked: 1 });
+    const ask = deposits().at(-1)!.payload;
+    expect(ask.content).toContain(`doesn't name an open dance`);
+    const pid = JSON.stringify(ask.components).match(/venmo\|dance\|([^"|]+)/)![1]!;
+
+    // Only directors.
+    const notDirector = await body((await routeVenmoInteraction(env, press(`venmo|dance|${pid}`, member("200"), { values: [id] }), ctx))!);
+    expect(notDirector.data?.content).toContain("Only directors");
+
+    await routeVenmoInteraction(env, press(`venmo|dance|${pid}`, member(DIRECTOR), { values: [id] }), ctx);
+    await settle();
+    expect(JSON.stringify(rest.originals.at(-1)?.components)).toContain(`venmo|who|${pid}|${id}`);
+    const who = await body((await routeVenmoInteraction(env, press(`venmo|who|${pid}|${id}`, member(DIRECTOR), { values: ["201"] }), ctx))!);
+    expect(who.type).toBe(6);
+    await settle();
+    expect(rest.originals.at(-1)?.content).toContain(`Ticked <@201>'s **${dance.name}** deposit, picked by <@${DIRECTOR}>`);
+    // Sorted out: a second pick is refused.
+    const again = await body((await routeVenmoInteraction(env, press(`venmo|skip|${pid}`, member(DIRECTOR)), ctx))!);
+    expect(again.data?.content).toContain("already sorted");
+    expect((await listSignups(env, id)).find((v) => v.signup.userId === "201")?.receipt).toMatchObject({ by: DIRECTOR });
+    expect(env.store.get("venmo-name:josmith")).toBe("201");
+  });
+
+  it("short payments and second payments are asked about, not ticked", async () => {
+    const { env, dance } = await venmoDance();
+    apps.venmo = [email("c1", "u200", 10, dance.name)];
+    await runVenmoTick(env);
+    expect(deposits().at(-1)!.payload.content).toContain("it's $10, but the deposit is $25");
+    apps.venmo = [email("c2", "u201", 25, dance.name), email("c3", "u201", 25, dance.name)];
+    expect(await runVenmoTick(env)).toMatchObject({ ticked: 1, asked: 1 });
+    expect(deposits().at(-1)!.payload.content).toContain("already received");
+  });
+
+  it("random payments and checks: each email is handled exactly once, and only a full payment from a signed-up name ticks", async () => {
+    const seeds = Number(process.env.FUZZ_SEEDS ?? 15);
+    for (let seed = 1; seed <= seeds; seed++) {
+      let x = seed;
+      const rand = () => ((x = (x * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+      const { env, id, dance } = await venmoDance();
+      const sent: ReturnType<typeof email>[] = [];
+      const ticked = new Set<string>();
+      let n = 0;
+      for (let step = 0; step < 20; step++) {
+        const r = rand();
+        if (r < 0.5) {
+          const payer = ["u200", "u201", "Jo Smith"][Math.floor(rand() * 3)]!;
+          const dollars = rand() < 0.8 ? 25 : 10;
+          const note = rand() < 0.8 ? dance.name : "studio";
+          sent.push(email(`f${seed}x${n++}`, payer, dollars, note));
+        } else {
+          apps.venmo = [...sent].reverse();
+          await runVenmoTick(env);
+          // Exactly one post per email seen so far.
+          expect(deposits()).toHaveLength(sent.length);
+          for (const e of sent) {
+            const payer = e.subject.split(" paid")[0]!;
+            const full = e.subject.includes("$25") && e.body.includes(dance.name);
+            const who = payer === "u200" ? "200" : payer === "u201" ? "201" : null;
+            if (full && who && !ticked.has(who)) ticked.add(who);
+          }
+          const receipts = (await listSignups(env, id)).filter((v) => v.receipt).map((v) => v.signup.userId).sort();
+          expect(receipts).toEqual([...ticked].sort());
+        }
+      }
+    }
+  });
+
+  it("Sign up loses Paid by Venmo; a test dance has Simulate Venmo payment, which only ever matches test dances", async () => {
+    const { env, id, dance, ctx, settle } = await venmoDance(true);
+    const view = await body((await routeDanceInteraction(env, press(danceCustomId("signup", id), member("200")), ctx))!);
+    expect(JSON.stringify(view.data?.components)).not.toContain("Paid by Venmo");
+    expect(JSON.stringify(view.data?.components)).toContain(danceCustomId("vmsim", id));
+    const modal = await body((await routeDanceInteraction(env, press(danceCustomId("vmsim", id), member("200")), ctx))!);
+    expect(modal.type).toBe(9);
+    const field = (custom_id: string, value: string) => ({ type: 1, components: [{ type: 4, custom_id, value }] });
+    const res = await body(
+      (await routeDanceInteraction(
+        env,
+        press(danceCustomId("vmsimsave", id), member("200"), { components: [field("payer", "u200"), field("amount", "25"), field("note", dance.name)] as never }),
+        ctx,
+      ))!,
+    );
+    expect(res.type).toBe(5);
+    await settle();
+    expect(rest.originals.at(-1)?.content).toContain("ticked <@200>'s deposit");
+    expect((await listSignups(env, id)).find((v) => v.signup.userId === "200")?.receipt).toMatchObject({ by: "venmo" });
+  });
+});
+
