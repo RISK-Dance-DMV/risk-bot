@@ -233,7 +233,7 @@ function paymentLine(p: VenmoPayment): string {
 export function tickedPayload(p: VenmoPayment, dance: Pick<DanceRecord, "name" | "test">, userId: string, extraCents: number): MessagePayload {
   return {
     content: `${dance.test || p.simulated ? "🧪 " : ""}${p.simulated ? "Simulated: " : ""}✅ ${paymentLine(p)}. Ticked <@${userId}>'s **${dance.name}** deposit.${
-      extraCents > 0 ? ` That's ${money(extraCents)} more than the deposit.` : ""
+      extraCents > 0 ? ` That's ${money(extraCents)} more than the deposit: the extra comes back to them with the rest at the end.` : ""
     }`,
     allowed_mentions: NO_PINGS,
   };
