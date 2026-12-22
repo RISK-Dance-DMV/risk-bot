@@ -116,6 +116,7 @@ import {
 } from "../src/diamonds/audition";
 import {
   ballotReceipt,
+  configReadout,
   parseDiamondsCustomId,
   reviewCard,
   feedbackArrived,
@@ -427,6 +428,16 @@ describe("setting the timeline before the flag goes on", () => {
     expect((await inspectDiamondsConfig(env)).roleConfigured).toBe(false);
     const { env: configured } = envWith({ "config:role.diamonds": "123456789012345678" });
     expect((await inspectDiamondsConfig(configured)).roleConfigured).toBe(true);
+  });
+
+  it("the settings readout names the Diamond role, and says when diamond_role: changed it", async () => {
+    const { env } = envWith({ "config:role.diamonds": "123456789012345678" });
+    const text = (p: { content?: string; embeds?: { description?: string }[] }) =>
+      JSON.stringify(p);
+    const shown = text(configReadout(await inspectDiamondsConfig(env)) as never);
+    expect(shown).toContain("<@&123456789012345678>");
+    const changed = text(configReadout({ ...(await inspectDiamondsConfig(env)), roleChangedFrom: "999999999999999999" }) as never);
+    expect(changed).toContain("changed from <@&999999999999999999>");
   });
 });
 

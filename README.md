@@ -502,7 +502,7 @@ automatic when2dance and Venmo checks, money) build on it.
   since it read it. On the clock: Hearts, Spades, Clubs, Diamonds
   (`config:role.<name>`), not directors, coaches or Floating rows. Directors:
   `/activity list`, `/activity link`, `/activity setup` (`directory_link`,
-  `diamond_role`, `run_now`); anyone: `/status`. Nobody is messaged, given a
+  `run_now`; the Diamond role is set in `/director diamonds config`); anyone: `/status`. Nobody is messaged, given a
   role or removed: that's 9b and 9c.
   Paused rows are off the clock; the month the bot first sees them not Paused
   counts like activity (KV `activity:pauses`, never written to the sheet).

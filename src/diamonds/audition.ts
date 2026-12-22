@@ -2202,8 +2202,8 @@ export function documentReady(record: DiamondsRecord, minScores: number): Check 
       ok: false,
       reason:
         "Written, and you've both called it a pass — held until their Round 1 " +
-        "piece is up, so the two arrive together. Put it up with `/diamonds " +
-        "assign`, then review & send.",
+        "piece is up, so the two arrive together. Put it up with " +
+        "`/director diamonds assign`, then review & send.",
     };
   }
   return { ok: true };

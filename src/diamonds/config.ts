@@ -190,6 +190,8 @@ export interface DiamondsConfigReadout {
   policySources: Record<string, Source>;
   timeZone: string;
   roleConfigured: boolean;
+  /** The Diamond role's id, when set. */
+  roleId?: string;
   enabled: boolean;
   /** Whether what dancers are sent is copied into their threads. */
   copiesMessages: boolean;
@@ -303,6 +305,7 @@ export async function inspectDiamondsConfig(env: Env): Promise<DiamondsConfigRea
     policySources,
     timeZone,
     roleConfigured: /^\d+$/.test((roleRaw ?? "").trim()),
+    ...(/^\d+$/.test((roleRaw ?? "").trim()) ? { roleId: (roleRaw ?? "").trim() } : {}),
     enabled: enabledRaw === "true" || enabledRaw === "1",
     copiesMessages: copiesRaw === "true" || copiesRaw === "1",
   };

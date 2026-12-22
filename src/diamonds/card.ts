@@ -938,6 +938,9 @@ export function configReadout(readout: {
   policySources: Record<string, "set" | "default">;
   timeZone: string;
   roleConfigured: boolean;
+  roleId?: string;
+  /** Said once, after `diamond_role:` changed it. */
+  roleChangedFrom?: string;
   enabled: boolean;
   /** Optional, so a readout built by older callers still renders. */
   copiesMessages?: boolean;
@@ -977,7 +980,9 @@ export function configReadout(readout: {
     "**Everything else**",
     `${readout.roleConfigured ? "✅" : "⚠️"} Diamond role — ${
       readout.roleConfigured
-        ? "set, so returning Diamonds are recognised"
+        ? `${readout.roleId ? `<@&${readout.roleId}>, ` : "set, "}so returning Diamonds are recognised${
+            readout.roleChangedFrom ? ` (changed from <@&${readout.roleChangedFrom}>)` : ""
+          }`
         : "not set, so **everyone counts as new** and Round 0 will ask them all for a cover. Set it here with `diamond_role:`"
     }`,
     `${readout.enabled ? "✅" : "⬜"} \`config:features.diamonds\` — ${

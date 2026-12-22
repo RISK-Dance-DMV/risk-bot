@@ -125,7 +125,7 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
           const roles = await clockRoles(env);
           for (const r of CLOCK_ROLES) {
             const id = roles.on[r];
-            lines.push(id ? `✅ ${r[0]!.toUpperCase()}${r.slice(1)} role: <@&${id}>.` : `⚠️ The ${r} role isn't set${r === "diamonds" ? ": set it with `/director diamonds config diamond_role:`" : ` (\`config:role.${r}\`)`}, so nobody is on the clock through it.`);
+            lines.push(id ? `✅ ${r[0]!.toUpperCase()}${r.slice(1)} role: <@&${id}>.` : `⚠️ The ${r} role isn't set${r === "diamonds" ? ": set it with `/director diamonds config diamond_role:` in #diamonds-bot" : ` (\`config:role.${r}\`)`}, so nobody is on the clock through it.`);
           }
           const yt = o.has("youtube_switched_on") ? o.get("youtube_switched_on") === "true" : await isEnabled(env, "activity_youtube");
           const ytChannel = (await env.KV.get(YT_CHANNEL_KEY))?.trim();

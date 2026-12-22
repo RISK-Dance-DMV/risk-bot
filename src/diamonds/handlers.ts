@@ -195,8 +195,8 @@ async function replyBeside(
 }
 
 /**
- * A form's custom id can't carry a URL, so a new piece given to `/diamonds
- * reset` waits here for the form to be submitted — an hour at most.
+ * A form's custom id can't carry a URL, so a new piece given to `/director
+ * diamonds reset` waits here for the form to be submitted — an hour at most.
  */
 async function stashPendingPiece(env: Env, dancer: string, piece: { link: string; section: string }): Promise<string> {
   const id = Math.random().toString(36).slice(2, 10);
@@ -920,8 +920,15 @@ async function runSubcommand(
     if (copy) await env.KV.put("config:features.diamonds_dm_log", copy === "true" ? "true" : "false");
     // The Diamond role: given on a pass, and read by Diamonds sets and the activity clock too.
     const role = option(interaction, "config", "diamond_role").trim();
-    if (/^\d{5,25}$/.test(role)) await env.KV.put("config:role.diamonds", role);
-    return configReadout(await inspectDiamondsConfig(env));
+    let roleChangedFrom: string | undefined;
+    if (/^\d{5,25}$/.test(role)) {
+      const before = (await env.KV.get("config:role.diamonds"))?.trim();
+      if (before && before !== role) roleChangedFrom = before;
+      await env.KV.put("config:role.diamonds", role);
+    }
+    // Read back from what was just written: KV can lag, so the role shown is the one picked.
+    const readout = await inspectDiamondsConfig(env);
+    return configReadout(/^\d{5,25}$/.test(role) ? { ...readout, roleConfigured: true, roleId: role, ...(roleChangedFrom ? { roleChangedFrom } : {}) } : readout);
   }
 
   if (sub === "schedule") {
