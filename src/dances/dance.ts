@@ -12,6 +12,7 @@
  * Until build steps 5 and 6 land, the when2dance and Venmo ticks are the
  * dancer saying so (a button), not the bot checking.
  */
+import { creditLine } from "./money";
 import { readDate } from "../cycles/cycle";
 import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
 import { panelCost, type BookingSnapshot } from "./bookings";
@@ -346,6 +347,7 @@ export type DanceAction =
   | "w2dmake" // step 5, dancer: "Make my tab", copies TEMPLATE
   | "vmsim" // step 6, test dances: opens the Simulate Venmo payment form
   | "vmsimsave" // step 6: that form
+  | "usecredit" // step 8, dancer: Use my credit toward the deposit
   | LockAction; // step 3: see lock.ts
 
 const ACTIONS: readonly DanceAction[] = [
@@ -368,6 +370,7 @@ const ACTIONS: readonly DanceAction[] = [
   "w2dmake",
   "vmsim",
   "vmsimsave",
+  "usecredit",
   "lock",
   "final",
   "add",
@@ -621,7 +624,7 @@ export function signupViewPayload(
   dance: DanceRecord,
   view: SignupView,
   /** venmo: step 6 ticks Venmo payments by itself (no Paid by Venmo; test dances get Simulate). */
-  opts: { now: Date; when2danceUrl?: string; w2d?: When2danceView; venmo?: boolean },
+  opts: { now: Date; when2danceUrl?: string; w2d?: When2danceView; venmo?: boolean; credit?: { balanceCents: number; usedCents: number } },
 ): MessagePayload {
   const s = view.signup;
   const tick = (done: boolean) => (done ? "✅" : "⬜");
@@ -668,7 +671,10 @@ export function signupViewPayload(
         : opts.venmo
           ? `Venmo ${VENMO_HANDLE} (note **"${dance.name}"**, ticks by itself within about 15 minutes) or Zelle ${ZELLE_HANDLE}`
           : `Venmo ${VENMO_HANDLE} (note **"${dance.name}"**) or Zelle ${ZELLE_HANDLE}`;
-    lines.push(`${tick(!!view.receipt)} Pay the $${dance.deposit} deposit: ${depositState}.`);
+    lines.push(`${tick(!!view.receipt)} Pay the $${dance.deposit} deposit: ${view.receipt?.by === "credit" ? "paid with your credit ✔" : depositState}.`);
+    // Step 8: credit from earlier dances.
+    const credit = opts.credit && !(view.receipt && !opts.credit.usedCents) ? creditLine(dance.deposit * 100, opts.credit.balanceCents, opts.credit.usedCents) : null;
+    if (credit) lines.push(`   ${credit}`);
   }
   const buttons = dance.noWhen2dance
     ? []
@@ -692,6 +698,9 @@ export function signupViewPayload(
             ...(choosing && (!auto.guess || auto.choosing) ? [button("Make my tab", danceCustomId("w2dmake", dance.id), ButtonStyle.SECONDARY)] : []),
             button("My when2dance is already up to date", danceCustomId("dates", dance.id), choosing ? ButtonStyle.SECONDARY : ButtonStyle.PRIMARY),
           ];
+  if (dance.deposit && !view.receipt && opts.credit && opts.credit.balanceCents > 0 && !opts.credit.usedCents) {
+    buttons.push(button("Use my credit", danceCustomId("usecredit", dance.id), ButtonStyle.SUCCESS));
+  }
   if (dance.deposit && !view.receipt) {
     if (!opts.venmo) buttons.push(button("Paid by Venmo", danceCustomId("venmo", dance.id), ButtonStyle.SECONDARY, s.paid?.method === "venmo"));
     else if (dance.test) buttons.push(button("Simulate Venmo payment", danceCustomId("vmsim", dance.id), ButtonStyle.SECONDARY));

@@ -60,6 +60,7 @@ the process works.
 | Dance when2dance check (step 5: which tab is theirs, ticking on a change) | `src/dances/when2dance.ts` (rules) · `when2danceFlow.ts` · Apps Script `readWhen2dance` |
 | Dance Venmo check (step 6: Venmo emails from Gmail, matching, #member-deposits asks, Simulate Venmo payment) | `src/dances/venmo.ts` (rules) · `venmoFlow.ts` · Apps Script `readVenmo` |
 | Dance final check (step 7: moving to Active, the final check at Promoting, Finish dance) | `src/dances/finish.ts` (rules) · `finishFlow.ts` |
+| Dance money (step 8: the table in #member-deposits, Send to dancers, Refund me / Keep as credit, Sent, credit at sign-up, Monday summary) | `src/dances/money.ts` (rules) · `moneyFlow.ts` |
 | Shared by trainees and Diamonds: asking for time, read-back digest and one-send-at-a-time, the Review & send form | `src/auditions/extensions.ts`, `send.ts`, `sendForm.ts` |
 | A card with a thread under it | `src/discord/cards.ts` |
 | Long messages split for Discord | `src/discord/split.ts` |

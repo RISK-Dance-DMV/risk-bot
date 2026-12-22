@@ -53,6 +53,8 @@ import {
   type CastRecord,
 } from "./lock";
 
+import { moneyOn, settleWholeDeposits } from "./moneyFlow";
+
 export const CONFIRMED_CATEGORY = "Confirmed Dances";
 export const FINISHED_CATEGORY = "Finished Dances";
 
@@ -201,6 +203,8 @@ async function owedDeposits(env: Env, dance: DanceRecord, dancing: string[]) {
 }
 
 async function postOwed(env: Env, dance: DanceRecord, reason: "locked" | "cancelled", dancing: string[]): Promise<string[]> {
+  // Step 8: a table a director reads and sends to the dancers, instead of a list to note down.
+  if (await moneyOn(env)) return settleWholeDeposits(env, dance, reason === "locked" ? "unpicked" : "cancelled", dancing);
   const msg = depositsOwedPayload(dance, reason, await owedDeposits(env, dance, dancing));
   if (!msg) return [];
   try {

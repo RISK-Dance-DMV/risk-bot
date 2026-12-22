@@ -38,6 +38,7 @@ import {
   type FinishAction,
 } from "./finish";
 import { FINISHED_CATEGORY, panelUrl } from "./lockFlow";
+import { moneyOn, settleAtFinish } from "./moneyFlow";
 import type { CastRecord } from "./lock";
 
 type Outcome = { ok: true; message: string; notice?: boolean } | { ok: false; reason: string };
@@ -228,7 +229,11 @@ export async function finishDance(
       }
     }
   }
-  if (dance.threadId) await postMessage(env, dance.threadId, finishedNote(dance, by, problems)).catch(() => {});
+  // Step 8: the money table for a director to read and send.
+  const money = await settleAtFinish(env, dance, now);
+  if (money) problems.push(money);
+  const settling = await moneyOn(env);
+  if (dance.threadId) await postMessage(env, dance.threadId, finishedNote(dance, by, problems, settling)).catch(() => {});
   await clearButtons(env, dance.id, ["confirm"]);
   await refreshDance(env, dance, { cast: after }, now);
   return problems.length
