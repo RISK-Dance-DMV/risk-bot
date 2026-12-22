@@ -95,6 +95,37 @@ export interface FinishTickResult {
  */
 export async function runFinishTick(env: Env, now = new Date()): Promise<FinishTickResult> {
   if (!(await finishOn(env))) return { skipped: "switched off" };
+  let result: FinishTickResult;
+  try {
+    result = await finishTick(env, now);
+  } catch (err) {
+    await saveLastTick(env, now, { failed: [errText(err)] });
+    throw err;
+  }
+  await saveLastTick(env, now, result);
+  return result;
+}
+
+const LAST_TICK_KEY = "dance-finish:last";
+
+/**
+ * Kept for /dance setup, so a failure isn't only in the Worker's logs.
+ * Written only when the result changes or the last one is half an hour old,
+ * so a quiet check doesn't use a KV write every 15 minutes.
+ */
+async function saveLastTick(env: Env, now: Date, result: FinishTickResult): Promise<void> {
+  try {
+    const body = { ...result, failed: result.failed ?? [] };
+    const last = (await env.KV.get(LAST_TICK_KEY, "json")) as (FinishTickResult & { at: string }) | null;
+    const same = last && JSON.stringify({ ...last, at: undefined, failed: last.failed ?? [] }) === JSON.stringify({ ...body, at: undefined });
+    if (same && now.getTime() - Date.parse(last.at) < 30 * 60_000) return;
+    await env.KV.put(LAST_TICK_KEY, JSON.stringify({ ...body, at: now.toISOString() }));
+  } catch {
+    // Only for setup's report; never stops the check.
+  }
+}
+
+async function finishTick(env: Env, now: Date): Promise<FinishTickResult> {
   const open: { dance: DanceRecord; channelId: string; cast: CastRecord }[] = [];
   for (const dance of await listDances(env)) {
     if (dance.stage !== "signups") continue;
@@ -168,12 +199,8 @@ export async function runFinishTick(env: Env, now = new Date()): Promise<FinishT
       console.error("finish tick failed", dance.id, action, err);
     }
   }
-  // Kept for /dance setup, so a failure here isn't only in the Worker's logs.
-  await env.KV.put(LAST_TICK_KEY, JSON.stringify({ at: now.toISOString(), ...out })).catch(() => {});
   return out.failed.length ? out : { activated: out.activated, checks: out.checks, finished: out.finished, bounced: out.bounced };
 }
-
-const LAST_TICK_KEY = "dance-finish:last";
 
 
 /** I confirm the dancers and booked studios are accurate. */
@@ -272,14 +299,15 @@ export async function finishDiagnosis(
   }
   if (!open.length) return out;
   const last = (await env.KV.get(LAST_TICK_KEY, "json")) as (FinishTickResult & { at: string }) | null;
-  if (finish) {
+  // Not right after the switch was flipped: an old result would only confuse.
+  if (finish && justSet.dance_finish === undefined) {
     const mins = last ? Math.round((now.getTime() - Date.parse(last.at)) / 60000) : null;
     out.push(
       !last
         ? { ok: false, line: "The 15-minute check hasn't run since this update. Give it 15 minutes and run setup again." }
         : last.failed?.length
           ? { ok: false, line: `The last 15-minute check (${mins} min ago) hit a problem: ${last.failed.slice(0, 3).join("; ").slice(0, 600)}` }
-          : { ok: mins! <= 40, line: `The last 15-minute check ran ${mins} min ago${mins! > 40 ? ", which is longer than it should be" : ""}.` },
+          : { ok: mins! <= 50, line: `The last 15-minute check ran ${mins} min ago${mins! > 50 ? ", which is longer than it should be" : ""}.` },
     );
   }
   let channels: Awaited<ReturnType<typeof listGuildChannels>> = [];
@@ -295,7 +323,7 @@ export async function finishDiagnosis(
     const say = (ok: boolean, why: string) => out.push({ ok, line: `**${dance.name}**: ${why}` });
     if (!channelId) { say(false, "locked, but the bot has no channel saved for it."); continue; }
     const channel = channels.find((c) => c.id === channelId);
-    if (!channel) { say(false, `its channel was deleted, so the bot leaves it alone. If it's an old test, press Cancel on its panel to clear it from this list.`); continue; }
+    if (!channel) { say(true, `its channel isn't in the server anymore, so the bot ignores it. Nothing to do.`); continue; }
     const cat = channel.parent_id ? catName.get(channel.parent_id) : undefined;
     const where = whereIs(cat);
     const place = cat ? `in ${cat}` : "not in a category";
