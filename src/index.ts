@@ -78,7 +78,7 @@ import { bookingsMorning, runBookingsTick } from "./dances/bookingsFlow";
 import { runWhen2danceTick } from "./dances/when2danceFlow";
 import { routeVenmoInteraction, runVenmoTick } from "./dances/venmoFlow";
 import { runFinishTick } from "./dances/finishFlow";
-import { handleMajorsAutocomplete, handleMajorsCommand, handleStatusCommand } from "./activity/clockHandlers";
+import { handleMajorsAutocomplete, handleMajorsCommand, handleStatusCommand, routeMajorsInteraction } from "./activity/clockHandlers";
 import { runClockMorning } from "./activity/clockFlow";
 import { moneyMorning, routeMoneyInteraction } from "./dances/moneyFlow";
 import { runAttendanceTick } from "./cycles/attendanceFlow";
@@ -672,6 +672,9 @@ async function handleInteraction(
 
     const graduation = routeGraduationInteraction(env, interaction, ctx);
     if (graduation) return graduation;
+
+    const majors = routeMajorsInteraction(env, interaction, ctx);
+    if (majors) return majors;
 
     const parsed = parseCustomId(interaction.data?.custom_id ?? "");
     if (parsed) {

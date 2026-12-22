@@ -21,7 +21,8 @@ const sheet = vi.hoisted(() => ({
   writes: [] as { row: number; column: string; value: string }[],
 }));
 const rest = vi.hoisted(() => ({
-  members: [] as { user: { id: string; username: string }; nick?: string; roles: string[] }[],
+  members: [] as { user: { id: string; username: string }; nick?: string; roles: string[]; joined_at?: string }[],
+  posts: [] as { channel: string; payload: { content?: string; components?: unknown[] } }[],
 }));
 
 vi.mock("../src/appsScript", () => ({
@@ -31,7 +32,7 @@ vi.mock("../src/appsScript", () => ({
     let skipped = 0;
     for (const w of writes) {
       const r = sheet.rows.find((x) => x.row === w.row)!;
-      const key = w.column === "Discord" ? "discord" : w.column === "Last Active as Dancer" ? "lastDancer" : "lastMM";
+      const key = w.column === "Discord" ? "discord" : w.column === "Last Active as Dancer" ? "lastDancer" : w.column === "Current Activity Status" ? "status" : "lastMM";
       if (r[key] !== w.expect || r.name !== w.name) {
         skipped++;
         continue;
@@ -45,11 +46,15 @@ vi.mock("../src/appsScript", () => ({
 }));
 vi.mock("../src/discord/rest", () => ({
   listGuildMembers: vi.fn(async () => rest.members),
+  postToChannelByName: vi.fn(async (_e: unknown, _g: string, channel: string, payload: { content?: string; components?: unknown[] }) => {
+    rest.posts.push({ channel, payload });
+    return { id: `m${rest.posts.length}`, channelId: channel };
+  }),
   editOriginalResponse: vi.fn(async () => {}),
   followUp: vi.fn(async () => {}),
 }));
 
-import { linkMember, runClockMorning, getSnapshot } from "../src/activity/clockFlow";
+import { linkFromSuggestion, linkMember, runClockMorning, getSnapshot } from "../src/activity/clockFlow";
 
 const row = (n: number, name: string, extra: Partial<DirectoryRow> = {}): DirectoryRow => ({
   row: n,
@@ -120,6 +125,26 @@ describe("the clock", () => {
   const members = [m("1", "alina.y", "Alina"), m("2", "tay913", "Tay"), m("3", "ivyy", "Ivy")];
   const base = (rows: DirectoryRow[], credits: Parameters<typeof runClock>[0]["credits"] = [], holding = new Map<string, string>()) =>
     runClock({ onClock: members.map((member) => ({ member, name: member.nick! })), rows, links: linkRows(rows, members), credits, holding, month: "2026-12" });
+
+  it("new members count from the month they joined; an old join date with no other date stays under No date", () => {
+    const people = [
+      { ...m("1", "alina.y", "Alina"), joined_at: "2026-12-20T10:00:00Z" },
+      { ...m("2", "tay913", "Tay"), joined_at: "2023-02-01T10:00:00Z" },
+      { ...m("3", "ivyy", "Ivy"), joined_at: "2026-11-02T10:00:00Z" },
+    ];
+    const rows = [row(2, "Alina", { discord: "@alina.y" }), row(3, "Tay", { discord: "@tay913" }), row(4, "Ivy", { discord: "@ivyy", lastDancer: "Jun 2026" })];
+    const out = runClock({ onClock: people.map((member) => ({ member, name: member.nick! })), rows, links: linkRows(rows, people), credits: [], holding: new Map(), month: "2026-12" });
+    const by = Object.fromEntries(out.lines.map((l) => [l.userId, l]));
+    expect(by["1"]).toMatchObject({ months: 0, stage: "active", joined: "2026-12", why: "new to the dance server" });
+    expect(by["2"]!.months).toBeNull();
+    // Rejoined after an older date: counts from rejoining.
+    expect(by["3"]).toMatchObject({ months: 1, joined: "2026-11" });
+    // Nothing about joining is written to the sheet.
+    expect(out.writes).toEqual([]);
+    const text = majorsListText({ at: "2026-12-22T13:40:00Z", month: "2026-12", lines: out.lines, notLinked: [], unreadable: [], oddDates: [], wrote: 0, skipped: 0 });
+    expect(text).toContain("joined Dec 2026");
+    expect(text).toContain("**No date anywhere** (1)");
+  });
 
   it("Paused: off the clock, then restarts from the month they come back; the sheet's dates are untouched", () => {
     const opts = (rows: DirectoryRow[], month: string, pauses?: Record<string, { last: string; back?: string }>) =>
@@ -215,12 +240,15 @@ describe("the morning run", () => {
         list: async ({ prefix }: { prefix: string }) => ({ keys: [...store.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true }),
       },
       GUILD_DANCE_ID: "g",
+      GUILD_COMMUNITY_ID: "c",
+      CH_DIRECTORS_CONFIRMATION: "directors-bot-confirmation",
     } as unknown as Parameters<typeof runClockMorning>[0] & { store: Map<string, string> };
   }
 
   beforeEach(() => {
     sheet.rows = [row(2, "Alina", { lastDancer: "Nov 2026" }), row(3, "Tay", { lastDancer: "Sep 2026" }), row(4, "Coachy"), row(5, "Gabby", { lastDancer: "Dec 2025" })];
     sheet.writes = [];
+    rest.posts = [];
     rest.members = [m("1", "alina.y", "Alina"), m("2", "tay913", "Tay"), m("4", "coachy", "Coachy", ["111", "222"]), m("9", "dir", "Dir"), m("7", "newbie", "Newbie", [])];
   });
 
@@ -260,6 +288,41 @@ describe("the morning run", () => {
     env.store.set("dance-cast:d1", JSON.stringify({ danceId: "d1", final: ["2"], locked: { by: "9", at: "" }, finished: { by: "9", at: "2026-12-01T02:00:00Z" } }));
     await runClockMorning(env, new Date("2026-12-22T13:40:00Z"));
     expect(sheet.rows.find((r) => r.row === 3)!.lastDancer).toBe("Nov 2026");
+  });
+
+  it("new members: a blank status becomes Active; unmatched joiners get one directors' post with the newest form row", async () => {
+    const env = makeEnv();
+    sheet.rows.push(
+      row(6, "Jessica Smith", { status: "" }),
+      row(7, "Old Row", { status: "", lastDancer: "Jan 2026" }),
+      row(8, "Ana Lee", { status: "" }),
+    );
+    rest.members.push(
+      { ...m("20", "jessi", "jessi"), joined_at: "2026-12-20T10:00:00Z" },
+      { ...m("21", "someone", "Sam"), joined_at: "2026-12-21T10:00:00Z" },
+      { ...m("22", "analee", "Ana"), joined_at: "2026-12-19T10:00:00Z" },
+    );
+    await runClockMorning(env, new Date("2026-12-22T13:40:00Z"));
+    // Ana linked by name; her blank status becomes Active. The old row (a date, blank status) isn't touched.
+    expect(sheet.rows.find((r) => r.row === 8)).toMatchObject({ discord: "@analee", status: "Active" });
+    expect(sheet.rows.find((r) => r.row === 7)!.status).toBe("");
+    // jessi joined 2 days ago: one post, offering the newest unmatched row; Sam joined yesterday: not yet.
+    expect(rest.posts).toHaveLength(1);
+    expect(rest.posts[0]!.channel).toBe("directors-bot-confirmation");
+    expect(rest.posts[0]!.payload.content).toContain("<@20>");
+    expect(JSON.stringify(rest.posts[0]!.payload.components)).toContain("majors|link|20|6");
+    expect(JSON.stringify(rest.posts[0]!.payload.components)).toContain("Row 6: Jessica Smith");
+    // The next morning: jessi isn't posted again; Sam is, with the same rows to pick from.
+    await runClockMorning(env, new Date("2026-12-23T13:40:00Z"));
+    expect(rest.posts).toHaveLength(2);
+    expect(rest.posts[1]!.payload.content).toContain("<@21>");
+    await runClockMorning(env, new Date("2026-12-24T13:40:00Z"));
+    expect(rest.posts).toHaveLength(2);
+    // A director presses Row 6 on jessi's post; the same row on Sam's post is then refused.
+    expect(await linkFromSuggestion(env, "20", 6)).toMatchObject({ ok: true });
+    expect(sheet.rows.find((r) => r.row === 6)!.discord).toBe("@jessi");
+    expect(await linkFromSuggestion(env, "21", 6)).toMatchObject({ ok: false });
+    expect(await linkFromSuggestion(env, "21", 99)).toMatchObject({ ok: false });
   });
 
   it("a person's edit made between the read and the write wins", async () => {
