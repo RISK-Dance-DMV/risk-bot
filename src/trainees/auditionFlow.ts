@@ -15,6 +15,7 @@
  * runs in #trainee-bot with every reply ephemeral and there is nowhere else to
  * say it.
  */
+import { markSubunitDue } from "../activity/subunitsFlow";
 import {
   getCoachRoleId,
   getDirectorIds,
@@ -766,6 +767,9 @@ async function sendReviewResultUnlocked(
       // Leaving Clubs on is the recoverable half of that.
       clubsLeft = true;
     }
+    // The Member Directory's subunit column follows the roles: written by the next morning's check
+    // (behind subunit_sync; one KV write, never fails or slows the send).
+    await markSubunitDue(env, loaded.audition.discordId);
   }
 
   const updated: AuditionRecord = {

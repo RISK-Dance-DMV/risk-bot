@@ -1087,7 +1087,7 @@ var DIRECTORY_COLUMNS = {
 };
 /** The only columns writeDirectory may change. */
 // Current Activity Status: the bot only ever writes "Active" into a blank cell (a new form row).
-var DIRECTORY_WRITABLE = ["discord", "last active as dancer", "last active as m&m", "current activity status"];
+var DIRECTORY_WRITABLE = ["discord", "last active as dancer", "last active as m&m", "current activity status", "what subunit have you been admitted into?"];
 var MAX_DIRECTORY_ROWS = 2000;
 
 function directorySheet_(spreadsheet) {
@@ -1153,7 +1153,8 @@ function writeDirectory_(params) {
       var w = writes[i];
       var header = String(w.column || "").trim().toLowerCase();
       if (DIRECTORY_WRITABLE.indexOf(header) === -1) fail_("The bot may not write the column " + w.column);
-      var col = found.headers.indexOf(header);
+      // The subunit header is matched by its start, the same way readDirectory finds it.
+      var col = header.indexOf("what subunit") === 0 ? found.headers.findIndex(DIRECTORY_COLUMNS.subunit) : found.headers.indexOf(header);
       var row = Number(w.row);
       if (col === -1 || !(row >= 2) || row > grid.length) { skipped++; continue; }
       var current = grid[row - 1];

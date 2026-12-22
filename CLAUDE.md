@@ -63,6 +63,7 @@ the process works.
 | Dance money (step 8: the table in #member-deposits, Send to dancers, Refund me / Keep as credit, Sent, credit at sign-up, Monday summary) | `src/dances/money.ts` (rules) · `moneyFlow.ts` |
 | Activity clock (step 9a, watch only: Member Directory Discord/Last Active columns, `/majors list` · `link` · `setup`, `/status`): rules · flow · commands. Apps Script `readDirectory`, `writeDirectory` | `src/activity/clock.ts` · `clockFlow.ts` · `clockHandlers.ts` |
 | Inactive steps (step 9b: directors' heads-up with Pause, Inactive role, pings in #inactive-members, automatic unpause) | `src/activity/steps.ts` (rules) · `stepsFlow.ts` |
+| Subunit sync (Directory subunit column follows the roles; written on audition pass and graduation, asked about otherwise) | `src/activity/subunits.ts` (rules) · `subunitsFlow.ts` |
 | Shared by trainees and Diamonds: asking for time, read-back digest and one-send-at-a-time, the Review & send form | `src/auditions/extensions.ts`, `send.ts`, `sendForm.ts` |
 | A card with a thread under it | `src/discord/cards.ts` |
 | Long messages split for Discord | `src/discord/split.ts` |

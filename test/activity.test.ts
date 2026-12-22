@@ -35,7 +35,7 @@ vi.mock("../src/appsScript", () => ({
     let skipped = 0;
     for (const w of writes) {
       const r = sheet.rows.find((x) => x.row === w.row)!;
-      const key = w.column === "Discord" ? "discord" : w.column === "Last Active as Dancer" ? "lastDancer" : w.column === "Current Activity Status" ? "status" : "lastMM";
+      const key = w.column === "Discord" ? "discord" : w.column === "Last Active as Dancer" ? "lastDancer" : w.column === "Current Activity Status" ? "status" : w.column === "What subunit have you been admitted into?" ? "subunit" : "lastMM";
       if (r[key] !== w.expect || r.name !== w.name) {
         skipped++;
         continue;
@@ -68,6 +68,7 @@ vi.mock("../src/discord/rest", () => ({
 }));
 
 import { pauseFromHeadsUp } from "../src/activity/stepsFlow";
+import { syncSubunit } from "../src/activity/subunitsFlow";
 import { answerCrew, answerCrewName, forgetCrewName, linkFromSuggestion, linkMember, runClockMorning, getSnapshot } from "../src/activity/clockFlow";
 
 const row = (n: number, name: string, extra: Partial<DirectoryRow> = {}): DirectoryRow => ({
@@ -548,6 +549,64 @@ describe("the morning run", () => {
     sheet.rows.find((r) => r.row === 6)!.lastDancer = "Dec 2026";
     await runClockMorning(env, new Date("2026-12-04T13:40:00Z"));
     expect(rest.posts.filter((p) => p.channel === "inactive-members")).toEqual([]);
+  });
+
+  it("subunits: off by default; one post per difference; the button writes only what was shown", async () => {
+    const env = makeEnv();
+    env.store.set("config:role.clubs", "333");
+    sheet.rows.find((x) => x.row === 3)!.discord = "@tay913";
+    // Tay: Heart role + Club role, Directory says "Heart". Alina: Heart, matches.
+    rest.members.find((x) => x.user.id === "2")!.roles.push("333");
+    await runClockMorning(env, new Date("2026-12-01T13:40:00Z"));
+    expect(rest.posts.filter((p) => p.payload.content?.includes("Subunit check"))).toEqual([]);
+    expect(await syncSubunit(env, "2")).toEqual({ wrote: false, why: "subunit sync is switched off" });
+
+    env.store.set("config:features.subunit_sync", "true");
+    await runClockMorning(env, new Date("2026-12-02T13:40:00Z"));
+    const asks = rest.posts.filter((p) => p.payload.content?.includes("Subunit check"));
+    expect(asks).toHaveLength(1);
+    expect(asks[0]!.payload.content).toContain("<@2> (Directory row 3, Tay): their roles say **Heart, Club**, the Directory says **Heart**");
+    expect(JSON.stringify(asks[0]!.payload.components)).toContain("majors|sub|2");
+    // Asked once.
+    await runClockMorning(env, new Date("2026-12-03T13:40:00Z"));
+    expect(rest.posts.filter((p) => p.payload.content?.includes("Subunit check"))).toHaveLength(1);
+    // The roles moved after the post: nothing written, it says what it would write now.
+    expect(await syncSubunit(env, "2", "Heart → Heart, Spade")).toMatchObject({ wrote: false, now: "Heart → Heart, Club" });
+    expect(await syncSubunit(env, "2", "Heart → Heart, Club")).toMatchObject({ wrote: true, row: 3, from: "Heart", to: "Heart, Club" });
+    expect(sheet.rows.find((x) => x.row === 3)!.subunit).toBe("Heart, Club");
+  });
+
+  it("subunits: a role the bot changed is written the next morning without asking; a graduate gets Graduate", async () => {
+    const env = makeEnv();
+    env.store.set("config:role.clubs", "333");
+    env.store.set("config:features.subunit_sync", "true");
+    sheet.rows.push(row(6, "Skye", { subunit: "Club", discord: "@skye" }), row(7, "Floaty", { subunit: "Club", status: "Floating", discord: "@floaty" }), row(8, "Mo", { subunit: "Primarily M&M", discord: "@mo" }));
+    rest.members.push(m("60", "skye", "Skye", []), m("70", "floaty", "Floaty", ["111"]), m("80", "mo", "Mo", ["111"]));
+    const { markSubunitDue } = await import("../src/activity/subunitsFlow");
+    // Skye graduated: Club role off, no other dance role.
+    await markSubunitDue(env, "60", true);
+    await runClockMorning(env, new Date("2026-12-02T13:40:00Z"));
+    expect(sheet.rows.find((x) => x.row === 6)!.subunit).toBe("Graduate");
+    expect([...env.store.keys()].some((k) => k.startsWith("activity:subunit-due:"))).toBe(false);
+    // Floating and Primarily M&M rows are left alone, and nobody is asked about them.
+    expect(sheet.rows.find((x) => x.row === 7)!.subunit).toBe("Club");
+    expect(sheet.rows.find((x) => x.row === 8)!.subunit).toBe("Primarily M&M");
+    expect(rest.posts.filter((p) => p.payload.content?.includes("Subunit check")).map((p) => p.payload.content)).not.toContain(expect.stringContaining("<@70>"));
+    expect(rest.posts.filter((p) => p.payload.content?.includes("<@80>"))).toEqual([]);
+  });
+
+  it("subunits: at most 5 posts a morning", async () => {
+    const env = makeEnv();
+    env.store.set("config:role.clubs", "333");
+    env.store.set("config:features.subunit_sync", "true");
+    for (let i = 0; i < 7; i++) {
+      sheet.rows.push(row(10 + i, `P${i}`, { subunit: "Club", discord: `@p${i}` }));
+      rest.members.push(m(`9${i}`, `p${i}`, `P${i}`, ["111"]));
+    }
+    await runClockMorning(env, new Date("2026-12-02T13:40:00Z"));
+    expect(rest.posts.filter((p) => p.payload.content?.includes("Subunit check"))).toHaveLength(5);
+    await runClockMorning(env, new Date("2026-12-03T13:40:00Z"));
+    expect(rest.posts.filter((p) => p.payload.content?.includes("Subunit check"))).toHaveLength(7);
   });
 
   it("a person's edit made between the read and the write wins", async () => {
