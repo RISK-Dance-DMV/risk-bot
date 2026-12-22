@@ -30,6 +30,10 @@ const rest = vi.hoisted(() => {
       rest.files.push(file.url);
       return { id: `m${++n}` };
     }),
+    listGuildMembers: vi.fn(async () => [
+      { user: { id: "200", username: "mimi.x" }, nick: "𝓜𝓲𝓶𝓲 🌸" },
+      { user: { id: "201", username: "aneesa" }, nick: "Seto Kaiba" },
+    ]),
     editMessage: vi.fn(async (_e: unknown, channel: string, id: string, payload: { content?: string }) => {
       edits.set(`${channel}/${id}`, payload);
     }),
@@ -114,7 +118,7 @@ vi.mock("../src/appsScript", () => apps);
 import { handleDanceAutocomplete, handleDanceCommand, routeDanceInteraction } from "../src/dances/danceHandlers";
 import { danceCustomId, ZELLE_UPLOAD_ID } from "../src/dances/dance";
 import { getCast, getDance, getLineup, listSignups, refreshDance } from "../src/dances/danceFlow";
-import { danceCounts } from "../src/dances/lineupFlow";
+import { danceCounts, loadPastDances } from "../src/dances/lineupFlow";
 import { runDancesDaily } from "../src/dances/lineupFlow";
 import { bookingsMorning, runBookingsTick } from "../src/dances/bookingsFlow";
 import { runWhen2danceTick } from "../src/dances/when2danceFlow";
@@ -1563,3 +1567,19 @@ describe("step 5: the automatic when2dance check", () => {
     expect(JSON.stringify(v2.data?.components ?? [])).not.toContain("w2d");
   });
 });
+
+describe("past dances in the dance counts", () => {
+  it("loading matches names to members, and they count for 6 months after their month", async () => {
+    const env = makeEnv();
+    const { loaded, unmatched } = await loadPastDances(env, new Date("2026-12-22T00:00:00Z"));
+    expect(loaded.dances.find((d) => d.dance === "Hypnotize")?.userIds).toEqual(["200"]);
+    expect(unmatched).toContain("Ivy (Hypnotize)");
+    // Mimi: La Vie en Rose, 2.0 (June), Cliche, Odd Eye, GGWB, Hypnotize.
+    expect((await danceCounts(env, "x", new Date("2026-12-22T00:00:00Z")))?.get("200")).toBe(6);
+    // By late June 2027 only Hypnotize (December) is left.
+    expect((await danceCounts(env, "x", new Date("2027-06-20T00:00:00Z")))?.get("200")).toBe(1);
+    // Seto Kaiba: La Vie en Rose, First, Diamonds.
+    expect((await danceCounts(env, "x", new Date("2026-12-22T00:00:00Z")))?.get("201")).toBe(3);
+  });
+});
+

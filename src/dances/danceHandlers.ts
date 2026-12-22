@@ -45,7 +45,7 @@ import {
 import { addToCast, cancelDance, currentCast, lockLineup, saveFinal, setPays } from "./lockFlow";
 import { localToday } from "./bookings";
 import { readSheet, redrawCosts, updateSnapshots } from "./bookingsFlow";
-import { approveLineup, createDanceChannel, pickerFor, redrawOpenDances, savePicks, talkToAd } from "./lineupFlow";
+import { approveLineup, createDanceChannel, loadPastDances, pickerFor, redrawOpenDances, savePicks, talkToAd } from "./lineupFlow";
 import {
   claimForPosting,
   discardDraft,
@@ -200,6 +200,20 @@ export async function handleDanceCommand(
               }
             }
           }
+          let pastLines: { ok: boolean; line: string }[] = [];
+          if (o.get("load_past_dances") === "true") {
+            try {
+              const { loaded, unmatched, several } = await loadPastDances(env);
+              const people = new Set(loaded.dances.flatMap((d) => d.userIds)).size;
+              pastLines = [
+                { ok: true, line: `Loaded ${loaded.dances.length} past dances (${people} people) into the dance counts.` },
+                ...(unmatched.length ? [{ ok: false, line: `Couldn't find: ${unmatched.join(", ")}. Put their @username in the doc instead.` }] : []),
+                ...several.map((s) => ({ ok: false, line: `"${s.name}" (${s.dance}) could be ${s.userIds.map((id) => `<@${id}>`).join(" or ")}; not counted.` })),
+              ];
+            } catch (err) {
+              pastLines = [{ ok: false, line: `Loading past dances failed: ${err instanceof Error ? err.message : String(err)}` }];
+            }
+          }
           // Read straight back from what was just written: the flag read is
           // cached for a minute.
           const flagOn = o.has("switched_on") ? o.get("switched_on") === "true" : await isEnabled(env, "dances");
@@ -214,6 +228,7 @@ export async function handleDanceCommand(
             ...(lockOn || o.has("lock_switched_on") ? [{ ok: true, line: `Locking the lineup (step 3) is ${lockOn ? "on" : "off"}.` }] : []),
             ...(calendarLine ? [calendarLine] : []),
             ...(w2dLine ? [w2dLine] : []),
+            ...pastLines,
             ...(lockOn ? [{ ok: !!settings2.bookingUrl, line: settings2.bookingUrl ? `Booking sheet link: ${settings2.bookingUrl}` : "No booking sheet link yet: set booking_sheet_link so the panel can link it." }] : []),
           ];
           payload = {
