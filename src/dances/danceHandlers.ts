@@ -44,7 +44,7 @@ import {
 } from "./lock";
 import { addToCast, cancelDance, currentCast, lockLineup, saveFinal, setPays } from "./lockFlow";
 import { finishConfirmPayload } from "./finish";
-import { confirmFinalCheck, finishDance, finishOn } from "./finishFlow";
+import { confirmFinalCheck, finishDance, finishDiagnosis, finishOn } from "./finishFlow";
 import { afterCreditUsed, creditView, moneyOn, useCredit } from "./moneyFlow";
 import { localToday } from "./bookings";
 import { readSheet, redrawCosts, updateSnapshots } from "./bookingsFlow";
@@ -272,6 +272,17 @@ export async function handleDanceCommand(
             : await isEnabled(env, "dance_lineup");
           const lockOn = o.has("lock_switched_on") ? o.get("lock_switched_on") === "true" : await isEnabled(env, "dance_lock");
           const settings2 = await getDanceSettings(env);
+          const justSet = {
+            dances: flagOn,
+            dance_lineup: lineupOn,
+            dance_lock: lockOn,
+            ...(o.has("finish_switched_on") ? { dance_finish: o.get("finish_switched_on") === "true" } : {}),
+            ...(o.has("calendar_switched_on") ? { dance_calendar: o.get("calendar_switched_on") === "true" } : {}),
+          };
+          // Where each locked dance stands, last, so the cut below drops these rather than the switches.
+          const where = lockOn
+            ? await finishDiagnosis(env, new Date(), justSet).catch((err) => [{ ok: false, line: `Couldn't check where dances are: ${errorText(err)}` }])
+            : [];
           const lines = [
             ...(await setupChecklist(env, flagOn)),
             ...(lineupOn || o.has("lineup_switched_on") ? [{ ok: true, line: `Picking the lineup (step 2) is ${lineupOn ? "on" : "off"}.` }] : []),
@@ -283,9 +294,23 @@ export async function handleDanceCommand(
             ...(finishLine ? [finishLine] : []),
             ...(lockOn ? [{ ok: !!settings2.bookingUrl, line: settings2.bookingUrl ? `Booking sheet link: ${settings2.bookingUrl}` : "No booking sheet link yet: set booking_sheet_link so the panel can link it." }] : []),
           ];
+          const text = [
+            "**Dance tools setup**",
+            ...lines.map((l) => `${l.ok ? "✅" : "⚠️"} ${l.line}`),
+            ...(where.length ? ["**Where locked dances are**", ...where.map((l) => `${l.ok ? "✅" : "⚠️"} ${l.line}`)] : []),
+          ];
+          // Discord's 2000-character limit: whole lines are kept, and the rest is marked as cut.
+          let content = "";
+          for (const [i, l] of text.entries()) {
+            const next = content ? `${content}\n${l}` : l;
+            if (next.length > 1990) {
+              content += `\n…and ${text.length - i} more line${text.length - i === 1 ? "" : "s"}.`;
+              break;
+            }
+            content = next;
+          }
           payload = {
-            // Discord's 2000-character limit: a long setup report is cut rather than lost.
-            content: ["**Dance tools setup**", ...lines.map((l) => `${l.ok ? "✅" : "⚠️"} ${l.line}`)].join("\n").slice(0, 2000),
+            content,
             allowed_mentions: { parse: [] },
           };
         } catch (err) {

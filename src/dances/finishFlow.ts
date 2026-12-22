@@ -240,3 +240,71 @@ export async function finishDance(
     ? { ok: true, message: `Finished, but: ${problems.join("; ")}.`, notice: true }
     : { ok: true, message: "Finished! The dance role is deleted." };
 }
+
+/**
+ * For `/dance setup`: one line per locked, unfinished dance saying where its
+ * channel is and what the 15-minute check will do with it, or why it won't.
+ */
+export async function finishDiagnosis(
+  env: Env,
+  now = new Date(),
+  justSet: Partial<Record<"dances" | "dance_lineup" | "dance_lock" | "dance_finish" | "dance_calendar", boolean>> = {},
+): Promise<{ ok: boolean; line: string }[]> {
+  // Flags just switched by this same command win over the minute-cached read.
+  const flag = async (f: keyof typeof justSet) => justSet[f] ?? (await isEnabled(env, f));
+  const offNeeded = [];
+  for (const [f, opt] of [["dances", "switched_on"], ["dance_lineup", "lineup_switched_on"], ["dance_lock", "lock_switched_on"], ["dance_finish", "finish_switched_on"]] as const) {
+    if (!(await flag(f))) offNeeded.push(`\`${opt}:true\``);
+  }
+  const finish = offNeeded.length === 0;
+  const calendar = await flag("dance_calendar");
+  const out: { ok: boolean; line: string }[] = [];
+  const open: { dance: DanceRecord; channelId?: string; cast: CastRecord }[] = [];
+  for (const dance of await listDances(env)) {
+    if (dance.stage !== "signups") continue;
+    const [lineup, cast] = await Promise.all([getLineup(env, dance.id), getCast(env, dance.id)]);
+    if (cast?.locked && !cast.cancelled && !cast.finished) open.push({ dance, channelId: lineup?.channel?.id, cast });
+  }
+  if (!open.length) return out;
+  let channels: Awaited<ReturnType<typeof listGuildChannels>> = [];
+  try {
+    channels = await listGuildChannels(env, env.GUILD_DANCE_ID);
+  } catch (err) {
+    return [{ ok: false, line: `Couldn't read the dance server's channels: ${errText(err)}` }];
+  }
+  const catName = new Map(channels.filter((c) => c.type === 4).map((c) => [c.id, c.name]));
+  const hasActive = !!categoryIds(channels)[ACTIVE_CATEGORY];
+  const today = localToday(now, await getTimeZone(env)).toISOString().slice(0, 10);
+  for (const { dance, channelId, cast } of open) {
+    const say = (ok: boolean, why: string) => out.push({ ok, line: `**${dance.name}**: ${why}` });
+    if (!channelId) { say(false, "locked, but the bot has no channel saved for it."); continue; }
+    const channel = channels.find((c) => c.id === channelId);
+    if (!channel) { say(false, `its channel (<#${channelId}>) wasn't found; it may have been deleted.`); continue; }
+    const cat = channel.parent_id ? catName.get(channel.parent_id) : undefined;
+    const where = whereIs(cat);
+    const place = cat ? `in ${cat}` : "not in a category";
+    if (!finish) { say(false, `${place}. Moving to Active is off: run \`/dance setup\` with ${offNeeded.join(", ")}.`); continue; }
+    if (where === "confirming" || where === "confirmed") {
+      if (cast.finalCheck) { say(false, `${place}, but it already reached Promoting once (its final check was posted), so the bot won't move it to Active. Drag it back to Promoting.`); continue; }
+      if (cast.activeAt) { say(false, `${place}, but the bot already moved it to Active once (${cast.activeAt.slice(0, 10)}), so it won't move it again. Drag it by hand.`); continue; }
+      if (!calendar) { say(false, `${place}. It moves on the first rehearsal day, which comes from the booking sheet, and the calendar (step 4) is off: run \`/dance setup calendar_switched_on:true\`.`); continue; }
+      const bookings = await getBookings(env, dance.id);
+      const first = firstRehearsal(bookings);
+      if (!bookings) { say(false, `${place}. The bot hasn't read any booking sheet rows for it yet. The Apps Script timer sends the sheet every 15 minutes; check that it's running and that the Dance column says "${dance.name}".`); continue; }
+      if (!first) { say(false, `${place}. The booking sheet has no rows the bot could read for it${bookings.unreadable?.length ? ` (couldn't read: ${bookings.unreadable.slice(0, 3).join(", ")}${bookings.unreadable.length > 3 ? ` and ${bookings.unreadable.length - 3} more` : ""})` : ""}. Last read ${bookings.readAt.slice(0, 16).replace("T", " ")} UTC.`); continue; }
+      if (today < first) { say(true, `${place}. Moves to Active on its first rehearsal day, ${first} (today is ${today}).`); continue; }
+      if (!hasActive) { say(false, `${place}. First rehearsal was ${first}, but the bot can't find the ${ACTIVE_CATEGORY} category to move it into.`); continue; }
+      say(true, `${place}. First rehearsal was ${first}, so it moves to Active at the next 15-minute check.`);
+    } else if (where === "active") say(true, `${place}. Waiting to be dragged to Promoting.`);
+    else if (where === "promoting") say(true, `${place}. ${cast.confirmed ? "Final check confirmed; press Finish dance when promoting is done." : cast.finalCheck && !cast.finalCheck.failed ? "Final check posted, waiting for the leader." : "Final check posts at the next 15-minute check."}`);
+    else if (where === "finished")
+      say(
+        !(!cast.seenIn || cast.seenIn === "finished"),
+        !cast.seenIn || cast.seenIn === "finished"
+          ? `${place}, but the bot only acts when a channel arrives there, so it's leaving this one alone. Drag it to Promoting, then press Finish dance once the final check is confirmed.`
+          : `${place}. Finishes at the next check if confirmed, otherwise goes back to Promoting.`,
+      );
+    else say(false, `${place}, which isn't one of the five dance categories, so the bot leaves it alone.`);
+  }
+  return out;
+}
