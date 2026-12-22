@@ -97,16 +97,17 @@ function wordRuns(note: string): Set<string> {
 /**
  * Which open dance the note names: its name as whole words, ignoring
  * capitals, spaces and dashes ("Test Danger" is test-danger; "donation" isn't
- * "On"). The longest name wins ("Genie" vs "Genie 2"); null if none, or two
- * different dances fit equally.
+ * "On"). "Genie 2" beats "Genie"; null if none, or the note names two
+ * different dances (one payment for both goes to a director).
  */
 export function matchDance<D extends Pick<DanceRecord, "id" | "name">>(note: string, dances: D[]): D | null {
   const runs = wordRuns(note);
   if (runs.size === 0) return null;
   const fits = dances.filter((d) => nameKey(d.name).length >= 2 && runs.has(nameKey(d.name)));
   if (fits.length === 0) return null;
-  const longest = Math.max(...fits.map((d) => nameKey(d.name).length));
-  const best = fits.filter((d) => nameKey(d.name).length === longest);
+  // "Genie" inside "Genie 2" is the same mention; two separate dances ("Genie and Loco") are for a director.
+  const keys = fits.map((d) => nameKey(d.name));
+  const best = fits.filter((_, i) => !keys.some((k, j) => j !== i && k !== keys[i] && k.includes(keys[i]!)));
   return best.length === 1 ? best[0]! : null;
 }
 

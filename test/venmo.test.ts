@@ -82,6 +82,7 @@ describe("matching", () => {
     expect(matchDance("test danger deposit!", dances)?.id).toBe("d1");
     expect(matchDance("genie 2", dances)?.id).toBe("d3");
     expect(matchDance("for genie", dances)?.id).toBe("d2");
+    expect(matchDance("genie and test danger", dances)).toBeNull();
     expect(matchDance("", dances)).toBeNull();
     expect(matchDance("donation", [{ id: "x", name: "On" }])).toBeNull();
     expect(matchDance("on stage", [{ id: "x", name: "On" }])?.id).toBe("x");
