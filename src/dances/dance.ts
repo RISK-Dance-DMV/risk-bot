@@ -495,6 +495,17 @@ export function cardPayload(dance: DanceRecord, signedUp: number, now: Date, lin
 export { LEADER_RESOURCES_CHANNEL };
 
 /**
+ * Why a leader logs a dance in the bot (Alina, Dec 22): activity credit for the
+ * dancers, and clear money. Said on the panel and in the /dance new preview.
+ */
+export const WHY_LOG = [
+  "**Why log your dance here?**",
+  "1️⃣ **Your dancers get credit.** Being in a locked dance keeps them active in RISK.",
+  "2️⃣ **Money stays clear.** If you book studios, the bot tracks deposits, payments and costs.",
+  "Not booking a studio? You only need your list of dancers. Calendar events, reminders, and the channel & role are bonuses.",
+];
+
+/**
  * The top of the control panel (Alina's wording, Dec 22): what it is, why the
  * bot tracks what it tracks, and how to book a studio. `short` is used when
  * the panel would otherwise be too long for Discord.
@@ -502,12 +513,13 @@ export { LEADER_RESOURCES_CHANNEL };
 export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string | null = null, short = false): string[] {
   const sheet = bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet";
   const head = `# 🎛️ ${dance.name}: control panel`;
-  if (short) return [head, `-# Come back to this pinned message for every next step. Book studios via <#${LEADER_RESOURCES_CHANNEL}>, then log them in the ${sheet}.`];
+  if (short) return [head, `-# Come back to this pinned message for every next step. Locking the lineup gives your dancers activity credit. Book studios via <#${LEADER_RESOURCES_CHANNEL}>, then log them in the ${sheet}.`];
   return [
     head,
     "**This pinned message is your control panel.** Come back here to do every next step in the bot.",
     "",
-    "💰 Tracking dancers, deposits and booked studios is how we **manage the money smoothly**. Calendar events, reminders, and channel & role creation are bonus features.",
+    ...WHY_LOG,
+    "",
     `🏠 **Booking a studio:** 1️⃣ how-to in <#${LEADER_RESOURCES_CHANNEL}> 2️⃣ log it in the ${sheet} with Dance = ${dance.name}, so its cost is counted and split fairly. *Every rehearsal in the sheet goes on the calendar*, so feel free to add them all.`,
     "",
   ];
@@ -822,6 +834,8 @@ export function previewPayload(dance: DanceRecord, when2danceUrl?: string | null
   return {
     content: [
       `Here's **${title(dance)}** before anything is posted.${dance.test ? " 🧪 Test mode is on, so this is a test dance." : ""}`,
+      "",
+      ...WHY_LOG,
       "",
       `**Deposit:** ${depositLine(dance)}`,
       `**when2dance:** ${dance.noWhen2dance ? "not used for this dance" : "dancers fill it in"}`,

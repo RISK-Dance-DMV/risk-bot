@@ -863,7 +863,7 @@ export const DIAMONDS_COMMAND = {
  */
 export const DANCE_COMMAND = {
   name: "dance",
-  description: "Dance leader tools",
+  description: "Log your dance: dancers get activity credit, and studio money stays clear",
   default_member_permissions: "0",
   dm_permission: false,
   options: [
