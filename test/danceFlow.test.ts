@@ -53,6 +53,14 @@ const rest = vi.hoisted(() => {
       // Step 7: dance channels, in whichever category a test put them.
       ...[...rest.parents].map(([id, parent]) => ({ id, name: id, type: 0, parent_id: parent })),
     ]),
+    /** Step 8: DMs, by user. */
+    dms: [] as { user: string; payload: { content?: string; components?: unknown[] } }[],
+    closedDms: new Set<string>(),
+    sendDirectMessage: vi.fn(async (_e: unknown, user: string, payload: { content?: string }) => {
+      if (rest.closedDms.has(user)) return false;
+      rest.dms.push({ user, payload });
+      return true;
+    }),
     /** Step 7: channel id → category id, as the server shows it. */
     parents: new Map<string, string>(),
     deletedRoles: [] as string[],
@@ -138,6 +146,7 @@ import { bookingsMorning, runBookingsTick } from "../src/dances/bookingsFlow";
 import { runWhen2danceTick } from "../src/dances/when2danceFlow";
 import { routeVenmoInteraction, runVenmoTick } from "../src/dances/venmoFlow";
 import { runFinishTick } from "../src/dances/finishFlow";
+import { getCredit, moneyMorning } from "../src/dances/moneyFlow";
 import type { Env } from "../src/env";
 import type { Interaction } from "../src/discord/types";
 
@@ -264,6 +273,8 @@ beforeEach(() => {
   rest.moves.length = 0;
   rest.parents.clear();
   rest.deletedRoles.length = 0;
+  rest.dms.length = 0;
+  rest.closedDms.clear();
   apps.tabs = [];
   apps.syncs.length = 0;
   apps.w2d.clear();
@@ -1940,6 +1951,230 @@ describe("step 7: Active, the final check, and finishing", () => {
         console.log("finish", seed, !!c.finalCheck, !!c.confirmed, !!c.finished);
       }
       rest.deletedRoles.length = 0;
+    }
+  });
+});
+
+
+describe("step 8: settling the money", () => {
+  /** A $25 test dance: 200, 201 and 202 signed up and paid (received); 200 and 201 picked; locked; channel in Confirmed. */
+  async function lockedWithMoney() {
+    const env = makeEnv();
+    for (const f of ["dance_lineup", "dance_lock", "dance_finish", "dance_money", "dance_calendar"]) env.store.set(`config:features.${f}`, "true");
+    await setUp(env);
+    const id = await startDance(env);
+    const { ctx, settle } = makeCtx();
+    for (const d of ["200", "201", "202"]) {
+      await routeDanceInteraction(env, press(danceCustomId("signup", id), member(d)), ctx);
+      await routeDanceInteraction(env, press(danceCustomId("venmo", id), member(d)), ctx);
+      await routeDanceInteraction(env, press(danceCustomId("recv", id, d), member(DIRECTOR)), ctx);
+      await settle();
+    }
+    env.store.set(
+      `dance-lineup:${id}`,
+      JSON.stringify({
+        danceId: id, picked: ["200", "201"], names: { "200": "Ann", "201": "Bo" }, updatedAt: "", updatedBy: LEADER,
+        approved: { by: DIRECTOR, at: "", picked: ["200", "201"] },
+      }),
+    );
+    await routeDanceInteraction(env, press(danceCustomId("channel", id), member(LEADER)), ctx);
+    await settle();
+    await routeDanceInteraction(env, press(danceCustomId("lock", id), member(LEADER)), ctx);
+    await settle();
+    rest.parents.set("new-test-genie", "5");
+    return { env, id, ctx, settle, dance: (await getDance(env, id))! };
+  }
+
+  const threadPosts = (dance: { threadId?: string }) => rest.posts.filter((p) => p.channel === dance.threadId);
+  const deposits = () => rest.posts.filter((p) => p.channel === "ch-member-deposits");
+  const buttonIds = (payload: { components?: unknown[] }) => [...JSON.stringify(payload.components ?? []).matchAll(/"custom_id":"([^"]+)"/g)].map((m) => m[1]!);
+  const dmPress = (customId: string, user: string) =>
+    ({ id: "i", type: 3, token: "t", application_id: "a", channel_id: `dm-${user}`, message: { id: `dmmsg-${user}` }, user: { id: user, username: `u${user}` }, data: { custom_id: customId } }) as unknown as Interaction;
+  const setCost = (env: { store: Map<string, string> }, id: string, cost: number) =>
+    env.store.set(`dance-bookings:${id}`, JSON.stringify({ danceId: id, rehearsals: [{ date: "2099-01-10", start: "14:00", end: "16:30", studio: "DL - Studio 4", cost }], cost, readAt: "" }));
+
+  async function finish(env: Env & { store: Map<string, string> }, id: string, ctx: ExecutionContext, settle: () => Promise<void>) {
+    rest.parents.set("new-test-genie", "7");
+    await runFinishTick(env);
+    await routeDanceInteraction(env, press(danceCustomId("confirm", id), member(LEADER)), ctx);
+    await settle();
+    await routeDanceInteraction(env, press(danceCustomId("finishyes", id), member(LEADER)), ctx);
+    await settle();
+  }
+
+  it("is off by default: nothing runs, and Lock lists deposits to note down as before", async () => {
+    expect(await moneyMorning(makeEnv())).toEqual({ skipped: "switched off" });
+    const env = makeEnv();
+    env.store.set("config:features.dance_lineup", "true");
+    env.store.set("config:features.dance_lock", "true");
+    await setUp(env);
+    const id = await startDance(env);
+    const { ctx, settle } = makeCtx();
+    await routeDanceInteraction(env, press(danceCustomId("signup", id), member("202")), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("venmo", id), member("202")), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("recv", id, "202"), member(DIRECTOR)), ctx);
+    env.store.set(`dance-lineup:${id}`, JSON.stringify({ danceId: id, picked: ["200"], names: {}, updatedAt: "", updatedBy: LEADER, approved: { by: DIRECTOR, at: "", picked: ["200"] } }));
+    await routeDanceInteraction(env, press(danceCustomId("channel", id), member(LEADER)), ctx);
+    await settle();
+    await routeDanceInteraction(env, press(danceCustomId("lock", id), member(LEADER)), ctx);
+    await settle();
+    expect(deposits().at(-1)!.payload.content).toContain("note these down");
+  });
+
+  it("not picked: a table for a director, nothing to dancers until Send; then the dancer chooses credit", async () => {
+    const { env, id, ctx, settle } = await lockedWithMoney();
+    const table = deposits().at(-1)!;
+    expect(table.payload.content).toContain("weren't picked");
+    expect(table.payload.content).toContain("<@202>): $25, paid by Venmo");
+    expect(table.payload.content).toContain("**Read this first.**");
+    expect(rest.dms).toEqual([]);
+    const send = buttonIds(table.payload).find((c) => c.startsWith("money|send|"))!;
+    // Only directors.
+    const { routeMoneyInteraction } = await import("../src/dances/moneyFlow");
+    const res = await body((await routeMoneyInteraction(env, press(send, member(LEADER)), ctx))!);
+    expect(res.data?.content).toContain("Only directors");
+    await routeMoneyInteraction(env, press(send, member(DIRECTOR)), ctx);
+    await settle();
+    expect(rest.dms.map((d) => d.user)).toEqual(["202"]);
+    expect(rest.dms[0]!.payload.content).toContain("You weren't picked for **test-Genie**");
+    // A second Send changes nothing.
+    await routeMoneyInteraction(env, press(send, member(DIRECTOR)), ctx);
+    await settle();
+    expect(rest.dms).toHaveLength(1);
+    const credit = buttonIds(rest.dms[0]!.payload).find((c) => c.startsWith("money|credit|"))!;
+    await routeMoneyInteraction(env, dmPress(credit, "202"), ctx);
+    await settle();
+    expect(rest.edits.get("dm-202/dmmsg-202")!.content).toContain("$25 is kept as credit");
+    // Pressing Refund after choosing keeps the first choice.
+    const refund = buttonIds(rest.dms[0]!.payload).find((c) => c.startsWith("money|refund|"))!;
+    await routeMoneyInteraction(env, dmPress(refund, "202"), ctx);
+    await settle();
+    expect((await getCredit(env, "202")).map((e) => e.cents)).toEqual([2500]);
+    expect(deposits().some((p) => p.payload.content?.includes("Refund to send"))).toBe(false);
+    void id;
+  });
+
+  it("at Finish: shares from the booking sheet; numbers that moved are refused; refund with Sent; credit after 7 days", async () => {
+    const { env, id, ctx, settle, dance } = await lockedWithMoney();
+    setCost(env, id, 30);
+    await finish(env, id, ctx, settle);
+    expect(threadPosts(dance).at(-1)!.payload.content).toContain("director checks them");
+    const table = deposits().at(-1)!;
+    expect(table.payload.content).toContain("Studios came to $30");
+    expect(table.payload.content).toContain("Ann (<@200>): paid $25, share $15, gets back **$10**");
+    const send = buttonIds(table.payload).find((c) => c.startsWith("money|send|"))!;
+    const { routeMoneyInteraction } = await import("../src/dances/moneyFlow");
+    // The sheet changes after the table was posted: refused, and redrawn.
+    setCost(env, id, 40);
+    await routeMoneyInteraction(env, press(send, member(DIRECTOR)), ctx);
+    await settle();
+    expect(rest.originals.at(-1)!.content).toContain("numbers changed");
+    expect(rest.dms).toEqual([]);
+    const newTable = [...rest.edits.entries()].filter(([k]) => k.startsWith("ch-member-deposits/")).at(-1)![1] as { content?: string; components?: unknown[] };
+    expect(newTable.content).toContain("share $20, gets back **$5**");
+    const send2 = buttonIds(newTable).find((c) => c.startsWith("money|send|"))!;
+    rest.closedDms.add("201");
+    await routeMoneyInteraction(env, press(send2, member(DIRECTOR)), ctx);
+    await settle();
+    expect(rest.dms.map((d) => d.user)).toEqual(["200"]);
+    expect(rest.dms[0]!.payload.content).toContain("your share is $20. $5 of your $25 deposit is left");
+    expect(rest.originals.at(-1)!.content).toContain("Couldn't DM <@201>");
+    // 200 asks for a refund: a line with Sent.
+    await routeMoneyInteraction(env, dmPress(buttonIds(rest.dms[0]!.payload).find((c) => c.startsWith("money|refund|"))!, "200"), ctx);
+    await settle();
+    const toSend = deposits().at(-1)!;
+    expect(toSend.payload.content).toContain("**Refund to send:** Ann (<@200>) $5 from test-Genie. They paid by Venmo.");
+    const sent = buttonIds(toSend.payload).find((c) => c.startsWith("money|sent|"))!;
+    expect((await body((await routeMoneyInteraction(env, press(sent, member("200")), ctx))!)).data?.content).toContain("Only directors");
+    await routeMoneyInteraction(env, { ...press(sent, member(DIRECTOR)), channel_id: "ch-member-deposits", message: { id: "refundmsg" } } as unknown as Interaction, ctx);
+    await settle();
+    expect(rest.dms.at(-1)).toMatchObject({ user: "200" });
+    expect(rest.dms.at(-1)!.payload.content).toContain("$5 refund from **test-Genie** is on its way");
+    expect(rest.edits.get("ch-member-deposits/refundmsg")!.content).toContain("Sent by <@111>");
+    // 201 never answered (couldn't be DMed): credit after 7 days.
+    expect(await moneyMorning(env, new Date(Date.now() + 6 * 24 * 3600e3))).toMatchObject({ timedOut: 0 });
+    expect(await moneyMorning(env, new Date(Date.now() + 8 * 24 * 3600e3))).toMatchObject({ timedOut: 1 });
+    expect((await getCredit(env, "201")).map((e) => e.cents)).toEqual([500]);
+    expect(await getCredit(env, "200")).toEqual([]);
+    expect(await moneyMorning(env, new Date(Date.now() + 9 * 24 * 3600e3))).toMatchObject({ timedOut: 0 });
+  });
+
+  it("credit at the next sign-up: covers the deposit, or part of it and Venmo expects the rest", async () => {
+    const env = makeEnv();
+    for (const f of ["dance_money", "dance_venmo"]) env.store.set(`config:features.${f}`, "true");
+    await setUp(env);
+    env.store.set("dance-credit:202", JSON.stringify({ entries: [{ id: "final:old", danceId: "old", danceName: "Old", cents: 3000, at: "" }] }));
+    env.store.set("dance-credit:203", JSON.stringify({ entries: [{ id: "final:old", danceId: "old", danceName: "Old", cents: 1000, at: "" }] }));
+    const id = await startDance(env);
+    const { ctx, settle } = makeCtx();
+    const view = await body((await routeDanceInteraction(env, press(danceCustomId("signup", id), member("202")), ctx))!);
+    expect(view.data?.content).toContain("You have $30 credit, which covers this deposit");
+    const used = await body((await routeDanceInteraction(env, press(danceCustomId("usecredit", id), member("202")), ctx))!);
+    await settle();
+    expect(used.data?.content).toContain("paid with your credit ✔");
+    expect((await getCredit(env, "202")).reduce((s, e) => s + e.cents, 0)).toBe(500);
+    // Twice: refused.
+    expect((await body((await routeDanceInteraction(env, press(danceCustomId("usecredit", id), member("202")), ctx))!)).data?.content).toContain("already received");
+    // Part of it: pay the other $15, and a $15 Venmo ticks it.
+    await routeDanceInteraction(env, press(danceCustomId("signup", id), member("203")), ctx);
+    const part = await body((await routeDanceInteraction(env, press(danceCustomId("usecredit", id), member("203")), ctx))!);
+    expect(part.data?.content).toContain("$10 of your credit is used here, so pay the other $15");
+    await settle();
+    apps.venmo = [{ id: "v1", date: new Date().toISOString(), subject: "u203 paid you $15.00", body: "u203 paid you\n$\n15\n00\ntest-Genie\nSee transaction\nTransaction ID\nAAA111BBB\n" }];
+    await runVenmoTick(env);
+    const views = await listSignups(env, id);
+    expect(views.find((v) => v.signup.userId === "203")!.receipt?.by).toBe("venmo");
+    apps.venmo = [];
+  });
+
+  it("Monday: a summary of deposits in, refunds still to send and credits held", async () => {
+    const env = makeEnv();
+    env.store.set("config:features.dance_money", "true");
+    env.store.set("dance-credit:202", JSON.stringify({ entries: [{ id: "x", danceId: "d", danceName: "D", cents: 1250, at: "" }] }));
+    const monday = new Date("2099-01-05T15:00:00Z"); // a Monday
+    expect(await moneyMorning(env, monday)).toMatchObject({ summary: true });
+    expect(deposits().at(-1)!.payload.content).toContain("Credits held: 1 people ($12.50)");
+    expect(await moneyMorning(env, monday)).toMatchObject({ summary: false });
+    expect(await moneyMorning(env, new Date("2099-01-06T15:00:00Z"))).toMatchObject({ summary: false });
+  });
+
+  it("directors and dancers in any order: each dancer is asked once, and gets a refund or credit, never both", async () => {
+    const { routeMoneyInteraction } = await import("../src/dances/moneyFlow");
+    for (let seed = 1; seed <= 20; seed++) {
+      let x = seed;
+      const rand = () => ((x = (x * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+      rest.dms.length = 0;
+      rest.posts.length = 0;
+      const { env, id, ctx, settle } = await lockedWithMoney();
+      setCost(env, id, Math.floor(rand() * 60));
+      await finish(env, id, ctx, settle);
+      for (let step = 0; step < 14; step++) {
+        const r = Math.floor(rand() * 5);
+        const tableIds = [...rest.edits.values(), ...deposits().map((p) => p.payload)].flatMap((p) => buttonIds(p as { components?: unknown[] }));
+        if (r === 0) {
+          const send = tableIds.filter((c) => c.startsWith("money|send|"));
+          if (send.length) await routeMoneyInteraction(env, press(send[Math.floor(rand() * send.length)]!, member(DIRECTOR)), ctx);
+        } else if (r === 1 || r === 2) {
+          const dm = rest.dms[Math.floor(rand() * rest.dms.length)];
+          const ids = dm ? buttonIds(dm.payload).filter((c) => c.startsWith("money|refund|") || c.startsWith("money|credit|")) : [];
+          if (dm && ids.length) await routeMoneyInteraction(env, dmPress(ids[Math.floor(rand() * ids.length)]!, dm.user), ctx);
+        } else if (r === 3) {
+          const sent = tableIds.filter((c) => c.startsWith("money|sent|"));
+          if (sent.length) await routeMoneyInteraction(env, press(sent[0]!, member(DIRECTOR)), ctx);
+        } else {
+          await moneyMorning(env, new Date(Date.now() + Math.floor(rand() * 10) * 24 * 3600e3));
+        }
+        await settle();
+      }
+      // 202 wasn't picked; 200 and 201 danced: each has one table, so one ask at most.
+      for (const u of ["200", "201", "202"]) {
+        const asked = rest.dms.filter((d) => d.user === u && d.payload.content?.includes("Would you like it back")).length;
+        expect(asked, `seed ${seed} ${u}`).toBeLessThanOrEqual(1);
+        const credit = (await getCredit(env, u)).filter((e) => e.cents > 0).length;
+        const refunds = rest.posts.filter((p) => p.payload.content?.includes("Refund to send") && p.payload.content.includes(`<@${u}>`)).length;
+        expect(credit + refunds, `seed ${seed} ${u}`).toBeLessThanOrEqual(1);
+        if (process.env.MONEY_STATS) console.log("money", seed, u, asked, credit, refunds);
+      }
     }
   });
 });

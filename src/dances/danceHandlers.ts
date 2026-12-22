@@ -45,6 +45,7 @@ import {
 import { addToCast, cancelDance, currentCast, lockLineup, saveFinal, setPays } from "./lockFlow";
 import { finishConfirmPayload } from "./finish";
 import { confirmFinalCheck, finishDance, finishOn } from "./finishFlow";
+import { afterCreditUsed, creditView, moneyOn, useCredit } from "./moneyFlow";
 import { localToday } from "./bookings";
 import { readSheet, redrawCosts, updateSnapshots } from "./bookingsFlow";
 import { approveLineup, createDanceChannel, loadPastDances, pickerFor, redrawOpenDances, savePicks, talkToAd } from "./lineupFlow";
@@ -229,6 +230,18 @@ export async function handleDanceCommand(
               line: on
                 ? "The final check (step 7) is on. Every 15 minutes the bot moves locked dances to Active on their first rehearsal day, posts the final check when a channel reaches Promoting, and finishes a confirmed dance dragged to Finished."
                 : "The final check (step 7) is off.",
+            };
+          }
+          if (o.has("money_switched_on")) {
+            const on = o.get("money_switched_on") === "true";
+            await env.KV.put("config:features.dance_money", on ? "true" : "false");
+            finishLine = {
+              ok: true,
+              line: `${finishLine ? `${finishLine.line}\n` : ""}${
+                on
+                  ? "Settling money (step 8) is on. Dances finished, locked or cancelled from now on get a table in #member-deposits for a director to read and send to dancers."
+                  : "Settling money (step 8) is off."
+              }`,
             };
           }
           let venmoLine: { ok: boolean; line: string } | null = null;
@@ -697,9 +710,20 @@ async function handle(
   const baseOpts = { now: new Date(), venmo: venmoOn, ...(settings.when2danceUrl ? { when2danceUrl: settings.when2danceUrl } : {}) };
   // Step 5's part of the view (their tab, the list, a guess), or nothing while it's off.
   const optsFor = async (choosing = false) => {
-    const w2d = await when2danceView(env, dance, who, choosing);
-    return w2d ? { ...baseOpts, w2d } : baseOpts;
+    const [w2d, credit] = await Promise.all([when2danceView(env, dance, who, choosing), creditView(env, dance, who.id)]);
+    return { ...baseOpts, ...(w2d ? { w2d } : {}), ...(credit ? { credit } : {}) };
   };
+
+  // Step 8, dancer: Use my credit toward the deposit. Updates their view in place.
+  if (action === "usecredit") {
+    if (!(await moneyOn(env))) return json(ephemeral("Credit is switched off for now."));
+    const res = await useCredit(env, dance, who.id);
+    if (!res.ok) return json(ephemeral(res.reason));
+    const { view } = await signUp(env, dance, who);
+    const shown = res.receipt ? { ...view, receipt: res.receipt } : view;
+    ctx.waitUntil(afterCreditUsed(env, dance, res.receipt));
+    return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: asEdit(signupViewPayload(dance, shown, await optsFor())) });
+  }
 
   // Dancer: open their view. A new message, only for them.
   if (action === "signup") {

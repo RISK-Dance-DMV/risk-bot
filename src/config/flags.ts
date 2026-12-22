@@ -29,7 +29,8 @@ export type Flag =
   | "dance_calendar"
   | "dance_when2dance"
   | "dance_venmo"
-  | "dance_finish";
+  | "dance_finish"
+  | "dance_money";
 
 const DEFAULTS: Record<Flag, boolean> = {
   applications: false,
@@ -155,6 +156,14 @@ const DEFAULTS: Record<Flag, boolean> = {
    * Adds Finish dance to the panel. Needs `dances`, `dance_lineup`, `dance_lock`.
    */
   dance_finish: false,
+  /**
+   * Dance tools build step 8: settling money. At Finish, Lock (not picked) and
+   * Cancel the bot posts a table in #member-deposits; a director presses Send
+   * to dancers, then each dancer chooses Refund me or Keep as credit (credit
+   * after 7 days). Refunds get a Sent button. Credit is offered at the next
+   * sign-up. Monday summary. Needs `dances`.
+   */
+  dance_money: false,
 };
 
 export async function isEnabled(env: Env, flag: Flag): Promise<boolean> {

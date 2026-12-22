@@ -15,6 +15,7 @@ import { ephemeral, json } from "../discord/respond";
 import { editMessage, editOriginalResponse, followUp, postToChannelByName } from "../discord/rest";
 import { InteractionResponseType, MessageFlags, type Interaction } from "../discord/types";
 import type { Env } from "../env";
+import { creditUsed, moneyOn } from "./moneyFlow";
 import { signupPostPayload, type DanceRecord, type SignupView } from "./dance";
 import { getCast, getDanceSettings, getJobMarks, listDances, listSignups, refreshDance, saveVenmoReceipt, signUp } from "./danceFlow";
 import {
@@ -94,7 +95,10 @@ export async function processPayment(
   const dance = matchDance(payment.note, pool);
   const views = dance ? await listSignups(env, dance.id) : [];
   const remembered = nameKey(payment.payer) ? await env.KV.get(nameMapKey(payment.payer)) : null;
-  const outcome = decide(payment, dance, views, remembered);
+  // Step 8: someone who put credit toward the deposit only owes the rest.
+  const used: Record<string, number> = {};
+  if (dance && (await moneyOn(env))) for (const v of views) used[v.signup.userId] = await creditUsed(env, dance.id, v.signup.userId);
+  const outcome = decide(payment, dance, views, remembered, used);
   if (outcome.kind === "ticked" && dance) {
     const receipt = await saveVenmoReceipt(env, dance.id, outcome.userId, "venmo", { paymentId: payment.id, cents: payment.cents, payer: payment.payer }, now);
     // Handled as soon as the receipt is saved: a failed post below mustn't

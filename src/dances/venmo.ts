@@ -171,6 +171,8 @@ export function decide(
   dance: Pick<DanceRecord, "id" | "name" | "deposit"> | null,
   views: SignupView[],
   remembered: string | null,
+  /** Step 8: credit each dancer already put toward this deposit, in cents. */
+  creditUsed: Record<string, number> = {},
 ): VenmoOutcome {
   if (!dance) {
     return {
@@ -189,7 +191,7 @@ export function decide(
         : `no one signed up for ${dance.name} matches the name ${payment.payer}`,
     };
   }
-  const due = dance.deposit * 100;
+  const due = dance.deposit * 100 - (creditUsed[who.signup.userId] ?? 0);
   if (payment.unverified) {
     return { kind: "ask", danceId: dance.id, userId: who.signup.userId, reason: "Gmail couldn't confirm the email really came from Venmo, so check Venmo itself first" };
   }

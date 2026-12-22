@@ -78,6 +78,7 @@ import { bookingsMorning, runBookingsTick } from "./dances/bookingsFlow";
 import { runWhen2danceTick } from "./dances/when2danceFlow";
 import { routeVenmoInteraction, runVenmoTick } from "./dances/venmoFlow";
 import { runFinishTick } from "./dances/finishFlow";
+import { moneyMorning, routeMoneyInteraction } from "./dances/moneyFlow";
 import { runAttendanceTick } from "./cycles/attendanceFlow";
 import { runCloseoutCheck } from "./cycles/closeoutFlow";
 import {
@@ -660,6 +661,9 @@ async function handleInteraction(
     const venmo = routeVenmoInteraction(env, interaction, ctx);
     if (venmo) return venmo;
 
+    const danceMoney = routeMoneyInteraction(env, interaction, ctx);
+    if (danceMoney) return danceMoney;
+
     const graduation = routeGraduationInteraction(env, interaction, ctx);
     if (graduation) return graduation;
 
@@ -710,6 +714,9 @@ async function handleInteraction(
 
     const venmo = routeVenmoInteraction(env, interaction, ctx);
     if (venmo) return venmo;
+
+    const danceMoney = routeMoneyInteraction(env, interaction, ctx);
+    if (danceMoney) return danceMoney;
 
     const graduation = routeGraduationInteraction(env, interaction, ctx);
     if (graduation) return graduation;
@@ -925,6 +932,8 @@ export default {
           ["dances", () => runDancesDaily(env)],
           // Step 4: rehearsal changes from the booking sheet. Off while dance_calendar is off.
           ["dance bookings", () => bookingsMorning(env)],
+          // Step 8: credit after 7 days with no choice, and Monday's summary. Off while dance_money is off.
+          ["dance money", () => moneyMorning(env)],
         ]);
       }
 

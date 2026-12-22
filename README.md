@@ -474,6 +474,20 @@ automatic when2dance and Venmo checks, money) build on it.
   to Finished once confirmed, deletes the dance role. Dragged to Finished
   before confirming, the bot moves it back to Promoting and tags the leader
   again. Settling the money is step 8.
+- **Settling money (build step 8)**, behind `config:features.dance_money`
+  (`/dance setup money_switched_on`). At Finish (step 7), Lock (people not
+  picked) and Cancel, the bot posts a table in #member-deposits
+  (`money.ts` rules, `moneyFlow.ts`, `dance-settle:<dance>:<kind>`): each
+  dancer's deposit, share of the booking-sheet cost (set payments first, the
+  rest split evenly among final dancers) and what's left. Nothing reaches a
+  dancer until a director presses **Send to dancers**, which is refused (and
+  the table redrawn) if the numbers changed. Each dancer with money left gets
+  a DM with **Refund me** / **Keep as credit** (`dance-choice:…`; first choice
+  stands; credit after 7 days). Refund me posts "Refund to send" with **Sent**,
+  which tells the dancer it's on its way. Credit (`dance-credit:<user>`, entries
+  with unique ids) is offered at the next Sign up as **Use my credit**; part
+  credit means the Venmo check expects only the rest. Owing money is shown to
+  directors only. Mondays: a summary in #member-deposits.
 - `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the
   Artistic Director(s), the when2dance link and test mode, and checks the
   channels. Test mode names new dances `test-…`, sends sign-ups to
