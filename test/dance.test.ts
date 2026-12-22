@@ -117,6 +117,9 @@ describe("only name, dates and deposit are required", () => {
   it("the panel header reads cleanly with or without paying dancers", () => {
     expect(panelPayload(dance(), [], TODAY).content).toContain("deadline Sat Jan 9 · 8 paying dancers · $25 deposit");
     expect(panelPayload(dance({ castSize: undefined }), [], TODAY).content).toContain("deadline Sat Jan 9 · $25 deposit");
+    // A $0 dance just says there's no deposit.
+    expect(panelPayload(dance({ deposit: 0 }), [], TODAY).content).toContain("deadline Sat Jan 9 · no deposit");
+    expect(panelPayload(dance({ deposit: 0 }), [], TODAY).content).not.toContain("paying dancers");
   });
 
   it("a dance started before subunit was dropped still shows it; a new one doesn't", () => {
@@ -249,6 +252,7 @@ describe("messages", () => {
   it("the preview says whether when2dance is used", () => {
     expect(previewPayload(dance({ noWhen2dance: true })).content).toContain("**when2dance:** not used for this dance");
     expect(previewPayload(dance()).content).toContain("**when2dance:** dancers fill it in");
+    expect(previewPayload(dance()).content).toContain("**Why log your dance here?**\n1️⃣ **Your dancers stay active.**");
   });
 
   it("Sign up says which dates to fill in, and the late note after the deadline", () => {

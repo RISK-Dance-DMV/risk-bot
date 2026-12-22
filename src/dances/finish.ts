@@ -153,16 +153,20 @@ export function confirmedNote(cast: CastRecord, by: string, cost: number | null)
 }
 
 /** In the thread once finished. No pings. */
-export function finishedNote(dance: Pick<DanceRecord, "name">, by: string, problems: string[], settling = false): MessagePayload {
+export function finishedNote(dance: Pick<DanceRecord, "name"> & { deposit?: number }, by: string, problems: string[], settling = false): MessagePayload {
   const who = by === "channel" ? "The channel was moved to Finished Dances, so" : `<@${by}> finished it:`;
   return {
     content: [
       `🎬 **${dance.name}** is finished. ${who} the dance role is deleted.`,
-      settling
+      dance.deposit === 0
+        ? null
+        : settling
         ? "-# The deposits are worked out in #member-deposits, where a director checks them before each dancer is asked: refund or credit."
         : "-# Settling deposits (refunds and credit) comes in a later bot update. Until then, a director settles them by hand.",
       ...(problems.length ? [`⚠️ But: ${problems.join("; ")}.`] : []),
-    ].join("\n"),
+    ]
+      .filter((l): l is string => l !== null)
+      .join("\n"),
     allowed_mentions: { parse: [] },
   };
 }

@@ -14,7 +14,7 @@ import {
 } from "../src/dances/lock";
 import { emptyLineup } from "../src/dances/lineup";
 import { withIntro } from "../src/dances/dance";
-import { finalCheckPayload } from "../src/dances/finish";
+import { finalCheckPayload, finishedNote } from "../src/dances/finish";
 
 const NOW = new Date("2027-01-05T13:40:00Z");
 const cast = (over: Partial<CastRecord> = {}): CastRecord => ({
@@ -127,6 +127,7 @@ describe("the control panel's intro with a big cast (Discord's 2000 limit)", () 
     const out = draw(big(6, 1));
     expect(out).toContain("**This pinned message is your control panel.**");
     expect(out).toContain("🏠 **Booking a studio:**");
+    expect(out).toContain("**Why log it here?** 1️⃣ A locked dance keeps your dancers active in RISK.");
     expect(out).toContain("👉 **What to do now**");
   });
 
@@ -153,6 +154,22 @@ describe("tagging messages point back to the control panel", () => {
     expect(withPanel.components ?? []).toEqual([]);
     expect(withPanel.content).toContain("[Go to your control panel](https://discord.com/channels/1/2/3)");
     expect(lockNudgePayload(d, false, [], "").content).not.toContain("](");
+    // The refund line only when there's a deposit.
+    expect(lockNudgePayload({ ...d, deposit: 0 }, false, [], "").content).not.toContain("refunds");
+    expect(lockNudgePayload({ ...d, deposit: 20 }, false, [], "").content).toContain("deposit refunds are held back");
+  });
+  it("a $0 dance with nothing booked: no cost line and no Manually adjust payment", () => {
+    const c = cast({ pool: ["1", "2"], final: ["1", "2"] });
+    const money = { line: "💸 Studios booked so far (from the booking sheet): **$0** · no deposits for this dance" };
+    for (const over of [{}, { locked: { by: "1", at: "x" } }, { locked: { by: "1", at: "x" }, finalCheck: { at: "x" } }]) {
+      const free = schedulingPanel(d, { ...c, ...over }, "ch", null, (a) => a, money, false, true);
+      expect(free.content).not.toContain("💸");
+      expect(free.content).not.toContain("Manually adjust payment");
+      expect(JSON.stringify(free.components)).not.toContain('"adjust"');
+      const paid = schedulingPanel(d, { ...c, ...over }, "ch", null, (a) => a, money);
+      expect(paid.content).toContain("💸");
+      expect(JSON.stringify(paid.components)).toContain('"adjust"');
+    }
   });
   it("the final check keeps the way to the confirm button even with many studios", () => {
     const ids = Array.from({ length: 35 }, (_, i) => `${100000000000000000 + i}`);
@@ -162,5 +179,12 @@ describe("tagging messages point back to the control panel", () => {
     expect(out.content).toContain("[Go to your control panel](https://discord.com/channels/1/2/3)");
     expect(out.content).toContain("…and more in the booking sheet");
     expect(JSON.stringify(out.components)).not.toContain("confirm");
+  });
+});
+
+describe("$0 dances don't talk about deposits", () => {
+  it("the finished note has no deposit line for a $0 dance", () => {
+    expect(finishedNote({ name: "Genie", deposit: 0 }, "1", [], true).content).toBe("🎬 **Genie** is finished. <@1> finished it: the dance role is deleted.");
+    expect(finishedNote({ name: "Genie", deposit: 20 }, "1", [], true).content).toContain("#member-deposits");
   });
 });

@@ -495,6 +495,21 @@ export function cardPayload(dance: DanceRecord, signedUp: number, now: Date, lin
 export { LEADER_RESOURCES_CHANNEL };
 
 /**
+ * Why a leader logs a dance in the bot (Alina, Dec 22): activity credit for the
+ * dancers, and clear money. Said on the panel and in the /dance new preview.
+ */
+export const WHY_LOG = [
+  "**Why log your dance here?**",
+  "1️⃣ **Your dancers stay active.** Being in a locked dance keeps them active in RISK.",
+  "2️⃣ **Money stays clear.** The bot tracks deposits, payments and studio costs.",
+  "Not booking a studio? You only need your list of dancers. Calendar events, reminders, and the channel & role are bonuses.",
+];
+
+/** The same two reasons in one paragraph, for the panel, which must fit Discord's limit. */
+export const WHY_LOG_SHORT =
+  "**Why log it here?** 1️⃣ A locked dance keeps your dancers active in RISK. 2️⃣ Deposits, payments and studio costs stay clear.";
+
+/**
  * The top of the control panel (Alina's wording, Dec 22): what it is, why the
  * bot tracks what it tracks, and how to book a studio. `short` is used when
  * the panel would otherwise be too long for Discord.
@@ -502,12 +517,12 @@ export { LEADER_RESOURCES_CHANNEL };
 export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string | null = null, short = false): string[] {
   const sheet = bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet";
   const head = `# 🎛️ ${dance.name}: control panel`;
-  if (short) return [head, `-# Come back to this pinned message for every next step. Book studios via <#${LEADER_RESOURCES_CHANNEL}>, then log them in the ${sheet}.`];
+  if (short) return [head, `-# Come back to this pinned message for every next step. Locking the lineup keeps your dancers active in RISK. Book studios via <#${LEADER_RESOURCES_CHANNEL}>, then log them in the ${sheet}.`];
   return [
     head,
     "**This pinned message is your control panel.** Come back here to do every next step in the bot.",
     "",
-    "💰 Tracking dancers, deposits and booked studios is how we **manage the money smoothly**. Calendar events, reminders, and channel & role creation are bonus features.",
+    WHY_LOG_SHORT,
     `🏠 **Booking a studio:** 1️⃣ how-to in <#${LEADER_RESOURCES_CHANNEL}> 2️⃣ log it in the ${sheet} with Dance = ${dance.name}, so its cost is counted and split fairly. *Every rehearsal in the sheet goes on the calendar*, so feel free to add them all.`,
     "",
   ];
@@ -541,7 +556,11 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   if (channel && lineup?.lock) {
     const cast = lineup.lock.cast ?? castFromLineup(lineup.lineup!, now);
     const cost = panelCost(dance, cast, lineup.lock.bookings);
-    const panel = (compact: boolean) => schedulingPanel(dance, cast, channel.id, lineup.lock!.bookingUrl, (a) => danceCustomId(a, dance.id), cost, compact);
+    // A $0 dance with nothing booked for it has no money to show (a booked studio brings it back).
+    const b = lineup.lock.bookings;
+    // Rows the bot couldn't read count as booked, so a real cost is never hidden.
+    const free = !dance.deposit && !(b?.cost ?? 0) && !(b?.rehearsals?.length ?? 0) && !(b?.unreadable?.length ?? 0);
+    const panel = (compact: boolean) => schedulingPanel(dance, cast, channel.id, lineup.lock!.bookingUrl, (a) => danceCustomId(a, dance.id), cost, compact, free);
     return { ...panel(false), content: withIntro(dance, lineup.lock.bookingUrl, (c) => panel(c).content ?? "") };
   }
   const ready = views.filter((v) => isReady(dance, v));
@@ -550,7 +569,7 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   const build = (shown: string[], compact = false, shortIntro = compact) => [
     ...panelIntro(dance, null, shortIntro),
     ...(shortIntro ? [""] : []),
-    `## 📝 Sign-ups · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""}${dance.castSize ? ` · ${dance.castSize} paying dancers` : ""} · ${dance.deposit ? `$${dance.deposit} deposit` : "no deposit"}${dance.noWhen2dance ? " · no when2dance" : ""}`,
+    `## 📝 Sign-ups · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""}${dance.deposit ? `${dance.castSize ? ` · ${dance.castSize} paying dancers` : ""} · $${dance.deposit} deposit` : " · no deposit"}${dance.noWhen2dance ? " · no when2dance" : ""}`,
     `Projected dance timeline: ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`,
     "",
     `✅ **Done (${ready.length})**`,
@@ -822,6 +841,8 @@ export function previewPayload(dance: DanceRecord, when2danceUrl?: string | null
   return {
     content: [
       `Here's **${title(dance)}** before anything is posted.${dance.test ? " 🧪 Test mode is on, so this is a test dance." : ""}`,
+      "",
+      ...WHY_LOG,
       "",
       `**Deposit:** ${depositLine(dance)}`,
       `**when2dance:** ${dance.noWhen2dance ? "not used for this dance" : "dancers fill it in"}`,
