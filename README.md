@@ -521,7 +521,7 @@ automatic when2dance and Venmo checks, money) build on it.
   month posted. A name counts only when exactly one linked Directory row fits
   (full name or first name); several → one post in #directors-bot-confirmation
   with a button each (`majors|yt|…`, KV `activity:yt-answer:<key>`/`yt-asked`); an unlinked row that also fits makes it a question too; public videos only, dated when they went public;
-  none → listed in `/majors list`. "Primarily M&M" rows are on the clock
+  none → one post per name (two names a post, a member picker and Not a member; KV `activity:yt-name:<name>`, undo with `youtube_forget`), the answer counts for every video. "Primarily M&M" rows are on the clock
   without a dance role while this is on.
 - `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the
   Artistic Director(s), the when2dance link and test mode, and checks the

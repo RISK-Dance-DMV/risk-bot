@@ -37,7 +37,7 @@ import {
   type Pauses,
   type Snapshot,
 } from "./clock";
-import { crewCandidates, crewKey, isPrimarilyMM, parseCrew, unlinkedFits, type Video } from "./youtube";
+import { crewCandidates, crewKey, isPrimarilyMM, nameKey, parseCrew, unlinkedFits, type Video } from "./youtube";
 
 export const DIRECTORY_URL_KEY = "config:activity.directory_url";
 export const SNAPSHOT_KEY = "activity:snapshot";
@@ -49,13 +49,23 @@ export const YT_ANSWER_PREFIX = "activity:yt-answer:";
 /** Crew names already asked about, so each is asked once. */
 export const YT_ASKED_KEY = "activity:yt-asked";
 const YT_ASKS_PER_RUN = 5;
+/**
+ * A crew name that fits nobody in the Directory (a nickname, or outside crew),
+ * answered once for every video: looseKey(name) → user id, or "none" for not a
+ * member (Alina, Dec 22). `/majors setup youtube_forget:` clears one.
+ */
+export const YT_NAME_PREFIX = "activity:yt-name:";
+/** Unmatched names already posted, so each is posted once. */
+export const YT_NAME_ASKED_KEY = "activity:yt-name-asked";
+/** Two names per post (a member picker and a Not a member button each); at most this many posts a morning. */
+const YT_NAME_POSTS_PER_RUN = 5;
 
 export interface YouTubeResult {
   credits: Credit[];
   videos: number;
   credited: number;
-  /** Names that fit nobody linked: listed in /majors list, not asked (there's no one to pick). */
-  nobody: { video: string; role: string; name: string }[];
+  /** Names that fit nobody linked and no director has answered: asked once per name. */
+  nobody: { video: string; videoId: string; role: string; name: string }[];
   /** Names that fit several people: asked of the directors once. */
   asks: { key: string; video: Video; role: string; name: string; candidates: { userId: string; rowName: string }[] }[];
   error?: string;
@@ -84,7 +94,7 @@ export async function youtubeCredits(env: Env, links: Links, rows: DirectoryRow[
       const candidates = crewCandidates(name, linked);
       // One linked fit counts only if no unlinked row fits too; otherwise it's a question for the directors.
       const sure = candidates.length === 1 && unlinkedFits(name, rows, linkedRows) === 0;
-      const answer = sure || !candidates.length ? null : await env.KV.get(YT_ANSWER_PREFIX + key);
+      const answer = sure ? null : candidates.length ? await env.KV.get(YT_ANSWER_PREFIX + key) : await env.KV.get(YT_NAME_PREFIX + nameKey(name));
       const userId = answer ? (answer === "none" ? null : answer) : sure ? candidates[0]! : null;
       if (userId) {
         out.credits.push({ userId, month: localMonth(video.publishedAt), kind: "mm", why: `${role} on "${video.title}"` });
@@ -93,7 +103,7 @@ export async function youtubeCredits(env: Env, links: Links, rows: DirectoryRow[
         out.asks.push({ key, video, role, name, candidates: candidates.map((id) => ({ userId: id, rowName: links.byUser.get(id)!.name })) });
       } else if (!answer && !nobody.has(`${role}|${name}`)) {
         nobody.add(`${role}|${name}`);
-        out.nobody.push({ video: video.title, role, name });
+        out.nobody.push({ video: video.title, videoId: video.id, role, name });
       }
     }
   }
@@ -131,6 +141,62 @@ async function postCrewAsks(env: Env, asks: YouTubeResult["asks"], now: Date): P
     }
   }
   if (posted) await env.KV.put(YT_ASKED_KEY, JSON.stringify(asked));
+}
+
+/**
+ * Crew names that fit nobody: posted in #directors-bot-confirmation, two to a
+ * post, each with a picker for any member and a Not a member button. Asked
+ * once per name; the answer counts for every video with that name.
+ */
+async function postNameAsks(env: Env, nobody: YouTubeResult["nobody"], now: Date): Promise<void> {
+  const asked = (await env.KV.get<Record<string, string>>(YT_NAME_ASKED_KEY, "json")) ?? {};
+  const fresh = new Map<string, YouTubeResult["nobody"][number]>();
+  for (const n of nobody) {
+    const k = nameKey(n.name);
+    if (k && !asked[k] && !fresh.has(k)) fresh.set(k, n);
+  }
+  const list = [...fresh.entries()];
+  let posts = 0;
+  for (let i = 0; i < list.length && posts < YT_NAME_POSTS_PER_RUN; i += 2) {
+    const pair = list.slice(i, i + 2);
+    try {
+      await postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_DIRECTORS_CONFIRMATION, {
+        content: [
+          "🎬 **YouTube crew names the bot couldn't match** to anyone in the Member Directory. Pick who each one is, or press **Not a member** for outside crew. Your answer counts for every video with that name.",
+          ...pair.map(([, n]) => `• **${n.name}**: ${n.role} on **${n.video}** (https://youtu.be/${n.videoId})`),
+        ].join("\n"),
+        allowed_mentions: { parse: [] },
+        components: pair.flatMap(([k, n]) => [
+          { type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.USER_SELECT, custom_id: `majors|ytn|${k}`, placeholder: `Who is ${n.name}?`.slice(0, 150), min_values: 1, max_values: 1 }] },
+          { type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: ButtonStyle.SECONDARY, label: `${n.name}: Not a member`.slice(0, 80), custom_id: `majors|ytn-none|${k}` }] },
+        ]),
+      });
+      for (const [k] of pair) asked[k] = now.toISOString();
+      posts++;
+    } catch (err) {
+      console.error("activity clock: crew-name post failed", err);
+    }
+  }
+  if (posts) await env.KV.put(YT_NAME_ASKED_KEY, JSON.stringify(asked));
+}
+
+/** A director's answer for an unmatched name: every video with it, from the next morning. */
+export async function answerCrewName(env: Env, key: string, userId: string | "none"): Promise<void> {
+  await env.KV.put(YT_NAME_PREFIX + key, userId);
+}
+
+/** `/majors setup youtube_forget:` — clears a name's answer, so it's asked again. Returns whether there was one. */
+export async function forgetCrewName(env: Env, name: string): Promise<boolean> {
+  const k = nameKey(name);
+  if (!k) return false;
+  const had = !!(await env.KV.get(YT_NAME_PREFIX + k));
+  await env.KV.delete(YT_NAME_PREFIX + k);
+  const asked = (await env.KV.get<Record<string, string>>(YT_NAME_ASKED_KEY, "json")) ?? {};
+  if (asked[k]) {
+    delete asked[k];
+    await env.KV.put(YT_NAME_ASKED_KEY, JSON.stringify(asked));
+  }
+  return had;
 }
 
 /** A director's answer to "who is this crew name?". Counts from the next morning. */
@@ -262,7 +328,10 @@ export async function runClockMorning(env: Env, now = new Date()): Promise<Clock
     }
   }
   await postLinkSuggestions(env, suggestLinks(rows, links, onClock, now), now);
-  if (yt) await postCrewAsks(env, yt.asks, now);
+  if (yt) {
+    await postCrewAsks(env, yt.asks, now);
+    await postNameAsks(env, yt.nobody, now);
+  }
   const snap: Snapshot = {
     at: now.toISOString(),
     month,

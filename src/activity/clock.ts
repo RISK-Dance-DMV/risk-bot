@@ -235,7 +235,7 @@ export interface Snapshot {
   /** Paused in the Directory: off the clock. Absent on snapshots from before pauses. */
   paused?: { userId: string; name: string }[];
   /** M&M from YouTube crew lines, when that part is on. */
-  youtube?: { videos: number; credited: number; nobody: { video: string; role: string; name: string }[]; asked: number; error?: string };
+  youtube?: { videos: number; credited: number; nobody: { video: string; videoId?: string; role: string; name: string }[]; asked: number; error?: string };
 }
 
 export interface ClockInput {
@@ -407,7 +407,7 @@ export function majorsListText(snap: Snapshot): string {
         : `**YouTube (M&M):** read ${y.videos} videos from the last year; ${y.credited} crew credits counted${y.asked ? `, ${y.asked} names waiting on a director in #directors-bot-confirmation` : ""}.`,
     );
     if (y.nobody.length) {
-      out.push("Crew names nobody linked in the Directory fits (not counted):");
+      out.push("Crew names nobody in the Directory fits, waiting on a director in #directors-bot-confirmation (not counted yet):");
       for (const n of y.nobody) out.push(`"${n.name}": ${n.role} on ${n.video}`);
     }
   }

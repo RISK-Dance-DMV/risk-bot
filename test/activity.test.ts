@@ -56,7 +56,7 @@ vi.mock("../src/discord/rest", () => ({
   followUp: vi.fn(async () => {}),
 }));
 
-import { answerCrew, linkFromSuggestion, linkMember, runClockMorning, getSnapshot } from "../src/activity/clockFlow";
+import { answerCrew, answerCrewName, forgetCrewName, linkFromSuggestion, linkMember, runClockMorning, getSnapshot } from "../src/activity/clockFlow";
 
 const row = (n: number, name: string, extra: Partial<DirectoryRow> = {}): DirectoryRow => ({
   row: n,
@@ -347,16 +347,33 @@ describe("the morning run", () => {
     expect(snap.lines.find((l) => l.userId === "30")).toMatchObject({ lastMM: "2026-11", why: 'Videography on "Genie cover"' });
     expect(sheet.rows.find((r) => r.row === 6)!.lastMM).toBe("Nov 2026");
     // "Tay" fits two linked rows: asked once, with a button for each and "None of them".
-    expect(rest.posts).toHaveLength(1);
+    // "Nomar" fits nobody: asked once by name, with a member picker and Not a member.
+    expect(rest.posts).toHaveLength(2);
+    expect(rest.posts[1]!.payload.content).toContain("**Nomar**: Social Media on **Genie cover**");
+    expect(JSON.stringify(rest.posts[1]!.payload.components)).toContain("majors|ytn|nomar");
+    expect(JSON.stringify(rest.posts[1]!.payload.components)).toContain("majors|ytn-none|nomar");
     expect(rest.posts[0]!.payload.content).toContain('Who is "Tay"?');
     const ids = JSON.stringify(rest.posts[0]!.payload.components);
     expect(ids).toContain("majors|yt|2|vid1|tay");
     expect(ids).toContain("majors|yt|31|vid1|tay");
     expect(ids).toContain("majors|yt|none|vid1|tay");
-    // "Nomar" fits nobody: listed, not asked.
     expect(snap.youtube).toMatchObject({ videos: 1, credited: 1, asked: 1, nobody: [{ name: "Nomar" }] });
     await runClockMorning(env, new Date("2026-12-23T13:40:00Z"));
-    expect(rest.posts).toHaveLength(1);
+    expect(rest.posts).toHaveLength(2);
+    // Not a member: never counted or listed again, on this video or a new one.
+    await answerCrewName(env, "nomar", "none");
+    sheet.videos.push({ id: "vid2", title: "Next cover", publishedAt: "2026-12-01T18:00:00Z", description: "Videography:\n📸 Nomar" });
+    await runClockMorning(env, new Date("2026-12-23T14:40:00Z"));
+    expect((await getSnapshot(env))!.youtube!.nobody).toEqual([]);
+    expect(rest.posts).toHaveLength(2);
+    // Undo: asked again the next morning.
+    expect(await forgetCrewName(env, "Nomar")).toBe(true);
+    await runClockMorning(env, new Date("2026-12-23T15:40:00Z"));
+    expect(rest.posts).toHaveLength(3);
+    // A nickname picked for any member counts for every video with it.
+    await answerCrewName(env, "nomar", "1");
+    await runClockMorning(env, new Date("2026-12-23T16:40:00Z"));
+    expect(sheet.rows.find((r) => r.row === 2)!.lastMM).toBe("Dec 2026");
     // A director answers: Tay (user 2) gets M&M credit next morning.
     await answerCrew(env, "vid1|tay", "2");
     await runClockMorning(env, new Date("2026-12-24T13:40:00Z"));

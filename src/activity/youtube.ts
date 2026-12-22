@@ -107,6 +107,11 @@ export function unlinkedFits(name: string, rows: DirectoryRow[], linkedRows: Set
   return k ? rows.filter((r) => !linkedRows.has(r.row) && nameFits(k, r)).length : 0;
 }
 
+/** The key an unmatched name's answer is kept under, for every video. */
+export function nameKey(name: string): string {
+  return looseKey(name).slice(0, 40);
+}
+
 /** The key a director's answer is kept under: one name on one video. */
 export function crewKey(videoId: string, name: string): string {
   return `${videoId}|${looseKey(name).slice(0, 40)}`;
