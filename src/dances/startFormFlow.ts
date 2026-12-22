@@ -12,7 +12,8 @@
 import { getDirectorIds, isDirector } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import { getTimeZone } from "../config/settings";
-import { ensurePinned, removePinned, type PinnedSpec } from "../discord/pinnedPost";
+import { ensurePinned, isTrackedPin, removePinned, type PinnedSpec } from "../discord/pinnedPost";
+import { deleteMessage } from "../discord/rest";
 import { ephemeral, formField, json } from "../discord/respond";
 import { InteractionResponseType, MessageFlags, type Interaction } from "../discord/types";
 import type { Env } from "../env";
@@ -54,6 +55,7 @@ export function startPinSpec(env: Env): PinnedSpec {
     channelName: env.CH_DANCE_LEADER_BOT,
     defaultText: START_PIN_TEXT,
     components: startPinComponents(),
+    marker: startCustomId("go"),
   };
 }
 
@@ -112,10 +114,22 @@ export function routeStartInteraction(env: Env, interaction: Interaction): Promi
 }
 
 async function handleStart(env: Env, interaction: Interaction, action: string, arg: string): Promise<Response> {
-  if (!(await isEnabled(env, "dances")) || !(await isEnabled(env, "dance_start_form"))) return json(ephemeral(OFF));
-  const who = await whoIs(env, interaction);
+  // Read together: Discord gives a press 3 seconds.
+  const [dancesOn, formOn, who, timeZone] = await Promise.all([
+    isEnabled(env, "dances"),
+    isEnabled(env, "dance_start_form"),
+    whoIs(env, interaction),
+    getTimeZone(env),
+  ]);
+  if (!dancesOn || !formOn) {
+    // A pinned post left behind after the button was switched off goes when someone presses it.
+    if (!formOn && action === "go" && interaction.message?.id && interaction.channel_id) {
+      await removeStrayPin(env, interaction.channel_id, interaction.message.id).catch(() => {});
+    }
+    return json(ephemeral(OFF));
+  }
   if (!who) return json(ephemeral("Something went wrong on our side. Try again in a minute."));
-  const today = localToday(new Date(), await getTimeZone(env));
+  const today = localToday(new Date(), timeZone);
 
   if (action === "go") {
     if (!who.director && !who.leader && !who.trialLeader) return json(ephemeral(NOT_LEADER));
@@ -139,7 +153,7 @@ async function handleStart(env: Env, interaction: Interaction, action: string, a
     const page1 = readPage1(interaction, kind);
     const page2: Page2 = { coLeaderIds: [], usesWhen2dance: true, ...(kind === "diamonds" ? { openTo: "diamonds" as const } : {}) };
     const settings = await getDanceSettings(env);
-    const built = buildDraft(kind, page1, page2, { test: settings.test, leaderId: who.id });
+    const built = buildDraft(kind, page1, page2, { test: settings.test, leaderId: who.id }, undefined, today);
     if (!built.ok) return refuse(env, who.id, built.reason, { page: 1, kind, page1 });
     const draft = await saveDraft(env, {
       ...built.fields,
@@ -152,7 +166,7 @@ async function handleStart(env: Env, interaction: Interaction, action: string, a
 
   if (action === "fix") {
     const fix = (await env.KV.get(fixKey(who.id), "json")) as FixRecord | null;
-    if (!fix) return json(ephemeral("That's too old to fix now. Press **Start a dance** again."));
+    if (!fix) return json(ephemeral("The bot couldn't find what you typed (it keeps it for an hour). Press **Start a dance** again."));
     if (fix.page === 2 && fix.draftId && fix.page2) return json(page2Modal(fix.kind, fix.draftId, fix.page2));
     const id = fix.draftId ? startCustomId("p1e", fix.draftId) : startCustomId("p1n", fix.kind);
     return json(page1Modal(fix.kind, id, today, fix.page1));
@@ -170,7 +184,7 @@ async function handleStart(env: Env, interaction: Interaction, action: string, a
 
   if (action === "p1e") {
     const page1 = readPage1(interaction, kind);
-    const built = buildDraft(kind, page1, page2From(dance, env.GUILD_DANCE_ID), { test: dance.test, leaderId: dance.leaderId }, dance.diamonds?.postChannelId);
+    const built = buildDraft(kind, page1, page2From(dance, env.GUILD_DANCE_ID), { test: dance.test, leaderId: dance.leaderId }, dance.diamonds?.postChannelId, checkDay(today, dance, page1));
     if (!built.ok) return refuse(env, who.id, built.reason, { page: 1, kind, draftId: dance.id, page1 });
     return saveAndShow(env, { ...replaceFields(dance, built.fields) });
   }
@@ -183,7 +197,8 @@ async function handleStart(env: Env, interaction: Interaction, action: string, a
       if (!post.ok) return refuse(env, who.id, post.reason, { page: 2, kind, draftId: dance.id, page2 });
       postChannelId = post.channelId;
     }
-    const built = buildDraft(kind, page1From(dance), page2, { test: dance.test, leaderId: dance.leaderId }, postChannelId);
+    const page1 = page1From(dance);
+    const built = buildDraft(kind, page1, page2, { test: dance.test, leaderId: dance.leaderId }, postChannelId, checkDay(today, dance, page1));
     if (!built.ok) return refuse(env, who.id, built.reason, { page: 2, kind, draftId: dance.id, page2 });
     return saveAndShow(env, replaceFields(dance, built.fields));
   }
@@ -212,8 +227,25 @@ function replaceFields(dance: DanceRecord, fields: DraftFields): DanceRecord {
   return { ...kept, ...fields };
 }
 
-async function saveAndShow(env: Env, dance: DanceRecord): Promise<Response> {
-  await updateDraft(env, dance);
+/**
+ * The day answers are checked against. A deadline the draft already had is
+ * never refused for having passed since (a draft started this morning still
+ * takes its optional details tonight); a new one must be today or later.
+ */
+function checkDay(today: Date, dance: DanceRecord, page1: Page1): Date {
+  return page1.deadline === dance.deadline && dance.deadline < today.toISOString().slice(0, 10) ? new Date(`${dance.deadline}T12:00:00Z`) : today;
+}
+
+/** A Start a dance post still up after the button was switched off: only the bot's own, with that button. */
+async function removeStrayPin(env: Env, channelId: string, messageId: string): Promise<void> {
+  // The post being kept up is never deleted here: a flag read can lag a minute behind switching it on.
+  if (await isTrackedPin(env, START_PIN_KEY, messageId)) return;
+  await deleteMessage(env, channelId, messageId);
+}
+
+async function saveAndShow(env: Env, draft: DanceRecord): Promise<Response> {
+  const dance = await updateDraft(env, draft);
+  if (!dance) return json(ephemeral("This dance has already been posted, so the form can't change it now."));
   // Edits come from the preview's buttons, so the preview changes in place.
   const { flags: _f, ...data } = await preview(env, dance);
   return json({ type: InteractionResponseType.UPDATE_MESSAGE, data });

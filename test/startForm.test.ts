@@ -40,6 +40,7 @@ describe("Start a dance form", () => {
     expect(splitDates("Jan 10 – Feb 22")).toEqual({ starts: "Jan 10", ends: "Feb 22" });
     expect(splitDates("Jan 10 - Feb 22")).toEqual({ starts: "Jan 10", ends: "Feb 22" });
     expect(splitDates("2027-01-10 to 2027-02-22")).toEqual({ starts: "2027-01-10", ends: "2027-02-22" });
+    expect(splitDates("Jan 10-Feb 22")).toEqual({ starts: "Jan 10", ends: "Feb 22" });
     expect(splitDates("Jan 10")).toBeNull();
     expect(splitDates("2027-01-10")).toBeNull();
   });

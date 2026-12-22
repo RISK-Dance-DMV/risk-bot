@@ -122,7 +122,8 @@ export interface FixRecord {
 export function splitDates(text: string): { starts: string; ends: string } | null {
   const parts = text
     .trim()
-    .split(/\s+(?:to|until|till|through|thru)\s+|\s*[–—]\s*|\s+-\s+/i)
+    // "Jan 10-Feb 22" too: a hyphen between a number and a month's letters.
+    .split(/\s+(?:to|until|till|through|thru)\s+|\s*[–—]\s*|\s+-\s+|(?<=\d)\s*-\s*(?=[A-Za-z])/i)
     .map((p) => p.trim())
     .filter(Boolean);
   if (parts.length !== 2) return null;
@@ -317,9 +318,10 @@ export function page2Modal(kind: StartKind, draftId: string, prefill: Page2): un
 
 /** A draft's page 1, back as the form shows it, for Edit. */
 export function page1From(dance: DanceRecord): Page1 {
+  // With the year, so reading it back never moves a date into another year.
   const short = (iso: string) => {
     const d = new Date(`${iso}T12:00:00Z`);
-    return `${MONTH_NAMES[d.getUTCMonth()]} ${d.getUTCDate()}`;
+    return `${MONTH_NAMES[d.getUTCMonth()]} ${d.getUTCDate()} ${d.getUTCFullYear()}`;
   };
   return {
     name: dance.name.replace(/^test-/i, ""),

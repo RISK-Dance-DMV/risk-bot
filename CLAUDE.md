@@ -34,7 +34,7 @@ the process works.
   and trainees 13:20 UTC, Diamonds and drafts 13:40 UTC (GitHub often runs
   them late). One Cloudflare timer runs every 15 minutes (`[triggers]` in
   `wrangler.toml`, `scheduled` in `src/index.ts`): the attendance checklist,
-  which must follow a session's end closely, the dance when2dance check, the dance Venmo check, and the dance category check (step 7). The dance booking
+  which must follow a session's end closely, the dance when2dance check, the dance Venmo check, the dance category check (step 7), and putting back any pinned button post someone deleted (`src/pinnedPosts.ts`). The dance booking
   sheet has its own 15-minute timer in Apps Script, which calls
   `/hooks/dance-bookings`.
 - **Slash commands are GUILD commands, never global.** After changing a
@@ -54,6 +54,7 @@ the process works.
 | Training cycles: dates and next cycle (`cycle.ts`, `cycleFlow.ts`) · what trainees see about the schedule (`announce.ts`) · attendance checklist (`attendance.ts` rules, `attendanceFlow.ts`) · closing a cycle and counting who completed (`closeout.ts` rules, `closeoutFlow.ts`) · `/cycle` (`cycleHandlers.ts`) | `src/cycles/` |
 | Diamonds: rules (pure) · flow (does things) · cards/messages · buttons and commands | `src/diamonds/audition.ts` · `flow.ts` · `card.ts` · `handlers.ts` |
 | Dance leader tools (`/dance`, the dance card, sign-ups, deposits): rules · flow · buttons and commands. Spec: "One process" and "Build plan" tabs of the Majors Claude Doc | `src/dances/dance.ts` · `danceFlow.ts` · `danceHandlers.ts` |
+| Start a dance as a form (pinned button in #dance-leader-bot, two-page pop-up, flag `dance_start_form`) · pinned button posts any part can keep (`src/discord/pinnedPost.ts`, `src/pinnedPosts.ts`) | `src/dances/startForm.ts` (rules) · `startFormFlow.ts` |
 | Dance lineup (step 2: Pick dancers, AD approval, the dance channel, the morning job) | `src/dances/lineup.ts` (rules) · `lineupFlow.ts` |
 | Dance lock (step 3: scheduling panel, Lock lineup & dance role, Final dancers, Cancel, lock nudges) | `src/dances/lock.ts` (rules) · `lockFlow.ts` |
 | Dance booking sheet (step 4: RISK Calendar, running cost, rehearsal-change posts) | `src/dances/bookings.ts` (rules) · `bookingsFlow.ts` · Apps Script `readBookings`, `syncDanceCalendar`, `danceBookingsTick` |

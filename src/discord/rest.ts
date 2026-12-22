@@ -504,6 +504,17 @@ export async function addThreadMember(env: Env, threadId: string, userId: string
   if (!res.ok) throw new DiscordError(res.status, await res.text());
 }
 
+/**
+ * The channel's pinned messages, newest first (the first page, up to 50).
+ * Needs View Channel and Read Message History.
+ */
+export async function listPins(env: Env, channelId: string): Promise<{ id: string; components?: unknown[] }[]> {
+  const res = await discordFetch(env, `/channels/${channelId}/messages/pins?limit=50`);
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
+  const body = (await res.json()) as { items?: { message: { id: string; components?: unknown[] } }[] };
+  return (body.items ?? []).map((i) => i.message);
+}
+
 /** Deletes a message. Already gone counts as done. */
 export async function deleteMessage(env: Env, channelId: string, messageId: string): Promise<void> {
   const res = await discordFetch(env, `/channels/${channelId}/messages/${messageId}`, { method: "DELETE" });

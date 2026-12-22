@@ -263,7 +263,8 @@ export async function handleDanceCommand(
               formLine = { ok: false, line: `The Start a dance button is ${on ? "on" : "off"}, but ${on ? "posting" : "taking down"} the pinned post failed: ${err instanceof Error ? err.message : String(err)}` };
             }
           }
-          const formOn = await isEnabled(env, "dance_start_form");
+          // Just given wins: a flag read straight after its write can still be the old one.
+          const formOn = o.has("start_button_switched_on") ? o.get("start_button_switched_on") === "true" : await isEnabled(env, "dance_start_form");
           let diamondsLines: { ok: boolean; line: string }[] = [];
           if (o.has("diamonds_switched_on")) {
             const on = o.get("diamonds_switched_on") === "true";
@@ -901,6 +902,14 @@ async function handle(
     // The form lets a trial leader get as far as a preview without one (it's on page 2).
     if (action === "post" && dance.trial && !dance.supportingLeaderId) {
       return json(ephemeral("Trial leaders need a supporting leader. Press **Add optional details** and pick one."));
+    }
+    // A form preview's Post carries the draft's revision: an older read means the last change hasn't landed yet.
+    const wantRev = targetUserId?.startsWith("r") ? Number(targetUserId.slice(1)) : 0;
+    if (action === "post" && wantRev > (dance.rev ?? 0)) {
+      return json(ephemeral("Still saving your last change. Press **Post** again in a few seconds."));
+    }
+    if (action === "post" && dance.diamonds?.openTo === "diamonds" && !(await getDiamondsRoleId(env))) {
+      return json(ephemeral("The Diamond role isn't set, so nobody could sign up to a Diamonds-only set. Set it with `/majors setup diamond_role`, or make the set open to anyone."));
     }
     if (action === "discard") {
       await discardDraft(env, dance);

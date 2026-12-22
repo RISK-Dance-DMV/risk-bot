@@ -11,7 +11,7 @@
  * KV: `pinned:<key>` where the message is; `pinned-text:<key>` the director's
  * words, kept apart so they survive switching the part off and on.
  */
-import { DiscordError, deleteMessage, editMessage, getMessage, pinMessage, postMessage, resolveChannelId } from "./rest";
+import { DiscordError, deleteMessage, editMessage, getMessage, listPins, pinMessage, postMessage, resolveChannelId } from "./rest";
 import { ButtonStyle, ComponentType, InteractionResponseType, TextInputStyle, type MessagePayload } from "./types";
 import type { Env } from "../env";
 
@@ -25,6 +25,8 @@ export interface PinnedSpec {
   defaultText: string;
   /** The buttons under the words. Never editable. */
   components: unknown[];
+  /** A custom id only this post's buttons carry: how an untracked copy is recognised among the pins. */
+  marker: string;
 }
 
 interface PinnedRecord {
@@ -72,6 +74,15 @@ export async function ensurePinned(env: Env, spec: PinnedSpec, opts: { repostOnl
     return { state: "not-recorded" };
   }
   const channelId = await resolveChannelId(env, spec.guildId, spec.channelName);
+  // KV can be a minute behind, so the pins are the truth: a copy already
+  // pinned is taken over rather than posted again, and any extra copies go.
+  const pinned = await listPins(env, channelId).catch(() => [] as { id: string; components?: unknown[] }[]);
+  const copies = pinned.filter((m) => m.id !== rec?.messageId && JSON.stringify(m.components ?? []).includes(`"${spec.marker}"`));
+  if (copies.length) {
+    for (const extra of copies.slice(1)) await deleteMessage(env, channelId, extra.id).catch(() => {});
+    await env.KV.put(recordKey(spec.key), JSON.stringify({ channelId, messageId: copies[0]!.id } satisfies PinnedRecord));
+    return { state: "there" };
+  }
   const msg = await postMessage(env, channelId, await payloadFor(env, spec));
   await env.KV.put(recordKey(spec.key), JSON.stringify({ channelId, messageId: msg.id } satisfies PinnedRecord));
   try {
@@ -80,6 +91,12 @@ export async function ensurePinned(env: Env, spec: PinnedSpec, opts: { repostOnl
   } catch (err) {
     return { state: "posted", channelId, pinned: false, pinError: err instanceof Error ? err.message : String(err) };
   }
+}
+
+/** Whether a message is the one the bot is keeping up now. */
+export async function isTrackedPin(env: Env, key: string, messageId: string): Promise<boolean> {
+  const rec = (await env.KV.get(recordKey(key), "json")) as PinnedRecord | null;
+  return rec?.messageId === messageId;
 }
 
 /** Takes the post down (switching the part off). The director's words are kept. */

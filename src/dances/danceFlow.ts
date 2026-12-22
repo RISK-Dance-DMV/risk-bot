@@ -662,9 +662,13 @@ export async function saveDraft(
 }
 
 /** Saves changes to a draft (the form's Edit and Add optional details). Only a draft. */
-export async function updateDraft(env: Env, dance: DanceRecord): Promise<void> {
-  if (dance.stage !== "draft") throw new Error("Only a draft can change.");
-  await putDance(env, dance);
+export async function updateDraft(env: Env, dance: DanceRecord): Promise<DanceRecord | null> {
+  // Read again just before writing: a draft someone has started posting is never written back as a draft.
+  const now = await getDance(env, dance.id);
+  if (!now || now.stage !== "draft" || dance.stage !== "draft") return null;
+  const next = { ...dance, rev: Math.max(now.rev ?? 0, dance.rev ?? 0) + 1 };
+  await putDance(env, next);
+  return next;
 }
 
 export async function discardDraft(env: Env, dance: DanceRecord): Promise<void> {

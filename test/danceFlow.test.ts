@@ -22,8 +22,9 @@ const rest = vi.hoisted(() => {
       return { id: `m${++n}`, channelId: `ch-${name}` };
     }),
     postMessage: vi.fn(async (_e: unknown, channel: string, payload: { content?: string }) => {
-      posts.push({ channel, payload });
-      return { id: `m${++n}` };
+      const id = `m${++n}`;
+      posts.push({ channel, payload, id } as never);
+      return { id };
     }),
     postMessageWithFileFrom: vi.fn(async (_e: unknown, channel: string, payload: { content?: string }, file: { url: string }) => {
       posts.push({ channel, payload });
@@ -49,6 +50,12 @@ const rest = vi.hoisted(() => {
       return { id };
     }),
     deleteMessage: vi.fn(async (_e: unknown, _c: string, id: string) => void rest.deleted.push(id)),
+    /** What the channel's pins show: every pinned post not deleted. */
+    listPins: vi.fn(async () =>
+      (rest.posts as { id?: string; payload: { components?: unknown[] } }[])
+        .map((p) => ({ id: p.id ?? "", components: p.payload.components }))
+        .filter((m) => rest.pins.includes(m.id) && !rest.gone.has(m.id) && !rest.deleted.includes(m.id)),
+    ),
     reactors: vi.fn(async (_e: unknown, _c: string, _m: string, emoji: string) => (emoji === "🔥" ? ["301", "302"] : ["302", "303"])),
     listGuildChannels: vi.fn(async (_e: unknown, guild: string) => guild === "community" ? [{ id: "9", name: "💰member-deposits", type: 0 }] : [
       { id: "1", name: "🤖dance-leader-bot", type: 0 },
@@ -2853,6 +2860,58 @@ describe("Start a dance form", () => {
     expect(JSON.stringify(upd.data?.components)).toContain("dance|post|");
     expect(await getDance(env, id)).toMatchObject({ name: "test-INFINITE", diamonds: { openTo: "anyone" } });
     expect((await getDance(env, id))?.castSize).toBeUndefined();
+  });
+
+  it("a lost record never means a second post: the pinned copy is taken over", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    await switchForm(env, true);
+    env.store.delete("pinned:dance-start"); // as a stale KV read would see it
+    await switchForm(env, true);
+    expect(rest.posts.filter((p) => JSON.stringify(p.payload.components).includes("dstart|go"))).toHaveLength(1);
+    expect(env.store.get("pinned:dance-start")).toContain(rest.pins[0]!);
+  });
+
+  it("a post left up after switching off goes when pressed; the one being kept never does", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    await switchForm(env, true);
+    const kept = rest.pins[0]!;
+    env.store.set("config:features.dance_start_form", "false");
+    const pressKept = { ...press(startCustomId("go"), member(LEADER, [ROLE_LEADER])), channel_id: "c", message: { id: kept } } as Interaction;
+    await routeStartInteraction(env, pressKept);
+    expect(rest.deleted).toEqual([]);
+    const stray = { ...pressKept, message: { id: "old-post" } } as Interaction;
+    const res = await body((await routeStartInteraction(env, stray))!);
+    expect(res.data?.content).toContain("switched off");
+    expect(rest.deleted).toEqual(["old-post"]);
+  });
+
+  it("Post from a preview newer than the draft the bot reads says to wait", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    await switchForm(env, true);
+    const { id } = await startByForm(env);
+    const upd = await body((await routeStartInteraction(env, submit(startCustomId("p2", id!), member(LEADER, [ROLE_LEADER]), { coleads: ["150"], w2d: "yes" })))!);
+    expect(JSON.stringify(upd.data?.components)).toContain(`dance|post|${id}|r1`);
+    // As if KV still served the copy from before the change.
+    const draft = JSON.parse(env.store.get(`dance:${id}`)!);
+    env.store.set(`dance:${id}`, JSON.stringify({ ...draft, rev: 0 }));
+    const { ctx } = makeCtx();
+    const res = await body((await routeDanceInteraction(env, press(danceCustomId("post", id!, "r1"), member(LEADER, [ROLE_LEADER])), ctx))!);
+    expect(res.data?.content).toContain("Still saving");
+  });
+
+  it("a deadline the draft already had isn't refused for passing since", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    await switchForm(env, true);
+    const { id } = await startByForm(env);
+    const draft = JSON.parse(env.store.get(`dance:${id}`)!);
+    env.store.set(`dance:${id}`, JSON.stringify({ ...draft, deadline: "2020-01-01", startsOn: "2099-01-10", endsOn: "2099-02-22" }));
+    const upd = await body((await routeStartInteraction(env, submit(startCustomId("p2", id!), member(LEADER, [ROLE_LEADER]), { coleads: [], w2d: "yes", artist: "SNSD" })))!);
+    expect(upd.type).toBe(7);
+    expect(await getDance(env, id!)).toMatchObject({ artist: "SNSD", deadline: "2020-01-01" });
   });
 
   it("someone else can't change a leader's draft", async () => {

@@ -81,6 +81,12 @@ export interface DanceRecord {
   threadId?: string;
   panel?: { channelId: string; messageId: string };
   signupPost?: { channelId: string; messageId: string; threadId?: string };
+  /**
+   * A form draft's revision, bumped by each Edit and Add optional details. The
+   * preview's Post carries it, so Post never publishes a copy older than the
+   * one on screen (KV reads can lag). Absent: 0.
+   */
+  rev?: number;
   /** A Diamonds set (diamondSet.ts): no channel, no AD, the role straight from the sign-ups. Absent for Majors dances. */
   diamonds?: SetSetup;
 }
@@ -914,7 +920,7 @@ export function previewPayload(
     components: [
       form
         ? row(
-            ...(form.blocker ? [] : [button("Post", danceCustomId("post", dance.id), ButtonStyle.SUCCESS)]),
+            ...(form.blocker ? [] : [button("Post", danceCustomId("post", dance.id, `r${dance.rev ?? 0}`), ButtonStyle.SUCCESS)]),
             button("Add optional details", form.optionalId, form.blocker ? ButtonStyle.PRIMARY : ButtonStyle.SECONDARY),
             button("Edit", form.editId, ButtonStyle.SECONDARY),
             button("Discard", danceCustomId("discard", dance.id), ButtonStyle.DANGER),
