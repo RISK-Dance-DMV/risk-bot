@@ -11,9 +11,9 @@ import { readDirectory, writeDirectory } from "../appsScript";
 import { getCoachRoleId, getDirectorIds, getSubunitRoleId } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import { getTimeZone } from "../config/settings";
-import { getCloseout } from "../cycles/closeoutFlow";
 import { listClosedCycles } from "../cycles/cycleFlow";
 import { localToday } from "../dances/bookings";
+import type { CycleCloseout } from "../cycles/closeout";
 import { getCast, listDances } from "../dances/danceFlow";
 import { PAST_KEY } from "../dances/lineupFlow";
 import type { MemberLike, PastLoaded } from "../dances/pastDances";
@@ -77,7 +77,10 @@ export function onTheClock(
  * Every credit the bot can see for itself, and the dance roles held now.
  * Test dances never count.
  */
-export async function gatherCredits(env: Env): Promise<{ credits: Credit[]; holding: Map<string, string> }> {
+export async function gatherCredits(env: Env, tz: string, now: Date): Promise<{ credits: Credit[]; holding: Map<string, string> }> {
+  const localMonth = (iso: string) => monthOf(localToday(new Date(iso), tz).toISOString());
+  // Older than this can't move anyone's clock (removal is at 9 months), so it isn't read.
+  const since = monthOf(new Date(now.getTime() - 400 * 86_400_000).toISOString());
   const credits: Credit[] = [];
   const holding = new Map<string, string>();
   for (const dance of await listDances(env)) {
@@ -85,7 +88,7 @@ export async function gatherCredits(env: Env): Promise<{ credits: Credit[]; hold
     const cast = await getCast(env, dance.id);
     if (!cast?.locked || cast.cancelled) continue;
     if (cast.finished) {
-      for (const userId of cast.confirmed?.final ?? cast.final) credits.push({ userId, month: monthOf(cast.finished.at), kind: "dancer", why: dance.name });
+      for (const userId of cast.confirmed?.final ?? cast.final) credits.push({ userId, month: localMonth(cast.finished.at), kind: "dancer", why: dance.name });
     } else {
       for (const userId of cast.final) holding.set(userId, dance.name);
     }
@@ -93,7 +96,9 @@ export async function gatherCredits(env: Env): Promise<{ credits: Credit[]; hold
   const past = await env.KV.get<PastLoaded>(PAST_KEY, "json");
   for (const d of past?.dances ?? []) for (const userId of d.userIds) credits.push({ userId, month: d.month, kind: "dancer", why: d.dance });
   for (const cycle of await listClosedCycles(env)) {
-    const co = await getCloseout(env, cycle.cycleId);
+    if (monthOf(cycle.endsOn) < since) continue;
+    // A closed card keeps who completed; its tick keys aren't needed.
+    const co = await env.KV.get<CycleCloseout>(`cycle:closeout:${cycle.cycleId}`, "json");
     for (const userId of co?.completed ?? []) credits.push({ userId, month: monthOf(cycle.endsOn), kind: "dancer", why: `the ${cycle.name} trainee cycle` });
   }
   return { credits, holding };
@@ -112,12 +117,12 @@ export async function runClockMorning(env: Env, now = new Date()): Promise<Clock
   if (!(await clockOn(env))) return { skipped: "switched off" };
   const url = await getDirectoryUrl(env);
   if (!url) return { skipped: "no Member Directory link: /majors setup directory_link:" };
-  const [directory, members, roles, gathered, tz] = await Promise.all([
+  const tz = await getTimeZone(env);
+  const [directory, members, roles, gathered] = await Promise.all([
     readDirectory(env, url),
     listGuildMembers(env, env.GUILD_DANCE_ID) as Promise<(MemberLike & { roles?: string[] })[]>,
     clockRoles(env),
-    gatherCredits(env),
-    getTimeZone(env),
+    gatherCredits(env, tz, now),
   ]);
   const rows: DirectoryRow[] = directory.rows;
   const links = linkRows(rows, members);
@@ -154,9 +159,12 @@ export async function linkMember(env: Env, userId: string, rowName: string): Pro
   const member = members.find((m) => m.user?.id === userId);
   if (!member) return { ok: false, reason: "They're not in the dance server." };
   const want = rowName.trim().toLowerCase();
-  const byRow = /^row (\d+)/i.exec(rowName.trim());
-  const matches = directory.rows.filter((r) => (byRow ? r.row === Number(byRow[1]) : r.name.trim().toLowerCase() === want));
-  if (matches.length === 0) return { ok: false, reason: `No row in the Member Directory is named "${rowName}". Pick one from the list as you type.` };
+  // "row 12: Ivy" (two rows share the name): the row number and the name must both still fit, in case the sheet was sorted since.
+  const byRow = /^row (\d+): (.*)$/i.exec(rowName.trim());
+  const matches = directory.rows.filter((r) =>
+    byRow ? r.row === Number(byRow[1]) && r.name.trim().toLowerCase() === byRow[2]!.trim().toLowerCase() : r.name.trim().toLowerCase() === want,
+  );
+  if (matches.length === 0) return { ok: false, reason: `No row in the Member Directory is named "${rowName}"${byRow ? " any more (the sheet may have been sorted)" : ""}. Pick one from the list as you type.` };
   if (matches.length > 1) return { ok: false, reason: `${matches.length} rows are named "${rowName}". Pick the one with its row number from the list as you type.` };
   const row = matches[0]!;
   const already = directory.rows.find((r) => r.row !== row.row && r.discord.trim() && memberForCell(r.discord, members) === userId);
@@ -166,7 +174,7 @@ export async function linkMember(env: Env, userId: string, rowName: string): Pro
     if (named === userId) return { ok: true, message: `Row ${row.row} (${row.name}) is already <@${userId}>.` };
     return { ok: false, reason: `Row ${row.row} (${row.name}) already says "${row.discord}". Clear it in the sheet first if that's wrong.` };
   }
-  const res = await writeDirectory(env, url, [{ row: row.row, column: DISCORD_COLUMN, value: discordCell(member), expect: "" }]);
+  const res = await writeDirectory(env, url, [{ row: row.row, column: DISCORD_COLUMN, value: discordCell(member), expect: "", name: row.name }]);
   if (!res.wrote) return { ok: false, reason: "Someone changed that row while the bot was writing. Try again." };
   return { ok: true, message: `Linked <@${userId}> to row ${row.row} (${row.name}). They'll show up there in the next morning's list.` };
 }

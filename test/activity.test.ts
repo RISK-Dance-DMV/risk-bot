@@ -26,13 +26,13 @@ const rest = vi.hoisted(() => ({
 
 vi.mock("../src/appsScript", () => ({
   readDirectory: vi.fn(async () => ({ tab: "Form Responses 1", rows: sheet.rows.map((r) => ({ ...r })) })),
-  writeDirectory: vi.fn(async (_e: unknown, _u: string, writes: { row: number; column: string; value: string; expect: string }[]) => {
+  writeDirectory: vi.fn(async (_e: unknown, _u: string, writes: { row: number; column: string; value: string; expect: string; name: string }[]) => {
     let wrote = 0;
     let skipped = 0;
     for (const w of writes) {
       const r = sheet.rows.find((x) => x.row === w.row)!;
       const key = w.column === "Discord" ? "discord" : w.column === "Last Active as Dancer" ? "lastDancer" : "lastMM";
-      if (r[key] !== w.expect) {
+      if (r[key] !== w.expect || r.name !== w.name) {
         skipped++;
         continue;
       }
@@ -93,8 +93,8 @@ describe("linking Directory rows to members", () => {
     // "Ivy" is exactly one member's nickname ("Ivy Two" isn't "Ivy").
     expect(links.byUser.get("3")?.row).toBe(4);
     expect(links.filled).toEqual([
-      { row: 2, column: "Discord", value: "@alina.y", expect: "" },
-      { row: 4, column: "Discord", value: "@ivyy", expect: "" },
+      { row: 2, column: "Discord", value: "@alina.y", expect: "", name: "Alina" },
+      { row: 4, column: "Discord", value: "@ivyy", expect: "", name: "Ivy" },
     ]);
     expect(links.unreadable.map((r) => r.row)).toEqual([6]);
   });
@@ -106,8 +106,11 @@ describe("linking Directory rows to members", () => {
     expect(links.byUser.has("2")).toBe(false);
   });
 
-  it("a starts-with guess isn't enough", () => {
+  it("a starts-with guess, a part in brackets, or a nickname in the cell isn't enough; a member on two rows is flagged", () => {
     expect(linkRows([row(2, "Al")], members).filled).toEqual([]);
+    expect(linkRows([row(2, "Gabriel (Tay)")], members).filled).toEqual([]);
+    expect(memberForCell("Tay", members)).toBeNull();
+    expect(linkRows([row(2, "A", { discord: "@tay913" }), row(3, "B", { discord: "@tay913" })], members).unreadable.map((r) => r.row)).toEqual([3]);
     expect(memberForCell("@Ivy.Two", members)).toBe("4");
     expect(memberForCell("<@999999999999999999>", members)).toBeNull();
   });
@@ -130,7 +133,7 @@ describe("the clock", () => {
     expect(by["3"]!.months).toBe(6);
     expect(by["3"]!.stage).toBe("inactive");
     // Alina's Jun credit is older than the sheet's Nov: not written back.
-    expect(out.writes).toEqual([{ row: 3, column: "Last Active as Dancer", value: "Oct 2026", expect: "Sep 2026" }]);
+    expect(out.writes).toEqual([{ row: 3, column: "Last Active as Dancer", value: "Oct 2026", expect: "Sep 2026", name: "Tay" }]);
     // Furthest along first.
     expect(out.lines.map((l) => l.userId)).toEqual(["3", "2", "1"]);
   });
@@ -141,7 +144,7 @@ describe("the clock", () => {
     expect(out.lines.find((l) => l.userId === "1")).toMatchObject({ months: 0, holding: "Genie" });
     expect(out.lines.find((l) => l.userId === "2")).toBeUndefined();
     expect(out.oddDates).toEqual([{ row: 4, name: "Ivy", column: "Last Active as M&M", value: "??" }]);
-    expect(out.writes).toEqual([{ row: 2, column: "Last Active as Dancer", value: "Dec 2026", expect: "Jan 2026" }]);
+    expect(out.writes).toEqual([{ row: 2, column: "Last Active as Dancer", value: "Dec 2026", expect: "Jan 2026", name: "Alina" }]);
   });
 
   it("someone with no row is listed as not linked", () => {
@@ -222,6 +225,15 @@ describe("the morning run", () => {
     expect(snap.lines.find((l) => l.userId === "2")!.why).toBe("Cliche");
   });
 
+  it("a finished dance counts in the crew's month, not UTC's", async () => {
+    const env = makeEnv();
+    env.store.set("dance:d1", JSON.stringify({ id: "d1", name: "Genie", test: false, stage: "signups" }));
+    // 9 PM on Nov 30 in New York is Dec 1 in UTC.
+    env.store.set("dance-cast:d1", JSON.stringify({ danceId: "d1", final: ["2"], locked: { by: "9", at: "" }, finished: { by: "9", at: "2026-12-01T02:00:00Z" } }));
+    await runClockMorning(env, new Date("2026-12-22T13:40:00Z"));
+    expect(sheet.rows.find((r) => r.row === 3)!.lastDancer).toBe("Nov 2026");
+  });
+
   it("a person's edit made between the read and the write wins", async () => {
     const env = makeEnv();
     const { writeDirectory } = await import("../src/appsScript");
@@ -238,5 +250,8 @@ describe("the morning run", () => {
     expect(await linkMember(env, "7", "Gabby")).toMatchObject({ ok: false, reason: expect.stringContaining("already says") });
     expect(await linkMember(env, "8", "Tay")).toMatchObject({ ok: false, reason: expect.stringContaining("already on row 5") });
     expect(await linkMember(env, "7", "Nobody")).toMatchObject({ ok: false });
+    // "row 3: Tay" from autocomplete, but the sheet was sorted since: row 3 is someone else now.
+    sheet.rows.find((r) => r.row === 3)!.name = "Zed";
+    expect(await linkMember(env, "7", "row 3: Tay")).toMatchObject({ ok: false, reason: expect.stringContaining("sorted") });
   });
 });

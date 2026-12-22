@@ -1129,15 +1129,20 @@ function readDirectory_(params) {
 
 /**
  * Writes cells by row and column header. Each write carries what the cell
- * said when the Worker read it, and is skipped if it says something else
- * now: someone edited it in between, and a person's edit wins.
+ * said, and the row's Name, when the Worker read them; it is skipped if
+ * either is different now (someone edited the cell, or sorted or inserted
+ * rows): a person's edit wins, and nobody's dates land in someone else's row.
+ * The sheet is read once, so a long first run stays quick.
  */
 function writeDirectory_(params) {
   var found = directorySheet_(params.spreadsheet);
   var sheet = found.sheet;
+  var nameCol = found.headers.indexOf("name");
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) fail_("Another write to the Member Directory is running; try again in a minute.");
   try {
+    var lastRow = Math.min(sheet.getLastRow(), MAX_DIRECTORY_ROWS);
+    var grid = lastRow >= 2 ? sheet.getRange(1, 1, lastRow, found.headers.length).getDisplayValues() : [];
     var wrote = 0;
     var skipped = 0;
     var writes = params.writes || [];
@@ -1147,12 +1152,14 @@ function writeDirectory_(params) {
       if (DIRECTORY_WRITABLE.indexOf(header) === -1) fail_("The bot may not write the column " + w.column);
       var col = found.headers.indexOf(header);
       var row = Number(w.row);
-      if (col === -1 || !(row >= 2)) { skipped++; continue; }
+      if (col === -1 || !(row >= 2) || row > grid.length) { skipped++; continue; }
+      var current = grid[row - 1];
+      if (String(current[col]) !== String(w.expect || "") || String(current[nameCol]).trim() !== String(w.name || "").trim()) { skipped++; continue; }
       var cell = sheet.getRange(row, col + 1);
-      if (String(cell.getDisplayValue()) !== String(w.expect || "")) { skipped++; continue; }
-      cell.setValue(String(w.value));
       // Sheets turns "Nov 2026" into a date; keep it reading "Nov 2026".
-      if (header !== "discord" && !/[a-z]/i.test(String(cell.getDisplayValue()))) cell.setNumberFormat("mmm yyyy");
+      if (header !== "discord") cell.setNumberFormat("mmm yyyy");
+      cell.setValue(String(w.value));
+      current[col] = String(w.value);
       wrote++;
     }
     return { wrote: wrote, skipped: skipped };

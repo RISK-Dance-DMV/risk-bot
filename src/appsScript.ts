@@ -297,7 +297,7 @@ export function readDirectory(env: Env, spreadsheet: string): Promise<DirectoryD
 export function writeDirectory(
   env: Env,
   spreadsheet: string,
-  writes: { row: number; column: string; value: string; expect: string }[],
+  writes: { row: number; column: string; value: string; expect: string; name: string }[],
 ): Promise<{ wrote: number; skipped: number }> {
   return call<{ wrote: number; skipped: number }>(env, "writeDirectory", { spreadsheet, writes });
 }

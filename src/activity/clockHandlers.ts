@@ -43,6 +43,9 @@ export async function handleStatusCommand(env: Env, interaction: Interaction): P
 }
 
 export async function handleMajorsAutocomplete(env: Env, interaction: Interaction): Promise<Response> {
+  if (!isDirector(await getDirectorIds(env), (interaction.member?.user ?? interaction.user)?.id)) {
+    return json({ type: InteractionResponseType.APPLICATION_COMMAND_AUTOCOMPLETE_RESULT, data: { choices: [] } });
+  }
   const sub = interaction.data?.options?.[0] as { options?: { name: string; value?: unknown; focused?: boolean }[] } | undefined;
   const focused = sub?.options?.find((o) => o.focused);
   const choices = focused?.name === "row" ? await rowChoices(env, String(focused.value ?? "")) : [];
@@ -89,7 +92,13 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
         const lines: string[] = ["**Activity clock setup** (part 9a: watch only. Nobody is messaged, given a role or removed.)"];
         try {
           if (link) await env.KV.put(DIRECTORY_URL_KEY, link);
-          if (o.get("diamond_role")) await env.KV.put("config:role.diamonds", o.get("diamond_role")!);
+          const diamond = o.get("diamond_role");
+          if (diamond) {
+            // The same setting Diamonds uses for its own role, so it's only set here when it's empty.
+            const current = await env.KV.get("config:role.diamonds");
+            if (!current?.trim()) await env.KV.put("config:role.diamonds", diamond);
+            else if (current.trim() !== diamond) lines.push(`⚠️ The Diamond role is already set to <@&${current.trim()}>, which Diamonds auditions use too, so it wasn't changed here. Ask whoever set up Diamonds if that's wrong.`);
+          }
           if (o.has("switched_on")) await env.KV.put("config:features.activity_clock", o.get("switched_on") === "true" ? "true" : "false");
           const on = o.has("switched_on") ? o.get("switched_on") === "true" : await isEnabled(env, "activity_clock");
           lines.push(on ? "✅ Switched on: it runs each morning." : "⚠️ Switched off. Turn it on with `switched_on:true`.");

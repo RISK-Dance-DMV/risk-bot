@@ -10,7 +10,7 @@
  * too: a month is "YYYY-MM", and months-since is whole calendar months, the
  * same as the sheet's own Months Since Last Activity.
  */
-import { looseKey, matchName, type MemberLike } from "../dances/pastDances";
+import { looseKey, type MemberLike } from "../dances/pastDances";
 
 export type Month = string;
 
@@ -108,6 +108,8 @@ export interface DirectoryWrite {
   value: string;
   /** What the cell said when it was read: the write is skipped if someone changed it since. */
   expect: string;
+  /** The row's Name when it was read: skipped if the row now holds someone else (sorted, inserted). */
+  name: string;
 }
 
 export const isFloating = (row: DirectoryRow | undefined) => !!row && /floating/i.test(row.status);
@@ -128,11 +130,17 @@ export function memberForCell(cell: string, members: MemberLike[]): string | nul
   if (!s) return null;
   const id = /^<?@?!?(\d{15,25})>?$/.exec(s)?.[1];
   if (id) return members.some((m) => m.user?.id === id) ? id : null;
+  // Only an @username: a nickname can change, or belong to someone else, and a wrong link puts one person's dates in another's row.
   const byUsername = members.filter((m) => m.user?.username && m.user.username.toLowerCase() === handle(s));
-  if (byUsername.length === 1) return byUsername[0]!.user!.id;
-  const k = looseKey(s);
-  const loose = members.filter((m) => [m.nick, m.user?.global_name, m.user?.username].some((n) => n && looseKey(n) === k));
-  return loose.length === 1 ? loose[0]!.user!.id : null;
+  return byUsername.length === 1 ? byUsername[0]!.user!.id : null;
+}
+
+/** The one member whose nickname, display name or @username is exactly this name (loosely). No partial matches. */
+export function exactMember(name: string, members: MemberLike[]): string | null {
+  const k = looseKey(name);
+  if (!k) return null;
+  const ids = [...new Set(members.filter((m) => [m.nick, m.user?.global_name, m.user?.username].some((n) => n && looseKey(n) === k)).map((m) => m.user!.id))];
+  return ids.length === 1 ? ids[0]! : null;
 }
 
 export interface Links {
@@ -140,7 +148,7 @@ export interface Links {
   byUser: Map<string, DirectoryRow>;
   /** Blank Discord cells the bot filled with its guess, to be written. */
   filled: DirectoryWrite[];
-  /** Rows whose Discord cell is filled but names nobody in the server (or several people). */
+  /** Rows whose Discord cell is filled but names nobody in the server, or names someone already on another row. */
   unreadable: DirectoryRow[];
 }
 
@@ -156,16 +164,16 @@ export function linkRows(rows: DirectoryRow[], members: MemberLike[]): Links {
   for (const row of rows) {
     if (!row.discord.trim()) continue;
     const id = memberForCell(row.discord, people);
-    if (!id) unreadable.push(row);
-    else if (!byUser.has(id)) byUser.set(id, row);
+    if (!id || byUser.has(id)) unreadable.push(row);
+    else byUser.set(id, row);
   }
   const filled: DirectoryWrite[] = [];
   const guessed = new Map<string, DirectoryRow[]>();
   for (const row of rows) {
     if (row.discord.trim() || !row.name.trim()) continue;
-    const hit = matchName(row.name, people);
-    if (hit.kind !== "one" || hit.guess || byUser.has(hit.userId)) continue;
-    guessed.set(hit.userId, [...(guessed.get(hit.userId) ?? []), row]);
+    const hit = exactMember(row.name, people);
+    if (!hit || byUser.has(hit)) continue;
+    guessed.set(hit, [...(guessed.get(hit) ?? []), row]);
   }
   for (const [userId, rs] of guessed) {
     // Two rows with the same name: neither is guessed.
@@ -173,7 +181,7 @@ export function linkRows(rows: DirectoryRow[], members: MemberLike[]): Links {
     const row = rs[0]!;
     const member = people.find((m) => m.user!.id === userId)!;
     byUser.set(userId, row);
-    filled.push({ row: row.row, column: DISCORD_COLUMN, value: discordCell(member), expect: "" });
+    filled.push({ row: row.row, column: DISCORD_COLUMN, value: discordCell(member), expect: "", name: row.name });
   }
   return { byUser, filled, unreadable };
 }
@@ -262,7 +270,7 @@ export function runClock(input: ClockInput): { lines: ClockLine[]; writes: Direc
           oddDates.push({ row: row.row, name: row.name, column, value: cell });
           continue;
         }
-        if (!sheet || bot > sheet) writes.push({ row: row.row, column, value: sheetMonth(bot), expect: cell });
+        if (!sheet || bot > sheet) writes.push({ row: row.row, column, value: sheetMonth(bot), expect: cell, name: row.name });
       }
     }
     const last = laterMonth(lastDancer, lastMM);
@@ -319,7 +327,7 @@ export function majorsListText(snap: Snapshot): string {
     out.push(snap.notLinked.map(who).join(", "));
   }
   if (snap.unreadable.length) {
-    out.push("", "**Discord cells that name nobody in the server:**");
+    out.push("", "**Discord cells the bot can't use** (they should be the person's @username, on one row only):");
     for (const u of snap.unreadable) out.push(`Row ${u.row} (${u.name}): "${u.discord}"`);
   }
   if (snap.oddDates.length) {
