@@ -131,6 +131,8 @@ export async function runClockMorning(env: Env, now = new Date()): Promise<Clock
   const month = monthOf(localToday(now, tz).toISOString());
   const pauses = (await env.KV.get<Pauses>(PAUSES_KEY, "json")) ?? {};
   const result = runClock({ onClock: onTheClock(members, roles), rows, links, credits: gathered.credits, holding: gathered.holding, month, pauses });
+  // Pauses first: a failed sheet write mustn't move someone's comeback month.
+  if (JSON.stringify(result.pauses) !== JSON.stringify(pauses)) await env.KV.put(PAUSES_KEY, JSON.stringify(result.pauses));
   const writes = [...links.filled, ...result.writes];
   const written = writes.length ? await writeDirectory(env, url, writes) : { wrote: 0, skipped: 0 };
   const snap: Snapshot = {
@@ -145,7 +147,6 @@ export async function runClockMorning(env: Env, now = new Date()): Promise<Clock
     paused: result.paused,
   };
   await env.KV.put(SNAPSHOT_KEY, JSON.stringify(snap));
-  if (JSON.stringify(result.pauses) !== JSON.stringify(pauses)) await env.KV.put(PAUSES_KEY, JSON.stringify(result.pauses));
   await saveRowNames(env, rows, new Set([...links.byUser.values()].map((r) => r.row)));
   return { onClock: result.lines.length, wrote: written.wrote, skippedWrites: written.skipped, notLinked: result.notLinked.length };
 }

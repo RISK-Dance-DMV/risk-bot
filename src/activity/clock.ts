@@ -282,7 +282,8 @@ export function runClock(input: ClockInput): {
       continue;
     }
     const pause = pauses[userId];
-    if (pause && !pause.back) pauses[userId] = { ...pause, back: input.month };
+    // Only a row the bot can read as not Paused ends a pause: a link that broke (a changed @username) doesn't.
+    if (row && pause && !pause.back) pauses[userId] = { ...pause, back: input.month };
     const back = pauses[userId]?.back ?? null;
     if (!row) notLinked.push({ userId, name });
     const mine = best.get(userId) ?? {};

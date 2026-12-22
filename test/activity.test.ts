@@ -131,6 +131,8 @@ describe("the clock", () => {
     expect(dec.pauses["1"]).toEqual({ last: "2026-12" });
     expect(majorsListText({ at: "2026-12-22T13:40:00Z", month: "2026-12", lines: dec.lines, notLinked: [], unreadable: [], oddDates: [], wrote: 0, skipped: 0, paused: dec.paused })).toContain("**Paused** (1)");
     expect(statusText(undefined, "2026-12-22", true)).toContain("You're paused");
+    // A broken link (no row found) doesn't end the pause.
+    expect(opts([row(2, "Alina", { lastDancer: "May 2026", status: "Active" })], "2027-01", dec.pauses).pauses["1"]).toEqual({ last: "2026-12" });
     // Back in March: the clock counts from March, not May 2026, and nothing is written to the sheet.
     const back = [row(2, "Alina", { lastDancer: "May 2026", status: "Active", discord: "@alina.y" })];
     const mar = opts(back, "2027-03", dec.pauses);
