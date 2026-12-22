@@ -367,7 +367,7 @@ automatic when2dance and Venmo checks, money) build on it.
   again. **Create channel & post lineup** makes the channel in Confirming
   Dances (`-2` if the name is taken) and posts the lineup (no pings on a test
   dance). The lineup lives in `dance-lineup:<id>`. The morning job
-  (`/jobs/dances-daily`, 13:40 UTC) reminds people the day before the
+  (`/jobs/dances-daily`, 13:40 UTC on Cloudflare's timer) reminds people the day before the
   deadline, tags the leaders once the deadline has passed, and nudges the AD
   once a day after Talk if it isn't approved. On a **test dance** nobody is
   pinged by any dance message, the AD isn't added to the leader thread, and a

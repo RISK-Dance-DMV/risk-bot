@@ -30,9 +30,11 @@ the process works.
   `apps-script/Code.gs`), never a service account. All sheet access goes
   through that bridge.
 - **Deploys are automatic.** Every push to `main` runs typecheck, tests and
-  `wrangler deploy` (`.github/workflows/deploy.yml`). Daily jobs: applications
-  and trainees 13:20 UTC, Diamonds and drafts 13:40 UTC (GitHub often runs
-  them late). One Cloudflare timer runs every 15 minutes (`[triggers]` in
+  `wrangler deploy` (`.github/workflows/deploy.yml`). Daily jobs run on
+  Cloudflare's timer (`DAILY_CRONS` in `src/index.ts`, `[triggers]` in
+  `wrangler.toml`): applications 13:20 and trainees 13:21 UTC; Diamonds and
+  drafts 13:40, dances and activity (clock, steps, removal) 13:41 UTC. The GitHub workflows
+  for them are by-hand only. Another Cloudflare timer runs every 15 minutes (`[triggers]` in
   `wrangler.toml`, `scheduled` in `src/index.ts`): the attendance checklist,
   which must follow a session's end closely, the dance when2dance check, the dance Venmo check, and the dance category check (step 7). The dance booking
   sheet has its own 15-minute timer in Apps Script, which calls

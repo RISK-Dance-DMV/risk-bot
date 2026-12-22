@@ -777,6 +777,93 @@ async function handleInteraction(
   });
 }
 
+type Job = [string, () => Promise<unknown>];
+
+/**
+ * The daily jobs. Each list runs from Cloudflare's own timer each morning
+ * (`[triggers]` in wrangler.toml, see DAILY_CRONS), and from its /jobs/
+ * endpoint when someone runs the GitHub workflow by hand.
+ */
+function applicationsJobs(env: Env): Job[] {
+  // Order matters. Backstop first, so a row that was never carded gets its
+  // card. Then reconcile auditions, so anyone who submitted is off
+  // `awaiting`. Only then does the sweep decide what has run out of time.
+  return [
+    ["backstop", () => runBackstop(env)],
+    ["auditions", () => runAuditionReconcile(env)],
+    ["stale", () => runStaleSweep(env)],
+    ["waitlist", () => runWaitlistRevisit(env)],
+    // Last, and unrelated to the rest: the others are about rows that
+    // arrived, this one is a date in the year telling the directors to
+    // look at the forms those rows come from.
+    ["form review", () => runFormReview(env)],
+  ];
+}
+
+function traineeJobs(env: Env): Job[] {
+  return [
+    ["trainee list", () => runTraineeSync(env)],
+    ["audition deadlines", () => runAuditionDeadlines(env)],
+    ["cycle prompt", () => runCyclePrompt(env)],
+    ["poll close", () => runPollClose(env)],
+    ["booking window", () => runBookingWindow(env)],
+    ["session reminders", () => runSessionReminders(env)],
+    ["auditions open", () => runAuditionsOpen(env)],
+    ["cycle close-out", () => runCloseoutCheck(env)],
+  ];
+}
+
+function diamondsJobs(env: Env): Job[] {
+  return [
+    ["diamonds", () => runDiamondsDaily(env)],
+    // The sweep above is about records — windows closing, clocks running
+    // out. This is the other kind: a date in the year telling the two of
+    // them to change the group piece, which is why it's a job of its own
+    // rather than another counter on the sweep.
+    ["piece review", () => runPieceReview(env)],
+  ];
+}
+
+function dancesJobs(env: Env): Job[] {
+  return [
+    ["dances", () => runDancesDaily(env)],
+    // Step 4: rehearsal changes from the booking sheet. Off while dance_calendar is off.
+    ["dance bookings", () => bookingsMorning(env)],
+    // Step 8: credit after 7 days with no choice, and Monday's summary. Off while dance_money is off.
+    ["dance money", () => moneyMorning(env)],
+  ];
+}
+
+/** Step 9: the activity clock, inactive steps and removal. Its own job, so its report isn't mixed with the dances'. */
+function activityJobs(env: Env): Job[] {
+  return [["activity clock", () => runClockMorning(env)]];
+}
+
+function draftsJobs(env: Env): Job[] {
+  return [["drafts", () => sweepDrafts(env)]];
+}
+
+/**
+ * Cloudflare's timer strings (must match wrangler.toml [triggers]) and the
+ * jobs each runs. Times are UTC: 13:20 is 8:20 AM in New York in winter, 9:20
+ * in summer, as the GitHub schedule was.
+ */
+export const DAILY_CRONS: Record<string, { name: string; jobs: (env: Env) => Job[] }[]> = {
+  // A minute apart so each runs as its own invocation, with Cloudflare's
+  // per-run limits to itself, the way each GitHub workflow call did. Five
+  // timers in all, the most a free Cloudflare account allows.
+  "20 13 * * *": [{ name: "applications", jobs: applicationsJobs }],
+  "21 13 * * *": [{ name: "trainees", jobs: traineeJobs }],
+  "40 13 * * *": [
+    { name: "diamonds", jobs: diamondsJobs },
+    { name: "drafts", jobs: draftsJobs },
+  ],
+  "41 13 * * *": [
+    { name: "dances", jobs: dancesJobs },
+    { name: "activity", jobs: activityJobs },
+  ],
+};
+
 /**
  * Runs a batch of cron jobs, reporting what each one did or why it failed.
  *
@@ -822,7 +909,24 @@ export default {
    * dancer's tick follows their edit closely. Each does nothing while its
    * switch is off.
    */
-  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    // The morning jobs: one batch after another, each reporting its own failures to directors.
+    const daily = DAILY_CRONS[controller.cron];
+    if (daily) {
+      ctx.waitUntil(
+        (async () => {
+          for (const batch of daily) {
+            try {
+              const res = await runJobs(env, batch.jobs(env));
+              console.log(`daily ${batch.name}`, await res.text());
+            } catch (err) {
+              console.error(`daily ${batch.name} failed`, err);
+            }
+          }
+        })(),
+      );
+      return;
+    }
     ctx.waitUntil(
       runAttendanceTick(env).then(
         (result) => {
@@ -910,16 +1014,7 @@ export default {
         // Kept off /jobs/applications-daily: that one is about applicants and
         // this one is about trainees, and a failure in either shouldn't be
         // reported as the other having gone wrong.
-        return runJobs(env, [
-          ["trainee list", () => runTraineeSync(env)],
-          ["audition deadlines", () => runAuditionDeadlines(env)],
-          ["cycle prompt", () => runCyclePrompt(env)],
-          ["poll close", () => runPollClose(env)],
-          ["booking window", () => runBookingWindow(env)],
-          ["session reminders", () => runSessionReminders(env)],
-          ["auditions open", () => runAuditionsOpen(env)],
-          ["cycle close-out", () => runCloseoutCheck(env)],
-        ]);
+        return runJobs(env, traineeJobs(env));
       }
 
       case "/jobs/diamonds-daily": {
@@ -928,14 +1023,7 @@ export default {
         // Its own endpoint rather than a line in trainee-daily: the Diamonds
         // audition isn't the trainee program, and a Diamonds reminder failing
         // shouldn't be reported as a trainee deadline having gone wrong.
-        return runJobs(env, [
-          ["diamonds", () => runDiamondsDaily(env)],
-          // The sweep above is about records — windows closing, clocks running
-          // out. This is the other kind: a date in the year telling the two of
-          // them to change the group piece, which is why it's a job of its own
-          // rather than another counter on the sweep.
-          ["piece review", () => runPieceReview(env)],
-        ]);
+        return runJobs(env, diamondsJobs(env));
       }
 
       case "/jobs/dances-daily": {
@@ -944,15 +1032,13 @@ export default {
         // Dance leader tools: the day-before-deadline reminder and the sign-up post
         // after the deadline (whenever dances is on); step 2's deadline tag and AD
         // nudge (dance_lineup); step 3's reminders (dance_lock).
-        return runJobs(env, [
-          ["dances", () => runDancesDaily(env)],
-          // Step 4: rehearsal changes from the booking sheet. Off while dance_calendar is off.
-          ["dance bookings", () => bookingsMorning(env)],
-          // Step 8: credit after 7 days with no choice, and Monday's summary. Off while dance_money is off.
-          ["dance money", () => moneyMorning(env)],
-          // Step 9a: the activity clock, watch only. Off while activity_clock is off.
-          ["activity clock", () => runClockMorning(env)],
-        ]);
+        return runJobs(env, dancesJobs(env));
+      }
+
+      case "/jobs/activity-daily": {
+        const denied = authorizeInbound(request, env);
+        if (denied) return denied;
+        return runJobs(env, activityJobs(env));
       }
 
       case "/hooks/dance-bookings": {
@@ -972,7 +1058,7 @@ export default {
       case "/jobs/drafts-sweep": {
         const denied = authorizeInbound(request, env);
         if (denied) return denied;
-        return runJobs(env, [["drafts", () => sweepDrafts(env)]]);
+        return runJobs(env, draftsJobs(env));
       }
 
       case "/jobs/applications-daily": {
@@ -981,16 +1067,7 @@ export default {
         // Order matters. Backstop first, so a row that was never carded gets its
         // card. Then reconcile auditions, so anyone who submitted is off
         // `awaiting`. Only then does the sweep decide what has run out of time.
-        return runJobs(env, [
-          ["backstop", () => runBackstop(env)],
-          ["auditions", () => runAuditionReconcile(env)],
-          ["stale", () => runStaleSweep(env)],
-          ["waitlist", () => runWaitlistRevisit(env)],
-          // Last, and unrelated to the rest: the others are about rows that
-          // arrived, this one is a date in the year telling the directors to
-          // look at the forms those rows come from.
-          ["form review", () => runFormReview(env)],
-        ]);
+        return runJobs(env, applicationsJobs(env));
       }
 
       default:
