@@ -146,13 +146,13 @@ describe("one dance's rehearsals and cost", () => {
   });
 
   it("the panel's cost line, with ⚠ only when over", () => {
-    expect(costLine(230, 200, 25)).toBe("Cost $230 of $200 ⚠");
-    expect(costLine(108.5, 200, 25)).toBe("Cost $108.50 of $200");
-    expect(costLine(60, 0, 0)).toBe("Cost $60 (no deposit)");
+    expect(costLine(230, 200, 25)).toBe("💸 Studios booked so far (from the booking sheet): **$230** · Deposits cover: **$200** ($25 × 8 paying dancers) · ⚠ $30 over");
+    expect(costLine(108.5, 200, 25)).toBe("💸 Studios booked so far (from the booking sheet): **$108.50** · Deposits cover: **$200** ($25 × 8 paying dancers)");
+    expect(costLine(60, 0, 0)).toBe("💸 Studios booked so far (from the booking sheet): **$60** · no deposits for this dance");
     const snap = { danceId: "x", rehearsals: [], cost: 230, readAt: "" };
     // $0 payers don't count toward what the deposits cover.
-    expect(panelCost({ deposit: 25, castSize: 8 }, { final: ["1", "2", "3"], pays: { "3": 0 } }, snap)).toEqual({ line: "Cost $230 of $50 ⚠" });
-    expect(panelCost({ deposit: 25, castSize: 8 }, null, snap)).toEqual({ line: "Cost $230 of $200 ⚠" });
+    expect(panelCost({ deposit: 25, castSize: 8 }, { final: ["1", "2", "3"], pays: { "3": 0 } }, snap)).toEqual({ line: "💸 Studios booked so far (from the booking sheet): **$230** · Deposits cover: **$50** ($25 × 2 paying dancers) · ⚠ $180 over" });
+    expect(panelCost({ deposit: 25, castSize: 8 }, null, snap)).toEqual({ line: "💸 Studios booked so far (from the booking sheet): **$230** · Deposits cover: **$200** ($25 × 8 paying dancers) · ⚠ $30 over" });
     const bad = panelCost({ deposit: 25, castSize: 8 }, null, { ...snap, unreadable: ["Winter 2027 row 7 (date)"] });
     expect(bad?.warning).toContain("couldn't read the date or time in booking sheet Winter 2027 row 7 (date)");
     expect(panelCost({ deposit: 25 }, null, null)).toBeUndefined();

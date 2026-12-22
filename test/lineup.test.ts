@@ -193,6 +193,20 @@ describe("the panel with a big lineup", () => {
     const views = ids.map((id) => ({ signup: { danceId: "d", userId: id, name: id, signedUpAt: "", datesAt: "x" } }));
     const out = panelPayload(full, views, NOW, { lineup: lineup({ picked: ids, sentToAdAt: "x" }), adIds: [] });
     expect(out.content!.length).toBeLessThanOrEqual(2000);
-    expect(out.content).toContain("**Lineup (80)**: With the AD");
+    expect(out.content).toContain("## 👯 Lineup (80)\nWith the AD");
+  });
+
+  it("shortens the intro before dropping anyone's to-do", () => {
+    const ids = Array.from({ length: 30 }, (_, i) => `${100000000000000000 + i}`);
+    const d: DanceRecord = {
+      id: "d", name: "Genie", test: false, leaderId: "1", coLeaderIds: [], trial: false,
+      deadline: "2027-01-09", startsOn: "2027-01-10", endsOn: "2027-02-22", deposit: 25, createdAt: "", stage: "signups",
+    };
+    const views = ids.map((id) => ({ signup: { danceId: "d", userId: id, name: id, signedUpAt: "" } }));
+    const out = panelPayload(d, views, NOW);
+    expect(out.content!.length).toBeLessThanOrEqual(2000);
+    expect(out.content).not.toContain("more");
+    expect(out.content).not.toContain("🏠 **Booking a studio:**");
+    expect(out.content).toContain("Come back to this pinned message");
   });
 });

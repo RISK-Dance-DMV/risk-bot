@@ -16,7 +16,7 @@ import { creditLine } from "./money";
 import { readDate } from "../cycles/cycle";
 import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
 import { panelCost, type BookingSnapshot } from "./bookings";
-import { castFromLineup, castStage, schedulingPanel, type CastRecord, type LockAction } from "./lock";
+import { castFromLineup, castStage, LEADER_RESOURCES_CHANNEL, schedulingPanel, type CastRecord, type LockAction } from "./lock";
 import { tabMenus, TAB_MENUS_MAX, TABS_PER_MENU, type When2danceView } from "./when2dance";
 import { lineupButtonRow, lineupButtons, lineupStage, panelLineupLines, pings, type LineupButton, type LineupRecord } from "./lineup";
 
@@ -492,6 +492,45 @@ export function cardPayload(dance: DanceRecord, signedUp: number, now: Date, lin
   };
 }
 
+export { LEADER_RESOURCES_CHANNEL };
+
+/**
+ * The top of the control panel (Alina's wording, Dec 22): what it is, why the
+ * bot tracks what it tracks, and how to book a studio. `short` is used when
+ * the panel would otherwise be too long for Discord.
+ */
+export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string | null = null, short = false): string[] {
+  const sheet = bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet";
+  const head = `# 🎛️ ${dance.name}: control panel`;
+  if (short) return [head, `-# Come back to this pinned message for every next step. Book studios via <#${LEADER_RESOURCES_CHANNEL}>, then log them in the ${sheet}.`];
+  return [
+    head,
+    "**This pinned message is your control panel.** Come back here to do every next step in the bot.",
+    "",
+    "💰 Tracking dancers, deposits and booked studios is how we **manage the money smoothly**. Calendar events, reminders, and channel & role creation are bonus features.",
+    `🏠 **Booking a studio:** 1️⃣ how-to in <#${LEADER_RESOURCES_CHANNEL}> 2️⃣ log it in the ${sheet} with Dance = ${dance.name}, so its cost is counted and split fairly. *Every rehearsal in the sheet goes on the calendar*, so feel free to add them all.`,
+    "",
+  ];
+}
+
+/**
+ * The intro and a panel body together, shrinking until it fits Discord's
+ * limit: full intro, then the short intro, then the body's compact form
+ * (counts instead of names), and only then cut, at a whole line.
+ */
+export function withIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string | null, body: (compact: boolean) => string, limit = PANEL_LIMIT): string {
+  const tries = [
+    [...panelIntro(dance, bookingUrl), body(false)],
+    [...panelIntro(dance, bookingUrl, true), "", body(false)],
+    [...panelIntro(dance, bookingUrl, true), "", body(true)],
+  ].map((l) => l.join("\n"));
+  const fit = tries.find((t) => t.length <= limit);
+  if (fit) return fit;
+  const lines = tries.at(-1)!.split("\n");
+  while (lines.length > 1 && lines.join("\n").length > limit - 2) lines.pop();
+  return `${lines.join("\n")}\n…`;
+}
+
 /**
  * The pinned panel at the top of the private thread. In step 1 it only lists
  * where everyone is; the lineup buttons come with step 2.
@@ -502,35 +541,39 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   if (channel && lineup?.lock) {
     const cast = lineup.lock.cast ?? castFromLineup(lineup.lineup!, now);
     const cost = panelCost(dance, cast, lineup.lock.bookings);
-    const p = schedulingPanel(dance, cast, channel.id, lineup.lock.bookingUrl, (a) => danceCustomId(a, dance.id), cost);
-    return { ...p, content: (p.content ?? "").slice(0, 2000) };
+    const panel = (compact: boolean) => schedulingPanel(dance, cast, channel.id, lineup.lock!.bookingUrl, (a) => danceCustomId(a, dance.id), cost, compact);
+    return { ...panel(false), content: withIntro(dance, lineup.lock.bookingUrl, (c) => panel(c).content ?? "") };
   }
   const ready = views.filter((v) => isReady(dance, v));
   const todo = views.filter((v) => !isReady(dance, v));
   const todoLines = todo.map((v) => `• <@${v.signup.userId}>: ${missing(dance, v).join(", ")}`);
-  const build = (shown: string[], compact = false) => [
-    `**${dance.name} · Sign-ups** · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""}${dance.castSize ? ` · ${dance.castSize} paying dancers` : ""} · ${dance.deposit ? `$${dance.deposit} deposit` : "no deposit"}${dance.noWhen2dance ? " · no when2dance" : ""}`,
+  const build = (shown: string[], compact = false, shortIntro = compact) => [
+    ...panelIntro(dance, null, shortIntro),
+    ...(shortIntro ? [""] : []),
+    `## 📝 Sign-ups · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""}${dance.castSize ? ` · ${dance.castSize} paying dancers` : ""} · ${dance.deposit ? `$${dance.deposit} deposit` : "no deposit"}${dance.noWhen2dance ? " · no when2dance" : ""}`,
     `Projected dance timeline: ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`,
     "",
-    `**Done (${ready.length})**`,
+    `✅ **Done (${ready.length})**`,
     ready.length ? (compact ? `${ready.length} people: too many to list here.${lineup ? " See Pick dancers." : ""}` : ready.map((v) => `<@${v.signup.userId}>`).join(", ")) : "Nobody yet.",
     "",
-    `**Signed up, still to do (${todo.length})**`,
+    `⏳ **Signed up, still to do (${todo.length})**`,
     ...(todo.length ? shown : ["Nobody."]),
     ...(shown.length < todoLines.length ? [`…and ${todoLines.length - shown.length} more`] : []),
     "",
-    ...(lineup ? [...panelLineupLines(lineup.lineup).slice(0, compact ? 1 : undefined), ""] : []),
+    ...(lineup ? [...panelLineupLines(lineup.lineup).slice(0, compact ? 2 : undefined), ""] : []),
     lineup
       ? "-# This panel updates by itself."
       : "-# This list updates by itself. Picking the lineup with the AD comes in the next bot update.",
   ].join("\n");
   // Discord refuses a message over 2000 characters, and a refused edit would
   // freeze the panel, so the to-do list is cut short to fit.
+  // The intro is shortened before any dancer's to-do is dropped.
   let shown = todoLines;
   let content = build(shown);
+  if (content.length > PANEL_LIMIT) content = build(shown, false, true);
   while (content.length > PANEL_LIMIT && shown.length > 0) {
     shown = shown.slice(0, -1);
-    content = build(shown);
+    content = build(shown, false, true);
   }
   // Still too long: a big Done list or lineup. Counts instead of names, so the
   // lineup's status line always shows.
@@ -548,7 +591,8 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
 export function threadWelcome(dance: DanceRecord, memberIds: string[]): MessagePayload {
   return {
     content: [
-      `Private thread for **${dance.name}** with ${memberIds.map((id) => `<@${id}>`).join(", ")} (directors can see it too). DMs work too. Everything to press is on the pinned panel above.`,
+      `Private thread for **${dance.name}** with ${memberIds.map((id) => `<@${id}>`).join(", ")} (directors can see it too). DMs work too.`,
+      "🎛️ Every next step is on the **control panel** pinned at the top of this thread.",
     ].join("\n"),
     allowed_mentions: pings(dance, memberIds),
   };

@@ -26,7 +26,6 @@ import {
   listSignups,
   putJobMarks,
   refreshDance,
-  rememberButtons,
   updateLineup,
 } from "./danceFlow";
 import {
@@ -143,6 +142,11 @@ export async function savePicks(
 /** `notice`: the presser should still be told something went partly wrong. */
 type Outcome = { ok: true; message: string; notice?: boolean } | { ok: false; reason: string };
 
+/** A link to the dance's pinned control panel (the same as lockFlow's panelUrl). */
+function panelLinkUrl(env: Env, dance: DanceRecord): string {
+  return dance.panel ? `https://discord.com/channels/${env.GUILD_DANCE_ID}/${dance.panel.channelId}/${dance.panel.messageId}` : "";
+}
+
 /** Talk lineup over with the AD: posts the lineup in the thread, tagging the AD. */
 export async function talkToAd(env: Env, dance: DanceRecord, by: string, now = new Date()): Promise<Outcome> {
   const lineup = await getLineup(env, dance.id);
@@ -151,9 +155,8 @@ export async function talkToAd(env: Env, dance: DanceRecord, by: string, now = n
   if (isApproved(lineup)) return { ok: false, reason: "This lineup is already approved. Press Create channel & post lineup." };
   if (!dance.threadId) return { ok: false, reason: "This dance has no private thread to talk in." };
   const settings = await getDanceSettings(env);
-  for (const part of splitPayload(talkPayload(dance, lineup, settings.adIds, by, lineupCustomId(dance, "approve")))) {
-    const posted = await postMessage(env, dance.threadId, part);
-    if (part.components?.length) await rememberButtons(env, dance.id, { channelId: dance.threadId, messageId: posted.id, action: "approve" });
+  for (const part of splitPayload(talkPayload(dance, lineup, settings.adIds, by, panelLinkUrl(env, dance)))) {
+    await postMessage(env, dance.threadId, part);
   }
   const next = await updateLineup(env, dance.id, (cur) => {
     const out: LineupRecord = { ...cur, sentToAdAt: now.toISOString() };
@@ -177,10 +180,10 @@ export async function approveLineup(env: Env, dance: DanceRecord, by: string, no
   });
   if (!next) return { ok: false, reason: refusal ?? "There's no lineup to approve yet." };
   if (dance.threadId) {
-    const posted = await postMessage(env, dance.threadId, approvedPayload(dance, next, by, lineupCustomId(dance, "channel")));
+    await postMessage(env, dance.threadId, approvedPayload(dance, next, by, panelLinkUrl(env, dance)));
     await refreshDance(env, dance, { lineup: next }, now);
+    // Approve buttons on messages posted before Dec 22 come off.
     await clearButtons(env, dance.id, ["approve"]);
-    await rememberButtons(env, dance.id, { channelId: dance.threadId, messageId: posted.id, action: "channel" });
   } else {
     await refreshDance(env, dance, { lineup: next }, now);
   }
@@ -343,14 +346,12 @@ export async function runDancesDaily(env: Env, now = new Date()): Promise<Record
       }
       if (actions.includes("deadline") && dance.threadId) {
         const signedUp = (await listSignups(env, dance.id)).length;
-        const tag = await postMessage(env, dance.threadId, deadlineTagPayload(dance, signedUp, lineupCustomId(dance, "pick")));
-        await rememberButtons(env, dance.id, { channelId: dance.threadId, messageId: tag.id, action: "pick" });
+        await postMessage(env, dance.threadId, deadlineTagPayload(dance, signedUp, panelLinkUrl(env, dance)));
         nextMarks.deadlineTaggedAt = now.toISOString();
         counts.deadlineTags++;
       }
       if (actions.includes("nudge") && lineup && dance.threadId) {
-        const nudge = await postMessage(env, dance.threadId, nudgePayload(dance, lineup, settings.adIds, lineupCustomId(dance, "approve")));
-        await rememberButtons(env, dance.id, { channelId: dance.threadId, messageId: nudge.id, action: "approve" });
+        await postMessage(env, dance.threadId, nudgePayload(dance, lineup, settings.adIds, panelLinkUrl(env, dance)));
         await updateLineup(env, dance.id, (cur) => ({ ...cur, nudgedAt: now.toISOString() }));
         counts.nudges++;
       }

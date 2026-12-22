@@ -33,7 +33,6 @@ import {
   listSignups,
   putJobMarks,
   refreshDance,
-  rememberButtons,
   updateCast,
 } from "./danceFlow";
 import {
@@ -374,9 +373,8 @@ export async function lockMorning(env: Env, dance: DanceRecord, now: Date): Prom
   }
   const nudge = actions.find((a) => a === "lock-nudge" || a === "lock-nudge-ad");
   if (nudge) {
-    // The Lock button rides on the nudge itself; it comes off once the dance is locked or cancelled.
-    const msg = await postMessage(env, dance.threadId, lockNudgePayload(dance, nudge === "lock-nudge-ad", settings.adIds, panelUrl(env, dance), danceCustomId("lock", dance.id)));
-    await rememberButtons(env, dance.id, { channelId: dance.threadId, messageId: msg.id, action: "lock" });
+    // Links back to the control panel, where the Lock button is (Alina, Dec 22: no buttons on tagging messages).
+    await postMessage(env, dance.threadId, lockNudgePayload(dance, nudge === "lock-nudge-ad", settings.adIds, panelUrl(env, dance)));
     next.lockNudgeDay = now.toISOString().slice(0, 10);
     out.nudges++;
   }

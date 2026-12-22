@@ -109,30 +109,33 @@ export function finalCheckPayload(
   rehearsals: Rehearsal[] | null,
   bookingUrl: string | null,
   panelUrl: string,
-  confirmId: string,
   again = false,
 ): MessagePayload {
   const leaders = leaderIds(dance);
   const opening = again
     ? `**${dance.name}** was moved to Finished Dances before the final check, so the bot moved it back to Promoting.`
     : `**${dance.name}** moved to Promoting.`;
-  const content = [
+  const head = [
     `${mention(leaders)}: ${opening} Please check the final dancers and booked studios. **Your confirmation is what settles the money**: refunds and credits are worked out from exactly this, and nobody is refunded until you confirm.`,
     "",
     `**Final dancers (${cast.final.length})**: ${cast.final.length ? mention(cast.final) : "nobody"}`,
-    ...studioLines(rehearsals, bookingUrl),
+  ];
+  const tail = [
     "",
     "Also check the YouTube description's Members list has everyone in Final dancers.",
-    `-# Someone missing or extra? Change Final dancers in your [panel](${panelUrl}) first, then confirm.`,
-  ].join("\n");
+    "Then press **I confirm the dancers and booked studios are accurate** on your control panel. Someone missing or extra? Change Final dancers there first.",
+    ...(panelUrl ? [`🎛️ [Go to your control panel](${panelUrl})`] : []),
+  ];
+  // Over Discord's limit: studio lines go first, so the way to the confirm
+  // button (the tail) always shows.
+  let studios = studioLines(rehearsals, bookingUrl);
+  const join = () => [...head, ...studios, ...tail].join("\n");
+  while (join().length > 2000 && studios.length > 1) studios = [...studios.slice(0, -2), "…and more in the booking sheet"];
+  const content = join();
   return {
     content: content.length > 2000 ? `${content.slice(0, 1990)}…` : content,
-    components: [
-      row(
-        { type: ComponentType.BUTTON, style: ButtonStyle.SUCCESS, label: "I confirm the dancers and booked studios are accurate", custom_id: confirmId },
-        ...(bookingUrl ? [{ type: ComponentType.BUTTON, style: ButtonStyle.LINK, label: "Booking sheet", emoji: { name: "📒" }, url: bookingUrl }] : []),
-      ),
-    ],
+    // The confirm button is on the control panel (Alina, Dec 22); only the sheet link rides here.
+    components: bookingUrl ? [row({ type: ComponentType.BUTTON, style: ButtonStyle.LINK, label: "Booking sheet", emoji: { name: "📒" }, url: bookingUrl })] : [],
     allowed_mentions: pings(dance, leaders),
   };
 }
