@@ -128,7 +128,7 @@ export const MAX_ASK_DAYS = 21;
  * number is generous enough that running out of it is not a timing problem, and
  * an ask against it would be asking to be slower at the whole thing rather than
  * for help with the three days in front of them. The only thing that moves a
- * run is `/diamonds add`, which restarts the clock for somebody a director has
+ * run is `/director diamonds add`, which restarts the clock for somebody a director has
  * decided to let back in; there is no way to request that and no command to
  * extend one.
  */
@@ -242,7 +242,7 @@ export interface RoundRecord {
   finalCall?: { verdict: Verdict; by: string; at: string };
   /**
    * The result exactly as it went, after any edit in Review & send — so
-   * `/diamonds resend` sends what they actually got.
+   * `/director diamonds resend` sends what they actually got.
    */
   sentText?: string;
   /**
@@ -579,7 +579,7 @@ export function runExpired(
   // Waiting on us. While a round is in and undecided, the only outstanding work
   // is the directors' — so the run doesn't close under them. Review time still
   // counts toward the 60 days (it isn't added back). Carrying on past the end
-  // after a late result is the directors' call: `/diamonds extend` with
+  // after a late result is the directors' call: `/director diamonds extend` with
   // their 60 days.
   if (roundToScore(record, 1) !== undefined) return false;
 
@@ -1290,7 +1290,7 @@ export function auditionFinished(record: DiamondsRecord): boolean {
  *
  * The two doors want different answers. A dancer registering again starts a new
  * audition, so a dropped one is over and gets archived. A director using
- * `/diamonds add` is overriding, and the likeliest reason to override a
+ * `/director diamonds add` is overriding, and the likeliest reason to override a
  * withdrawal is that it was a mistake — so that door restores the audition
  * instead of replacing it, and only archives one that actually ran its course.
  */
@@ -1330,7 +1330,7 @@ function endedAs(record: DiamondsRecord): { outcome?: RoundOutcome; finishedAt?:
  * attach to leaving as well as to losing, and it runs from the day they left.
  *
  * The honest cost is that someone with a real reason to drop out pays the same
- * six months as someone dodging a result. That is what `/diamonds add` is for,
+ * six months as someone dodging a result. That is what `/director diamonds add` is for,
  * and why withdrawing asks for confirmation first.
  *
  * Month arithmetic, so a result on the 31st can land a day or two over six
@@ -2156,7 +2156,7 @@ export function documentReady(record: DiamondsRecord, minScores: number): Check 
           ok: false,
           reason:
             "Written — held until their Round 1 piece is up, because the message " +
-            "carries their Start button. Put it up with `/diamonds assign`.",
+            "carries their Start button. Put it up with `/director diamonds assign`.",
         };
   }
 
@@ -2202,8 +2202,8 @@ export function documentReady(record: DiamondsRecord, minScores: number): Check 
       ok: false,
       reason:
         "Written, and you've both called it a pass — held until their Round 1 " +
-        "piece is up, so the two arrive together. Put it up with `/diamonds " +
-        "assign`, then review & send.",
+        "piece is up, so the two arrive together. Put it up with " +
+        "`/director diamonds assign`, then review & send.",
     };
   }
   return { ok: true };

@@ -18,6 +18,7 @@
  * This file imports only types from dance.ts and plain helpers from
  * lineup.ts, so dance.ts can use it.
  */
+import { addDays } from "../days";
 import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
 import type { DanceRecord } from "./dance";
 import { adName, leaderIds, pings, type DanceJobMarks, type LineupRecord } from "./lineup";
@@ -124,7 +125,8 @@ export function parseDollars(raw: string): number | null {
   return n <= 1000 ? n : null;
 }
 
-export const money = (n: number) => (Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`);
+/** Whole dollars as "$35", or "$35.50" (dollars, not cents: money.ts has cents). */
+export const dollars = (n: number) => (Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`);
 
 /** How long a Lock in progress holds off other changes. */
 export const LOCK_HOLD_MS = 2 * 60_000;
@@ -211,7 +213,7 @@ export function castLinesFor(cast: CastRecord, compact = false): string[] {
   }
   return [
     `**Final dancers (${cast.final.length})**: ${cast.final.length ? mention(cast.final) : "nobody"}`,
-    ...(differs.length ? [`Pays differently: ${differs.map(([id, n]) => `<@${id}> ${money(n)}`).join(", ")}`] : []),
+    ...(differs.length ? [`Pays differently: ${differs.map(([id, n]) => `<@${id}> ${dollars(n)}`).join(", ")}`] : []),
     ...(cast.pool.length > FINAL_MAX ? [`-# Only the first ${FINAL_MAX} fit in the Final dancers list.`] : []),
   ];
 }
@@ -421,7 +423,7 @@ export function adjustPickerPayload(cast: CastRecord, customId: string): Message
         options: final.map((id) => ({
           label: (cast.names[id] ?? id).slice(0, 100),
           value: id,
-          ...(cast.pays[id] !== undefined ? { description: `Pays ${money(cast.pays[id]!)} now` } : {}),
+          ...(cast.pays[id] !== undefined ? { description: `Pays ${dollars(cast.pays[id]!)} now` } : {}),
         })),
       }),
     ],
@@ -504,7 +506,7 @@ export function depositsOwedPayload(
   return {
     content: [
       `${dance.test ? "🧪 Test dance. " : ""}**${dance.name}** ${reason === "locked" ? "lineup was locked. These people weren't picked" : "was cancelled"}, so their deposits become credit for their next dance (a refund only if they ask):`,
-      ...owed.map((o) => `• ${o.name} (<@${o.id}>): ${money(o.amount)}, ${o.how}`),
+      ...owed.map((o) => `• ${o.name} (<@${o.id}>): ${dollars(o.amount)}, ${o.how}`),
       "",
       "-# Until the bot keeps credit by itself, note these down, and refund by hand anyone who asks.",
     ].join("\n"),
@@ -520,11 +522,6 @@ export type LockMarks = Pick<DanceJobMarks, "scheduleReminderAt" | "lockNudgeDay
 
 export type LockMorningAction = "schedule-reminder" | "lock-nudge" | "lock-nudge-ad";
 
-function addDays(iso: string, days: number): string {
-  const d = new Date(`${iso}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
 
 /**
  * Two days after the channel: remind the leader to schedule. From the first

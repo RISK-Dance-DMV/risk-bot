@@ -21,6 +21,8 @@
  * listed every month). On the date, everyone listed and not stopped is
  * removed, but never sooner than three days after the list went up.
  */
+import { addDays } from "../days";
+export { addDays };
 import type { ClockLine, Month } from "./clock";
 import { addMonths, deadlineFor } from "./steps";
 
@@ -66,11 +68,6 @@ export interface Candidate {
 
 export const dayOf = (m: Month): Day => `${m}-01`;
 
-export function addDays(day: Day, n: number): Day {
-  const d = new Date(`${day}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
-}
 
 /** When a Club flagged today is removed: the next 1st, or the one after if the next is under two weeks away. */
 export function cyclesRemovalMonth(today: Day): Month {

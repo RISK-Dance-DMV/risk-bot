@@ -57,7 +57,7 @@ import {
   skipDraft,
   sweepDrafts,
 } from "./drafts/service";
-import { ephemeral, json, modalValue } from "./discord/respond";
+import { ephemeral, json, modalValue, callerId } from "./discord/respond";
 import { getDirectorIds, isDirector } from "./config/directors";
 import { runAuditionDeadlines } from "./trainees/auditionFlow";
 import {
@@ -77,6 +77,7 @@ import { runDancesDaily } from "./dances/lineupFlow";
 import { bookingsMorning, runBookingsTick } from "./dances/bookingsFlow";
 import { runBookingSheetMorning } from "./dances/bookingSheetFlow";
 import { runWhen2danceTick } from "./dances/when2danceFlow";
+import { routeClearTestsInteraction } from "./dances/clearTestsFlow";
 import { routeVenmoInteraction, runVenmoTick } from "./dances/venmoFlow";
 import { runFinishTick } from "./dances/finishFlow";
 import { routeStartInteraction } from "./dances/startFormFlow";
@@ -244,13 +245,23 @@ async function handleCommand(
   if (name === "cycle") return handleCycleCommand(env, interaction, ctx);
   // Dance leader tools gate themselves: leaders by role, setup by director.
   if (name === "dance") return handleDanceCommand(env, interaction, ctx);
-  // The activity clock (step 9a): /majors is directors only, /status is anyone's own line.
-  if (name === "majors") return handleMajorsCommand(env, interaction, ctx);
+  // The activity clock (step 9a): /activity is directors only, /status is anyone's own line.
+  // /activity was /majors: the old name is still answered for anyone whose Discord shows it.
+  if (name === "activity" || name === "majors") return handleMajorsCommand(env, interaction, ctx);
   if (name === "status") return handleStatusCommand(env, interaction);
   // Diamonds does its own gating too, and for a third set of reasons: the
   // channel is #diamonds-bot, five of the subcommands are for the people
   // auditioning, and the other five are directors only.
   if (name === "diamonds") return handleDiamondsCommand(env, interaction, ctx);
+  // /director diamonds <sub> is /diamonds <sub> for directors: the same handler,
+  // which checks the director part again, so it's passed on as that.
+  if (name === "director") {
+    const group = (interaction.data?.options ?? [])[0] as { name?: string; options?: unknown[] } | undefined;
+    if (group?.name === "diamonds") {
+      const asDiamonds = { ...interaction, data: { ...interaction.data!, name: "diamonds", options: (group.options ?? []) as never } };
+      return handleDiamondsCommand(env, asDiamonds, ctx);
+    }
+  }
 
   if (name !== "form" && name !== "waitlist") {
     return json({
@@ -295,10 +306,6 @@ async function handleCommand(
     type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
     data: { flags: MessageFlags.EPHEMERAL },
   });
-}
-
-function callerId(interaction: Interaction): string | undefined {
-  return interaction.member?.user?.id ?? interaction.user?.id;
 }
 
 async function applyDecisionAction(
@@ -630,7 +637,7 @@ async function handleInteraction(
 
   if (interaction.type === InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE) {
     if (interaction.data?.name === "dance") return handleDanceAutocomplete(interaction);
-    if (interaction.data?.name === "majors") return handleMajorsAutocomplete(env, interaction);
+    if (interaction.data?.name === "activity" || interaction.data?.name === "majors") return handleMajorsAutocomplete(env, interaction);
     return json({ type: InteractionResponseType.APPLICATION_COMMAND_AUTOCOMPLETE_RESULT, data: { choices: [] } });
   }
 
@@ -670,6 +677,9 @@ async function handleInteraction(
 
     const start = routeStartInteraction(env, interaction) ?? routePinnedInteraction(env, interaction);
     if (start) return start;
+
+    const clearTests = routeClearTestsInteraction(env, interaction, ctx);
+    if (clearTests) return clearTests;
 
     const dance = routeDanceInteraction(env, interaction, ctx);
     if (dance) return dance;
@@ -733,6 +743,9 @@ async function handleInteraction(
 
     const start = routeStartInteraction(env, interaction) ?? routePinnedInteraction(env, interaction);
     if (start) return start;
+
+    const clearTests = routeClearTestsInteraction(env, interaction, ctx);
+    if (clearTests) return clearTests;
 
     const dance = routeDanceInteraction(env, interaction, ctx);
     if (dance) return dance;

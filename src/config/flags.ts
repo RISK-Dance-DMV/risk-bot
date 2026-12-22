@@ -9,9 +9,6 @@ import type { Env } from "../env";
  */
 export type Flag =
   | "applications"
-  | "roster_readout"
-  | "activity_sync"
-  | "inactivity_sweep"
   | "email_sends"
   | "bookings"
   | "trainee_program"
@@ -46,9 +43,6 @@ export type Flag =
 
 const DEFAULTS: Record<Flag, boolean> = {
   applications: false,
-  roster_readout: false,
-  activity_sync: false,
-  inactivity_sweep: false,
   /**
    * "The only truly irreversible action in the system." Gates every send, and
    * every status transition that assumes an email went out. Turn on last.
@@ -223,7 +217,7 @@ const DEFAULTS: Record<Flag, boolean> = {
    * `/dance new`. The command keeps working. Needs `dances`.
    */
   dance_start_form: false,
-  /** The activity clock, part 9a: watch only (fills the Member Directory, /majors list, /status). */
+  /** The activity clock, part 9a: watch only (fills the Member Directory, /activity list, /status). */
   activity_clock: false,
   /**
    * M&M credit from RISK's YouTube crew lines (Videography, Editing, Social

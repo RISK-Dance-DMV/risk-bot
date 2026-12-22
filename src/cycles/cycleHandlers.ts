@@ -8,7 +8,7 @@
 import { getCoachRoleId, getDirectorIds, isCoach } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import { getNumber } from "../config/settings";
-import { ephemeral, json, modalValue } from "../discord/respond";
+import { ephemeral, json, modalValue, callerId } from "../discord/respond";
 import { splitPayload } from "../discord/split";
 import {
   editMessage,
@@ -93,10 +93,6 @@ function declaredDates(interaction: Interaction, sub: string) {
   const startsOn = option(interaction, sub, "starts");
   const endsOn = option(interaction, sub, "ends");
   return startsOn && endsOn ? { startsOn, endsOn } : undefined;
-}
-
-function callerId(interaction: Interaction): string | undefined {
-  return interaction.member?.user?.id ?? interaction.user?.id;
 }
 
 export async function handleCycleCommand(

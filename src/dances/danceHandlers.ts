@@ -8,6 +8,7 @@
  *   Sign up …        anyone (a Diamonds-only set: the Diamond role, or a director)
  *   Received         directors (in the private #member-deposits)
  */
+import { previewClear, previewPayload as clearPreviewPayload } from "./clearTestsFlow";
 import { getDirectorIds, isDirector } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import { getTimeZone } from "../config/settings";
@@ -129,6 +130,18 @@ export async function handleDanceCommand(
   if (sub?.name === "setup") {
     if (!director) return json(ephemeral("`/dance setup` is for directors."));
     const o = sub.options;
+    if (o.get("clear_test_dances") === "true") {
+      ctx.waitUntil(
+        (async () => {
+          const { flags: _f, ...preview } = clearPreviewPayload(await previewClear(env));
+          await editOriginalResponse(env, interaction.application_id, interaction.token, preview);
+        })().catch(async (err) => {
+          console.error("clear test dances preview failed", err);
+          await editOriginalResponse(env, interaction.application_id, interaction.token, { content: errorText(err) }).catch(() => {});
+        }),
+      );
+      return json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE, data: { flags: MessageFlags.EPHEMERAL } });
+    }
     const adIds = [o.get("artistic_director"), o.get("artistic_director_2")].filter((v): v is string => !!v);
     const link = o.get("when2dance_link");
     if (link && !/^https:\/\//.test(link)) return json(ephemeral("The when2dance link should start with https://."));
@@ -275,7 +288,7 @@ export async function handleDanceCommand(
               diamondsLines.push(
                 role
                   ? { ok: true, line: `Diamond role: <@&${role}>. Diamonds-only sets check it at Sign up.` }
-                  : { ok: false, line: "The Diamond role isn't set, so Diamonds-only sets can't start: set it with `/majors setup diamond_role`." },
+                  : { ok: false, line: "The Diamond role isn't set, so Diamonds-only sets can't start: set it with `/director diamonds config diamond_role` in #diamonds-bot." },
               );
               const forum = await findPerfForum(env).catch(() => null);
               diamondsLines.push(
@@ -410,14 +423,15 @@ export async function handleDanceCommand(
       delete (input as { castSize?: number }).castSize;
       delete (input as { supportingLeaderId?: string }).supportingLeaderId;
     }
-    const check = checkNewDance(input, { trial, test: settings.test, leaderId: who.id });
+    // "Today" is the group's day, not UTC's: in the evening a deadline of today is still today.
+    const check = checkNewDance(input, { trial, test: settings.test, leaderId: who.id }, localToday(new Date(), await getTimeZone(env)));
     if (!check.ok) return json(ephemeral(check.reason));
 
     let set: SetSetup | undefined;
     if (diamonds) {
       const openTo = o.get("open_to") === "anyone" ? "anyone" : "diamonds";
       if (openTo === "diamonds" && !(await getDiamondsRoleId(env))) {
-        return json(ephemeral("The Diamond role isn't set, so the bot can't tell who's a Diamond. Set it with `/majors setup diamond_role`, or use `open_to:anyone`."));
+        return json(ephemeral("The Diamond role isn't set, so the bot can't tell who's a Diamond. Set it with `/director diamonds config diamond_role` in #diamonds-bot, or use `open_to:anyone`."));
       }
       set = { openTo };
       const raw = o.get("signup_post")?.trim();
@@ -909,7 +923,7 @@ async function handle(
       return json(ephemeral("Still saving your last change. Press **Post** again in a few seconds."));
     }
     if (action === "post" && dance.diamonds?.openTo === "diamonds" && !(await getDiamondsRoleId(env))) {
-      return json(ephemeral("The Diamond role isn't set, so nobody could sign up to a Diamonds-only set. Set it with `/majors setup diamond_role`, or make the set open to anyone."));
+      return json(ephemeral("The Diamond role isn't set, so nobody could sign up to a Diamonds-only set. Set it with `/director diamonds config diamond_role` in #diamonds-bot, or make the set open to anyone."));
     }
     if (action === "discard") {
       await discardDraft(env, dance);

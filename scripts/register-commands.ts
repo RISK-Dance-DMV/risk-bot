@@ -179,7 +179,7 @@ async function main(): Promise<void> {
   } else {
     console.log(
       "GUILD_DANCE_ID isn't in wrangler.toml or the environment — skipping the\n" +
-        "dance guild, so /clubs, /coach, /cycle and /diamonds will not be registered.\n",
+        "dance guild, so /clubs, /coach, /cycle, /diamonds, /director, /dance and /activity will not be registered.\n",
     );
   }
 

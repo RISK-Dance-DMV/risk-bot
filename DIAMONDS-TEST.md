@@ -6,7 +6,7 @@ of the ways this goes wrong are ordering mistakes rather than bugs.
 
 ## The one rule
 
-**Test before you run `/diamonds grant`, not after.**
+**Test before you run `/director diamonds grant`, not after.**
 
 The sweep walks every record under `dia:rec:` and acts on each one. While
 your own test record is the only record, it has nothing else it could
@@ -33,10 +33,10 @@ exposure. Keep the list empty and there isn't one.
 switched off, because setting the calendar and reading it back are how you
 decide whether to turn it on.
 
-1. `/diamonds config` in #diamonds-bot. Read every line of it against what
+1. `/director diamonds config` in #diamonds-bot. Read every line of it against what
    you actually intend. Anything marked `default` is a number nobody has
    set, not a number anybody agreed.
-2. `/diamonds schedule opens:YYYY-MM-DD` if the open date is wrong.
+2. `/director diamonds schedule opens:YYYY-MM-DD` if the open date is wrong.
 3. `npm run doctor` — the `dancer access` warning is expected and correct
    right now. It is telling you the channel is admin-only, which is what
    you want this week.
@@ -73,7 +73,7 @@ Your cohort is read off your roles, so holding DIAMOND would register you
 as *returning* — which owes no Round 0 cover and skips the most interesting
 part. Force the newcomer path first:
 
-1. `/diamonds add dancer:@you cohort:new`
+1. `/director diamonds add dancer:@you cohort:new`
    Puts you on the list as a newcomer and DMs you the panel. It does not
    record a cover, so you still owe one.
 
@@ -83,10 +83,10 @@ part. Force the newcomer path first:
    that card going up on registration is the thing that merging the two
    commands nearly lost.
 
-3. `/diamonds score dancer:@you verdict:pass`
+3. `/director diamonds score dancer:@you verdict:pass`
    Or the buttons on the card. Round 0 is a verdict, not a number.
 
-4. `/diamonds feedback dancer:@you` → write something real in the modal.
+4. `/director diamonds feedback dancer:@you` → write something real in the modal.
    **Round 0's result *is* the feedback**, so there is nothing to send
    without it. Testing with a one-word placeholder is fine; testing with
    nothing tells you nothing.
@@ -97,7 +97,7 @@ part. Force the newcomer path first:
    those three lands last is what sends it. So get the verdict right
    before you write the feedback, because writing it is the trigger.
 
-5. `/diamonds assign dancer:@you piece:<link> target:<one specific thing> starting-score:<0-10>`
+5. `/director diamonds assign dancer:@you piece:<link> target:<one specific thing> starting-score:<0-10>`
    The Round 0 pass is deliberately held until Round 1's piece exists, so
    the pass, the document and the start button arrive as one DM. Do this
    with steps 3 and 4 already done and *this* is the call that sends it;
@@ -110,7 +110,7 @@ part. Force the newcomer path first:
 
 7. `/diamonds submit link:<url>`, or the submit button on the panel.
 
-8. `/diamonds score dancer:@you target-score:<0-10>`
+8. `/director diamonds score dancer:@you target-score:<0-10>`
    Round 1 is judged on movement from the `starting-score` you fixed in
    step 5, against a target that scales — the lower the start, the more
    movement is wanted, capped at the bar. Score it *below* the target once
@@ -118,24 +118,24 @@ part. Force the newcomer path first:
    ballot rather than adding one, and the outcome is derived, so it follows
    — as long as you haven't sent the result yet.
 
-9. `/diamonds feedback dancer:@you`, then `/diamonds result dancer:@you`.
+9. `/director diamonds feedback dancer:@you`, then `/director diamonds result dancer:@you`.
    **From Round 1 on, nothing goes out on its own.** `result` gives you a
    preview with a Send button, and the result is the one thing here with no
    undo. It refuses to send with no feedback written, because with the
    scores kept back the feedback is the entire message.
 
-10. `/diamonds assign-all round:2 piece:<link>` — Round 2's group piece.
+10. `/director diamonds assign-all round:2 piece:<link>` — Round 2's group piece.
     Same start button, same reveal-on-start.
 
-11. Submit, then `/diamonds score dancer:@you technicality:<n> execution:<n>
+11. Submit, then `/director diamonds score dancer:@you technicality:<n> execution:<n>
     performance:<n> musicality:<n>`. Weighted 40/30/20/10 against the bar
     at 7.5, with a floor of 6 on any single dimension.
 
-12. `/diamonds feedback`, `/diamonds result`. **On a pass the DIAMOND role
+12. `/director diamonds feedback`, `/director diamonds result`. **On a pass the DIAMOND role
     goes on** and the membership date is recorded. Check the role actually
     appeared — that is the one step with an effect outside the bot.
 
-`/diamonds roster` at any point shows who's where and what's waiting on
+`/director diamonds roster` at any point shows who's where and what's waiting on
 you. `/diamonds status` is the same question from the dancer's side.
 
 ## Phase 3 — the branches worth a look
@@ -215,9 +215,9 @@ npx wrangler kv key put --binding=KV --preview false "config:diamonds_min_scores
    Member. Not the Diamonds role alone: that is what passing earns, so
    granting only it shuts out every newcomer. `npm run doctor` stops warning
    once this is done.
-4. **`/diamonds grant`** for each existing Diamond, with the date they must
+4. **`/director diamonds grant`** for each existing Diamond, with the date they must
    re-audition by. Leave `until` blank to derive it from today.
-5. **`/diamonds config`** once more, read against the announcement you
+5. **`/director diamonds config`** once more, read against the announcement you
    wrote.
 6. **Push, so the cron exists.** `git pull --rebase` first — `origin/main`
    has a keepalive commit this checkout doesn't, so a plain push is

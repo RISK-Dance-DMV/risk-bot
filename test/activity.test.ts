@@ -246,7 +246,7 @@ describe("the clock", () => {
     expect(out.notLinked.map((n) => n.userId).sort()).toEqual(["2", "3"]);
   });
 
-  it("/status and /majors list read plainly", () => {
+  it("/status and /activity list read plainly", () => {
     const out = base([row(2, "Alina", { lastDancer: "Jun 2026" }), row(3, "Tay", { lastDancer: "Oct 2026" })]);
     const tay = out.lines.find((l) => l.userId === "2");
     expect(statusText(tay, "2026-12-22T13:40:00Z")).toContain("2 months ago");
@@ -792,7 +792,7 @@ describe("the morning run", () => {
     expect(await runClockMorning(env, new Date("2026-12-22T13:40:00Z"))).toMatchObject({ wrote: 0, skippedWrites: 2 });
   });
 
-  it("/majors link writes the @username, and refuses a row that names someone else or a member already on a row", async () => {
+  it("/activity link writes the @username, and refuses a row that names someone else or a member already on a row", async () => {
     const env = makeEnv();
     rest.members.push(m("8", "gab", "G"));
     expect(await linkMember(env, "8", "Gabby")).toMatchObject({ ok: true });

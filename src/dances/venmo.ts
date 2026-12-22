@@ -7,6 +7,8 @@
  * it can't tie down goes to #member-deposits for a director to pick who paid.
  * Pure: the reading and writing is in venmoFlow.ts.
  */
+import { money } from "./money";
+import { looseKey } from "../names";
 import { ButtonStyle, ComponentType, type MessagePayload } from "../discord/types";
 import type { DanceRecord, SignupView } from "./dance";
 
@@ -39,7 +41,7 @@ export const VENMO_DAYS = 3;
 
 /** Letters and digits only, lowercase: "Test-danger" and "Test Danger" are both "testdanger". */
 export function nameKey(s: string): string {
-  return s.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{N}]/gu, "");
+  return looseKey(s);
 }
 
 /** Where the note ends in a Venmo email's body. */
@@ -103,9 +105,8 @@ export function parseVenmoEmail(email: VenmoEmail): VenmoPayment | null {
   return { id: txn ? `txn-${txn}` : `mail-${email.id}`, payer, cents, note, date: email.date, ...(email.verified === false ? { unverified: true } : {}) };
 }
 
-export function money(cents: number): string {
-  return `$${(cents / 100).toFixed(2).replace(/\.00$/, "")}`;
-}
+/** Cents as "$35" or "$35.50": the same as the money tables. */
+export { money };
 
 /** Every run of whole words in the note, each squashed like nameKey: "test danger dep" → test, testdanger, … */
 function wordRuns(note: string): Set<string> {

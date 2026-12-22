@@ -401,6 +401,22 @@ describe("/dance new deposit suggestions", () => {
 });
 
 describe("/dance new", () => {
+  it("takes today as the deadline in the evening, by the group's own day", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    const { ctx } = makeCtx();
+    // 9 PM on Jan 9 in New York is already Jan 10 in UTC.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-01-10T02:00:00Z"));
+    try {
+      const opts = NEW.map((o) => (o.name === "deadline" ? { ...o, value: "2027-01-09" } : o.name === "starts" ? { ...o, value: "2027-01-10" } : o.name === "ends" ? { ...o, value: "2027-02-22" } : o));
+      const res = await body(await handleDanceCommand(env, command("new", opts), ctx));
+      expect(res.data?.content).toContain("before anything is posted");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("refuses while switched off, outside the channel, and for non-leaders", async () => {
     const env = makeEnv();
     await setUp(env);
@@ -2697,12 +2713,26 @@ function submit(customId: string, who: ReturnType<typeof member>, answers: Recor
   } as unknown as Interaction;
 }
 
-const PAGE1 = { name: "Genie", deadline: ["2099-01-09"], dates: "Jan 10 2099 to Feb 22 2099", deposit: ["25"], cast: "8" };
+const PAGE1 = { name: "Genie", deadline: ["2099-01-09"], dates: "Jan 10 2099 to Feb 22 2099", cast: "8" };
 
-async function startByForm(env: Env, who = member(LEADER, [ROLE_LEADER]), answers: Record<string, string | string[]> = PAGE1) {
+/** The deposit picked in the step after page 1 (a dropdown in the message). */
+function pickDeposit(arg: string, who: ReturnType<typeof member>, amount: string): Interaction {
+  return press(startCustomId("dep", arg), who, { values: [amount] } as Partial<Interaction["data"]>);
+}
+
+/** The deposit step's own id, off its dropdown. */
+function depositStep(res: { data?: { components?: unknown[] } }): string {
+  return JSON.stringify(res.data?.components).match(/dstart\|dep\|([^"]+)/)![1]!;
+}
+
+async function startByForm(env: Env, who = member(LEADER, [ROLE_LEADER]), answers: Record<string, string | string[]> = PAGE1, deposit = "25") {
   const go = await body((await routeStartInteraction(env, press(startCustomId("go"), who)))!);
   expect(go.type).toBe(9);
-  const res = await body((await routeStartInteraction(env, submit(startCustomId("p1n", "majors"), who, answers)))!);
+  let res = await body((await routeStartInteraction(env, submit(startCustomId("p1n", "majors"), who, answers)))!);
+  if (JSON.stringify(res.data?.components ?? []).includes("dstart|dep|new")) {
+    // Nothing is saved until the deposit is picked.
+    res = await body((await routeStartInteraction(env, pickDeposit(depositStep(res), who, deposit)))!);
+  }
   const id = JSON.stringify(res.data?.components).match(/dance\|discard\|([a-z0-9-]+)/)?.[1];
   return { res, id };
 }
@@ -2791,9 +2821,17 @@ describe("Start a dance form", () => {
     expect(upd.type).toBe(7);
     expect(await getDance(env, id!)).toMatchObject({ artist: "SNSD", coLeaderIds: ["150", "151"], noWhen2dance: true, castSize: 8 });
 
-    // Edit keeps page 2's answers.
-    await routeStartInteraction(env, submit(startCustomId("p1e", id!), member(LEADER, [ROLE_LEADER]), { ...PAGE1, deposit: ["30"] }));
-    expect(await getDance(env, id!)).toMatchObject({ deposit: 30, artist: "SNSD", coLeaderIds: ["150", "151"], noWhen2dance: true });
+    // Edit keeps page 2's answers, then asks the deposit again with their own number of dancers.
+    const step = await body((await routeStartInteraction(env, submit(startCustomId("p1e", id!), member(LEADER, [ROLE_LEADER]), { ...PAGE1, cast: "6" })))!);
+    expect(step.type).toBe(7);
+    expect(step.data?.content).toContain("your 6 dancers");
+    expect(JSON.stringify(step.data?.components)).toContain("6 dancers: $150 total");
+    expect((await getDance(env, id!))?.castSize).toBe(8);
+    expect(JSON.stringify(step.data?.components)).toContain(`dstart|back|${id}`);
+    const stranger = await body((await routeStartInteraction(env, pickDeposit(depositStep(step), member("101", [ROLE_LEADER]), "30")))!);
+    expect(stranger.data?.content).toContain("Only the leader who started this");
+    await routeStartInteraction(env, pickDeposit(depositStep(step), member(LEADER, [ROLE_LEADER]), "30"));
+    expect(await getDance(env, id!)).toMatchObject({ deposit: 30, castSize: 6, artist: "SNSD", coLeaderIds: ["150", "151"], noWhen2dance: true });
 
     const { ctx, settle } = makeCtx();
     const posted = await body((await routeDanceInteraction(env, press(danceCustomId("post", id!), member(LEADER, [ROLE_LEADER])), ctx))!);
@@ -2851,14 +2889,20 @@ describe("Start a dance form", () => {
     const form = await body((await routeStartInteraction(env, press(startCustomId("new", "diamonds"), member(DIRECTOR))))!);
     expect(JSON.stringify(form)).not.toContain('"cast"');
     const { cast: _c, ...page1 } = PAGE1;
-    const res = await body((await routeStartInteraction(env, submit(startCustomId("p1n", "diamonds"), member(DIRECTOR), { ...page1, name: "INFINITE" })))!);
+    // The #perf-opportunities post is required.
+    const noPost = await body((await routeStartInteraction(env, submit(startCustomId("p1n", "diamonds"), member(DIRECTOR), { ...page1, deposit: ["25"], name: "INFINITE", post: "" })))!);
+    expect(noPost.data?.content).toContain("link to the #perf-opportunities post");
+    Object.assign(env, { GUILD_DANCE_ID: "136442194980" });
+    rest.channels.set("700000000000000001", { id: "700000000000000001", name: "INFINITE", type: 11, guild_id: "136442194980" });
+    const postLink = "https://discord.com/channels/136442194980/700000000000000001";
+    const res = await body((await routeStartInteraction(env, submit(startCustomId("p1n", "diamonds"), member(DIRECTOR), { ...page1, deposit: ["25"], name: "INFINITE", post: postLink })))!);
     const id = JSON.stringify(res.data?.components).match(/dance\|discard\|([a-z0-9-]+)/)![1]!;
     // No Diamond role set: Post waits until it's set or the set is open to anyone.
     expect(res.data?.content).toContain("Diamond role isn't set");
     expect(JSON.stringify(res.data?.components)).not.toContain("dance|post|");
-    const upd = await body((await routeStartInteraction(env, submit(startCustomId("p2", id), member(DIRECTOR), { opento: "anyone", post: "", coleads: [], w2d: "yes" })))!);
+    const upd = await body((await routeStartInteraction(env, submit(startCustomId("p2", id), member(DIRECTOR), { opento: "anyone", coleads: [], w2d: "yes" })))!);
     expect(JSON.stringify(upd.data?.components)).toContain("dance|post|");
-    expect(await getDance(env, id)).toMatchObject({ name: "test-INFINITE", diamonds: { openTo: "anyone" } });
+    expect(await getDance(env, id)).toMatchObject({ name: "test-INFINITE", deposit: 25, diamonds: { openTo: "anyone", postChannelId: "700000000000000001" } });
     expect((await getDance(env, id))?.castSize).toBeUndefined();
   });
 
@@ -2912,6 +2956,35 @@ describe("Start a dance form", () => {
     const upd = await body((await routeStartInteraction(env, submit(startCustomId("p2", id!), member(LEADER, [ROLE_LEADER]), { coleads: [], w2d: "yes", artist: "SNSD" })))!);
     expect(upd.type).toBe(7);
     expect(await getDance(env, id!)).toMatchObject({ artist: "SNSD", deadline: "2020-01-01" });
+  });
+
+  it("each deposit step keeps its own answers, and is used once", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    await switchForm(env, true);
+    const lead = member(LEADER, [ROLE_LEADER]);
+    const { id: a } = await startByForm(env, lead, { ...PAGE1, name: "Alpha" });
+    const { id: b } = await startByForm(env, lead, { ...PAGE1, name: "Bravo" });
+    // Edit A, then Edit B, then pick A's deposit: A gets A's changes.
+    const stepA = await body((await routeStartInteraction(env, submit(startCustomId("p1e", a!), lead, { ...PAGE1, name: "Alpha 2", cast: "5" })))!);
+    const stepB = await body((await routeStartInteraction(env, submit(startCustomId("p1e", b!), lead, { ...PAGE1, name: "Bravo 2", cast: "7" })))!);
+    await routeStartInteraction(env, pickDeposit(depositStep(stepA), lead, "10"));
+    expect(await getDance(env, a!)).toMatchObject({ name: "test-Alpha 2", castSize: 5, deposit: 10 });
+    expect((await getDance(env, b!))?.name).toBe("test-Bravo");
+    // A second pick on the same step finds nothing, and changes nothing.
+    const again = await body((await routeStartInteraction(env, pickDeposit(depositStep(stepA), lead, "35")))!);
+    expect(again.data?.content).toContain("Press **Edit** on the preview again");
+    expect((await getDance(env, a!))?.deposit).toBe(10);
+    // Back leaves B as it was.
+    const back = await body((await routeStartInteraction(env, press(startCustomId("back", b!), lead)))!);
+    expect(back.type).toBe(7);
+    expect(JSON.stringify(back.data?.components)).toContain("dance|discard|");
+    expect((await getDance(env, b!))?.name).toBe("test-Bravo");
+    // A new dance's step that has gone (an hour passed) says to start again.
+    const fresh = await body((await routeStartInteraction(env, submit(startCustomId("p1n", "majors"), lead, PAGE1)))!);
+    const lost = depositStep(fresh).replace(/~.*/, "~0000000000");
+    const gone = await body((await routeStartInteraction(env, pickDeposit(lost, lead, "25")))!);
+    expect(gone.data?.content).toContain("Press **Start a dance** again");
   });
 
   it("someone else can't change a leader's draft", async () => {

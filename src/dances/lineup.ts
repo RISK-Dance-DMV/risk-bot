@@ -17,6 +17,8 @@
  *
  * This file imports only types from dance.ts, so dance.ts can use it.
  */
+import { addDays } from "../days";
+export { addDays };
 import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
 import type { DanceRecord, SignupView } from "./dance";
 
@@ -400,11 +402,6 @@ export type MorningAction = "remind" | "closed" | "deadline" | "nudge";
 /** How many days after the deadline the leaders may still be tagged to pick. */
 export const DEADLINE_TAG_DAYS = 3;
 
-export function addDays(iso: string, days: number): string {
-  const d = new Date(`${iso}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
 
 /** One day before an ISO date. */
 export function dayBefore(iso: string): string {

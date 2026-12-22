@@ -66,7 +66,7 @@ the process works.
 | Dance Venmo check (step 6: Venmo emails from Gmail, matching, #member-deposits asks, Simulate Venmo payment) | `src/dances/venmo.ts` (rules) · `venmoFlow.ts` · Apps Script `readVenmo` |
 | Dance final check (step 7: moving to Active, the final check at Promoting, Finish dance) | `src/dances/finish.ts` (rules) · `finishFlow.ts` |
 | Dance money (step 8: the table in #member-deposits, Send to dancers, Refund me / Keep as credit, Sent, credit at sign-up, Monday summary) | `src/dances/money.ts` (rules) · `moneyFlow.ts` |
-| Activity clock (step 9a, watch only: Member Directory Discord/Last Active columns, `/majors list` · `link` · `setup`, `/status`): rules · flow · commands. Apps Script `readDirectory`, `writeDirectory` | `src/activity/clock.ts` · `clockFlow.ts` · `clockHandlers.ts` |
+| Activity clock (step 9a, watch only: Member Directory Discord/Last Active columns, `/activity list` · `link` · `setup`, `/status`): rules · flow · commands. Apps Script `readDirectory`, `writeDirectory` | `src/activity/clock.ts` · `clockFlow.ts` · `clockHandlers.ts` |
 | Inactive steps (step 9b: directors' heads-up with Pause, Inactive role, pings in #inactive-members, automatic unpause) | `src/activity/steps.ts` (rules) · `stepsFlow.ts` |
 | Removal (step 9c: the directors' 3-day list with Stop, the kick, Clubs at 3 unexcused misses) | `src/activity/removal.ts` (rules) · `removalFlow.ts` |
 | Subunit sync (Directory subunit column follows the roles; written on audition pass and graduation, asked about otherwise) | `src/activity/subunits.ts` (rules) · `subunitsFlow.ts` |
