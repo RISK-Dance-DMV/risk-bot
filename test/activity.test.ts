@@ -306,24 +306,23 @@ describe("the morning run", () => {
     // Ana linked by name; her blank status becomes Active. The old row (a date, blank status) isn't touched.
     expect(sheet.rows.find((r) => r.row === 8)).toMatchObject({ discord: "@analee", status: "Active" });
     expect(sheet.rows.find((r) => r.row === 7)!.status).toBe("");
-    // Newest joiner (Sam) ↔ newest unmatched row (6); jessi has no row left and joined under 7 days ago: not posted yet.
+    // jessi joined 2 days ago: one post, offering the newest unmatched row; Sam joined yesterday: not yet.
     expect(rest.posts).toHaveLength(1);
     expect(rest.posts[0]!.channel).toBe("directors-bot-confirmation");
-    expect(rest.posts[0]!.payload.content).toContain("<@21>");
-    expect(rest.posts[0]!.payload.content).toContain("row 6, Jessica Smith");
-    expect(JSON.stringify(rest.posts[0]!.payload.components)).toContain("majors|link|21");
-    // The next morning: no repeat.
+    expect(rest.posts[0]!.payload.content).toContain("<@20>");
+    expect(JSON.stringify(rest.posts[0]!.payload.components)).toContain("majors|link|20|6");
+    expect(JSON.stringify(rest.posts[0]!.payload.components)).toContain("Row 6: Jessica Smith");
+    // The next morning: jessi isn't posted again; Sam is, with the same rows to pick from.
     await runClockMorning(env, new Date("2026-12-23T13:40:00Z"));
-    expect(rest.posts).toHaveLength(1);
-    // A week on, jessi (no row) is posted once, with no button.
-    await runClockMorning(env, new Date("2026-12-28T13:40:00Z"));
     expect(rest.posts).toHaveLength(2);
-    expect(rest.posts[1]!.payload.content).toContain("<@20>");
-    expect(rest.posts[1]!.payload.components).toEqual([]);
-    // Pressing Link on Sam's post links the suggested row.
-    expect(await linkFromSuggestion(env, "21")).toMatchObject({ ok: true });
-    expect(sheet.rows.find((r) => r.row === 6)!.discord).toBe("@someone");
-    expect(await linkFromSuggestion(env, "20")).toMatchObject({ ok: false });
+    expect(rest.posts[1]!.payload.content).toContain("<@21>");
+    await runClockMorning(env, new Date("2026-12-24T13:40:00Z"));
+    expect(rest.posts).toHaveLength(2);
+    // A director presses Row 6 on jessi's post; the same row on Sam's post is then refused.
+    expect(await linkFromSuggestion(env, "20", 6)).toMatchObject({ ok: true });
+    expect(sheet.rows.find((r) => r.row === 6)!.discord).toBe("@jessi");
+    expect(await linkFromSuggestion(env, "21", 6)).toMatchObject({ ok: false });
+    expect(await linkFromSuggestion(env, "21", 99)).toMatchObject({ ok: false });
   });
 
   it("a person's edit made between the read and the write wins", async () => {

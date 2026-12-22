@@ -429,54 +429,55 @@ export function statusText(line: ClockLine | undefined, snapAt: string | undefin
   ].join("\n");
 }
 
-/** How long after joining someone with no Directory row is worth a directors' post: time to fill in the form. */
-export const NO_ROW_GRACE_DAYS = 7;
+/** Days after joining before a directors' post: the role comes first, the form after (Alina, Dec 22). */
+export const LINK_WAIT_DAYS = 2;
 /** Only people who joined this recently get a post; anyone longer unlinked is in /majors list. */
 export const NEW_MEMBER_DAYS = 90;
+/** Rows offered per post: the newest unmatched ones. */
+export const ROWS_OFFERED = 3;
 
 export interface LinkSuggestion {
   userId: string;
   name: string;
   joinedAt: string;
-  /** The suggested Directory row, if there's one left to suggest. */
-  row?: { row: number; name: string };
+  /** The newest unmatched Directory rows, newest first; a director picks. */
+  rows: { row: number; name: string }[];
 }
 
 /**
- * New members the morning's linking couldn't match, each paired with a
- * suggested row: the newest joiner with the newest unmatched form row, the
- * next newest with the next, and so on (Alina, Dec 22). A row counts as
- * unmatched when its Discord cell and both Last Active cells are blank and
- * it isn't Floating or Paused. A director confirms each pair: two people
- * joining the same week could be swapped. Someone with no row left to pair
- * is listed only after NO_ROW_GRACE_DAYS, since the role comes before the form.
+ * New members the morning's name match missed, each with the newest
+ * unmatched form rows to pick from (Alina, Dec 22: new rows go with new
+ * joiners). A director presses the right one: the bot never pairs them by
+ * itself, because people joining the same week could be swapped. A row is
+ * unmatched when its Discord cell and both Last Active cells are blank and it
+ * isn't Floating or Paused; "newest" is the highest row number, since the
+ * form adds rows at the bottom.
  */
 export function suggestLinks(rows: DirectoryRow[], links: Links, onClock: { member: MemberLike; name: string }[], now: Date): LinkSuggestion[] {
   const day = 24 * 3600e3;
   const taken = new Set([...links.byUser.values()].map((r) => r.row));
-  const fresh = onClock
-    .filter(({ member }) => member.joined_at && !links.byUser.has(member.user!.id) && now.getTime() - Date.parse(member.joined_at) <= NEW_MEMBER_DAYS * day)
-    .sort((a, b) => Date.parse(b.member.joined_at!) - Date.parse(a.member.joined_at!));
   const free = rows
     .filter((r) => r.name.trim() && !r.discord.trim() && !taken.has(r.row) && !r.lastDancer.trim() && !r.lastMM.trim() && !isFloating(r) && !isPaused(r))
-    .sort((a, b) => b.row - a.row);
-  const out: LinkSuggestion[] = [];
-  fresh.forEach(({ member, name }, i) => {
-    const row = free[i];
-    const joinedAt = member.joined_at!;
-    if (!row && now.getTime() - Date.parse(joinedAt) < NO_ROW_GRACE_DAYS * day) return;
-    out.push({ userId: member.user!.id, name, joinedAt, ...(row ? { row: { row: row.row, name: row.name } } : {}) });
-  });
-  return out;
+    .sort((a, b) => b.row - a.row)
+    .slice(0, ROWS_OFFERED)
+    .map((r) => ({ row: r.row, name: r.name }));
+  return onClock
+    .filter(({ member }) => {
+      if (!member.joined_at || links.byUser.has(member.user!.id)) return false;
+      const age = now.getTime() - Date.parse(member.joined_at);
+      return age >= LINK_WAIT_DAYS * day && age <= NEW_MEMBER_DAYS * day;
+    })
+    .sort((a, b) => Date.parse(b.member.joined_at!) - Date.parse(a.member.joined_at!))
+    .map(({ member, name }) => ({ userId: member.user!.id, name, joinedAt: member.joined_at!, rows: free }));
 }
 
-/** The post in #directors-bot-confirmation for one suggestion. */
+/** The post in #directors-bot-confirmation for one new member. */
 export function linkSuggestionText(s: LinkSuggestion): string {
   const joined = new Date(s.joinedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
   return [
     `🔗 **New member to link:** <@${s.userId}> joined the dance server on ${joined}, but the bot couldn't match them to a Member Directory row by name.`,
-    s.row
-      ? `Best guess: **row ${s.row.row}, ${s.row.name}** (the newest form row not matched to anyone). Press **Link** if that's them, or use \`/majors link\` to pick another row.`
-      : "There's no unmatched form row left for them. Ask them to fill in the Member Directory form, then use `/majors link`.",
+    s.rows.length
+      ? `The newest form rows not matched to anyone are below. Press theirs, or use \`/majors link\` for another row.`
+      : "Every form row is matched already. Ask them to fill in the Member Directory form, then use `/majors link`.",
   ].join("\n");
 }

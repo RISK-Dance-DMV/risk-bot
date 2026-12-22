@@ -139,21 +139,21 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
   return json(ephemeral("Unknown subcommand."));
 }
 
-/** The Link button on a new-member post in #directors-bot-confirmation: `majors|link|<userId>`. */
+/** A Link button on a new-member post in #directors-bot-confirmation: `majors|link|<userId>|<row>`. */
 export function routeMajorsInteraction(env: Env, interaction: Interaction, ctx: ExecutionContext): Promise<Response> | null {
-  const m = /^majors\|link\|(\d{1,25})$/.exec(interaction.data?.custom_id ?? "");
+  const m = /^majors\|link\|(\d{1,25})\|(\d{1,6})$/.exec(interaction.data?.custom_id ?? "");
   if (!m) return null;
-  return pressLink(env, interaction, ctx, m[1]!);
+  return pressLink(env, interaction, ctx, m[1]!, Number(m[2]));
 }
 
-async function pressLink(env: Env, interaction: Interaction, ctx: ExecutionContext, memberId: string): Promise<Response> {
+async function pressLink(env: Env, interaction: Interaction, ctx: ExecutionContext, memberId: string, rowNumber: number): Promise<Response> {
   const userId = (interaction.member?.user ?? interaction.user)?.id;
   if (!isDirector(await getDirectorIds(env), userId)) return json(ephemeral("Only directors can link members."));
   if (!(await isEnabled(env, "activity_clock"))) return json(ephemeral(OFF));
   const original = interaction.message?.content ?? "";
   ctx.waitUntil(
     (async () => {
-      const res = await linkFromSuggestion(env, memberId);
+      const res = await linkFromSuggestion(env, memberId, rowNumber);
       if (res.ok) {
         await editOriginalResponse(env, interaction.application_id, interaction.token, {
           content: `${original}\n✅ ${res.message} (by <@${userId}>)`,

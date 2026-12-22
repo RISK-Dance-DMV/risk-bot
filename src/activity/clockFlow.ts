@@ -40,9 +40,11 @@ import {
 export const DIRECTORY_URL_KEY = "config:activity.directory_url";
 export const SNAPSHOT_KEY = "activity:snapshot";
 export const PAUSES_KEY = "activity:pauses";
-/** New members already posted to #directors-bot-confirmation, so each is posted once (again only once a row turns up). */
+/** New members already posted to #directors-bot-confirmation (each once), with the rows offered. */
 export const LINK_ASKED_KEY = "activity:link-asked";
-export type LinkAsked = Record<string, { row?: number; name?: string; at: string }>;
+/** At most this many new-member posts a morning, so switching on with a backlog doesn't flood the channel. */
+const LINK_POSTS_PER_RUN = 5;
+export type LinkAsked = Record<string, { rows: { row: number; name: string }[]; at: string }>;
 /** The roles that put someone on the clock, by their `config:role.<name>` key. */
 export const CLOCK_ROLES = ["hearts", "spades", "clubs", "diamonds"] as const;
 
@@ -173,37 +175,46 @@ export async function runClockMorning(env: Env, now = new Date()): Promise<Clock
   return { onClock: result.lines.length, wrote: written.wrote, skippedWrites: written.skipped, notLinked: result.notLinked.length };
 }
 
-/** One post per new member in #directors-bot-confirmation, with a Link button when there's a suggested row. */
+/** One post per new member in #directors-bot-confirmation, a Link button per offered row. */
 async function postLinkSuggestions(env: Env, suggestions: LinkSuggestion[], now: Date): Promise<void> {
   if (!suggestions.length) return;
   const asked = (await env.KV.get<LinkAsked>(LINK_ASKED_KEY, "json")) ?? {};
-  let changed = false;
+  let posted = 0;
   for (const s of suggestions) {
-    const before = asked[s.userId];
-    if (before && (before.row || !s.row)) continue;
+    if (asked[s.userId] || posted >= LINK_POSTS_PER_RUN) continue;
     try {
       await postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_DIRECTORS_CONFIRMATION, {
         content: linkSuggestionText(s),
         allowed_mentions: { parse: [] },
-        components: s.row
-          ? [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: ButtonStyle.SUCCESS, label: `Link to row ${s.row.row} (${s.row.name})`.slice(0, 80), custom_id: `majors|link|${s.userId}` }] }]
+        components: s.rows.length
+          ? [
+              {
+                type: ComponentType.ACTION_ROW,
+                components: s.rows.map((r) => ({
+                  type: ComponentType.BUTTON,
+                  style: ButtonStyle.SECONDARY,
+                  label: `Row ${r.row}: ${r.name}`.slice(0, 80),
+                  custom_id: `majors|link|${s.userId}|${r.row}`,
+                })),
+              },
+            ]
           : [],
       });
-      asked[s.userId] = { ...(s.row ? { row: s.row.row, name: s.row.name } : {}), at: now.toISOString() };
-      changed = true;
+      asked[s.userId] = { rows: s.rows, at: now.toISOString() };
+      posted++;
     } catch (err) {
-      console.error("activity clock: link suggestion post failed", err);
+      console.error("activity clock: new-member post failed", err);
     }
   }
-  if (changed) await env.KV.put(LINK_ASKED_KEY, JSON.stringify(asked));
+  if (posted) await env.KV.put(LINK_ASKED_KEY, JSON.stringify(asked));
 }
 
-/** The Link button: the suggested row, as posted. */
-export async function linkFromSuggestion(env: Env, userId: string): Promise<LinkOutcome> {
+/** A Link button: the row it names, as offered in the post. */
+export async function linkFromSuggestion(env: Env, userId: string, rowNumber: number): Promise<LinkOutcome> {
   const asked = (await env.KV.get<LinkAsked>(LINK_ASKED_KEY, "json")) ?? {};
-  const s = asked[userId];
-  if (!s?.row || !s.name) return { ok: false, reason: "The bot no longer has a suggested row for them. Use `/majors link`." };
-  return linkMember(env, userId, `row ${s.row}: ${s.name}`);
+  const offered = asked[userId]?.rows?.find((r) => r.row === rowNumber);
+  if (!offered) return { ok: false, reason: "The bot no longer has that row on record for them. Use `/majors link`." };
+  return linkMember(env, userId, `row ${offered.row}: ${offered.name}`);
 }
 
 export type LinkOutcome = { ok: true; message: string } | { ok: false; reason: string };

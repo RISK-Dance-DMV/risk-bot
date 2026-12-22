@@ -509,10 +509,10 @@ automatic when2dance and Venmo checks, money) build on it.
   New members: joining the dance server counts like activity if it was within
   6 months (Discord's join date; not written to the sheet). A blank Current
   Activity Status becomes "Active" once the row is linked and the clock says
-  active. A new joiner (90 days) the name match missed gets one post in
-  #directors-bot-confirmation, paired newest-with-newest with unmatched form
-  rows (blank Discord and Last Active), with a Link button (`majors|link|<id>`,
-  directors only; KV `activity:link-asked`). No row yet: posted after 7 days.
+  active. A new joiner (2 to 90 days) the name match missed gets one post in
+  #directors-bot-confirmation offering the 3 newest unmatched form rows (blank
+  Discord and Last Active) as buttons (`majors|link|<id>|<row>`, directors
+  only; KV `activity:link-asked`); at most 5 posts a morning.
 - `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the
   Artistic Director(s), the when2dance link and test mode, and checks the
   channels. Test mode names new dances `test-…`, sends sign-ups to
