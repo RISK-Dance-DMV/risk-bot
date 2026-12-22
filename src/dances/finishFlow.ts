@@ -4,8 +4,10 @@
  *
  * Off while `dance_finish` is off (and needs `dances`, `dance_lineup` and
  * `dance_lock`, since only locked dances get here). Dances locked before this
- * was switched on pick it up the next time their channel is moved: nothing
- * happens to them before that.
+ * was switched on: one already in Promoting gets its final check on the first
+ * run; one already in Finished is left alone (Finished only counts when a
+ * channel arrives there); one in Confirmed past its first rehearsal moves to
+ * Active.
  */
 import { isEnabled } from "../config/flags";
 import { getTimeZone } from "../config/settings";
@@ -112,9 +114,11 @@ export async function runFinishTick(env: Env, now = new Date()): Promise<FinishT
     if (!channel) continue; // deleted: nothing to follow
     const where = whereIs(channel.parent_id ? catName.get(channel.parent_id) : undefined);
     const first = calendarOn && (where === "confirming" || where === "confirmed") ? firstRehearsal(await getBookings(env, dance.id)) : undefined;
-    const action: FinishAction | null = finishAction(cast, where, today, first, now);
-    if (!action) continue;
+    const action: FinishAction | null = finishAction(cast, where, today, first);
     try {
+      // Where it is now, so Finished only counts on arriving there.
+      if (cast.seenIn !== where) await updateCast(env, dance.id, (cur) => (cur.seenIn === where ? null : { ...cur, seenIn: where }), now);
+      if (!action) continue;
       if (action === "activate") {
         const to = cats[ACTIVE_CATEGORY];
         if (!to) throw new Error(`couldn't find the ${ACTIVE_CATEGORY} category`);
@@ -123,9 +127,16 @@ export async function runFinishTick(env: Env, now = new Date()): Promise<FinishT
         out.activated++;
       } else if (action === "final-check") {
         // Marked first, so a slow post can't be posted twice by the next tick.
-        const marked = await updateCast(env, dance.id, (cur) => (cur.finalCheck || cur.finished ? null : { ...cur, finalCheck: { at: now.toISOString() } }), now);
+        const marked = await updateCast(env, dance.id, (cur) => ((cur.finalCheck && !cur.finalCheck.failed) || cur.finished ? null : { ...cur, finalCheck: { at: now.toISOString() } }), now);
         if (!marked) continue;
-        const messageId = await postFinalCheck(env, dance, marked, false);
+        let messageId: string | undefined;
+        try {
+          messageId = await postFinalCheck(env, dance, marked, false);
+        } catch (err) {
+          // Not posted: marked failed, so the next check tries again.
+          await updateCast(env, dance.id, (cur) => ({ ...cur, finalCheck: { at: now.toISOString(), failed: true } }), now).catch(() => null);
+          throw err;
+        }
         const saved = await updateCast(env, dance.id, (cur) => ({ ...cur, finalCheck: { at: cur.finalCheck?.at ?? now.toISOString(), ...(messageId ? { messageId } : {}) } }), now);
         await refreshDance(env, dance, { cast: saved ?? marked }, now);
         out.checks++;
@@ -138,7 +149,12 @@ export async function runFinishTick(env: Env, now = new Date()): Promise<FinishT
         const problems: string[] = [];
         if (to) await moveChannel(env, channelId, to).catch((err) => problems.push(`couldn't move it back (${errText(err)})`));
         else problems.push(`couldn't find the ${PROMOTING_CATEGORY} category`);
-        const saved = await updateCast(env, dance.id, (cur) => ({ ...cur, bouncedAt: now.toISOString(), finalCheck: cur.finalCheck ?? { at: now.toISOString() } }), now);
+        const saved = await updateCast(
+          env,
+          dance.id,
+          (cur) => ({ ...cur, ...(to && !problems.length ? { seenIn: "promoting" } : {}), finalCheck: cur.finalCheck ?? { at: now.toISOString() } }),
+          now,
+        );
         // The old button comes off; the new message carries it.
         await clearButtons(env, dance.id, ["confirm"]);
         await postFinalCheck(env, dance, saved ?? cast, true);

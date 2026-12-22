@@ -466,9 +466,10 @@ automatic when2dance and Venmo checks, money) build on it.
   rehearsal day in the booking sheet it moves Confirmed to Active, once. In
   Promoting it posts the final check in the leader thread, once: Final
   dancers, booked studios, a YouTube Members reminder, and **I confirm the
-  dancers and booked studios are accurate**. Confirming saves exactly who
-  danced (`confirmed.final` on `dance-cast`, used by the dance counts);
-  changing who dances or pays after that means confirming again. **Finish
+  dancers and booked studios are accurate**. Confirming marks Final dancers as
+  exactly who danced (the dance counts use them); changing who dances or pays
+  after that means confirming again. Finished counts only when a channel
+  arrives there, so dances finished by hand before step 7 are left alone. **Finish
   dance** on the panel (greyed out until confirmed), or dragging the channel
   to Finished once confirmed, deletes the dance role. Dragged to Finished
   before confirming, the bot moves it back to Promoting and tags the leader

@@ -42,9 +42,14 @@ export interface CastRecord {
   /** The bot moved the channel to Active Dances (on the first rehearsal day). */
   activeAt?: string;
   /** The final check was posted in the thread, after the channel reached Promoting Dances. */
-  finalCheck?: { at: string; messageId?: string };
-  /** When the bot last moved the channel back from Finished to Promoting (so a failing move isn't repeated every 15 minutes). */
-  bouncedAt?: string;
+  finalCheck?: { at: string; messageId?: string; /** Posting it failed: the next check tries again. */ failed?: boolean };
+  /**
+   * The category the 15-minute check last saw the channel in. Finished only
+   * counts when the channel newly arrives there, so a dance already in
+   * Finished when step 7 was switched on is left alone, and a failed move back
+   * isn't retried every 15 minutes.
+   */
+  seenIn?: string;
   /** The leader confirmed the dancers and booked studios: exactly who danced. Cleared if Final dancers change after. */
   confirmed?: { by: string; at: string; final: string[] };
   /** The dance is over: role deleted, channel in Finished Dances. `by` is "channel" when someone dragged it there. */

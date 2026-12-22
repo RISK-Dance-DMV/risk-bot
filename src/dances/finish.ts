@@ -44,9 +44,6 @@ export function whereIs(categoryName: string | undefined): Where {
 
 export type FinishAction = "activate" | "final-check" | "finish" | "bounce";
 
-/** Don't move a channel back from Finished more than once a day if the move keeps failing. */
-export const BOUNCE_RETRY_MS = 24 * 3600e3;
-
 /**
  * What the 15-minute check does for one dance, given where its channel is.
  * `today` and `firstRehearsal` are dates ("2027-01-10") in the crew's time zone.
@@ -56,7 +53,6 @@ export function finishAction(
   where: Where,
   today: string,
   firstRehearsal: string | undefined,
-  now: Date,
 ): FinishAction | null {
   if (!cast?.locked || cast.cancelled || cast.finished) return null;
   switch (where) {
@@ -64,18 +60,24 @@ export function finishAction(
     case "confirmed":
       return !cast.activeAt && !cast.finalCheck && firstRehearsal && today >= firstRehearsal ? "activate" : null;
     case "promoting":
-      return cast.finalCheck ? null : "final-check";
+      return cast.finalCheck && !cast.finalCheck.failed ? null : "final-check";
     case "finished":
-      if (cast.confirmed) return "finish";
-      return cast.bouncedAt && now.getTime() - Date.parse(cast.bouncedAt) < BOUNCE_RETRY_MS ? null : "bounce";
+      // Only on arriving: not for a dance first seen there (finished by hand
+      // before step 7), nor again after a move back that failed.
+      if (!cast.seenIn || cast.seenIn === "finished") return null;
+      return cast.confirmed ? "finish" : "bounce";
     default:
       return null;
   }
 }
 
-/** Dances counted for someone: the confirmed final dancers once there are some, else Final dancers. */
+/**
+ * Who danced, for the dance counts: Final dancers. Once confirmed it can't
+ * change without the confirmation being undone, so it's exactly what the
+ * leader confirmed.
+ */
 export function dancedBy(cast: CastRecord): string[] {
-  return cast.confirmed?.final ?? cast.final;
+  return cast.final;
 }
 
 const mention = (ids: string[]) => ids.map((id) => `<@${id}>`).join(", ");

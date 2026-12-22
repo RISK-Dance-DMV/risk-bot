@@ -1775,6 +1775,27 @@ describe("step 7: Active, the final check, and finishing", () => {
     expect(rest.moves).toEqual([]);
   });
 
+  it("a dance already in Finished when it's switched on is left alone; one already in Promoting gets its check", async () => {
+    const { env, dance } = await locked();
+    rest.parents.set("new-test-genie", "8");
+    expect(await runFinishTick(env)).toMatchObject({ bounced: 0, finished: 0 });
+    await runFinishTick(env);
+    expect(rest.moves).toEqual([]);
+    expect(rest.deletedRoles).toEqual([]);
+    rest.parents.set("new-test-genie", "7");
+    expect(await runFinishTick(env)).toMatchObject({ checks: 1 });
+    expect(threadPosts(dance).at(-1)!.payload.content).toContain("moved to Promoting");
+  });
+
+  it("a final check that couldn't be posted is tried again next time", async () => {
+    const { env, id } = await locked();
+    rest.parents.set("new-test-genie", "7");
+    rest.postMessage.mockRejectedValueOnce(new Error("Discord 500"));
+    expect((await runFinishTick(env)).failed).toHaveLength(1);
+    expect(castOf(env, id).finalCheck.failed).toBe(true);
+    expect(await runFinishTick(env)).toMatchObject({ checks: 1 });
+  });
+
   it("moves to Active on the first rehearsal day, once, and not before", async () => {
     const { env, id } = await locked();
     env.store.set("config:features.dance_calendar", "true");
@@ -1841,7 +1862,6 @@ describe("step 7: Active, the final check, and finishing", () => {
     expect(castOf(env, id).confirmed.final).toEqual(["200"]);
     expect(panelOf(dance).components!.flatMap((r) => r.components).find((c) => c.custom_id === `dance|finish|${id}`)!.disabled).toBeUndefined();
 
-    // Only Ann counts now.
     const counts = (await danceCounts(env, "other", new Date()))!;
     expect(counts.get("200")).toBeUndefined(); // test dances never count
     // Finish dance asks first, then deletes the role and moves the channel.
@@ -1879,7 +1899,7 @@ describe("step 7: Active, the final check, and finishing", () => {
     expect(castOf(env, id).finished.by).toBe("channel");
   });
 
-  it("a non-test dance counts only its confirmed final dancers", async () => {
+  it("a non-test dance counts its final dancers, as confirmed", async () => {
     const env = makeEnv();
     env.store.set("config:features.dance_lineup", "true");
     env.store.set("config:features.dance_lock", "true");
@@ -1887,7 +1907,7 @@ describe("step 7: Active, the final check, and finishing", () => {
     await setUp(env, false);
     const id = await startDance(env);
     env.store.set(`dance-cast:${id}`, JSON.stringify({
-      danceId: id, pool: ["200", "201"], final: ["200", "201"], names: {}, pays: {}, updatedAt: "",
+      danceId: id, pool: ["200", "201"], final: ["200"], names: {}, pays: {}, updatedAt: "",
       locked: { by: LEADER, at: new Date().toISOString() }, finalCheck: { at: "" }, confirmed: { by: LEADER, at: "", final: ["200"] },
     }));
     const counts = (await danceCounts(env, "other", new Date()))!;
