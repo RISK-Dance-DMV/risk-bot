@@ -98,7 +98,8 @@ the process works.
 - **An independent review before every merge** (a fresh agent given the diff,
   not your conclusions), findings fixed, then a plain risk summary for the maintainer:
   what changes for dancers and directors, and what to check once it's live.
-- **Tests:** `npm test` (includes random-sequence tests). For more runs:
+- **Tests:** `npm test` (includes random-sequence tests). Every pull request
+  runs typecheck and tests automatically (`.github/workflows/check.yml`). For more runs:
   `FUZZ_SEEDS=2000 npx vitest run test/diamondsFuzz.test.ts`; add
   `FUZZ_STATS=1` to see which steps ran. New behaviour gets a test, and a step
   in the fuzz test when it's something directors or dancers do.
