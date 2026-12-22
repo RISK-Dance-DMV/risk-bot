@@ -37,7 +37,7 @@ the process works.
   removal) 13:43 UTC. A failure is posted to directors. The GitHub workflows
   for them are by-hand only. Another Cloudflare timer runs every 15 minutes (`[triggers]` in
   `wrangler.toml`, `scheduled` in `src/index.ts`): the attendance checklist,
-  which must follow a session's end closely, the dance when2dance check, the dance Venmo check, the dance category check (step 7), and putting back any pinned button post someone deleted (`src/pinnedPosts.ts`). The dance booking
+  which must follow a session's end closely, the dance when2dance check, the dance Venmo check, the dance category check (step 7), putting back any pinned button post someone deleted (`src/pinnedPosts.ts`), and copying the Director and Diamonds Director roles' holders (`src/config/directorRoles.ts`, flag `director_roles`). The dance booking
   sheet has its own 15-minute timer in Apps Script, which calls
   `/hooks/dance-bookings`.
 - **Slash commands are GUILD commands, never global.** After changing a
@@ -74,7 +74,7 @@ the process works.
 | Shared by trainees and Diamonds: asking for time, read-back digest and one-send-at-a-time, the Review & send form | `src/auditions/extensions.ts`, `send.ts`, `sendForm.ts` |
 | A card with a thread under it | `src/discord/cards.ts` |
 | Long messages split for Discord | `src/discord/split.ts` |
-| Feature flags, directors, settings | `src/config/` |
+| Feature flags, directors, settings · who's a director by role (`/director roles`, flag `director_roles`: Director role = directors, Diamonds Director role = who scores Diamonds) | `src/config/` · `directorRoles.ts` |
 
 ## Hard constraints
 

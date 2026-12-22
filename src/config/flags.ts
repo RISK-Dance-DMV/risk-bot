@@ -40,7 +40,8 @@ export type Flag =
   | "activity_steps"
   | "subunit_sync"
   | "activity_removal"
-  | "clubs_forms";
+  | "clubs_forms"
+  | "director_roles";
 
 const DEFAULTS: Record<Flag, boolean> = {
   applications: false,
@@ -249,6 +250,13 @@ const DEFAULTS: Record<Flag, boolean> = {
    * opening a pop-up. `/clubs` keeps working. Needs `auditions`.
    */
   clubs_forms: false,
+  /**
+   * Who's a director comes from the Director role (community server) instead
+   * of the typed list, and Diamonds scoring is limited to the Diamonds
+   * Director role (dance server). The bot copies both roles' holders every 15
+   * minutes (src/config/directorRoles.ts). Off: the typed list, as before.
+   */
+  director_roles: false,
 };
 
 export async function isEnabled(env: Env, flag: Flag): Promise<boolean> {

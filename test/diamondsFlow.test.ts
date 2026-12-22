@@ -159,6 +159,7 @@ import {
   needsRenewalDate,
   readBackDigest,
   scoreRound,
+  NOT_A_JUDGE,
   sendResult,
   resetRound,
   undoResult,
@@ -584,6 +585,46 @@ describe("the review card", () => {
     expect(text).toMatch(/1 of 2 ballots/);
     expect(text).not.toContain("8.00");
     expect(text).not.toMatch(/Advances/);
+  });
+
+  it("with director_roles on, only Diamonds Directors score; a ballot already in stays", async () => {
+    const { env } = envWith(
+      Object.fromEntries([
+        seed(
+          dancer({
+            rounds: {
+              0: zeroPassed(),
+              1: {
+                assignedPiece: "https://piece",
+                windowOpenedAt: "2026-11-18T00:00:00.000Z",
+                reviewMessageId: "msg1",
+                reviewChannelId: "chan1",
+              },
+            },
+            ...sealed,
+            document: feedbackSent(),
+          }),
+        ),
+      ]),
+    );
+    await submit(env, "100", 1, "https://after", TIMELINE, POLICY, OPEN);
+    // Cast before the switch: 201 isn't a Diamonds Director, and that's fine then.
+    expect((await scoreRound(env, "100", "201", { targetScore: 8 }, POLICY, OPEN)).ok).toBe(true);
+
+    await env.KV.put("config:features.director_roles", "true");
+    await env.KV.put("config:diamonds_judge_ids.from_role", "202,203");
+    const refused = await scoreRound(env, "100", "201", { targetScore: 9 }, POLICY, OPEN);
+    expect(refused).toMatchObject({ ok: false, reason: NOT_A_JUDGE });
+
+    const counted = await scoreRound(env, "100", "202", { targetScore: 8 }, POLICY, OPEN);
+    expect(counted.ok).toBe(true);
+    if (counted.ok) expect(counted.settled).toBeTruthy(); // 201's earlier ballot still counts
+  });
+
+  it("with director_roles on, the final call and pass anyway are Diamonds Directors' too", async () => {
+    const { env } = envWith({ "config:features.director_roles": "true", "config:diamonds_judge_ids.from_role": "202" });
+    expect(await setFinalCall(env, "100", "201", "pass", POLICY, OPEN)).toMatchObject({ ok: false, reason: NOT_A_JUDGE });
+    expect(await setPassAnyway(env, "100", "201", true, POLICY, OPEN)).toMatchObject({ ok: false, reason: NOT_A_JUDGE });
   });
 
   it("puts the scores on once the round has settled", async () => {

@@ -82,6 +82,7 @@ import { routeVenmoInteraction, runVenmoTick } from "./dances/venmoFlow";
 import { runFinishTick } from "./dances/finishFlow";
 import { routeStartInteraction } from "./dances/startFormFlow";
 import { keepPinnedPosts, routePinnedInteraction } from "./pinnedPosts";
+import { handleDirectorRoles, syncDirectorRoles } from "./config/directorRoles";
 import { routeClubsForm } from "./trainees/clubsForms";
 import { routeRegisterInteraction } from "./diamonds/registerPostFlow";
 import { handleMajorsAutocomplete, handleMajorsCommand, handleStatusCommand, routeCrewInteraction, routeMajorsInteraction, routePauseInteraction, routeStopInteraction, routeSubunitInteraction } from "./activity/clockHandlers";
@@ -261,6 +262,9 @@ async function handleCommand(
     if (group?.name === "diamonds") {
       const asDiamonds = { ...interaction, data: { ...interaction.data!, name: "diamonds", options: (group.options ?? []) as never } };
       return handleDiamondsCommand(env, asDiamonds, ctx);
+    }
+    if (group?.name === "roles") {
+      return handleDirectorRoles(env, interaction, ctx, (group.options ?? []) as { name: string; value?: unknown }[]);
     }
   }
 
@@ -974,6 +978,15 @@ export default {
           if (result.ticked || result.asked) console.log("venmo tick", result);
         },
         (err) => console.error("venmo tick failed", err),
+      ),
+    );
+    // Who's a director, by role: copy each role's holders. Off while director_roles is off.
+    ctx.waitUntil(
+      syncDirectorRoles(env).then(
+        (result) => {
+          if (result.errors.length) console.error("director roles sync", result);
+        },
+        (err) => console.error("director roles sync failed", err),
       ),
     );
     // Pinned button posts (Start a dance): put back if someone deleted one. Off while each one's switch is off.
