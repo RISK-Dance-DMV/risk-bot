@@ -237,6 +237,26 @@ export function syncDanceCalendar(
   return call<CalendarSyncResult>(env, "syncDanceCalendar", params);
 }
 
+export interface TidyBookingSheetResult {
+  /** New season tabs made (one that already existed isn't listed). */
+  created: string[];
+  /** Tabs now hidden, including any that already were. */
+  hidden: string[];
+}
+
+/**
+ * The booking sheet looking after itself (bookingSheetFlow.ts): makes each
+ * new season tab as a copy of `copyFrom` with every typed value cleared
+ * (formulas, dropdowns and colours kept), and hides the tabs in `hide`. Never
+ * deletes a tab and never changes a cell in an existing one.
+ */
+export function tidyBookingSheet(
+  env: Env,
+  params: { spreadsheet: string; newTabs: { name: string; copyFrom: string }[]; hide: string[] },
+): Promise<TidyBookingSheetResult> {
+  return call<TidyBookingSheetResult>(env, "tidyBookingSheet", params);
+}
+
 // ------------------------------------------- dance leader tools, step 5
 
 export interface When2danceRead {

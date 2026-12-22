@@ -174,6 +174,8 @@ function doPost(e) {
         return reply_({ ok: true, data: createInterviewEvent_(params) });
       case "readBookings":
         return reply_({ ok: true, data: readBookings_(params) });
+      case "tidyBookingSheet":
+        return reply_({ ok: true, data: tidyBookingSheet_(params) });
       case "syncDanceCalendar":
         return reply_({ ok: true, data: syncDanceCalendar_(params) });
       case "readWhen2dance":
@@ -635,6 +637,58 @@ function readBookings_(params) {
     tabs.push({ tab: sheet.getName(), rows: rows });
   }
   return { tabs: tabs };
+}
+
+/**
+ * The booking sheet looking after itself (bookingSheetFlow.ts in the Worker).
+ *
+ * params.newTabs: [{ name, copyFrom }]. Each is a copy of the tab copyFrom,
+ * put first, with every typed value below the header cleared and its notes
+ * removed; formulas (the Cost column), dropdowns, colours and widths stay. A
+ * tab already called name is left alone.
+ *
+ * params.hide: tab names to hide. Never the last visible tab.
+ *
+ * Never deletes a tab and never changes a cell in an existing tab.
+ */
+function tidyBookingSheet_(params) {
+  var id = spreadsheetIdFrom_(params.spreadsheet);
+  if (!id) fail_("no booking sheet given");
+  var ss = SpreadsheetApp.openById(id);
+  var out = { created: [], hidden: [] };
+  var newTabs = params.newTabs || [];
+  for (var i = 0; i < newTabs.length; i++) {
+    var name = String(newTabs[i].name);
+    if (ss.getSheetByName(name)) continue;
+    var from = ss.getSheetByName(String(newTabs[i].copyFrom));
+    if (!from) fail_('No tab called "' + newTabs[i].copyFrom + '" to copy for ' + name + ".");
+    var copy = from.copyTo(ss);
+    copy.setName(name);
+    if (copy.isSheetHidden()) copy.showSheet();
+    var lastRow = copy.getLastRow();
+    var lastCol = copy.getLastColumn();
+    if (lastRow >= 2 && lastCol >= 1) {
+      var body = copy.getRange(2, 1, lastRow - 1, lastCol);
+      // Formulas kept, everything typed cleared ("" empties a cell).
+      body.setFormulas(body.getFormulas());
+      body.clearNote();
+    }
+    ss.setActiveSheet(copy);
+    ss.moveActiveSheet(1);
+    out.created.push(name);
+  }
+  var hide = params.hide || [];
+  for (var j = 0; j < hide.length; j++) {
+    var sheet = ss.getSheetByName(String(hide[j]));
+    if (!sheet) continue;
+    if (!sheet.isSheetHidden()) {
+      var visible = ss.getSheets().filter(function (s) { return !s.isSheetHidden(); }).length;
+      if (visible <= 1) continue;
+      sheet.hideSheet();
+    }
+    out.hidden.push(sheet.getName());
+  }
+  return out;
 }
 
 var DANCE_EVENT_TAG = "riskKey";

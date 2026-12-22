@@ -34,6 +34,7 @@ export type Flag =
   | "dance_money"
   | "dance_diamonds"
   | "dance_start_form"
+  | "booking_sheet_auto"
   | "activity_clock"
   | "activity_youtube"
   | "activity_steps"
@@ -189,6 +190,14 @@ const DEFAULTS: Record<Flag, boolean> = {
    * money, Venmo, when2dance and the calendar follow their own switches.
    */
   dance_diamonds: false,
+  /**
+   * The booking sheet looking after itself, each morning: a new season tab
+   * (January to June, July to December) a week before the season starts, and
+   * old season tabs hidden once every row says Paid or Settled. Never deletes
+   * a tab or changes a cell in an existing one. Needs Apps Script's
+   * `tidyBookingSheet` deployed.
+   */
+  booking_sheet_auto: false,
   /**
    * Start a dance as a form: a pinned button in #dance-leader-bot opens a
    * pop-up (page 1 required answers, page 2 optional), instead of typing
