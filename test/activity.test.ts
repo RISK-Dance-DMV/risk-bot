@@ -121,6 +121,34 @@ describe("the clock", () => {
   const base = (rows: DirectoryRow[], credits: Parameters<typeof runClock>[0]["credits"] = [], holding = new Map<string, string>()) =>
     runClock({ onClock: members.map((member) => ({ member, name: member.nick! })), rows, links: linkRows(rows, members), credits, holding, month: "2026-12" });
 
+  it("Paused: off the clock, then restarts from the month they come back; the sheet's dates are untouched", () => {
+    const opts = (rows: DirectoryRow[], month: string, pauses?: Record<string, { last: string; back?: string }>) =>
+      runClock({ onClock: members.map((member) => ({ member, name: member.nick! })), rows, links: linkRows(rows, members), credits: [], holding: new Map(), month, pauses });
+    const paused = [row(2, "Alina", { lastDancer: "May 2026", status: "Paused", discord: "@alina.y" })];
+    const dec = opts(paused, "2026-12");
+    expect(dec.lines.find((l) => l.userId === "1")).toBeUndefined();
+    expect(dec.paused.map((p) => p.userId)).toEqual(["1"]);
+    expect(dec.pauses["1"]).toEqual({ last: "2026-12" });
+    expect(majorsListText({ at: "2026-12-22T13:40:00Z", month: "2026-12", lines: dec.lines, notLinked: [], unreadable: [], oddDates: [], wrote: 0, skipped: 0, paused: dec.paused })).toContain("**Paused** (1)");
+    expect(statusText(undefined, "2026-12-22", true)).toContain("You're paused");
+    // A broken link (no row found) doesn't end the pause.
+    expect(opts([row(2, "Someone Else", { lastDancer: "May 2026", status: "Active" })], "2027-01", dec.pauses).pauses["1"]).toEqual({ last: "2026-12" });
+    // Back in March: the clock counts from March, not May 2026, and nothing is written to the sheet.
+    const back = [row(2, "Alina", { lastDancer: "May 2026", status: "Active", discord: "@alina.y" })];
+    const mar = opts(back, "2027-03", dec.pauses);
+    const line = mar.lines.find((l) => l.userId === "1")!;
+    expect(line).toMatchObject({ months: 0, stage: "active", back: "2027-03", why: "back from a pause" });
+    expect(mar.writes).toEqual([]);
+    expect(mar.pauses["1"]).toEqual({ last: "2026-12", back: "2027-03" });
+    // Months later it keeps counting from March.
+    expect(opts(back, "2027-08", mar.pauses).lines.find((l) => l.userId === "1")).toMatchObject({ months: 5, stage: "warning" });
+    // Newer real activity wins over the comeback month.
+    const danced = [row(2, "Alina", { lastDancer: "Jun 2027", status: "Active", discord: "@alina.y" })];
+    const later = opts(danced, "2027-08", mar.pauses).lines.find((l) => l.userId === "1")!;
+    expect(later.months).toBe(2);
+    expect(later.back).toBeUndefined();
+  });
+
   it("months from the later of the sheet and the bot's credits; dates only move forward", () => {
     const rows = [row(2, "Alina", { lastDancer: "Nov 2026" }), row(3, "Tay", { lastDancer: "Sep 2026" }), row(4, "Ivy", { lastDancer: "Jun 2026" })];
     const out = base(rows, [
