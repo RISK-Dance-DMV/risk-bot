@@ -209,7 +209,7 @@ export function schedulingSteps(dance: Pick<DanceRecord, "name" | "noWhen2dance"
     `2️⃣ **Find a studio**: spaces, prices and how to book are in <#${LEADER_RESOURCES_CHANNEL}>.`,
     "3️⃣ **Book it and log it** in the sheet the same day.",
     `4️⃣ **Post it** in <#${channelId}> (date, time, studio) and ask dancers to confirm.`,
-    "5️⃣ **Plans change?** Cancel the booking in time and update its row. The bot tells the dancers.",
+    "5️⃣ **Plans change?** Cancel the booking in time and update its row in the sheet.",
     "• **When every dancer has confirmed**, press the green button.",
   ];
 }
