@@ -410,7 +410,8 @@ export async function handleDanceCommand(
       delete (input as { castSize?: number }).castSize;
       delete (input as { supportingLeaderId?: string }).supportingLeaderId;
     }
-    const check = checkNewDance(input, { trial, test: settings.test, leaderId: who.id });
+    // "Today" is the group's day, not UTC's: in the evening a deadline of today is still today.
+    const check = checkNewDance(input, { trial, test: settings.test, leaderId: who.id }, localToday(new Date(), await getTimeZone(env)));
     if (!check.ok) return json(ephemeral(check.reason));
 
     let set: SetSetup | undefined;

@@ -15,7 +15,8 @@
 import { creditLine } from "./money";
 import { readDate } from "../cycles/cycle";
 import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
-import { panelCost, type BookingSnapshot } from "./bookings";
+import { localToday, panelCost, type BookingSnapshot } from "./bookings";
+import { DEFAULT_TIME_ZONE } from "../config/settings";
 import { castFromLineup, castStage, LEADER_RESOURCES_CHANNEL, schedulingPanel, type CastRecord, type LockAction } from "./lock";
 import { tabMenus, TAB_MENUS_MAX, TABS_PER_MENU, type When2danceView } from "./when2dance";
 import { lineupButtonRow, lineupButtons, lineupStage, panelLineupLines, pings, type LineupButton, type LineupRecord } from "./lineup";
@@ -303,8 +304,9 @@ function shortDate(iso: string): string {
   return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
 }
 
-export function deadlinePassed(dance: Pick<DanceRecord, "deadline">, now: Date): boolean {
-  return isoToday(now) > dance.deadline;
+/** Past the deadline by the group's day (New York), not UTC's: at 9 PM on the deadline day it hasn't passed yet. */
+export function deadlinePassed(dance: Pick<DanceRecord, "deadline">, now: Date, timeZone = DEFAULT_TIME_ZONE): boolean {
+  return isoToday(localToday(now, timeZone)) > dance.deadline;
 }
 
 /** The dance as its title reads: "Genie (SNSD)". */

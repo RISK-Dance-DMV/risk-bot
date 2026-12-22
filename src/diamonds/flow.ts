@@ -23,6 +23,7 @@
  * until DEC 14 and Round 2's not until JAN 16, and the pure core already holds
  * the decisions (`advancesRound1`, `round2Outcome`) for when they are.
  */
+import { markSubunitDue } from "../activity/subunitsFlow";
 import { oneSendAtATime, readBackDigest, readBackStale } from "../auditions/send";
 import { postCard } from "../discord/cards";
 import {
@@ -3920,6 +3921,10 @@ async function sendResultUnlocked(
   });
   const updated: DiamondsRecord = resulted;
   await putRecord(env, updated);
+  // The bot put the Diamond role on: the next morning writes the Directory's
+  // subunit cell without asking, as it does for a Clubs pass. A role that was
+  // already there (a renewal) changed nothing, so nothing to mark.
+  if (passed && roleToUndo) await markSubunitDue(env, discordId);
   await refreshReviewCard(env, updated, round, policy);
 
   // A Round 2 piece (put up early, or the group piece) used to follow in a
