@@ -879,14 +879,6 @@ export const DANCE_COMMAND = {
         { type: ApplicationCommandOptionType.STRING, name: "ends", description: "Last rehearsal or filming date (projected), e.g. Feb 22", required: true },
         {
           type: ApplicationCommandOptionType.INTEGER,
-          name: "paying_dancers",
-          description: "How many dancers split studio costs (backups and helpers usually don't pay)",
-          required: true,
-          min_value: 1,
-          max_value: 40,
-        },
-        {
-          type: ApplicationCommandOptionType.INTEGER,
           name: "deposit",
           description: "Deposit per dancer, $1 to $35, or 0 for none. The list shows how many practices each covers",
           required: true,
@@ -895,12 +887,33 @@ export const DANCE_COMMAND = {
           // Suggestions with the estimate, worked out from paying_dancers.
           autocomplete: true,
         },
+        {
+          // Needed for a Majors dance (the handler asks for it); a Diamonds set leaves it out.
+          type: ApplicationCommandOptionType.INTEGER,
+          name: "paying_dancers",
+          description: "How many dancers split studio costs (backups and helpers usually don't pay). Not for Diamonds sets",
+          required: false,
+          min_value: 1,
+          max_value: 40,
+        },
         { type: ApplicationCommandOptionType.USER, name: "co_leader", description: "A co-leader", required: false },
         { type: ApplicationCommandOptionType.USER, name: "co_leader_2", description: "A second co-leader", required: false },
         { type: ApplicationCommandOptionType.USER, name: "supporting_leader", description: "Supporting leader (needed for trial leaders)", required: false },
         { type: ApplicationCommandOptionType.STRING, name: "dump_link", description: "Link to the dance dump post, to tag everyone who reacted", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "uses_when2dance", description: "Are dancers filling in when2dance for this dance? (default: yes)", required: false },
         { type: ApplicationCommandOptionType.STRING, name: "artist", description: "The artist, e.g. SNSD (optional; shown beside the name, and used if the channel name is taken)", required: false, max_length: 40 },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "diamonds", description: "Directors: a Diamonds set (no channel or AD; the role comes straight from sign-ups)", required: false },
+        { type: ApplicationCommandOptionType.STRING, name: "signup_post", description: "Diamonds: link to the #perf-opportunities post the sign-ups go in (none: a new post)", required: false },
+        {
+          type: ApplicationCommandOptionType.STRING,
+          name: "open_to",
+          description: "Diamonds: who can sign up (default: Diamonds only)",
+          required: false,
+          choices: [
+            { name: "Diamonds only", value: "diamonds" },
+            { name: "Anyone in the dance server", value: "anyone" },
+          ],
+        },
       ],
     },
     {
@@ -924,6 +937,7 @@ export const DANCE_COMMAND = {
         { type: ApplicationCommandOptionType.BOOLEAN, name: "venmo_switched_on", description: "Turn the automatic Venmo check from RISK's Gmail on or off (step 6)", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "money_switched_on", description: "Turn settling money (refunds, credit, Send to dancers) on or off (step 8)", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "finish_switched_on", description: "Turn moving to Active, the final check at Promoting and Finish dance on or off (step 7)", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "diamonds_switched_on", description: "Turn Diamonds sets on or off (/dance new diamonds:true, directors only)", required: false },
       ],
     },
   ],

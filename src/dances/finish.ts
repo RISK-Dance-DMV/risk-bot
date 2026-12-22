@@ -86,7 +86,7 @@ const row = (...components: unknown[]) => ({ type: ComponentType.ACTION_ROW, com
 /** How many studio lines the final check lists before "…and N more". */
 export const STUDIO_LINES_MAX = 15;
 
-function studioLines(rehearsals: Rehearsal[] | null, bookingUrl: string | null): string[] {
+export function studioLines(rehearsals: Rehearsal[] | null, bookingUrl: string | null): string[] {
   const sheet = bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet";
   if (!rehearsals) return [`**Booked studios**: the bot hasn't read the ${sheet} for this dance, so check it by hand.`];
   if (rehearsals.length === 0) return [`**Booked studios**: none in the ${sheet} with this dance's name. If you booked any, add them there first.`];
@@ -146,18 +146,20 @@ export function confirmedNote(cast: CastRecord, by: string, cost: number | null)
   return {
     content: [
       `✅ <@${by}> confirmed the final dancers (${final.length}) and booked studios${cost !== null ? ` (${money(cost)})` : ""}. They get this dance's activity credit.`,
-      "When promoting is done, press **Finish dance** on the panel, or drag the channel to Finished Dances.",
+      cast.set
+        ? "Press **Finish dance** on the panel when you're ready: it deletes the set and song roles and works out the money."
+        : "When promoting is done, press **Finish dance** on the panel, or drag the channel to Finished Dances.",
     ].join("\n"),
     allowed_mentions: { parse: [] },
   };
 }
 
 /** In the thread once finished. No pings. */
-export function finishedNote(dance: Pick<DanceRecord, "name"> & { deposit?: number }, by: string, problems: string[], settling = false): MessagePayload {
+export function finishedNote(dance: Pick<DanceRecord, "name"> & { deposit?: number; diamonds?: unknown }, by: string, problems: string[], settling = false): MessagePayload {
   const who = by === "channel" ? "The channel was moved to Finished Dances, so" : `<@${by}> finished it:`;
   return {
     content: [
-      `🎬 **${dance.name}** is finished. ${who} the dance role is deleted.`,
+      `🎬 **${dance.name}** is finished. ${who} the ${dance.diamonds ? "set and song roles are" : "dance role is"} deleted.`,
       dance.deposit === 0
         ? null
         : settling
@@ -171,9 +173,11 @@ export function finishedNote(dance: Pick<DanceRecord, "name"> & { deposit?: numb
   };
 }
 
-export function finishConfirmPayload(dance: Pick<DanceRecord, "name">, customId: string): MessagePayload {
+export function finishConfirmPayload(dance: Pick<DanceRecord, "name" | "diamonds">, customId: string): MessagePayload {
   return {
-    content: `Finish **${dance.name}**? The dance role is deleted and the channel moves to Finished Dances. Only do this once promoting is done.`,
+    content: dance.diamonds
+      ? `Finish **${dance.name}**? The set role and every song role are deleted, and the deposits are worked out. Only do this once the set is done.`
+      : `Finish **${dance.name}**? The dance role is deleted and the channel moves to Finished Dances. Only do this once promoting is done.`,
     components: [row({ type: ComponentType.BUTTON, style: ButtonStyle.PRIMARY, label: "Yes, finish the dance", custom_id: customId })],
     flags: MessageFlags.EPHEMERAL,
     allowed_mentions: { parse: [] },

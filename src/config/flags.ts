@@ -31,6 +31,7 @@ export type Flag =
   | "dance_venmo"
   | "dance_finish"
   | "dance_money"
+  | "dance_diamonds"
   | "activity_clock"
   | "activity_youtube"
   | "activity_steps"
@@ -168,6 +169,14 @@ const DEFAULTS: Record<Flag, boolean> = {
    * sign-up. Monday summary. Needs `dances`.
    */
   dance_money: false,
+  /**
+   * Diamonds sets on the dance tools: `/dance new diamonds:true` (directors
+   * only), sign-ups in a #perf-opportunities post, Create dance role straight
+   * from the sign-ups, songs with their own roles, and Final check / Finish
+   * dance on the panel. No channel, no AD, no category moves. Needs `dances`;
+   * money, Venmo, when2dance and the calendar follow their own switches.
+   */
+  dance_diamonds: false,
   /** The activity clock, part 9a: watch only (fills the Member Directory, /majors list, /status). */
   activity_clock: false,
   /**

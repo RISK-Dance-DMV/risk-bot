@@ -53,6 +53,8 @@ import {
 } from "./lock";
 
 import { moneyOn, settleWholeDeposits } from "./moneyFlow";
+import { mergeSignups, startCast } from "./diamondSet";
+import { dropFromSongs } from "./diamondSetFlow";
 
 export const CONFIRMED_CATEGORY = "Confirmed Dances";
 export const FINISHED_CATEGORY = "Finished Dances";
@@ -63,6 +65,8 @@ type Outcome = { ok: true; message: string; notice?: boolean } | { ok: false; re
 /** The cast as it stands, starting from the approved lineup. Read only. */
 export async function currentCast(env: Env, dance: DanceRecord, now = new Date()): Promise<CastRecord | null> {
   const cast = await getCast(env, dance.id);
+  // A Diamonds set starts from the sign-ups, and takes in anyone who signed up since.
+  if (dance.diamonds) return mergeSignups(cast ?? startCast(dance.id, now), (await listSignups(env, dance.id)).map((v) => v.signup), now);
   if (cast) return cast;
   const lineup = await getLineup(env, dance.id);
   return lineup?.channel ? castFromLineup(lineup, now) : null;
@@ -102,6 +106,8 @@ async function followRole(env: Env, roleId: string, diff: { added: string[]; rem
 async function afterCastChange(env: Env, dance: DanceRecord, before: CastRecord, after: CastRecord, by: string, now: Date): Promise<string[]> {
   const diff = castDiff(before.final, after.final);
   const failed = after.locked && after.roleId ? await followRole(env, after.roleId, diff) : [];
+  // A Diamonds set: someone no longer dancing leaves every song too.
+  if (after.set && diff.removed.length) failed.push(...(await dropFromSongs(env, dance.id, diff.removed)));
   const note = castChangeNote(after.names, diff, by);
   if (note && dance.threadId) await postMessage(env, dance.threadId, note).catch(() => {});
   await refreshDance(env, dance, { cast: after }, now);
@@ -109,7 +115,7 @@ async function afterCastChange(env: Env, dance: DanceRecord, before: CastRecord,
 }
 
 /** The Final dancers dropdown on the panel. */
-export async function saveFinal(env: Env, dance: DanceRecord, ticked: string[], by: string, now = new Date()): Promise<Outcome> {
+export async function saveFinal(env: Env, dance: DanceRecord, ticked: string[], by: string, now = new Date(), shown?: string[]): Promise<Outcome> {
   let before: CastRecord | null = null;
   let refusal = "This dance was cancelled.";
   const after = await updateCast(env, dance.id, (cur) => {
@@ -123,7 +129,7 @@ export async function saveFinal(env: Env, dance: DanceRecord, ticked: string[], 
       return null;
     }
     before = cur;
-    return unconfirm(cur, setFinal(cur, ticked, now));
+    return unconfirm(cur, setFinal(cur, ticked, now, shown));
   }, now);
   if (!after || !before) {
     await refreshDance(env, dance, {}, now); // puts the dropdown back as it was
@@ -227,11 +233,13 @@ async function categoryId(env: Env, name: string): Promise<string | null> {
 /** Lock lineup & create dance role. */
 export async function lockLineup(env: Env, dance: DanceRecord, by: string, now = new Date()): Promise<Outcome> {
   const lineup = await getLineup(env, dance.id);
-  if (!lineup?.channel) return { ok: false, reason: "Create the channel first." };
+  // A Diamonds set has no channel: Create dance role locks straight from the sign-ups.
+  const set = !!dance.diamonds;
+  if (!set && !lineup?.channel) return { ok: false, reason: "Create the channel first." };
   const cast = await currentCast(env, dance, now);
   if (!cast) return { ok: false, reason: "Couldn't read the lineup." };
   if (cast.cancelled) return { ok: false, reason: "This dance was cancelled." };
-  if (cast.locked) return { ok: false, reason: "The lineup is already locked." };
+  if (cast.locked) return { ok: false, reason: set ? "The role is already made." : "The lineup is already locked." };
   if (cast.final.length === 0) return { ok: false, reason: "Tick at least one dancer in Final dancers first." };
   if (isLocking(cast, now)) return { ok: false, reason: "The lineup is being locked already. Give it a minute." };
   await updateCast(env, dance.id, (cur) => ({ ...cur, lockingAt: now.toISOString() }), now);
@@ -288,25 +296,33 @@ export async function lockLineup(env: Env, dance: DanceRecord, by: string, now =
   // Final dancers may have changed while the roles went on: match them up.
   const fresh = await getCast(env, dance.id);
   if (fresh) problems.push(...(await followRole(env, roleId!, castDiff(given, fresh.final))));
-  try {
-    const confirmed = await categoryId(env, CONFIRMED_CATEGORY);
-    if (confirmed) await moveChannel(env, lineup.channel.id, confirmed);
-    else problems.push(`couldn't find the ${CONFIRMED_CATEGORY} category, so the channel stayed where it was`);
-  } catch (err) {
-    problems.push(`couldn't move the channel (${err instanceof Error ? err.message : String(err)})`);
-  }
   const final = fresh ?? locked;
-  try {
-    for (const part of splitPayload(lockedPostPayload(dance, final, roleId!))) await postMessage(env, lineup.channel.id, part);
-  } catch (err) {
-    problems.push(`couldn't post "Lineup locked" (${err instanceof Error ? err.message : String(err)})`);
+  if (lineup?.channel && !set) {
+    try {
+      const confirmed = await categoryId(env, CONFIRMED_CATEGORY);
+      if (confirmed) await moveChannel(env, lineup.channel.id, confirmed);
+      else problems.push(`couldn't find the ${CONFIRMED_CATEGORY} category, so the channel stayed where it was`);
+    } catch (err) {
+      problems.push(`couldn't move the channel (${err instanceof Error ? err.message : String(err)})`);
+    }
+    try {
+      for (const part of splitPayload(lockedPostPayload(dance, final, roleId!))) await postMessage(env, lineup.channel.id, part);
+    } catch (err) {
+      problems.push(`couldn't post "Lineup locked" (${err instanceof Error ? err.message : String(err)})`);
+    }
+  } else if (set && dance.threadId) {
+    // No channel and no lineup post: a note in the leader thread says what happened.
+    await postMessage(env, dance.threadId, {
+      content: `🎭 <@${by}> made the <@&${roleId}> role: ${final.final.length} dancer${final.final.length === 1 ? "" : "s"} have it.`,
+      allowed_mentions: { parse: [] },
+    }).catch(() => {});
   }
   problems.push(...(await postOwed(env, dance, "locked", final.final)));
   await refreshDance(env, dance, { cast: final }, now);
   await clearButtons(env, dance.id, ["lock"]);
   return {
     ok: true,
-    message: `Locked! ${final.final.length} dancers have the <@&${roleId}> role.${problems.length ? ` But: ${problems.join("; ")}.` : ""}`,
+    message: `${set ? "Made the role!" : "Locked!"} ${final.final.length} dancers have the <@&${roleId}> role.${problems.length ? ` But: ${problems.join("; ")}.` : ""}`,
     notice: problems.length > 0,
   };
 }
@@ -353,7 +369,8 @@ export function panelUrl(env: Env, dance: DanceRecord): string {
  */
 export async function lockMorning(env: Env, dance: DanceRecord, now: Date): Promise<{ reminders: number; nudges: number }> {
   const out = { reminders: 0, nudges: 0 };
-  if (!dance.threadId) return out;
+  // A Diamonds set has no schedule reminder or lock nudges.
+  if (!dance.threadId || dance.diamonds) return out;
   const [lineup, cast, marks, settings] = await Promise.all([
     getLineup(env, dance.id),
     getCast(env, dance.id),

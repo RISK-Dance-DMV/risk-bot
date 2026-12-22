@@ -19,6 +19,7 @@ import { panelCost, type BookingSnapshot } from "./bookings";
 import { castFromLineup, castStage, LEADER_RESOURCES_CHANNEL, schedulingPanel, type CastRecord, type LockAction } from "./lock";
 import { tabMenus, TAB_MENUS_MAX, TABS_PER_MENU, type When2danceView } from "./when2dance";
 import { lineupButtonRow, lineupButtons, lineupStage, panelLineupLines, pings, type LineupButton, type LineupRecord } from "./lineup";
+import { mergeSignups, setCardPayload, setPanelPayload, startCast, SET_ACTIONS, type SetAction, type SetSetup, type SetView } from "./diamondSet";
 
 const TABS_SHOWN = TAB_MENUS_MAX * TABS_PER_MENU;
 
@@ -80,6 +81,8 @@ export interface DanceRecord {
   threadId?: string;
   panel?: { channelId: string; messageId: string };
   signupPost?: { channelId: string; messageId: string; threadId?: string };
+  /** A Diamonds set (diamondSet.ts): no channel, no AD, the role straight from the sign-ups. Absent for Majors dances. */
+  diamonds?: SetSetup;
 }
 
 /**
@@ -348,7 +351,8 @@ export type DanceAction =
   | "vmsim" // step 6, test dances: opens the Simulate Venmo payment form
   | "vmsimsave" // step 6: that form
   | "usecredit" // step 8, dancer: Use my credit toward the deposit
-  | LockAction; // step 3: see lock.ts
+  | LockAction // step 3: see lock.ts
+  | SetAction; // Diamonds sets: see diamondSet.ts
 
 const ACTIONS: readonly DanceAction[] = [
   "post",
@@ -383,6 +387,7 @@ const ACTIONS: readonly DanceAction[] = [
   "confirm",
   "finish",
   "finishyes",
+  ...SET_ACTIONS,
 ];
 
 /** The step 2 lineup state a card or panel is drawn with; absent while step 2 is off. */
@@ -391,6 +396,8 @@ export interface LineupView {
   adIds: string[];
   /** Step 3, once the channel exists: absent while step 3 is off. */
   lock?: { cast: CastRecord | null; bookingUrl: string | null; bookings?: BookingSnapshot | null };
+  /** A Diamonds set's own view: its card and panel are drawn from this alone. */
+  set?: SetView;
 }
 
 const LINEUP_ACTION: Record<LineupButton, DanceAction> = { pick: "pick", talk: "talk", approve: "approve", channel: "channel" };
@@ -464,6 +471,7 @@ export function progressLine(current: (typeof STAGES)[number]): string {
 
 /** The card in #dance-leader-bot: where the dance is, and what's next. */
 export function cardPayload(dance: DanceRecord, signedUp: number, now: Date, lineup?: LineupView): MessagePayload {
+  if (dance.diamonds) return setCardPayload(dance, title(dance), signedUp, lineup?.set);
   const channel = lineup?.lineup?.channel;
   const fromLineup =
     channel && lineup?.lock
@@ -551,6 +559,7 @@ export function withIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string |
  * where everyone is; the lineup buttons come with step 2.
  */
 export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date, lineup?: LineupView): MessagePayload {
+  if (dance.diamonds) return setPanel(dance, views, now, lineup?.set);
   // Step 3: from the channel on, the panel is the scheduling panel.
   const channel = lineup?.lineup?.channel;
   if (channel && lineup?.lock) {
@@ -606,6 +615,31 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   };
 }
 
+/** A Diamonds set's pinned panel: the cast as stored, with everyone who signed up since laid on. */
+function setPanel(dance: DanceRecord, views: SignupView[], now: Date, view: SetView | undefined): MessagePayload {
+  const cast = mergeSignups(view?.cast ?? startCast(dance.id, now), views.map((v) => v.signup), now);
+  const b = view?.bookings;
+  const free = !dance.deposit && !(b?.cost ?? 0) && !(b?.rehearsals?.length ?? 0) && !(b?.unreadable?.length ?? 0);
+  return setPanelPayload(
+    dance,
+    cast,
+    view?.songs ?? [],
+    {
+      deadline: dayLabel(dance.deadline),
+      deadlinePassed: deadlinePassed(dance, now),
+      timeline: `${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`,
+      ready: views.filter((v) => isReady(dance, v)).map((v) => `<@${v.signup.userId}>`),
+      todo: views.filter((v) => !isReady(dance, v)).map((v) => `• <@${v.signup.userId}>: ${missing(dance, v).join(", ")}`),
+      signedUp: views.map((v) => v.signup.userId),
+    },
+    view?.bookingUrl ?? null,
+    (a) => danceCustomId(a, dance.id),
+    panelCost(dance, cast, b),
+    free,
+    b ? { cost: b.cost, count: b.rehearsals.length } : null,
+  );
+}
+
 /** The first message in the private thread, under the panel. */
 export function threadWelcome(dance: DanceRecord, memberIds: string[]): MessagePayload {
   return {
@@ -656,6 +690,7 @@ export function signupPostPayload(
       ? `**${title(dance)}** has passed the deadline, but you can still sign up here and talk to the leader.${dance.test ? " 🧪 (test dance)" : ""}`
       : `**${title(dance)}** sign-ups are open until **${dayLabel(dance.deadline)}**!${dance.test ? " 🧪 (test dance)" : ""}`,
     `Projected dance timeline: ${range}. ${leadersLine(dance)}`,
+    ...(dance.diamonds ? [dance.diamonds.openTo === "anyone" ? "💎 A Diamonds set, open to anyone in the server." : "💎 A Diamonds set, open to Diamonds."] : []),
     "",
     ...how,
   ];
@@ -838,16 +873,28 @@ export function depositReceivedPayload(
 /** The preview a leader sees before anything is posted. */
 export function previewPayload(dance: DanceRecord, when2danceUrl?: string | null): MessagePayload {
   const post = signupPostPayload(dance, when2danceUrl).content ?? "";
+  const set = dance.diamonds;
+  const where = set?.postChannelId
+    ? `a reply in <#${set.postChannelId}>`
+    : dance.test
+      ? "the test channel (no post was given)"
+      : "a new post in #perf-opportunities";
   return {
     content: [
-      `Here's **${title(dance)}** before anything is posted.${dance.test ? " 🧪 Test mode is on, so this is a test dance." : ""}`,
+      `Here's **${title(dance)}**${set ? " (a 💎 Diamonds set)" : ""} before anything is posted.${dance.test ? " 🧪 Test mode is on, so this is a test dance." : ""}`,
       "",
-      ...WHY_LOG,
-      "",
-      `**Deposit:** ${depositLine(dance)}`,
+      ...(set
+        ? [
+            "**Why log it here?** 1️⃣ Everyone with the set role stays active in RISK. 2️⃣ Deposits, payments and studio costs stay clear.",
+            "",
+            `**Who can sign up:** ${set.openTo === "anyone" ? "anyone in the dance server" : "Diamonds only"}`,
+            `**Where sign-ups go:** ${where}`,
+            `**Deposit:** ${dance.deposit ? `$${dance.deposit} per dancer. Studio costs are split evenly across everyone in the set.` : "No deposit (free studios only)."}`,
+          ]
+        : [...WHY_LOG, "", `**Deposit:** ${depositLine(dance)}`]),
       `**when2dance:** ${dance.noWhen2dance ? "not used for this dance" : "dancers fill it in"}`,
       "",
-      `**The sign-up message${dance.test ? " (goes to the test channel)" : ""}:**`,
+      `**The sign-up message${dance.test && !set ? " (goes to the test channel)" : ""}:**`,
       ...post.split("\n").map((l) => `> ${l}`),
       "",
       "Press **Post** to post the card and your private thread, and open sign-ups. Or **Discard** and run `/dance new` again to change something.",

@@ -38,6 +38,7 @@ import {
 } from "./finish";
 import { FINISHED_CATEGORY, panelUrl } from "./lockFlow";
 import { moneyOn, settleAtFinish } from "./moneyFlow";
+import { deleteSongRoles } from "./diamondSetFlow";
 import type { CastRecord } from "./lock";
 
 type Outcome = { ok: true; message: string; notice?: boolean } | { ok: false; reason: string };
@@ -208,17 +209,19 @@ export async function confirmFinalCheck(env: Env, dance: DanceRecord, by: string
     if (cur.cancelled) refusal = "This dance was cancelled.";
     else if (cur.finished) refusal = "This dance is already finished.";
     else if (!cur.locked) refusal = "Lock the lineup first.";
-    else if (!cur.finalCheck) refusal = "The final check opens once the channel is moved to Promoting Dances.";
+    else if (!cur.finalCheck) refusal = dance.diamonds ? "Press Final check first." : "The final check opens once the channel is moved to Promoting Dances.";
     else if (cur.confirmed) refusal = `Already confirmed by <@${cur.confirmed.by}>.`;
     else return { ...cur, confirmed: { by, at: now.toISOString(), final: [...cur.final] }, updatedAt: now.toISOString() };
     return null;
   }, now);
   if (!after) return { ok: false, reason: refusal };
   const bookings = (await isEnabled(env, "dance_calendar")) ? await getBookings(env, dance.id) : null;
+  // A Diamonds set: no promoting; Finish dance is right there on the panel.
+  const next = dance.diamonds ? "Confirmed. Press Finish dance when you're ready." : "Confirmed. Press Finish dance once promoting is done.";
   if (dance.threadId) await postMessage(env, dance.threadId, confirmedNote(after, by, bookings ? bookings.cost : null)).catch(() => {});
   await clearButtons(env, dance.id, ["confirm"]);
   await refreshDance(env, dance, { cast: after }, now);
-  return { ok: true, message: "Confirmed. Press Finish dance once promoting is done." };
+  return { ok: true, message: next };
 }
 
 /**
@@ -246,6 +249,7 @@ export async function finishDance(
   if (after.roleId) {
     await deleteRole(env, env.GUILD_DANCE_ID, after.roleId).catch((err) => problems.push(`couldn't delete the dance role <@&${after.roleId}> (${errText(err)}); a director can delete it by hand`));
   }
+  if (dance.diamonds) problems.push(...(await deleteSongRoles(env, dance.id)));
   if (!opts.alreadyMoved) {
     const lineup = await getLineup(env, dance.id);
     if (lineup?.channel) {
@@ -268,7 +272,7 @@ export async function finishDance(
   await refreshDance(env, dance, { cast: after }, now);
   return problems.length
     ? { ok: true, message: `Finished, but: ${problems.join("; ")}.`, notice: true }
-    : { ok: true, message: "Finished! The dance role is deleted." };
+    : { ok: true, message: dance.diamonds ? "Finished! The set and song roles are deleted." : "Finished! The dance role is deleted." };
 }
 
 /**
@@ -291,7 +295,8 @@ export async function finishDiagnosis(
   const out: { ok: boolean; line: string }[] = [];
   const open: { dance: DanceRecord; channelId?: string; cast: CastRecord }[] = [];
   for (const dance of await listDances(env)) {
-    if (dance.stage !== "signups") continue;
+    // A Diamonds set has no channel to follow: its final check is a button on the panel.
+    if (dance.stage !== "signups" || dance.diamonds) continue;
     const [lineup, cast] = await Promise.all([getLineup(env, dance.id), getCast(env, dance.id)]);
     if (cast?.locked && !cast.cancelled && !cast.finished) open.push({ dance, channelId: lineup?.channel?.id, cast });
   }
