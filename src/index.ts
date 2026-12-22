@@ -76,6 +76,7 @@ import {
 import { runDancesDaily } from "./dances/lineupFlow";
 import { bookingsMorning, runBookingsTick } from "./dances/bookingsFlow";
 import { runWhen2danceTick } from "./dances/when2danceFlow";
+import { routeClearTestsInteraction } from "./dances/clearTestsFlow";
 import { routeVenmoInteraction, runVenmoTick } from "./dances/venmoFlow";
 import { runFinishTick } from "./dances/finishFlow";
 import { routeStartInteraction } from "./dances/startFormFlow";
@@ -670,6 +671,9 @@ async function handleInteraction(
     const start = routeStartInteraction(env, interaction) ?? routePinnedInteraction(env, interaction);
     if (start) return start;
 
+    const clearTests = routeClearTestsInteraction(env, interaction, ctx);
+    if (clearTests) return clearTests;
+
     const dance = routeDanceInteraction(env, interaction, ctx);
     if (dance) return dance;
 
@@ -732,6 +736,9 @@ async function handleInteraction(
 
     const start = routeStartInteraction(env, interaction) ?? routePinnedInteraction(env, interaction);
     if (start) return start;
+
+    const clearTests = routeClearTestsInteraction(env, interaction, ctx);
+    if (clearTests) return clearTests;
 
     const dance = routeDanceInteraction(env, interaction, ctx);
     if (dance) return dance;

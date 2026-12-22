@@ -601,6 +601,12 @@ export async function createRole(env: Env, guildId: string, name: string): Promi
   return ((await res.json()) as { id: string }).id;
 }
 
+/** Deletes a channel or thread. Already gone counts as done. */
+export async function deleteChannel(env: Env, channelId: string): Promise<void> {
+  const res = await discordFetch(env, `/channels/${channelId}`, { method: "DELETE" });
+  if (!res.ok && res.status !== 404) throw new DiscordError(res.status, await res.text());
+}
+
 /** Deletes a role. A 404 means it's already gone, which is what was wanted. */
 export async function deleteRole(env: Env, guildId: string, roleId: string): Promise<void> {
   const res = await discordFetch(env, `/guilds/${guildId}/roles/${roleId}`, { method: "DELETE" });
