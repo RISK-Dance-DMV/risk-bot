@@ -76,6 +76,9 @@ describe("reading a Venmo email", () => {
     expect(oneLine).toMatchObject({ cents: 3500, note: "Test-danger" });
     const noteFirst = parseVenmoEmail({ id: "c", date: "", subject, body: "Alina Yu paid you\nTest-danger\nSee transaction\n" });
     expect(noteFirst).toMatchObject({ cents: 3500, note: "Test-danger" });
+    // A preview line that says "paid" too, and lines after the note, stay out of it.
+    const extra = parseVenmoEmail({ id: "d", date: "", subject, body: `${subject}\nAlina Yu paid you\n$35.00\nGenie\nPrivate\nVenmo is a service of PayPal\n` });
+    expect(extra).toMatchObject({ cents: 3500, note: "Genie" });
   });
 
   it("reads a paid request, and keeps an unverified email for a director", () => {

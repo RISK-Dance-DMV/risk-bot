@@ -65,7 +65,8 @@ export function parseVenmoEmail(email: VenmoEmail): VenmoPayment | null {
   // The body shows the amount ("$", "35", "00" on lines of their own, or
   // "$35.00" on one, or inside the "paid" line), then the note, then
   // "See transaction" or the transaction details.
-  const at = lines.findIndex((l) => PAID.test(l));
+  // The last "paid" line: an email can open with a preview line that says it too.
+  const at = lines.map((l) => PAID.test(l)).lastIndexOf(true);
   let dollars: string | null = null;
   let centsPart = "00";
   const noteParts: string[] = [];
@@ -96,7 +97,8 @@ export function parseVenmoEmail(email: VenmoEmail): VenmoPayment | null {
   }
   if (cents === null && dollars !== null) cents = Number(dollars.replace(/,/g, "")) * 100 + Number(centsPart);
   if (cents === null || !Number.isFinite(cents) || cents <= 0) return null;
-  const note = (noteParts.length ? noteParts : before).join(" ").trim();
+  // One line: the note. Anything after it (a date, "Private", the footer) isn't.
+  const note = (noteParts[0] ?? before.at(-1) ?? "").trim();
   const txn = /Transaction ID\s*:?\s*([A-Z0-9]{6,})/i.exec(lines.join("\n"))?.[1];
   return { id: txn ? `txn-${txn}` : `mail-${email.id}`, payer, cents, note, date: email.date, ...(email.verified === false ? { unverified: true } : {}) };
 }
