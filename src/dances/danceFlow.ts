@@ -38,6 +38,7 @@ import {
   createPrivateThread,
   createThreadOnMessage,
   editMessage,
+  DiscordError,
   getChannel,
   listGuildChannels,
   pinMessage,
@@ -70,7 +71,7 @@ import {
 import type { BookingSnapshot, Rehearsal } from "./bookings";
 import { emptyLineup, type DanceJobMarks, type LineupRecord } from "./lineup";
 import { castFromLineup, type CastRecord } from "./lock";
-import { mergeSignups, PERF_FORUM, startCast, type SetView, type SongRecord } from "./diamondSet";
+import { mergeSignups, parseChannelLink, PERF_FORUM, startCast, type SetView, type SongRecord } from "./diamondSet";
 import type { Baseline } from "./when2dance";
 
 /* -------------------------------------------------------------------------- */
@@ -660,6 +661,16 @@ export async function saveDraft(
   return dance;
 }
 
+/** Saves changes to a draft (the form's Edit and Add optional details). Only a draft. */
+export async function updateDraft(env: Env, dance: DanceRecord): Promise<DanceRecord | null> {
+  // Read again just before writing: a draft someone has started posting is never written back as a draft.
+  const now = await getDance(env, dance.id);
+  if (!now || now.stage !== "draft" || dance.stage !== "draft") return null;
+  const next = { ...dance, rev: Math.max(now.rev ?? 0, dance.rev ?? 0) + 1 };
+  await putDance(env, next);
+  return next;
+}
+
 export async function discardDraft(env: Env, dance: DanceRecord): Promise<void> {
   if (dance.stage === "draft") await env.KV.delete(danceKey(dance.id));
 }
@@ -966,4 +977,28 @@ export async function refreshDance(
   } catch (err) {
     console.error("refreshDance failed", dance.id, err);
   }
+}
+
+/**
+ * A Diamonds set's sign-up post link: a post or channel in the dance server
+ * the bot can reply in. `orElse` says how to go without one, in the words of
+ * wherever it was typed.
+ */
+export async function checkSignupPost(
+  env: Env,
+  raw: string,
+  orElse: string,
+): Promise<{ ok: true; channelId: string } | { ok: false; reason: string }> {
+  const link = parseChannelLink(raw);
+  if (!link) return { ok: false, reason: "The sign-up post link should be a link to the #perf-opportunities post (long-press or right-click the post → Copy Link)." };
+  if (link.guildId !== env.GUILD_DANCE_ID) return { ok: false, reason: "That post isn't in the dance server." };
+  try {
+    const channel = await getChannel(env, link.channelId);
+    if (channel.thread_metadata?.locked) return { ok: false, reason: `That post is locked, so the bot can't reply in it. Unlock it, or ${orElse} for a new post.` };
+    if (![0, 5, 10, 11, 12].includes(channel.type)) return { ok: false, reason: "That link isn't a post or a channel the bot can reply in. Link the #perf-opportunities post itself." };
+  } catch (err) {
+    const why = err instanceof DiscordError && (err.status === 403 || err.status === 404) ? "the bot can't see it" : err instanceof Error ? err.message : String(err);
+    return { ok: false, reason: `Couldn't open that post (${why}).` };
+  }
+  return { ok: true, channelId: link.channelId };
 }

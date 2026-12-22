@@ -13,7 +13,7 @@ import { isEnabled } from "../config/flags";
 import { getTimeZone } from "../config/settings";
 import { subcommandOf } from "../commands/options";
 import { ephemeral, json } from "../discord/respond";
-import { DiscordError, editOriginalResponse, followUp, getChannel, resolveChannelId } from "../discord/rest";
+import { editOriginalResponse, followUp, resolveChannelId } from "../discord/rest";
 import {
   InteractionResponseType,
   MessageFlags,
@@ -75,9 +75,12 @@ import { SIM_AMOUNT, SIM_NOTE, SIM_PAYER, simulatedPayment, simulateModal, VENMO
 import { checksVenmo, redrawSignupPosts, simulatePayment } from "./venmoFlow";
 import { guessTab } from "./when2dance";
 import { getDiamondsRoleId } from "../diamonds/config";
-import { parseChannelLink, songChooserPayload, songModal, songPickerPayload, SONG_INPUT_ID, type SetAction, type SetSetup } from "./diamondSet";
+import { songChooserPayload, songModal, songPickerPayload, SONG_INPUT_ID, type SetAction, type SetSetup } from "./diamondSet";
 import { addSong, openFinalCheck, removeSong, saveSongDancers, setCast } from "./diamondSetFlow";
-import { findPerfForum, getCast, getSignup, getSongs } from "./danceFlow";
+import { checkSignupPost, findPerfForum, getCast, getSignup, getSongs } from "./danceFlow";
+import { editPinnedButton } from "../discord/pinnedPost";
+import { START_PIN_KEY } from "./startForm";
+import { switchStartButton } from "./startFormFlow";
 
 const OFF = "The dance tools are switched off.";
 
@@ -249,6 +252,19 @@ export async function handleDanceCommand(
               }`,
             };
           }
+          // The form: a pinned Start a dance button in #dance-leader-bot.
+          let formLine: { ok: boolean; line: string } | null = null;
+          if (o.has("start_button_switched_on")) {
+            const on = o.get("start_button_switched_on") === "true";
+            await env.KV.put("config:features.dance_start_form", on ? "true" : "false");
+            try {
+              formLine = await switchStartButton(env, on);
+            } catch (err) {
+              formLine = { ok: false, line: `The Start a dance button is ${on ? "on" : "off"}, but ${on ? "posting" : "taking down"} the pinned post failed: ${err instanceof Error ? err.message : String(err)}` };
+            }
+          }
+          // Just given wins: a flag read straight after its write can still be the old one.
+          const formOn = o.has("start_button_switched_on") ? o.get("start_button_switched_on") === "true" : await isEnabled(env, "dance_start_form");
           let diamondsLines: { ok: boolean; line: string }[] = [];
           if (o.has("diamonds_switched_on")) {
             const on = o.get("diamonds_switched_on") === "true";
@@ -318,6 +334,7 @@ export async function handleDanceCommand(
             ...(venmoLine ? [venmoLine] : []),
             ...(finishLine ? [finishLine] : []),
             ...diamondsLines,
+            ...(formLine ? [formLine] : []),
             ...(lockOn ? [{ ok: !!settings2.bookingUrl, line: settings2.bookingUrl ? `Booking sheet link: ${settings2.bookingUrl}` : "No booking sheet link yet: set booking_sheet_link so the panel can link it." }] : []),
           ];
           const text = [
@@ -337,6 +354,8 @@ export async function handleDanceCommand(
           }
           payload = {
             content,
+            // Discord won't let anyone edit the bot's pinned post, so its words change through a form.
+            ...(formOn ? { components: [{ type: 1, components: [editPinnedButton(START_PIN_KEY, "Edit the Start a dance post")] }] } : {}),
             allowed_mentions: { parse: [] },
           };
         } catch (err) {
@@ -403,18 +422,9 @@ export async function handleDanceCommand(
       set = { openTo };
       const raw = o.get("signup_post")?.trim();
       if (raw) {
-        const link = parseChannelLink(raw);
-        if (!link) return json(ephemeral("The sign-up post link should be a link to the #perf-opportunities post (long-press or right-click the post → Copy Link)."));
-        if (link.guildId !== env.GUILD_DANCE_ID) return json(ephemeral("That post isn't in the dance server."));
-        try {
-          const channel = await getChannel(env, link.channelId);
-          if (channel.thread_metadata?.locked) return json(ephemeral("That post is locked, so the bot can't reply in it. Unlock it, or leave `signup_post` out for a new post."));
-          if (![0, 5, 10, 11, 12].includes(channel.type)) return json(ephemeral("That link isn't a post or a channel the bot can reply in. Link the #perf-opportunities post itself."));
-        } catch (err) {
-          const why = err instanceof DiscordError && (err.status === 403 || err.status === 404) ? "the bot can't see it" : errorText(err);
-          return json(ephemeral(`Couldn't open that post (${why}).`));
-        }
-        set.postChannelId = link.channelId;
+        const post = await checkSignupPost(env, raw, "leave `signup_post` out");
+        if (!post.ok) return json(ephemeral(post.reason));
+        set.postChannelId = post.channelId;
       }
     }
 
@@ -877,7 +887,7 @@ async function handle(
   if (!who) return json(ephemeral("Couldn't tell who pressed that."));
   const dance = await getDance(env, danceId);
   if (!dance) {
-    return json(ephemeral(action === "post" ? "This preview has expired. Run `/dance new` again." : "Couldn't find that dance."));
+    return json(ephemeral(action === "post" ? "This preview has expired: drafts last a day. Start the dance again." : "Couldn't find that dance."));
   }
 
   // Leader: publish or throw away the draft.
@@ -888,6 +898,18 @@ async function handle(
     }
     if (dance.stage !== "draft") {
       return json(ephemeral(dance.stage === "posting" ? "This dance is being posted already." : "This dance has already been posted."));
+    }
+    // The form lets a trial leader get as far as a preview without one (it's on page 2).
+    if (action === "post" && dance.trial && !dance.supportingLeaderId) {
+      return json(ephemeral("Trial leaders need a supporting leader. Press **Add optional details** and pick one."));
+    }
+    // A form preview's Post carries the draft's revision: an older read means the last change hasn't landed yet.
+    const wantRev = targetUserId?.startsWith("r") ? Number(targetUserId.slice(1)) : 0;
+    if (action === "post" && wantRev > (dance.rev ?? 0)) {
+      return json(ephemeral("Still saving your last change. Press **Post** again in a few seconds."));
+    }
+    if (action === "post" && dance.diamonds?.openTo === "diamonds" && !(await getDiamondsRoleId(env))) {
+      return json(ephemeral("The Diamond role isn't set, so nobody could sign up to a Diamonds-only set. Set it with `/majors setup diamond_role`, or make the set open to anyone."));
     }
     if (action === "discard") {
       await discardDraft(env, dance);

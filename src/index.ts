@@ -78,6 +78,8 @@ import { bookingsMorning, runBookingsTick } from "./dances/bookingsFlow";
 import { runWhen2danceTick } from "./dances/when2danceFlow";
 import { routeVenmoInteraction, runVenmoTick } from "./dances/venmoFlow";
 import { runFinishTick } from "./dances/finishFlow";
+import { routeStartInteraction } from "./dances/startFormFlow";
+import { keepPinnedPosts, routePinnedInteraction } from "./pinnedPosts";
 import { routeClubsForm } from "./trainees/clubsForms";
 import { handleMajorsAutocomplete, handleMajorsCommand, handleStatusCommand, routeCrewInteraction, routeMajorsInteraction, routePauseInteraction, routeStopInteraction, routeSubunitInteraction } from "./activity/clockHandlers";
 import { runClockMorning } from "./activity/clockFlow";
@@ -665,6 +667,9 @@ async function handleInteraction(
     const cycle = routeCycleInteraction(env, interaction, ctx);
     if (cycle) return cycle;
 
+    const start = routeStartInteraction(env, interaction) ?? routePinnedInteraction(env, interaction);
+    if (start) return start;
+
     const dance = routeDanceInteraction(env, interaction, ctx);
     if (dance) return dance;
 
@@ -724,6 +729,9 @@ async function handleInteraction(
 
     const cycle = routeCycleInteraction(env, interaction, ctx);
     if (cycle) return cycle;
+
+    const start = routeStartInteraction(env, interaction) ?? routePinnedInteraction(env, interaction);
+    if (start) return start;
 
     const dance = routeDanceInteraction(env, interaction, ctx);
     if (dance) return dance;
@@ -849,6 +857,8 @@ export default {
         (err) => console.error("venmo tick failed", err),
       ),
     );
+    // Pinned button posts (Start a dance): put back if someone deleted one. Off while each one's switch is off.
+    ctx.waitUntil(keepPinnedPosts(env).catch((err) => console.error("pinned posts failed", err)));
     // Dance tools step 7: categories after Lock, the final check, finishing. Off while dance_finish is off.
     ctx.waitUntil(
       runFinishTick(env).then(

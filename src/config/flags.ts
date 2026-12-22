@@ -32,6 +32,7 @@ export type Flag =
   | "dance_finish"
   | "dance_money"
   | "dance_diamonds"
+  | "dance_start_form"
   | "activity_clock"
   | "activity_youtube"
   | "activity_steps"
@@ -179,6 +180,12 @@ const DEFAULTS: Record<Flag, boolean> = {
    * money, Venmo, when2dance and the calendar follow their own switches.
    */
   dance_diamonds: false,
+  /**
+   * Start a dance as a form: a pinned button in #dance-leader-bot opens a
+   * pop-up (page 1 required answers, page 2 optional), instead of typing
+   * `/dance new`. The command keeps working. Needs `dances`.
+   */
+  dance_start_form: false,
   /** The activity clock, part 9a: watch only (fills the Member Directory, /majors list, /status). */
   activity_clock: false,
   /**
