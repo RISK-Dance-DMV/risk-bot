@@ -7,7 +7,7 @@
  * Off while `activity_clock` is off. Never DMs anyone, gives or takes a role,
  * or removes anyone.
  */
-import { readDirectory, writeDirectory } from "../appsScript";
+import { readDirectory, readYouTube, writeDirectory } from "../appsScript";
 import { getCoachRoleId, getDirectorIds, getSubunitRoleId } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import { getTimeZone } from "../config/settings";
@@ -28,6 +28,7 @@ import {
   STATUS_COLUMN,
   suggestLinks,
   type LinkSuggestion,
+  type Links,
   memberForCell,
   monthOf,
   runClock,
@@ -36,10 +37,189 @@ import {
   type Pauses,
   type Snapshot,
 } from "./clock";
+import { crewCandidates, crewKey, isPrimarilyMM, nameKey, parseCrew, unlinkedFits, type Video } from "./youtube";
 
 export const DIRECTORY_URL_KEY = "config:activity.directory_url";
 export const SNAPSHOT_KEY = "activity:snapshot";
 export const PAUSES_KEY = "activity:pauses";
+/** M&M from YouTube: the channel (handle or id; blank = the Apps Script account's own). */
+export const YT_CHANNEL_KEY = "config:activity.youtube_channel";
+/** A director's answer to "who is this crew name?", one key each so two answers never overwrite: user id, or "none". */
+export const YT_ANSWER_PREFIX = "activity:yt-answer:";
+/** Crew names already asked about, so each is asked once. */
+export const YT_ASKED_KEY = "activity:yt-asked";
+const YT_ASKS_PER_RUN = 5;
+/**
+ * A crew name that fits nobody in the Directory (a nickname, or outside crew),
+ * answered once for every video: looseKey(name) → user id, or "none" for not a
+ * member (Alina, Dec 22). `/majors setup youtube_forget:` clears one.
+ */
+export const YT_NAME_PREFIX = "activity:yt-name:";
+/** Unmatched names already posted, one key each (value: the name as written), so each is posted once. */
+export const YT_NAME_ASKED_PREFIX = "activity:yt-name-asked:";
+/** Two names per post (a member picker and a Not a member button each); at most this many posts a morning. */
+const YT_NAME_POSTS_PER_RUN = 5;
+
+export interface YouTubeResult {
+  credits: Credit[];
+  videos: number;
+  credited: number;
+  /** Names that fit nobody linked and no director has answered: asked once per name. */
+  nobody: { video: string; videoId: string; role: string; name: string }[];
+  /** Names that fit several people: asked of the directors once. */
+  asks: { key: string; video: Video; role: string; name: string; candidates: { userId: string; rowName: string }[] }[];
+  error?: string;
+}
+
+/**
+ * M&M credits from RISK's YouTube crew lines. A name counts when exactly one
+ * linked Directory row fits it, or a director said who it is.
+ */
+export async function youtubeCredits(env: Env, links: Links, rows: DirectoryRow[], tz: string): Promise<YouTubeResult> {
+  const out: YouTubeResult = { credits: [], videos: 0, credited: 0, nobody: [], asks: [] };
+  let videos: Video[];
+  try {
+    videos = (await readYouTube(env, (await env.KV.get(YT_CHANNEL_KEY))?.trim() || null)).videos;
+  } catch (err) {
+    return { ...out, error: err instanceof Error ? err.message : String(err) };
+  }
+  out.videos = videos.length;
+  const linked = [...links.byUser.entries()].map(([userId, row]) => ({ userId, row }));
+  const linkedRows = new Set(linked.map((l) => l.row.row));
+  const nobody = new Set<string>();
+  // A director's answer for a name, read once per name per run.
+  const nameAnswers = new Map<string, string | null>();
+  const nameAnswer = async (k: string) => {
+    if (!nameAnswers.has(k)) nameAnswers.set(k, await env.KV.get(YT_NAME_PREFIX + k));
+    return nameAnswers.get(k)!;
+  };
+  const localMonth = (iso: string) => monthOf(localToday(new Date(iso), tz).toISOString());
+  for (const video of videos) {
+    for (const { role, name } of parseCrew(video.description)) {
+      const key = crewKey(video.id, name);
+      const nk = nameKey(name);
+      if (!nk) continue;
+      // A director who said who a name is wins (a nickname); "Not a member" only holds while nobody in the Directory fits.
+      const named = await nameAnswer(nk);
+      if (named && named !== "none") {
+        out.credits.push({ userId: named, month: localMonth(video.publishedAt), kind: "mm", why: `${role} on "${video.title}"` });
+        out.credited++;
+        continue;
+      }
+      const candidates = crewCandidates(name, linked);
+      // One linked fit counts only if no unlinked row fits too; otherwise it's a question for the directors.
+      const sure = candidates.length === 1 && unlinkedFits(name, rows, linkedRows) === 0;
+      const answer = sure ? null : candidates.length ? await env.KV.get(YT_ANSWER_PREFIX + key) : named;
+      const userId = answer ? (answer === "none" ? null : answer) : sure ? candidates[0]! : null;
+      if (userId) {
+        out.credits.push({ userId, month: localMonth(video.publishedAt), kind: "mm", why: `${role} on "${video.title}"` });
+        out.credited++;
+      } else if (!answer && candidates.length >= 1) {
+        out.asks.push({ key, video, role, name, candidates: candidates.map((id) => ({ userId: id, rowName: links.byUser.get(id)!.name })) });
+      } else if (!answer && !nobody.has(`${role}|${name}`)) {
+        nobody.add(`${role}|${name}`);
+        out.nobody.push({ video: video.title, videoId: video.id, role, name });
+      }
+    }
+  }
+  return out;
+}
+
+/** One post per ambiguous crew name in #directors-bot-confirmation, a button per person who fits. */
+async function postCrewAsks(env: Env, asks: YouTubeResult["asks"], now: Date): Promise<void> {
+  if (!asks.length) return;
+  const asked = (await env.KV.get<Record<string, string>>(YT_ASKED_KEY, "json")) ?? {};
+  let posted = 0;
+  for (const a of asks) {
+    if (asked[a.key] || posted >= YT_ASKS_PER_RUN) continue;
+    try {
+      await postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_DIRECTORS_CONFIRMATION, {
+        content: [
+          `🎬 **Who is "${a.name}"?** ${a.role} on **${a.video.title}** (https://youtu.be/${a.video.id}).`,
+          `More than one row in the Member Directory fits, so the bot didn't guess. Press who it is, and they get M&M credit for the month it was posted.${a.candidates.length > 4 ? ` (Only 4 fit on buttons; ${a.candidates.length - 4} more people fit too.)` : ""}`,
+        ].join("\n"),
+        allowed_mentions: { parse: [] },
+        components: [
+          {
+            type: ComponentType.ACTION_ROW,
+            components: [
+              ...a.candidates.slice(0, 4).map((c) => ({ type: ComponentType.BUTTON, style: ButtonStyle.SECONDARY, label: c.rowName.slice(0, 80), custom_id: `majors|yt|${c.userId}|${a.key}` })),
+              { type: ComponentType.BUTTON, style: ButtonStyle.SECONDARY, label: "None of them", custom_id: `majors|yt|none|${a.key}` },
+            ],
+          },
+        ],
+      });
+      asked[a.key] = now.toISOString();
+      posted++;
+    } catch (err) {
+      console.error("activity clock: crew-name post failed", err);
+    }
+  }
+  if (posted) await env.KV.put(YT_ASKED_KEY, JSON.stringify(asked));
+}
+
+/**
+ * Crew names that fit nobody: posted in #directors-bot-confirmation, two to a
+ * post, each with a picker for any member and a Not a member button. Asked
+ * once per name; the answer counts for every video with that name.
+ */
+async function postNameAsks(env: Env, nobody: YouTubeResult["nobody"], now: Date): Promise<void> {
+  const fresh = new Map<string, YouTubeResult["nobody"][number]>();
+  for (const n of nobody) {
+    const k = nameKey(n.name);
+    if (!k || fresh.has(k)) continue;
+    if (await env.KV.get(YT_NAME_ASKED_PREFIX + k)) continue;
+    fresh.set(k, n);
+  }
+  const list = [...fresh.entries()];
+  let posts = 0;
+  for (let i = 0; i < list.length && posts < YT_NAME_POSTS_PER_RUN; i += 2) {
+    const pair = list.slice(i, i + 2);
+    try {
+      await postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_DIRECTORS_CONFIRMATION, {
+        content: [
+          "🎬 **YouTube crew names the bot couldn't match** to anyone linked in the Member Directory. Pick who each one is, or press **Not a member** for outside crew. Your answer counts for every video with that name.",
+          ...pair.map(([, n]) => `• **${n.name}**: ${n.role} on **${n.video}** (https://youtu.be/${n.videoId})`),
+        ].join("\n"),
+        allowed_mentions: { parse: [] },
+        components: pair.flatMap(([k, n]) => [
+          { type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.USER_SELECT, custom_id: `majors|ytn|${k}`, placeholder: `Who is ${n.name}?`.slice(0, 150), min_values: 1, max_values: 1 }] },
+          { type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: ButtonStyle.SECONDARY, label: `${n.name}: Not a member`.slice(0, 80), custom_id: `majors|ytn-none|${k}` }] },
+        ]),
+      });
+      for (const [k, n] of pair) await env.KV.put(YT_NAME_ASKED_PREFIX + k, n.name);
+      posts++;
+    } catch (err) {
+      console.error("activity clock: crew-name post failed", err);
+    }
+  }
+}
+
+/** A director's answer for an unmatched name: every video with it, from the next morning. */
+export async function answerCrewName(env: Env, key: string, userId: string | "none"): Promise<{ name: string; onClock: boolean }> {
+  await env.KV.put(YT_NAME_PREFIX + key, userId);
+  const name = (await env.KV.get(YT_NAME_ASKED_PREFIX + key)) ?? key;
+  const snap = await getSnapshot(env);
+  // Only people on the clock get dates; anyone else is saved but nothing shows until they're linked and on it.
+  const onClock = userId === "none" || !snap || snap.lines.some((l) => l.userId === userId) || !!snap.paused?.some((p) => p.userId === userId);
+  return { name, onClock };
+}
+
+/** `/majors setup youtube_forget:` — clears a name's answer, so it's asked again. Returns whether there was one. */
+export async function forgetCrewName(env: Env, name: string): Promise<boolean> {
+  const k = nameKey(name);
+  if (!k) return false;
+  const had = !!(await env.KV.get(YT_NAME_PREFIX + k));
+  await env.KV.delete(YT_NAME_PREFIX + k);
+  await env.KV.delete(YT_NAME_ASKED_PREFIX + k);
+  return had;
+}
+
+/** A director's answer to "who is this crew name?". Counts from the next morning. */
+export async function answerCrew(env: Env, key: string, userId: string | "none"): Promise<void> {
+  await env.KV.put(YT_ANSWER_PREFIX + key, userId);
+}
+
 /** New members already posted to #directors-bot-confirmation (each once), with the rows offered. */
 export const LINK_ASKED_KEY = "activity:link-asked";
 /** At most this many new-member posts a morning, so switching on with a backlog doesn't flood the channel. */
@@ -76,11 +256,13 @@ export async function clockRoles(env: Env): Promise<{ on: Record<string, string 
 export function onTheClock(
   members: (MemberLike & { roles?: string[] })[],
   roles: { on: Record<string, string | null>; coach: string | null; directors: string[] },
+  /** When given, "Primarily M&M" rows are on the clock too, with or without a dance role. */
+  links?: Links,
 ): { member: MemberLike; name: string }[] {
   const clockIds = Object.values(roles.on).filter((v): v is string => !!v);
   return members
     .filter((m) => m.user?.id && !m.user.bot)
-    .filter((m) => (m.roles ?? []).some((r) => clockIds.includes(r)))
+    .filter((m) => (m.roles ?? []).some((r) => clockIds.includes(r)) || (!!links && isPrimarilyMM(links.byUser.get(m.user!.id))))
     .filter((m) => !roles.directors.includes(m.user!.id) && !(roles.coach && (m.roles ?? []).includes(roles.coach)))
     .map((m) => ({ member: m, name: nameOf(m) }));
 }
@@ -138,9 +320,13 @@ export async function runClockMorning(env: Env, now = new Date()): Promise<Clock
   ]);
   const rows: DirectoryRow[] = directory.rows;
   const links = linkRows(rows, members);
+  const ytOn = await isEnabled(env, "activity_youtube");
+  const yt = ytOn ? await youtubeCredits(env, links, rows, tz) : null;
+  // "Primarily M&M" rows are on the clock without a dance role, while the YouTube part is on.
+  const onClock = onTheClock(members, roles, ytOn ? links : undefined);
   const month = monthOf(localToday(now, tz).toISOString());
   const pauses = (await env.KV.get<Pauses>(PAUSES_KEY, "json")) ?? {};
-  const result = runClock({ onClock: onTheClock(members, roles), rows, links, credits: gathered.credits, holding: gathered.holding, month, pauses });
+  const result = runClock({ onClock, rows, links, credits: [...gathered.credits, ...(yt?.credits ?? [])], holding: gathered.holding, month, pauses });
   // Pauses first: a failed sheet write mustn't move someone's comeback month.
   if (JSON.stringify(result.pauses) !== JSON.stringify(pauses)) await env.KV.put(PAUSES_KEY, JSON.stringify(result.pauses));
   // Status writes go on their own: an Apps Script from before Dec 22 refuses that column, and
@@ -157,8 +343,11 @@ export async function runClockMorning(env: Env, now = new Date()): Promise<Clock
       console.error("activity clock: status writes refused (paste the new Code.gs?)", err);
     }
   }
-  const onClock = onTheClock(members, roles);
   await postLinkSuggestions(env, suggestLinks(rows, links, onClock, now), now);
+  if (yt) {
+    await postCrewAsks(env, yt.asks, now);
+    await postNameAsks(env, yt.nobody, now);
+  }
   const snap: Snapshot = {
     at: now.toISOString(),
     month,
@@ -169,6 +358,7 @@ export async function runClockMorning(env: Env, now = new Date()): Promise<Clock
     wrote: written.wrote,
     skipped: written.skipped,
     paused: result.paused,
+    ...(yt ? { youtube: { videos: yt.videos, credited: yt.credited, nobody: yt.nobody.slice(0, 30), asked: yt.asks.length, ...(yt.error ? { error: yt.error } : {}) } } : {}),
   };
   await env.KV.put(SNAPSHOT_KEY, JSON.stringify(snap));
   await saveRowNames(env, rows, new Set([...links.byUser.values()].map((r) => r.row)));

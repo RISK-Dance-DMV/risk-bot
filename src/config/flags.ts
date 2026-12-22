@@ -31,7 +31,8 @@ export type Flag =
   | "dance_venmo"
   | "dance_finish"
   | "dance_money"
-  | "activity_clock";
+  | "activity_clock"
+  | "activity_youtube";
 
 const DEFAULTS: Record<Flag, boolean> = {
   applications: false,
@@ -167,6 +168,11 @@ const DEFAULTS: Record<Flag, boolean> = {
   dance_money: false,
   /** The activity clock, part 9a: watch only (fills the Member Directory, /majors list, /status). */
   activity_clock: false,
+  /**
+   * M&M credit from RISK's YouTube crew lines (Videography, Editing, Social
+   * Media), and "Primarily M&M" rows on the clock. Needs `activity_clock`.
+   */
+  activity_youtube: false,
 };
 
 export async function isEnabled(env: Env, flag: Flag): Promise<boolean> {
