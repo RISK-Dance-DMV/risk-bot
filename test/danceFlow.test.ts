@@ -318,7 +318,7 @@ describe("/dance new deposit suggestions", () => {
     );
     expect(res.type).toBe(8);
     expect((res.data as { choices: { name: string }[] }).choices[0]!.name).toBe(
-      "$15 each · $90 total for 6 dancers · about 1 practice",
+      "$15 each · $90 total for 6 dancers · about 1 studio practice",
     );
   });
 });
