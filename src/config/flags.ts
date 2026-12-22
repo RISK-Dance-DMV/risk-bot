@@ -9,9 +9,6 @@ import type { Env } from "../env";
  */
 export type Flag =
   | "applications"
-  | "roster_readout"
-  | "activity_sync"
-  | "inactivity_sweep"
   | "email_sends"
   | "bookings"
   | "trainee_program"
@@ -43,9 +40,6 @@ export type Flag =
 
 const DEFAULTS: Record<Flag, boolean> = {
   applications: false,
-  roster_readout: false,
-  activity_sync: false,
-  inactivity_sweep: false,
   /**
    * "The only truly irreversible action in the system." Gates every send, and
    * every status transition that assumes an email went out. Turn on last.

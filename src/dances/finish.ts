@@ -21,7 +21,7 @@ import { normalizeChannelName } from "../discord/channelName";
 import { rehearsalLabel, totalCost, type Rehearsal } from "./bookings";
 import type { DanceRecord } from "./dance";
 import { leaderIds, pings } from "./lineup";
-import { money, type CastRecord } from "./lock";
+import { dollars, type CastRecord } from "./lock";
 
 export const ACTIVE_CATEGORY = "Active Dances";
 export const PROMOTING_CATEGORY = "Promoting Dances";
@@ -90,9 +90,9 @@ export function studioLines(rehearsals: Rehearsal[] | null, bookingUrl: string |
   const sheet = bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet";
   if (!rehearsals) return [`**Booked studios**: the bot hasn't read the ${sheet} for this dance, so check it by hand.`];
   if (rehearsals.length === 0) return [`**Booked studios**: none in the ${sheet} with this dance's name. If you booked any, add them there first.`];
-  const shown = rehearsals.slice(0, STUDIO_LINES_MAX).map((r) => `• ${rehearsalLabel(r)} · ${money(r.cost)}`);
+  const shown = rehearsals.slice(0, STUDIO_LINES_MAX).map((r) => `• ${rehearsalLabel(r)} · ${dollars(r.cost)}`);
   return [
-    `**Booked studios** (from the ${sheet}), ${money(totalCost(rehearsals))} in all:`,
+    `**Booked studios** (from the ${sheet}), ${dollars(totalCost(rehearsals))} in all:`,
     ...shown,
     ...(rehearsals.length > shown.length ? [`…and ${rehearsals.length - shown.length} more`] : []),
   ];
@@ -144,7 +144,7 @@ export function confirmedNote(cast: CastRecord, by: string, cost: number | null)
   const final = cast.confirmed?.final ?? cast.final;
   return {
     content: [
-      `✅ <@${by}> confirmed the final dancers (${final.length}) and booked studios${cost !== null ? ` (${money(cost)})` : ""}. They get this dance's activity credit.`,
+      `✅ <@${by}> confirmed the final dancers (${final.length}) and booked studios${cost !== null ? ` (${dollars(cost)})` : ""}. They get this dance's activity credit.`,
       cast.set
         ? "Press **Finish dance** on the panel when you're ready: it deletes the set and song roles and works out the money."
         : "When promoting is done, press **Finish dance** on the panel, or drag the channel to Finished Dances.",

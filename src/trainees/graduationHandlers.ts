@@ -4,7 +4,7 @@
 import { sendForm, SEND_FORM_INPUT } from "../auditions/sendForm";
 import { getCoachRoleId, getDirectorIds, isCoach } from "../config/directors";
 import { isEnabled } from "../config/flags";
-import { ephemeral, json, modalValue } from "../discord/respond";
+import { ephemeral, json, modalValue, callerId } from "../discord/respond";
 import { editOriginalResponse } from "../discord/rest";
 import {
   InteractionResponseType,
@@ -20,10 +20,6 @@ import {
   parseGraduationCustomId,
 } from "./graduation";
 import { graduate, graduationToReview, sendGraduation } from "./graduationFlow";
-
-function callerId(interaction: Interaction): string | undefined {
-  return interaction.member?.user?.id ?? interaction.user?.id;
-}
 
 /** Handles a `grad|…` button or form, or returns null if it isn't one. */
 export function routeGraduationInteraction(

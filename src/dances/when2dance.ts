@@ -13,6 +13,7 @@
  * Each dancer tells the bot which tab is theirs once (the bot guesses from
  * their name, and they confirm or pick another); it's kept for every dance.
  */
+import { looseKey } from "../names";
 import { ComponentType } from "../discord/types";
 
 /** One tab as Apps Script read it: for each wanted date found on it, its column and the coloured rows. */
@@ -108,7 +109,7 @@ export function withNewDates(base: Baseline, read: TabRead, labels: string[]): B
 /* Which tab is theirs                                                         */
 /* -------------------------------------------------------------------------- */
 
-const norm = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]/gu, "");
+const norm = looseKey;
 
 /**
  * The bot's guess at someone's tab from their server name: the whole name, or
