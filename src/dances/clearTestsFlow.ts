@@ -83,18 +83,28 @@ export async function previewClear(env: Env): Promise<ClearPreview> {
     }
     plans.push({ dance, keys, roles, channels, messages, signups: keys.filter((k) => k.startsWith("dance-signup:")).length });
   }
+  const realPays: ClearPreview["realPays"] = [];
+  // A real Venmo payment the bot ticked onto a test dance: its receipt is kept, and listed.
+  for (const pl of plans) {
+    for (const k of pl.keys.filter((k) => k.startsWith(`dance-receipt:${pl.dance.id}:`))) {
+      const v = (await env.KV.get(k, "json")) as { venmo?: { paymentId: string; cents: number; payer: string } } | null;
+      if (v?.venmo && !v.venmo.paymentId.startsWith("sim-")) {
+        realPays.push({ key: k, payer: v.venmo.payer, cents: v.venmo.cents, note: "ticked a sign-up", dance: pl.dance.name });
+        pl.keys = pl.keys.filter((x) => x !== k);
+      }
+    }
+  }
   const credits: string[] = [];
   for (const k of await listKeys(env, "dance-credit:")) {
     const v = (await env.KV.get(k, "json")) as { danceId?: string; test?: boolean } | null;
     if (v && (v.test || (v.danceId && ids.has(v.danceId)))) credits.push(k);
   }
   const simulatedPays: string[] = [];
-  const realPays: ClearPreview["realPays"] = [];
   for (const k of await listKeys(env, "venmo-pay:")) {
     const v = (await env.KV.get(k, "json")) as { danceId?: string; payment?: { simulated?: boolean; payer: string; cents: number; note: string } } | null;
     if (!v?.danceId || !ids.has(v.danceId) || !v.payment) continue;
     if (v.payment.simulated) simulatedPays.push(k);
-    else realPays.push({ key: k, payer: v.payment.payer, cents: v.payment.cents, note: v.payment.note, dance: tests.find((d) => d.id === v.danceId)!.name });
+    else realPays.push({ key: k, payer: v.payment.payer, cents: v.payment.cents, note: `"${v.payment.note}"`, dance: tests.find((d) => d.id === v.danceId)!.name });
   }
   const everything = [...plans.flatMap((pl) => [pl.dance.id, ...pl.keys, ...pl.roles, ...pl.channels.map((c) => c.id)]), ...credits, ...simulatedPays, ...realPays.map((r) => r.key)];
   const digest = `${plans.length}-${hash(everything.sort().join("|"))}`;
@@ -124,12 +134,12 @@ export function previewText(p: ClearPreview): string {
     p.credits.length ? `• ${p.credits.length} test credit record${p.credits.length === 1 ? "" : "s"}` : "",
     p.simulatedPays.length ? `• ${p.simulatedPays.length} simulated Venmo payment${p.simulatedPays.length === 1 ? "" : "s"}` : "",
     "",
-    "**Delete all of this** removes the roles, channels and threads, the cards, sign-up posts and #member-deposits lines, and every record the bot keeps for these dances. It can't be undone.",
+    "**Delete all of this** removes the roles, channels and threads, the cards and sign-up posts, the money tables in #member-deposits, and every record the bot keeps for these dances. It can't be undone. Venmo tick posts in #member-deposits and RISK Calendar events stay: delete those by hand if you want.",
     ...(p.realPays.length
       ? [
           "",
           "⚠️ **Real Venmo payments matched to a test dance (kept, sort these out by hand):**",
-          ...p.realPays.map((r) => `• ${r.payer} paid ${dollars(r.cents)} "${r.note}" (${r.dance})`),
+          ...p.realPays.map((r) => `• ${r.payer} paid ${dollars(r.cents)}, ${r.note} (${r.dance})`),
         ]
       : []),
   ].filter((l, i, a) => l !== "" || (i > 0 && a[i - 1] !== ""));
@@ -152,21 +162,30 @@ export function previewPayload(p: ClearPreview) {
 export interface ClearResult {
   dances: number;
   problems: string[];
+  /** Stopped to stay inside Cloudflare's time limit: run it again for the rest. */
+  more?: boolean;
 }
 
 /** Deletes what previewClear found. Discord first, records after, the dance record last. */
-export async function runClear(env: Env, p: ClearPreview): Promise<ClearResult> {
+export async function runClear(env: Env, p: ClearPreview, stopAt = Infinity): Promise<ClearResult> {
   const problems: string[] = [];
   const why = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 120);
+  const kept = new Set(p.realPays.map((r) => r.key));
+  for (const k of [...p.credits, ...p.simulatedPays]) await env.KV.delete(k);
+  let done = 0;
   for (const pl of p.plans) {
-    for (const r of pl.roles) await deleteRole(env, env.GUILD_DANCE_ID, r).catch((err) => problems.push(`${pl.dance.name}: role <@&${r}> (${why(err)})`));
+    if (Date.now() > stopAt) return { dances: done, problems, more: true };
+    for (const r of pl.roles) await deleteRole(env, env.GUILD_DANCE_ID, r).catch((err) => problems.push(`${pl.dance.name}: its dance role, id ${r} (${why(err)})`));
     for (const c of pl.channels) await deleteChannel(env, c.id).catch((err) => problems.push(`${pl.dance.name}: ${c.what} (${why(err)})`));
     for (const m of pl.messages) await deleteMessage(env, m.channelId, m.messageId).catch(() => {});
     for (const k of pl.keys) await env.KV.delete(k);
+    await env.KV.delete(`dance:${pl.dance.id}`);
+    // Once more, now the dance is gone: anything a timer wrote for it meanwhile.
+    for (const prefix of PREFIXES) for (const k of await listKeys(env, `${prefix}:${pl.dance.id}:`)) if (!kept.has(k)) await env.KV.delete(k);
+    for (const s of SINGLES) await env.KV.delete(`${s}:${pl.dance.id}`);
+    done++;
   }
-  for (const k of [...p.credits, ...p.simulatedPays]) await env.KV.delete(k);
-  for (const pl of p.plans) await env.KV.delete(`dance:${pl.dance.id}`);
-  return { dances: p.plans.length, problems };
+  return { dances: done, problems };
 }
 
 /** The button: `dance|cleartests|<digest>`. Directors only; refused if the list changed since it was shown. */
@@ -190,10 +209,16 @@ async function pressClear(env: Env, interaction: Interaction, ctx: ExecutionCont
         });
         return;
       }
-      await editOriginalResponse(env, interaction.application_id, interaction.token, { content: "🗑️ Clearing test dances…", components: [], allowed_mentions: { parse: [] } });
-      const res = await runClear(env, p);
+      await editOriginalResponse(env, interaction.application_id, interaction.token, {
+        content: "🗑️ Clearing test dances… If this message doesn't change within a minute, run `/dance setup clear_test_dances:true` again to see what's left.",
+        components: [],
+        allowed_mentions: { parse: [] },
+      });
+      // waitUntil gets about 30 seconds: stop between dances well before that.
+      const res = await runClear(env, p, Date.now() + 18_000);
       const text = [
         `✅ Cleared ${res.dances} test dance${res.dances === 1 ? "" : "s"} (by <@${userId}>).`,
+        ...(res.more ? ["⏳ Not finished yet: run `/dance setup clear_test_dances:true` again and press Delete for the rest."] : []),
         ...(res.problems.length ? ["⚠️ Couldn't delete these, so please delete them by hand:", ...res.problems.map((x) => `• ${x}`)] : []),
         ...(p.realPays.length ? [`Kept ${p.realPays.length} real Venmo payment${p.realPays.length === 1 ? "" : "s"} listed before: sort ${p.realPays.length === 1 ? "it" : "them"} out by hand.`] : []),
       ].join("\n");

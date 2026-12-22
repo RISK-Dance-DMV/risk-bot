@@ -51,6 +51,8 @@ describe("clearing test dances", () => {
     put(env, "dance-credit:u1:final:r1", { id: "final:r1", danceId: "r1", cents: 500 });
     put(env, "venmo-pay:sim-1", { danceId: "t1", payment: { simulated: true, payer: "A", cents: 2000, note: "test-Genie" } });
     put(env, "venmo-pay:real-1", { danceId: "t1", payment: { payer: "Real Person", cents: 2000, note: "Genie" } });
+    put(env, "dance-receipt:t1:u1", { danceId: "t1", userId: "u1", venmo: { paymentId: "4123", cents: 1500, payer: "Ticked Person" } });
+    put(env, "dance-receipt:t1:u3", { danceId: "t1", userId: "u3", venmo: { paymentId: "sim-9", cents: 1500, payer: "Fake" } });
 
     const p = await previewClear(env);
     expect(p.plans.map((x) => x.dance.name).sort()).toEqual(["test-Danger", "test-Genie"]);
@@ -60,14 +62,26 @@ describe("clearing test dances", () => {
     const text = previewText(p);
     expect(text).toContain("**test-Genie**: 1 sign-up, 1 role, #test-genie, leader thread, sign-up thread");
     expect(text).toContain("Real Person paid $20");
+    expect(text).toContain("Ticked Person paid $15, ticked a sign-up (test-Genie)");
+    expect(text).not.toContain("Fake");
     expect(text).not.toContain("Aladdin");
 
     const res = await runClear(env, p);
     expect(res).toEqual({ dances: 2, problems: [] });
     expect(log).toEqual(expect.arrayContaining(["role role1", "channel ch1", "channel th1", "channel sth1", "message bot/c1", "message coord/s1", "message deposits/m1"]));
-    expect([...env.store.keys()].sort()).toEqual(["dance-credit:u1:final:r1", "dance-signup:r1:u1", "dance:r1", "venmo-pay:real-1"]);
+    expect([...env.store.keys()].sort()).toEqual(["dance-credit:u1:final:r1", "dance-receipt:t1:u1", "dance-signup:r1:u1", "dance:r1", "venmo-pay:real-1"]);
     // Nothing left: says so, and no button.
     expect(previewText(await previewClear(env))).toContain("no test dances");
+  });
+
+  it("stops between dances when time is short, and a second run finishes", async () => {
+    const env = makeEnv();
+    put(env, "dance:t1", { id: "t1", name: "test-A", test: true });
+    put(env, "dance:t2", { id: "t2", name: "test-B", test: true });
+    const first = await runClear(env, await previewClear(env), Date.now() - 1);
+    expect(first).toMatchObject({ dances: 0, more: true });
+    expect(await runClear(env, await previewClear(env))).toMatchObject({ dances: 2 });
+    expect([...env.store.keys()]).toEqual([]);
   });
 
   it("a Discord failure is reported, and the list changes when anything moves", async () => {
