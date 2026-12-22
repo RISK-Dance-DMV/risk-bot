@@ -196,7 +196,9 @@ export async function runBookingsTick(env: Env, now = new Date()): Promise<Recor
  * which rows): a misread row would otherwise be posted as cancelled.
  */
 /** How old a booking-sheet edit must be before the morning job posts it. */
-export const CHANGE_SETTLE_MS = 12 * 60 * 60 * 1000;
+// 8 hours, not 12: the morning job runs about 8:40am Eastern, so an edit by
+// about 12:40am still goes out that morning.
+export const CHANGE_SETTLE_MS = 8 * 60 * 60 * 1000;
 
 export async function bookingsMorning(env: Env, now = new Date()): Promise<{ posted: number; baselines: number; waiting: number }> {
   const out = { posted: 0, baselines: 0, waiting: 0 };
@@ -227,7 +229,7 @@ export async function bookingsMorning(env: Env, now = new Date()): Promise<{ pos
         before = [];
       }
       if (sameRehearsals(before, current)) continue;
-      // Overnight, as the spec says: an edit from the last 12 hours waits for tomorrow's
+      // Overnight, as the spec says: an edit from the last 8 hours waits for tomorrow's
       // run, so a leader still fixing the sheet isn't posted half-way (and an undo never is).
       if (snapshot && now.getTime() - Date.parse(snapshot.readAt) < CHANGE_SETTLE_MS) {
         out.waiting++;

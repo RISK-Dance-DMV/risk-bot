@@ -468,9 +468,17 @@ async function handleLock(
         await refreshDance(env, dance);
         return res;
       }, true);
+      // On a lock nudge (not the panel) the text stays as it was: only the button comes off.
       return json({
         type: InteractionResponseType.UPDATE_MESSAGE,
-        data: { content: `${interaction.message?.content ?? ""}\n\n🔒 Locking…`.slice(0, 2000), components: [], allowed_mentions: { parse: [] } },
+        data: {
+          content:
+            interaction.message?.id && interaction.message.id !== dance.panel?.messageId
+              ? (interaction.message?.content ?? "")
+              : `${interaction.message?.content ?? ""}\n\n🔒 Locking…`.slice(0, 2000),
+          components: [],
+          allowed_mentions: { parse: [] },
+        },
       });
     case "final": {
       // A dropdown on the pinned panel: the panel redraws itself; problems come privately.

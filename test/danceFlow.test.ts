@@ -1136,7 +1136,7 @@ describe("step 3: scheduling and lock", () => {
       await settle();
       const dance = (await getDance(env, id))!;
       sheet([["", dance.name, "Mia", "1/12/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "30"]]);
-      // Seen by the evening check; the morning job holds edits from the last 12 hours.
+      // The morning job holds edits from the last 8 hours.
       expect(await bookingsMorning(env, NOW)).toMatchObject({ posted: 0, waiting: 1 });
       expect(await bookingsMorning(env, new Date(NOW.getTime() + 24 * 3600e3))).toMatchObject({ posted: 1, baselines: 0 });
       const channel = (await getLineup(env, id))!.channel!.id;
@@ -1185,7 +1185,7 @@ describe("step 3: scheduling and lock", () => {
       // Moved for real: posted once, tagging the final dancers. An edit from the last
       // 12 hours waits for the next morning.
       sheet([["", dance.name, "Mia", "1/14/2099", "6:00 PM", "8:30 PM", "DX - DX Lab 3", "20"]]);
-      await runBookingsTick(env, new Date("2099-01-07T03:00:00Z"));
+      await runBookingsTick(env, new Date("2099-01-07T07:00:00Z"));
       expect(await bookingsMorning(env, new Date("2099-01-07T13:00:00Z"))).toMatchObject({ posted: 0, waiting: 1 });
       expect(await bookingsMorning(env, new Date("2099-01-07T15:40:00Z"))).toMatchObject({ posted: 1, baselines: 0 });
       const post = inChannel().at(-1)!.payload as { content: string; allowed_mentions: unknown };
@@ -1233,7 +1233,7 @@ describe("step 3: scheduling and lock", () => {
         const other = ["", "Loco", "Lianna", "1/13/2099", "7:30", "9:30", "DX - DX Lab 3", "48"];
         sheet([other]);
         let told: string | null = null;
-        // What the bot last read, and when it changed: the morning holds edits under 12 hours old.
+        // What the bot last read, and when it changed: the morning holds edits under 8 hours old.
         let seen = JSON.stringify([]);
         let seenAt = 0;
         let day = 5;
@@ -1265,7 +1265,7 @@ describe("step 3: scheduling and lock", () => {
               told = seen;
             } else if (seen === told) {
               expect(posted).toBe(0);
-            } else if (at.getTime() - seenAt < 12 * 3600e3) {
+            } else if (at.getTime() - seenAt < 8 * 3600e3) {
               expect(posted).toBe(0);
             } else {
               expect(posted).toBe(1);
