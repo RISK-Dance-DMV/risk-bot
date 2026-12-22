@@ -33,7 +33,7 @@ import {
   extendDeadline,
   voided,
 } from "../auditions/extensions";
-import { getDirectorIds, mentionDirectors } from "../config/directors";
+import { getDiamondsJudgeIds, getDirectorIds, mentionDirectors } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import {
   addRole,
@@ -2181,6 +2181,14 @@ async function mentionDiamondDirectors(
 ): Promise<{ content: string; allowed_mentions: { parse: string[]; users: string[] } }> {
   const everyone = await mentionDirectors(env, text);
   if (everyone.allowed_mentions.users.length === 0) return everyone; // quiet, or no directors
+  // With `director_roles` on, the role's holders are already known: ping them.
+  const judgeIds = await getDiamondsJudgeIds(env);
+  if (judgeIds) {
+    return {
+      content: `${judgeIds.map((id) => `<@${id}>`).join(" ")} — ${text}`,
+      allowed_mentions: { parse: [], users: judgeIds },
+    };
+  }
   const roleId = await getDiamondDirectorRoleId(env);
   if (!roleId) return everyone;
   const ids = await getDirectorIds(env);
@@ -2862,6 +2870,10 @@ export interface ScoreInput {
   scores?: Scores;
 }
 
+/** Said to a director without the Diamonds Director role who tries to score. */
+export const NOT_A_JUDGE =
+  "Only Diamonds Directors score. You can still write feedback, send results and use the other Diamonds tools.";
+
 export type ScoreResult =
   | {
       ok: true;
@@ -2894,6 +2906,13 @@ export async function scoreRound(
   policy: DiamondsPolicy,
   now: Date,
 ): Promise<ScoreResult> {
+  // With `director_roles` on, only Diamonds Directors score. Ballots already
+  // cast stay counted, so a round someone else started can still settle.
+  const judges = await getDiamondsJudgeIds(env);
+  if (judges && !judges.includes(by)) {
+    return { ok: false, reason: NOT_A_JUDGE };
+  }
+
   const record = await getRecord(env, discordId);
   if (!record) {
     return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };

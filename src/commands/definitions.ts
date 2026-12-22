@@ -936,6 +936,15 @@ export const DIRECTOR_COMMAND = {
         description: one.description.replace(/^Directors: /, "").replace(/^./, (c) => c.toUpperCase()),
       })),
     },
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND,
+      name: "roles",
+      description: "Who's a director: the Director and Diamonds Director roles next to the bot's list",
+      options: [
+        { type: ApplicationCommandOptionType.ROLE, name: "diamonds_director_role", description: "The Diamonds Director role (dance server): who scores Diamonds", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "switched_on", description: "Let the roles decide who's a director and who scores Diamonds (off: the typed list)", required: false },
+      ],
+    },
   ],
 };
 

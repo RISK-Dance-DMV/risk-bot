@@ -11,7 +11,7 @@
  * subcommands are for everyone, so the director check is per-subcommand here.
  */
 import { sendForm, SEND_FORM_INPUT } from "../auditions/sendForm";
-import { getDirectorIds, getSubunitRoleId, isDirector } from "../config/directors";
+import { getDiamondsJudgeIds, getDiamondsStaffIds, getSubunitRoleId, isDirector } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import { ephemeral, json, modalValue } from "../discord/respond";
 import { editOriginalResponse, followUp, resolveChannelId } from "../discord/rest";
@@ -88,6 +88,7 @@ import {
   noteRound,
   register,
   scoreRound,
+  NOT_A_JUDGE,
   extendRun,
   extendWindow,
   lateWarning,
@@ -400,7 +401,7 @@ export async function handleDiamondsCommand(
     );
   }
   if (DIRECTOR_ONLY.includes(sub)) {
-    const directorIds = await getDirectorIds(env);
+    const directorIds = await getDiamondsStaffIds(env);
     if (!isDirector(directorIds, userId)) {
       return json(ephemeral(`\`/director diamonds ${sub}\` is directors only.`));
     }
@@ -738,7 +739,7 @@ async function runSubcommand(
     const dancer = userOption(interaction, "resend", "dancer");
     if (!dancer) return { content: "❌ Pick who to send it to." };
     const round = parseRound(option(interaction, "resend", "round") || "0") ?? 0;
-    const result = await resendFeedback(env, dancer, round, await getDirectorIds(env));
+    const result = await resendFeedback(env, dancer, round, await getDiamondsStaffIds(env));
     return result.ok
       ? { content: `📨 Sent <@${dancer}> their Round ${round} feedback again.` }
       : { content: `❌ ${result.reason}` };
@@ -1023,7 +1024,7 @@ async function handleDiamondsComponentInner(
   if (!userId) return json(ephemeral("Couldn't tell who pressed that."));
   // Both reads at once: everything before the first reply has to fit in
   // Discord's 3 seconds, and these used to run one after the other.
-  const [enabled, directorIds] = await Promise.all([isEnabled(env, "diamonds"), getDirectorIds(env)]);
+  const [enabled, directorIds] = await Promise.all([isEnabled(env, "diamonds"), getDiamondsStaffIds(env)]);
   if (!enabled) {
     return json(ephemeral("Diamonds auditions are switched off."));
   }
@@ -1089,6 +1090,8 @@ async function handleDiamondsComponentInner(
           )
         : json(noteModal(dancer, round, roundOf(record, round).feedback?.[userId]?.text));
     }
+    const judges = await getDiamondsJudgeIds(env);
+    if (judges && !judges.includes(userId)) return json(ephemeral(NOT_A_JUDGE));
     return round === 0
       ? json(
           ephemeral(
@@ -1697,7 +1700,7 @@ async function handleDiamondsComponentInner(
           const result = await sendResult(
             env,
             dancer,
-            await getDirectorIds(env),
+            await getDiamondsStaffIds(env),
             panels,
             policy,
             now,
@@ -1931,7 +1934,7 @@ async function resultBody(
   if (!settled) {
     return { ok: false, reason: `Round ${round} isn't settled — ${counted.count} of ${policy.minScores} ballots in.` };
   }
-  const notes = composeFeedback(roundOf(record, round), await getDirectorIds(env)).trim();
+  const notes = composeFeedback(roundOf(record, round), await getDiamondsStaffIds(env)).trim();
   // Refused rather than shown. The result *is* the feedback, so a message with
   // none is one that can't go out.
   if (!notes) {
