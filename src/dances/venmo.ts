@@ -51,7 +51,8 @@ export function parseVenmoEmail(email: VenmoEmail): VenmoPayment | null {
   // Subjects: "Mia paid $35.00 to your Venmo account. …", "Mia paid you $35.00", "Mia paid your $35.00 request".
   // The body says "Mia paid you".
   const PAID = /^(.+?) paid (?:your?\b|\$)/i;
-  if (/^\s*you paid/i.test(email.subject)) return null;
+  // RISK paying someone, or a reminder ("Mia hasn't paid your request"): not a payment to RISK.
+  if (/^\s*(?:fwd?:\s*)?you(?:'ve)? paid/i.test(email.subject) || /n['’]t paid/i.test(email.subject)) return null;
   const payerLine = PAID.exec(email.subject)?.[1] ?? lines.map((l) => PAID.exec(l)?.[1]).find(Boolean);
   if (!payerLine) return null;
   const payer = payerLine.replace(/^Fwd?:\s*/i, "").trim();

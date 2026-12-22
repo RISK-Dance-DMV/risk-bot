@@ -77,6 +77,9 @@ describe("reading a Venmo email", () => {
   it("ignores emails that aren't someone paying RISK", () => {
     expect(parseVenmoEmail({ id: "m4", date: "", subject: "You paid Mia park $20.00", body: "You paid Mia park\n$\n20\n00" })).toBeNull();
     expect(parseVenmoEmail({ id: "m5", date: "", subject: "Mia park requests $5.00", body: "Mia park requests $5.00" })).toBeNull();
+    expect(parseVenmoEmail({ id: "m6", date: "", subject: "You paid Mia Park $35.00", body: BODY })).toBeNull();
+    expect(parseVenmoEmail({ id: "m7", date: "", subject: "Fwd: You paid Mia Park $35.00", body: BODY })).toBeNull();
+    expect(parseVenmoEmail({ id: "m8", date: "", subject: "Mia hasn't paid your $35.00 request", body: "" })).toBeNull();
   });
 });
 
