@@ -95,12 +95,13 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
     ctx.waitUntil(
       (async () => {
         // What the header says depends on what's on: removal kicks people, so it's never called "watch only" then.
-        const stepsAtStart = o.has("steps_switched_on") ? o.get("steps_switched_on") === "true" : await isEnabled(env, "activity_steps");
-        const removalAtStart = o.has("removal_switched_on") ? o.get("removal_switched_on") === "true" : await isEnabled(env, "activity_removal");
+        // Each switch as it stands after this command: just given wins, since a flag read straight after its write can be old.
+        const stepsOn = o.has("steps_switched_on") ? o.get("steps_switched_on") === "true" : await isEnabled(env, "activity_steps");
+        const removalOn = o.has("removal_switched_on") ? o.get("removal_switched_on") === "true" : await isEnabled(env, "activity_removal");
         const lines: string[] = [
-          stepsAtStart && removalAtStart
+          stepsOn && removalOn
             ? "**Activity clock setup** (⚠️ removal is on: people past the deadline are removed from the dance server after the directors' 3-day list.)"
-            : stepsAtStart
+            : stepsOn
               ? "**Activity clock setup** (inactive steps are on: heads-ups, pings and the Inactive role. Nobody is removed.)"
               : "**Activity clock setup** (watch only: nobody is messaged, given a role or removed.)",
         ];
@@ -150,10 +151,8 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
               ? `✅ M&M from YouTube is on (${ytChannel ? ytChannel : "the Apps Script account's own channel"}): crew lines count, and Primarily M&M rows are on the clock.`
               : "M&M from YouTube is off. Turn it on with `youtube_switched_on:true`.",
           );
-          const removalOn = o.has("removal_switched_on") ? o.get("removal_switched_on") === "true" : await isEnabled(env, "activity_removal");
-          const stepsNow = o.has("steps_switched_on") ? o.get("steps_switched_on") === "true" : await isEnabled(env, "activity_steps");
           lines.push(
-            removalOn && !stepsNow
+            removalOn && !stepsOn
               ? "⚠️ Removal is switched on but does nothing until the inactive steps are on too (`steps_switched_on:true`)."
               : removalOn
               ? "✅ Removal is on: a 3-day list with Stop in #directors-bot-confirmation, then a kick from the dance server on the date. Clubs at 3 unexcused misses get the Inactive role and a ping first. The bot needs Kick Members, with its role above members' roles."
@@ -165,7 +164,6 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
               ? "✅ Subunit sync is on: the bot updates the Directory's subunit column when it changes a role, and asks in #directors-bot-confirmation about any other difference."
               : "Subunit sync is off. Turn it on with `subunits_switched_on:true` (paste the new Code.gs first).",
           );
-          const stepsOn = o.has("steps_switched_on") ? o.get("steps_switched_on") === "true" : await isEnabled(env, "activity_steps");
           const inactiveId = (await env.KV.get(INACTIVE_ROLE_KEY))?.trim() || null;
           const months = await removalMonths(env);
           lines.push(
