@@ -158,8 +158,8 @@ async function handleStart(env: Env, interaction: Interaction, action: string, a
       // Checked now with a stand-in deposit, so the deposit step never ends in a refusal.
       const built = buildDraft(kind, { ...page1, deposit: "0" }, page2, { test: settings.test, leaderId: who.id }, undefined, today);
       if (!built.ok) return refuse(env, who.id, built.reason, { page: 1, kind, page1 });
-      await env.KV.put(pendingKey(who.id), JSON.stringify({ page: 1, kind, page1 } satisfies FixRecord), { expirationTtl: 60 * 60 });
-      return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: depositStepPayload("new", built.fields.castSize!) });
+      const step = await keepForDeposit(env, who.id, { page: 1, kind, page1 });
+      return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: depositStepPayload(`new~${step}`, built.fields.castSize!) });
     }
     const post = await checkSignupPost(env, page1.post ?? "", "link a different post");
     if (!post.ok) return refuse(env, who.id, post.reason, { page: 1, kind, page1 });
@@ -175,10 +175,12 @@ async function handleStart(env: Env, interaction: Interaction, action: string, a
   }
 
   // The deposit, picked after page 1 of a new Majors dance. Only now is the draft saved.
-  if (action === "dep" && arg === "new") {
+  // Each deposit step has its own id, so two forms open at once never mix their answers.
+  const [target, step] = action === "dep" ? arg.split("~") : [arg, undefined];
+  if (action === "dep" && target === "new") {
     const refusal = await mayStart(env, who, "majors");
     if (refusal) return json(ephemeral(refusal));
-    const pending = (await env.KV.get(pendingKey(who.id), "json")) as FixRecord | null;
+    const pending = await takeForDeposit(env, who.id, step);
     if (!pending?.page1 || pending.draftId) return json(ephemeral("The bot couldn't find your answers (it keeps them for an hour). Press **Start a dance** again."));
     const page1 = { ...pending.page1, deposit: pickedValue(interaction) };
     const settings = await getDanceSettings(env);
@@ -190,7 +192,6 @@ async function handleStart(env: Env, interaction: Interaction, action: string, a
       trial: who.trialLeader && !who.leader && !who.director,
       test: settings.test,
     });
-    await env.KV.delete(pendingKey(who.id));
     const { flags: _f, ...data } = await preview(env, draft);
     return json({ type: InteractionResponseType.UPDATE_MESSAGE, data });
   }
@@ -204,7 +205,7 @@ async function handleStart(env: Env, interaction: Interaction, action: string, a
   }
 
   // Everything else works on a draft.
-  const dance = await getDance(env, arg);
+  const dance = await getDance(env, target ?? "");
   if (!dance) return json(ephemeral("This preview has expired: drafts last a day. Press **Start a dance** again."));
   if (dance.leaderId !== who.id && !who.director) return json(ephemeral("Only the leader who started this can change it."));
   if (dance.stage !== "draft") return json(ephemeral("This dance has already been posted, so the form can't change it now."));
@@ -220,8 +221,8 @@ async function handleStart(env: Env, interaction: Interaction, action: string, a
       // On to the deposit, with their own number of dancers; the draft changes once it's picked.
       const built = buildDraft(kind, { ...page1, deposit: "0" }, page2, { test: dance.test, leaderId: dance.leaderId }, undefined, checkDay(today, dance, page1));
       if (!built.ok) return refuse(env, who.id, built.reason, { page: 1, kind, draftId: dance.id, page1 });
-      await env.KV.put(pendingKey(who.id), JSON.stringify({ page: 1, kind, draftId: dance.id, page1 } satisfies FixRecord), { expirationTtl: 60 * 60 });
-      const { flags: _f, ...data } = depositStepPayload(dance.id, built.fields.castSize!, dance.deposit);
+      const id = await keepForDeposit(env, who.id, { page: 1, kind, draftId: dance.id, page1 });
+      const { flags: _f, ...data } = depositStepPayload(`${dance.id}~${id}`, built.fields.castSize!, dance.deposit, startCustomId("back", dance.id));
       return json({ type: InteractionResponseType.UPDATE_MESSAGE, data });
     }
     const post = await checkSignupPost(env, page1.post ?? "", "link a different post");
@@ -231,13 +232,21 @@ async function handleStart(env: Env, interaction: Interaction, action: string, a
     return saveAndShow(env, { ...replaceFields(dance, built.fields) });
   }
 
+  // Back to the preview from the deposit step, changing nothing.
+  if (action === "back") {
+    const { flags: _f, ...data } = await preview(env, dance);
+    return json({ type: InteractionResponseType.UPDATE_MESSAGE, data });
+  }
+
   if (action === "dep") {
-    // Edit's answers, kept while the deposit was picked. If they're gone, only the deposit changes.
-    const pending = (await env.KV.get(pendingKey(who.id), "json")) as FixRecord | null;
-    const page1 = { ...(pending?.draftId === dance.id && pending.page1 ? pending.page1 : page1From(dance)), deposit: pickedValue(interaction) };
+    // Edit's answers, kept while the deposit was picked. Never guessed if they're gone.
+    const pending = await takeForDeposit(env, who.id, step);
+    if (!pending?.page1 || pending.draftId !== dance.id) {
+      return json(ephemeral("The bot couldn't find your changes (it keeps them for an hour). Press **Edit** on the preview again."));
+    }
+    const page1 = { ...pending.page1, deposit: pickedValue(interaction) };
     const built = buildDraft(kind, page1, page2From(dance, env.GUILD_DANCE_ID), { test: dance.test, leaderId: dance.leaderId }, dance.diamonds?.postChannelId, checkDay(today, dance, page1));
     if (!built.ok) return refuse(env, who.id, built.reason, { page: 1, kind, draftId: dance.id, page1 });
-    await env.KV.delete(pendingKey(who.id));
     return saveAndShow(env, { ...replaceFields(dance, built.fields) });
   }
 
@@ -340,9 +349,20 @@ function newPage2(kind: StartKind): Page2 {
   return { coLeaderIds: [], usesWhen2dance: true, ...(kind === "diamonds" ? { openTo: "diamonds" as const } : {}) };
 }
 
-/** Page 1 of a Majors dance, kept while the deposit is picked. */
-function pendingKey(userId: string): string {
-  return `dance-form-pending:${userId}`;
+/** Page 1 of a Majors dance, kept for an hour while the deposit is picked. Returns the step's id. */
+async function keepForDeposit(env: Env, userId: string, record: FixRecord): Promise<string> {
+  const id = crypto.randomUUID().replace(/-/g, "").slice(0, 10);
+  await env.KV.put(`dance-form-pending:${userId}:${id}`, JSON.stringify(record), { expirationTtl: 60 * 60 });
+  return id;
+}
+
+/** The answers kept for one deposit step, taken once: a second pick finds nothing. */
+async function takeForDeposit(env: Env, userId: string, id: string | undefined): Promise<FixRecord | null> {
+  if (!id || !/^[a-f0-9]{10}$/.test(id)) return null;
+  const key = `dance-form-pending:${userId}:${id}`;
+  const record = (await env.KV.get(key, "json")) as FixRecord | null;
+  if (record) await env.KV.delete(key);
+  return record;
 }
 
 export function readPage2(interaction: Interaction, kind: StartKind): Page2 {

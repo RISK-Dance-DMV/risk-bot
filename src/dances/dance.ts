@@ -242,7 +242,7 @@ export function practicesCovered(deposit: number, castSize: number): { low: numb
   return { low, high };
 }
 
-function practiceRange(low: number, high: number): string {
+export function practiceRange(low: number, high: number): string {
   if (high === 0) return "less than one studio practice";
   return low === high ? `about ${low} studio practice${low === 1 ? "" : "s"}` : `about ${low} to ${high} studio practices`;
 }

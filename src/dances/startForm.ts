@@ -9,7 +9,7 @@
  * another, which is why page 2 hangs off the preview.
  */
 import { ButtonStyle, ComponentType, InteractionResponseType, TextInputStyle } from "../discord/types";
-import { practicesCovered, type DanceRecord } from "./dance";
+import { practiceRange, practicesCovered, type DanceRecord } from "./dance";
 
 export type StartKind = "majors" | "diamonds";
 
@@ -21,10 +21,11 @@ export type StartAction =
   | "p1e" // page 1 submitted for a draft (arg: draft id)
   | "more" // Add optional details: page 2 (arg: draft id)
   | "p2" // page 2 submitted (arg: draft id)
-  | "dep" // the deposit picked, after page 1 of a Majors dance (arg: "new" or the draft id)
+  | "dep" // the deposit picked, after page 1 of a Majors dance (arg: "new" or the draft id, then ~ and the step's id)
+  | "back" // back to the preview from Edit's deposit step, changing nothing (arg: draft id)
   | "fix"; // Fix it after a refusal: the form again with what they typed
 
-const ACTIONS: readonly StartAction[] = ["go", "new", "p1n", "edit", "p1e", "more", "p2", "dep", "fix"];
+const ACTIONS: readonly StartAction[] = ["go", "new", "p1n", "edit", "p1e", "more", "p2", "dep", "back", "fix"];
 
 /** The pinned post's key (see discord/pinnedPost.ts). */
 export const START_PIN_KEY = "dance-start";
@@ -164,12 +165,7 @@ export function depositOptions(
 /** "8 dancers: $200 total, about 1 to 3 studio practices". */
 export function depositEstimate(deposit: number, castSize: number): string {
   const { low, high } = practicesCovered(deposit, castSize);
-  const covers =
-    high === 0
-      ? "less than one studio practice"
-      : low === high
-        ? `about ${low} studio practice${low === 1 ? "" : "s"}`
-        : `about ${low} to ${high} studio practices`;
+  const covers = practiceRange(low, high);
   return `${castSize} dancer${castSize === 1 ? "" : "s"}: $${deposit * castSize} total, ${covers}`;
 }
 
@@ -389,7 +385,7 @@ export function postBlocker(dance: Pick<DanceRecord, "trial" | "supportingLeader
  * message, each amount with what it covers for their number of dancers. The
  * dance isn't saved until one is picked.
  */
-export function depositStepPayload(arg: string, castSize: number, current?: number): { content: string; components: unknown[]; flags: number } {
+export function depositStepPayload(arg: string, castSize: number, current?: number, backId?: string): { content: string; components: unknown[]; flags: number } {
   return {
     content:
       `**Last step: the deposit per dancer.**\n` +
@@ -404,6 +400,7 @@ export function depositStepPayload(arg: string, castSize: number, current?: numb
         max_values: 1,
         options: depositOptions(current, castSize),
       }),
+      ...(backId ? [row(button("Back to the preview", backId))] : []),
     ],
     flags: 64, // EPHEMERAL
   };
