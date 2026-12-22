@@ -57,7 +57,7 @@ import {
   skipDraft,
   sweepDrafts,
 } from "./drafts/service";
-import { ephemeral, json, modalValue } from "./discord/respond";
+import { ephemeral, json, modalValue, callerId } from "./discord/respond";
 import { getDirectorIds, isDirector } from "./config/directors";
 import { runAuditionDeadlines } from "./trainees/auditionFlow";
 import {
@@ -294,10 +294,6 @@ async function handleCommand(
     type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
     data: { flags: MessageFlags.EPHEMERAL },
   });
-}
-
-function callerId(interaction: Interaction): string | undefined {
-  return interaction.member?.user?.id ?? interaction.user?.id;
 }
 
 async function applyDecisionAction(

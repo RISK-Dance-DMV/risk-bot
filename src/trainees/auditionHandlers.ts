@@ -15,7 +15,7 @@ import {
   reviewPlacement,
   reviewStatus,
 } from "./review";
-import { ephemeral, json } from "../discord/respond";
+import { ephemeral, json, callerId } from "../discord/respond";
 import { editOriginalResponse, resolveChannelId } from "../discord/rest";
 import {
   ComponentType,
@@ -63,10 +63,6 @@ function option(interaction: Interaction, sub: string, name: string): string {
 function subcommandName(interaction: Interaction): string {
   const first = (interaction.data?.options ?? [])[0] as { name?: string } | undefined;
   return first?.name ?? "";
-}
-
-function callerId(interaction: Interaction): string | undefined {
-  return interaction.member?.user?.id ?? interaction.user?.id;
 }
 
 /** Server nickname first — it's what coaches will recognise in a thread list. */

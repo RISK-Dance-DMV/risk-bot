@@ -14,6 +14,7 @@
  * the sheet, so two runs at once write the same thing. Marks (`dance-jobs:`)
  * are re-read right before writing, so the step 2 and 3 marks survive.
  */
+import { addDays } from "../days";
 import { slotInstant } from "../applications/interviewSlot";
 import { readBookings, syncDanceCalendar, type CalendarSyncResult } from "../appsScript";
 import { isEnabled } from "../config/flags";
@@ -164,11 +165,6 @@ export async function syncCalendar(env: Env, rows: BookingRow[], now: Date, danc
   return syncDanceCalendar(env, { calendarName: CALENDAR_NAME, from: from.toISOString(), until: until.toISOString(), events });
 }
 
-function addDays(iso: string, days: number): string {
-  const d = new Date(`${iso}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
 
 /** Every 15 minutes, from the Apps Script timer. */
 export async function runBookingsTick(env: Env, now = new Date()): Promise<Record<string, unknown>> {

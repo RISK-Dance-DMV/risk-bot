@@ -6,6 +6,7 @@
  * they are (`dance-past`); each dance stops counting 6 months after its month,
  * so this list needs no upkeep. Pure: the loading is in lineupFlow.ts.
  */
+import { looseKey } from "../names";
 
 export interface PastDance {
   dance: string;
@@ -47,9 +48,7 @@ export interface MemberLike {
  * A name with emojis, symbols, spaces and capitals taken out, and fancy fonts
  * (𝓜𝓲𝓶𝓲, Ｍｉｍｉ) turned into plain letters: "Mimi 🌸" and "𝓜𝓲𝓶𝓲" are both "mimi".
  */
-export function looseKey(s: string): string {
-  return s.normalize("NFKC").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-}
+export { looseKey };
 
 function memberKeys(m: MemberLike): string[] {
   return [m.nick, m.user?.global_name, m.user?.username].filter((v): v is string => !!v).map(looseKey).filter(Boolean);

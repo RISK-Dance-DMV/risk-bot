@@ -22,7 +22,7 @@ import { readDate } from "../cycles/cycle";
 import type { MessagePayload } from "../discord/types";
 import type { DanceRecord } from "./dance";
 import { leaderIds } from "./lineup";
-import { money } from "./lock";
+import { dollars } from "./lock";
 
 /** One tab of the booking sheet as Apps Script reads it: display text, header row first. */
 export interface BookingTab {
@@ -75,6 +75,9 @@ export const CALENDAR_COLOURS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "1
 
 /** Lower-case letters and digits only: "Diamonds: Wings" and "diamonds wings" match. */
 export function danceKey(name: string): string {
+  // Not the shared looseKey on purpose: this key is saved on every RISK
+  // Calendar event and with each dance's colour, so changing how it treats
+  // accents or Korean would recreate those events and recolour them.
   return name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 }
 
@@ -485,10 +488,10 @@ export function depositsCover(dance: Pick<DanceRecord, "deposit" | "castSize">, 
  * "💸 Studios booked so far: $48 · Deposits cover: $35 ($35 × 1 paying dancer) · ⚠ $13 over"
  */
 export function costLine(cost: number, cover: number, deposit: number): string {
-  const booked = `💸 Studios booked so far (from the booking sheet): **${money(cost)}**`;
+  const booked = `💸 Studios booked so far (from the booking sheet): **${dollars(cost)}**`;
   if (!deposit) return `${booked} · no deposits for this dance`;
   const payers = Math.round(cover / deposit);
-  return `${booked} · Deposits cover: **${money(cover)}** (${money(deposit)} × ${payers} paying dancer${payers === 1 ? "" : "s"})${cost > cover ? ` · ⚠ ${money(cost - cover)} over` : ""}`;
+  return `${booked} · Deposits cover: **${dollars(cover)}** (${dollars(deposit)} × ${payers} paying dancer${payers === 1 ? "" : "s"})${cost > cover ? ` · ⚠ ${dollars(cost - cover)} over` : ""}`;
 }
 
 export function isOverBudget(cost: number, cover: number, deposit: number): boolean {
@@ -503,7 +506,7 @@ export function overBudgetPayload(
   const leaders = leaderIds(dance);
   return {
     content: [
-      `⚠ ${leaders.map((id) => `<@${id}>`).join(" ")}: the studios booked for **${dance.name}** now cost **${money(cost)}**, more than the **${money(cover)}** the deposits cover.`,
+      `⚠ ${leaders.map((id) => `<@${id}>`).join(" ")}: the studios booked for **${dance.name}** now cost **${dollars(cost)}**, more than the **${dollars(cover)}** the deposits cover.`,
       "Nothing is blocked. The difference is split between the dancers when the money is settled. If that's a surprise, check the booking sheet.",
     ].join("\n"),
     allowed_mentions: dance.test ? { parse: [] } : { parse: [], users: leaders },
