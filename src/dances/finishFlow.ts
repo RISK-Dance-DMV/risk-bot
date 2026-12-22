@@ -24,7 +24,6 @@ import {
   getLineup,
   listDances,
   refreshDance,
-  rememberButtons,
   updateCast,
 } from "./danceFlow";
 import {
@@ -63,7 +62,7 @@ function categoryIds(channels: { id: string; name: string; type: number }[]): Re
   return out;
 }
 
-/** Posts the final check in the leader thread, with its button remembered so it comes off once confirmed. */
+/** Posts the final check in the leader thread; it points to the confirm button on the control panel. */
 async function postFinalCheck(env: Env, dance: DanceRecord, cast: CastRecord, again: boolean): Promise<string | undefined> {
   if (!dance.threadId) return undefined;
   const [settings, bookings] = await Promise.all([

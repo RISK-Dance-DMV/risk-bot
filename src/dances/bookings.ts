@@ -479,7 +479,6 @@ export function depositsCover(dance: Pick<DanceRecord, "deposit" | "castSize">, 
   return dance.deposit * (payers ?? dance.castSize ?? 0);
 }
 
-/** The panel's first-line cost: "Cost $230 of $200 ⚠". */
 /**
  * The panel's money line, said plainly: what the studios logged in the
  * booking sheet add up to, and what the deposits cover.

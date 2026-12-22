@@ -181,13 +181,27 @@ function finalMenu(cast: CastRecord, customId: string): unknown {
   });
 }
 
+/** #dance-leader-resources in the dance server: how to book a studio. */
+export const LEADER_RESOURCES_CHANNEL = "1373168436347408404";
+
 function bookingLine(dance: Pick<DanceRecord, "name">, bookingUrl: string | null): string {
   const sheet = bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet";
-  return `Book studios and log each one in the ${sheet} with Dance = ${dance.name} (see 🏠 above).`;
+  return `Book studios (how-to in <#${LEADER_RESOURCES_CHANNEL}>) and log each one in the ${sheet} with Dance = ${dance.name}.`;
 }
 
-function castLines(cast: CastRecord): string[] {
+/**
+ * `compact`: counts instead of names, for when the control panel's intro and
+ * a big lineup together would pass Discord's limit. The names are still ticked
+ * in the Final dancers list under the panel.
+ */
+function castLinesFor(cast: CastRecord, compact = false): string[] {
   const differs = Object.entries(cast.pays).filter(([id]) => cast.final.includes(id));
+  if (compact) {
+    return [
+      `**Final dancers (${cast.final.length})**: ticked in the Final dancers list below.`,
+      ...(differs.length ? [`Pays differently: ${differs.length} ${differs.length === 1 ? "dancer" : "dancers"}.`] : []),
+    ];
+  }
   return [
     `**Final dancers (${cast.final.length})**: ${cast.final.length ? mention(cast.final) : "nobody"}`,
     ...(differs.length ? [`Pays differently: ${differs.map(([id, n]) => `<@${id}> ${money(n)}`).join(", ")}`] : []),
@@ -205,9 +219,12 @@ export function schedulingPanel(
   channelId: string,
   bookingUrl: string | null,
   customId: (a: LockAction) => string,
-  /** Step 4: "Cost $230 of $200 ⚠", once the booking sheet has been read. */
+  /** Step 4: the money line, once the booking sheet has been read. */
   cost?: { line: string; warning?: string },
+  /** Counts instead of names, so the panel with its intro fits Discord's limit. */
+  compact = false,
 ): MessagePayload {
+  const castLines = (c: CastRecord) => castLinesFor(c, compact);
   // The cost has its own line under the heading, so it reads as a sentence.
   const costLines = cost ? [cost.line] : [];
   const warning = cost?.warning ? [cost.warning] : [];
@@ -538,7 +555,7 @@ export function scheduleReminderPayload(
       `• Book studios and log every one in the ${bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet"}.`,
       `• Post your rehearsal times in <#${channelId}> and ask dancers to confirm.`,
       "• When every dancer has confirmed, press **Lock lineup & create dance role**.",
-      `🎛️ [Go to your control panel](${panelUrl})`,
+      ...(panelUrl ? [`🎛️ [Go to your control panel](${panelUrl})`] : []),
     ].join("\n"),
     allowed_mentions: pings(dance, leaders),
   };
@@ -554,7 +571,7 @@ export function lockNudgePayload(
   return {
     content: [
       `${mention(leaders)}${withAd ? ` (and ${adName(dance, adIds)})` : ""}: rehearsals for **${dance.name}** have started, but the lineup isn't locked yet. Until it is, the dance won't get a server role, and deposit refunds are held back from those not in the lineup.`,
-      `When every dancer has confirmed, press **Lock lineup & create dance role** on your control panel. 🎛️ [Go to your control panel](${panelUrl})`,
+      `When every dancer has confirmed, press **Lock lineup & create dance role** on your control panel.${panelUrl ? ` 🎛️ [Go to your control panel](${panelUrl})` : ""}`,
     ].join("\n"),
     allowed_mentions: pings(dance, [...leaders, ...(withAd ? adIds : [])]),
   };

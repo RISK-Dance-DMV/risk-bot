@@ -4,13 +4,17 @@ import {
   addDancers,
   castDiff,
   castFromLineup,
+  LEADER_RESOURCES_CHANNEL,
   lockMorningActions,
+  lockNudgePayload,
   parseDollars,
   schedulingPanel,
   setFinal,
   type CastRecord,
 } from "../src/dances/lock";
 import { emptyLineup } from "../src/dances/lineup";
+import { withIntro } from "../src/dances/dance";
+import { finalCheckPayload } from "../src/dances/finish";
 
 const NOW = new Date("2027-01-05T13:40:00Z");
 const cast = (over: Partial<CastRecord> = {}): CastRecord => ({
@@ -106,5 +110,57 @@ describe("the morning job", () => {
     expect(lockMorningActions(dance, withChannel, cast({ locked: { by: "1", at: "" } }), {}, late)).toEqual([]);
     expect(lockMorningActions(dance, withChannel, cast({ cancelled: { by: "1", at: "" } }), {}, late)).toEqual([]);
     expect(lockMorningActions(dance, emptyLineup("d"), null, {}, late)).toEqual([]);
+  });
+});
+
+describe("the control panel's intro with a big cast (Discord's 2000 limit)", () => {
+  const dance = { name: "Bad Idea" };
+  const url = "https://docs.google.com/spreadsheets/d/1hhJ9FC8f_XR3-u_HZjaZXOa53kCgvMzSCQzKHqtoBbs/edit#gid=123456789";
+  const big = (n: number, adjusted: number, over: Partial<CastRecord> = {}): CastRecord => {
+    const ids = Array.from({ length: n }, (_, i) => `${100000000000000000 + i}`);
+    return cast({ pool: ids, final: ids, pays: Object.fromEntries(ids.slice(0, adjusted).map((id) => [id, 0])), ...over });
+  };
+  const money = { line: "💸 Studios booked so far (from the booking sheet): **$480** · Deposits cover: **$700** ($35 × 20 paying dancers)", warning: "⚠ couldn't read Winter 2027 rows 7, 9, 12 (date)" };
+  const draw = (c: CastRecord) => withIntro(dance, url, (compact) => schedulingPanel(dance, c, "ch", url, (a) => a, money, compact).content ?? "");
+
+  it("small cast: the full intro, with the booking how-to", () => {
+    const out = draw(big(6, 1));
+    expect(out).toContain("**This pinned message is your control panel.**");
+    expect(out).toContain("🏠 **Booking a studio:**");
+    expect(out).toContain("👉 **What to do now**");
+  });
+
+  it("big casts at every stage: always fits, never cut, and the steps still show", () => {
+    for (const over of [{}, { locked: { by: "1", at: "x" } }, { locked: { by: "1", at: "x" }, finalCheck: { at: "x" } }]) {
+      for (const [n, adj] of [[10, 5], [20, 20], [25, 5], [30, 0], [40, 40]] as const) {
+        const out = draw(big(n, adj, over));
+        expect(out.length).toBeLessThanOrEqual(2000);
+        expect(out.endsWith("…")).toBe(false);
+        expect(out).toContain("# 🎛️ Bad Idea: control panel");
+        expect(out).toContain("🛠️ **Only if the lineup needs to change");
+        expect(out).toContain(`<#${LEADER_RESOURCES_CHANNEL}>`);
+      }
+    }
+    // Names give way to counts only when needed; the list under the panel still has them.
+    expect(draw(big(40, 40))).toContain("**Final dancers (40)**: ticked in the Final dancers list below.");
+  });
+});
+
+describe("tagging messages point back to the control panel", () => {
+  const d = { name: "Genie", test: true, leaderId: "1", coLeaderIds: [] };
+  it("the lock nudge has no button, and no broken link without a panel", () => {
+    const withPanel = lockNudgePayload(d, false, [], "https://discord.com/channels/1/2/3");
+    expect(withPanel.components ?? []).toEqual([]);
+    expect(withPanel.content).toContain("[Go to your control panel](https://discord.com/channels/1/2/3)");
+    expect(lockNudgePayload(d, false, [], "").content).not.toContain("](");
+  });
+  it("the final check keeps the way to the confirm button even with many studios", () => {
+    const ids = Array.from({ length: 35 }, (_, i) => `${100000000000000000 + i}`);
+    const rehearsals = Array.from({ length: 40 }, (_, i) => ({ date: `2027-01-${String((i % 28) + 1).padStart(2, "0")}`, start: "2pm", end: "4:30pm", studio: "Dance Loft Studio 4 (the big one upstairs)", cost: 145, dance: "Genie" }));
+    const out = finalCheckPayload(d, cast({ pool: ids, final: ids }), rehearsals as never, "https://docs.google.com/spreadsheets/d/x/edit", "https://discord.com/channels/1/2/3");
+    expect(out.content!.length).toBeLessThanOrEqual(2000);
+    expect(out.content).toContain("[Go to your control panel](https://discord.com/channels/1/2/3)");
+    expect(out.content).toContain("…and more in the booking sheet");
+    expect(JSON.stringify(out.components)).not.toContain("confirm");
   });
 });

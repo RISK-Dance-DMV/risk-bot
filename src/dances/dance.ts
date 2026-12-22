@@ -16,7 +16,7 @@ import { creditLine } from "./money";
 import { readDate } from "../cycles/cycle";
 import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
 import { panelCost, type BookingSnapshot } from "./bookings";
-import { castFromLineup, castStage, schedulingPanel, type CastRecord, type LockAction } from "./lock";
+import { castFromLineup, castStage, LEADER_RESOURCES_CHANNEL, schedulingPanel, type CastRecord, type LockAction } from "./lock";
 import { tabMenus, TAB_MENUS_MAX, TABS_PER_MENU, type When2danceView } from "./when2dance";
 import { lineupButtonRow, lineupButtons, lineupStage, panelLineupLines, pings, type LineupButton, type LineupRecord } from "./lineup";
 
@@ -492,8 +492,7 @@ export function cardPayload(dance: DanceRecord, signedUp: number, now: Date, lin
   };
 }
 
-/** #dance-leader-resources in the dance server: how to book a studio. */
-export const LEADER_RESOURCES_CHANNEL = "1373168436347408404";
+export { LEADER_RESOURCES_CHANNEL };
 
 /**
  * The top of the control panel (Alina's wording, Dec 22): what it is, why the
@@ -514,11 +513,22 @@ export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string 
   ];
 }
 
-/** The intro and a panel body together, the intro shortened if Discord's limit needs it. */
-export function withIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string | null, body: string, limit = 2000): string {
-  const full = [...panelIntro(dance, bookingUrl), body].join("\n");
-  if (full.length <= limit) return full;
-  return [...panelIntro(dance, bookingUrl, true), "", body].join("\n").slice(0, limit);
+/**
+ * The intro and a panel body together, shrinking until it fits Discord's
+ * limit: full intro, then the short intro, then the body's compact form
+ * (counts instead of names), and only then cut, at a whole line.
+ */
+export function withIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string | null, body: (compact: boolean) => string, limit = PANEL_LIMIT): string {
+  const tries = [
+    [...panelIntro(dance, bookingUrl), body(false)],
+    [...panelIntro(dance, bookingUrl, true), "", body(false)],
+    [...panelIntro(dance, bookingUrl, true), "", body(true)],
+  ].map((l) => l.join("\n"));
+  const fit = tries.find((t) => t.length <= limit);
+  if (fit) return fit;
+  const lines = tries.at(-1)!.split("\n");
+  while (lines.length > 1 && lines.join("\n").length > limit - 2) lines.pop();
+  return `${lines.join("\n")}\n…`;
 }
 
 /**
@@ -531,15 +541,15 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   if (channel && lineup?.lock) {
     const cast = lineup.lock.cast ?? castFromLineup(lineup.lineup!, now);
     const cost = panelCost(dance, cast, lineup.lock.bookings);
-    const p = schedulingPanel(dance, cast, channel.id, lineup.lock.bookingUrl, (a) => danceCustomId(a, dance.id), cost);
-    return { ...p, content: withIntro(dance, lineup.lock.bookingUrl, p.content ?? "") };
+    const panel = (compact: boolean) => schedulingPanel(dance, cast, channel.id, lineup.lock!.bookingUrl, (a) => danceCustomId(a, dance.id), cost, compact);
+    return { ...panel(false), content: withIntro(dance, lineup.lock.bookingUrl, (c) => panel(c).content ?? "") };
   }
   const ready = views.filter((v) => isReady(dance, v));
   const todo = views.filter((v) => !isReady(dance, v));
   const todoLines = todo.map((v) => `• <@${v.signup.userId}>: ${missing(dance, v).join(", ")}`);
-  const build = (shown: string[], compact = false) => [
-    ...panelIntro(dance, null, compact),
-    ...(compact ? [""] : []),
+  const build = (shown: string[], compact = false, shortIntro = compact) => [
+    ...panelIntro(dance, null, shortIntro),
+    ...(shortIntro ? [""] : []),
     `## 📝 Sign-ups · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""}${dance.castSize ? ` · ${dance.castSize} paying dancers` : ""} · ${dance.deposit ? `$${dance.deposit} deposit` : "no deposit"}${dance.noWhen2dance ? " · no when2dance" : ""}`,
     `Projected dance timeline: ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`,
     "",
@@ -557,11 +567,13 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   ].join("\n");
   // Discord refuses a message over 2000 characters, and a refused edit would
   // freeze the panel, so the to-do list is cut short to fit.
+  // The intro is shortened before any dancer's to-do is dropped.
   let shown = todoLines;
   let content = build(shown);
+  if (content.length > PANEL_LIMIT) content = build(shown, false, true);
   while (content.length > PANEL_LIMIT && shown.length > 0) {
     shown = shown.slice(0, -1);
-    content = build(shown);
+    content = build(shown, false, true);
   }
   // Still too long: a big Done list or lineup. Counts instead of names, so the
   // lineup's status line always shows.
