@@ -8,7 +8,9 @@ import {
   checkinText,
   checkinWhen,
   newTabsWanted,
+  ownerOf,
   paidStatus,
+  rowsOf,
   statusWrites,
   nextSeason,
   seasonEnd,
@@ -151,9 +153,38 @@ describe("Paid status", () => {
     const t: BookingTab = { tab: "Studio Bookings - Summer 2026", rows: [HEADER, row("", "Loco", "9/9/2026")] };
     expect(statusWrites([t], [loco], today)).toEqual([]);
     const now: BookingTab = { tab: "Studio Bookings - Winter 2027", rows: [HEADER, row("", "Loco", "1/10/2027")] };
-    expect(statusWrites([now], [loco, { name: "loco", startsOn: "2027-01-03", status: "Short" }], today)).toEqual([]);
+    expect(statusWrites([now], [loco, { name: "loco", startsOn: "2027-01-01", status: "Short" }], today)).toEqual([]);
     const noPaid: BookingTab = { tab: "Studio Bookings - Winter 2027", rows: [HEADER.slice(1), row("", "Loco", "1/10/2027").slice(1)] };
     expect(statusWrites([noPaid], [loco], today)).toEqual([]);
+  });
+});
+
+describe("which dance a row belongs to", () => {
+  const old = { name: "Loco", startsOn: "2027-01-01", until: "2027-03-08" };
+  const fresh = { name: "Loco", startsOn: "2027-09-01" };
+
+  it("is the newest dance of that name, and never a finished one after it ended", () => {
+    expect(ownerOf([old, fresh], "2027-01-10")).toBe(old);
+    expect(ownerOf([old, fresh], "2027-03-08")).toBe(old);
+    // After the old one finished, before the new one: nobody's (a hand-booked Loco).
+    expect(ownerOf([old, fresh], "2027-06-01")).toBeNull();
+    expect(ownerOf([old, fresh], "2027-08-15")).toBe(fresh);
+    // An old dance never finished doesn't take the new one's rows.
+    expect(ownerOf([{ name: "Loco", startsOn: "2027-01-01" }, fresh], "2027-09-10")).toBe(fresh);
+  });
+
+  it("gives a finished dance's Settled only to its own rows", () => {
+    const t: BookingTab = {
+      tab: "Studio Bookings - Summer 2027",
+      rows: [HEADER, ["", "Loco", "Lianna", "7/10/2027", "3:00 PM", "5:00 PM", "DL - Studio 4", "39", ""]],
+    };
+    expect(statusWrites([t], [{ ...old, status: "Settled" }], new Date("2027-07-01T12:00:00Z"))).toEqual([]);
+  });
+
+  it("adds up only the dance's own rows", () => {
+    const rows = [{ dance: "Loco", date: "2027-01-10" }, { dance: "loco", date: "2027-09-05" }, { dance: "Gnarly", date: "2027-01-10" }];
+    expect(rowsOf(old, [old, fresh], rows)).toEqual([rows[0]]);
+    expect(rowsOf(fresh, [old, fresh], rows)).toEqual([rows[1]]);
   });
 });
 
@@ -380,5 +411,24 @@ describe("morning run", () => {
     const { tidyBookingSheet } = await import("../src/appsScript");
     vi.mocked(tidyBookingSheet).mockResolvedValueOnce({ created: ["Studio Bookings - Summer 2027"], hidden: [], notes: ['The Paid column refused "Covered".'] });
     await expect(runBookingSheetMorning(makeEnv(), new Date("2027-06-25T15:00:00Z"))).rejects.toThrow(/tidied, but: The Paid column refused/);
+  });
+
+  it("says so when the Apps Script is too old to fill the Paid column", async () => {
+    const { tidyBookingSheet } = await import("../src/appsScript");
+    vi.mocked(tidyBookingSheet).mockResolvedValueOnce({ created: [], hidden: [] });
+    fake.dances = [loco];
+    fake.tabs = [winter("")];
+    await expect(runBookingSheetMorning(makeEnv({ "config:features.booking_sheet_paid": "true" }), new Date("2027-01-05T15:00:00Z"))).rejects.toThrow(/Redeploy/);
+  });
+
+  it("tells directors, and doesn't DM again, when nobody could be reached", async () => {
+    const env = makeEnv({ "config:features.dance_loft_checkin": "true" });
+    fake.dances = [{ ...loco, threadId: undefined }];
+    fake.tabs = [winter("")];
+    fake.dmFails = new Set(["L2"]);
+    await expect(runBookingSheetMorning(env, new Date("2027-01-08T15:00:00Z"))).rejects.toThrow(/couldn't be DMed to <@L2>/);
+    expect(fake.dms.map((d) => d.to)).toEqual(["L1"]);
+    expect(await runBookingSheetMorning(env, new Date("2027-01-09T15:00:00Z"))).toMatchObject({ checkins: [] });
+    expect(fake.dms).toHaveLength(1);
   });
 });

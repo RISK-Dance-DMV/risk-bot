@@ -7,14 +7,16 @@
  * - Seasons are January to June and July to December. A week before a season
  *   starts, a tab for it is made by copying the newest season tab with every
  *   typed value cleared (formulas, dropdowns and colours kept) and without the
- *   ALL Members column, which nothing reads. No post: it's the same sheet.
+ *   ALL Members column, which nothing reads. It goes right after the Spaces
+ *   tab, which stays first. No post: it's the same sheet.
  * - The Paid column keeps Alina's values (Paid / Requested / N/A), set by
  *   hand. For the bot's own dances it adds three: Covered (the deposits in so
  *   far cover the studios booked so far), Short (they don't) and Settled (the
  *   dance is finished and every refund or credit is done), worked out per
  *   dance. It writes only into an empty cell, or one it filled itself that
- *   nobody changed since (a note on the cell says what it wrote). Cancelled
- *   and test dances, and rows it can't match, are left to Alina.
+ *   nobody changed since (a note on the cell says what it wrote). A row goes
+ *   to the newest dance of that name, never to one that finished before it.
+ *   Cancelled and test dances, and rows it can't match, are left to Alina.
  * - A season tab is hidden once its season is over and every booking in it
  *   says Paid or Settled. Hidden, never deleted; a tab someone shows again
  *   stays shown.
@@ -161,11 +163,21 @@ export function paidStatus(m: MoneyFacts): PaidStatus {
   return m.inCents >= m.costCents ? "Covered" : "Short";
 }
 
-/** A bot dance whose rows should carry a status: its name, the day it starts, and the status. */
-export interface DanceStatus {
+/**
+ * A bot dance, for matching booking rows to it. Every dance counts for the
+ * matching, even one that gets no status (test, cancelled, no deposit), so
+ * its rows aren't handed to another dance of the same name.
+ */
+export interface DanceSpan {
   name: string;
   startsOn: string;
-  status: PaidStatus;
+  /** Rows after this day aren't its (a few days after it finished). */
+  until?: string;
+}
+
+export interface DanceStatus extends DanceSpan {
+  /** Absent: the dance's rows are left to Alina. */
+  status?: PaidStatus;
 }
 
 /** One Paid cell to fill. dance/date are the cells' text, which Apps Script checks are still in that row. */
@@ -177,22 +189,51 @@ export interface StatusWrite {
   status: PaidStatus;
 }
 
-/** A row belongs to a dance from 30 days before it starts, as for the calendar (rehearsalsFor). */
-function claims(d: Pick<DanceStatus, "startsOn">, date: string): boolean {
-  const from = new Date(`${d.startsOn}T12:00:00Z`);
-  from.setUTCDate(from.getUTCDate() - 30);
-  return date >= from.toISOString().slice(0, 10);
+/** A finished dance still owns rows logged up to this many days after it finished. */
+export const FINISHED_GRACE_DAYS = 7;
+
+function addDaysIso(day: string, n: number): string {
+  const d = new Date(`${day}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Which of the dances with a row's name it belongs to: the one that started
+ * most recently (counting from 30 days before it starts, as for the
+ * calendar), as long as the row isn't after that dance finished. Two dances
+ * starting the same day: nobody's, so nothing is guessed.
+ */
+export function ownerOf<D extends DanceSpan>(sameName: D[], date: string): D | null {
+  const open = sameName.filter((d) => addDaysIso(d.startsOn, -30) <= date);
+  if (!open.length) return null;
+  const latest = open.reduce((a, b) => (b.startsOn > a.startsOn ? b : a));
+  if (open.filter((d) => d.startsOn === latest.startsOn).length > 1) return null;
+  if (latest.until && date > latest.until) return null;
+  return latest;
+}
+
+/** The dances grouped by name as the sheet matches them. */
+export function byName<D extends DanceSpan>(dances: D[]): Map<string, D[]> {
+  const out = new Map<string, D[]>();
+  for (const d of dances) out.set(danceKey(d.name), [...(out.get(danceKey(d.name)) ?? []), d]);
+  return out;
+}
+
+/** A dance's rows, by the same rule as the Paid column (ownerOf). */
+export function rowsOf<R extends { dance: string; date: string }>(dance: DanceSpan, all: DanceSpan[], rows: R[]): R[] {
+  const same = byName(all).get(danceKey(dance.name)) ?? [];
+  return rows.filter((r) => danceKey(r.dance) === danceKey(dance.name) && ownerOf(same, r.date) === dance);
 }
 
 /**
  * The Paid cells to fill: rows of the bot's dances whose Paid cell is empty
- * or holds one of the bot's own words, and says something else. A row two
- * dances could claim (same name, overlapping dates) is left alone, and so is
- * anything with Paid, Requested, N/A or another hand-set value.
+ * or holds one of the bot's own words, and says something else. A row no
+ * single dance owns is left alone, and so is anything with Paid, Requested,
+ * N/A or another hand-set value.
  */
 export function statusWrites(tabs: BookingTab[], dances: DanceStatus[], today: Date): StatusWrite[] {
-  const byKey = new Map<string, DanceStatus[]>();
-  for (const d of dances) byKey.set(danceKey(d.name), [...(byKey.get(danceKey(d.name)) ?? []), d]);
+  const groups = byName(dances);
   const bot = BOT_STATUSES.map((s) => s.toLowerCase());
   const out: StatusWrite[] = [];
   for (const tab of tabs) {
@@ -204,16 +245,15 @@ export function statusWrites(tabs: BookingTab[], dances: DanceStatus[], today: D
     tab.rows.slice(1).forEach((cells, i) => {
       const dance = String(cells[cols.dance] ?? "").trim();
       if (!dance) return;
-      const candidates = byKey.get(danceKey(dance));
+      const candidates = groups.get(danceKey(dance));
       if (!candidates) return;
       const dateText = String(cells[cols.date] ?? "").trim();
       const date = readBookingDate(dateText, today, tabYears);
       if (!date) return;
-      const owners = candidates.filter((d) => claims(d, date));
-      if (owners.length !== 1) return;
+      const status = ownerOf(candidates, date)?.status;
+      if (!status) return;
       const now = String(cells[paid] ?? "").trim();
       if (now && !bot.includes(now.toLowerCase())) return;
-      const status = owners[0]!.status;
       if (now === status) return;
       out.push({ tab: tab.tab, row: i + 2, dance, date: dateText, status });
     });

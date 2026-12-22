@@ -653,87 +653,141 @@ function readBookings_(params) {
  * Never deletes a tab and never changes a cell in an existing tab.
  */
 function tidyBookingSheet_(params) {
+  var started = Date.now();
   var id = spreadsheetIdFrom_(params.spreadsheet);
   if (!id) fail_("no booking sheet given");
-  var ss = SpreadsheetApp.openById(id);
-  var out = { created: [], hidden: [], statuses: [], notes: [] };
-  var newTabs = params.newTabs || [];
-  for (var i = 0; i < newTabs.length; i++) {
-    var name = String(newTabs[i].name);
-    if (ss.getSheetByName(name)) continue;
-    var from = ss.getSheetByName(String(newTabs[i].copyFrom));
-    if (!from) fail_('No tab called "' + newTabs[i].copyFrom + '" to copy for ' + name + ".");
-    var copy = from.copyTo(ss);
-    copy.setName(name);
-    if (copy.isSheetHidden()) copy.showSheet();
-    var lastRow = copy.getLastRow();
-    var lastCol = copy.getLastColumn();
-    if (lastRow >= 2 && lastCol >= 1) {
-      var body = copy.getRange(2, 1, lastRow - 1, lastCol);
-      // Formulas kept, everything typed cleared ("" empties a cell).
-      body.setFormulas(body.getFormulas());
-      body.clearNote();
-    }
-    // The copied tab may carry a filter (Winter 2027 is a Table that hides
-    // Paid rows). Its rows are empty now, so the filter hides nothing, but
-    // rows hidden by hand in the old tab stay hidden in a copy: show them.
-    try { if (copy.getMaxRows() > 1) copy.showRows(1, copy.getMaxRows()); } catch (e) { /* filtered rows: the filter decides */ }
-    var heads = copy.getRange(1, 1, 1, Math.max(lastCol, 1)).getDisplayValues()[0];
-    for (var c = heads.length - 1; c >= 0; c--) {
-      if (!/^all members/i.test(String(heads[c]).trim())) continue;
+  // One run at a time: two at once would both make the same tab.
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) fail_("the booking sheet is being tidied by another run; try again in a minute");
+  try {
+    var ss = SpreadsheetApp.openById(id);
+    var out = { created: [], hidden: [], statuses: [], notes: [] };
+    var newTabs = params.newTabs || [];
+    for (var i = 0; i < newTabs.length; i++) {
+      var name = String(newTabs[i].name);
+      if (ss.getSheetByName(name)) continue;
+      var from = ss.getSheetByName(String(newTabs[i].copyFrom));
+      if (!from) fail_('No tab called "' + newTabs[i].copyFrom + '" to copy for ' + name + ".");
+      var copy = from.copyTo(ss);
       try {
-        copy.deleteColumn(c + 1);
+        // Cleared while it still has the "Copy of" name, renamed last: a copy
+        // that fails halfway is removed, never left holding the old season's
+        // bookings under the new season's name.
+        clearSeasonCopy_(copy, out.notes, name);
+        if (copy.isSheetHidden()) copy.showSheet();
+        copy.setName(name);
       } catch (e) {
-        // A Table can refuse; then the column stays, emptied, and Alina is told.
-        out.notes.push('In "' + name + '", the column "' + heads[c] + '" could not be removed (' + e + "); it was emptied instead.");
+        try { ss.deleteSheet(copy); } catch (e2) { /* left as "Copy of ..."; the bot doesn't read it as a season */ }
+        fail_('Making "' + name + '" failed (' + e + "). Nothing was left behind; it will be tried again tomorrow.");
       }
+      // First in the tab bar, or right after the Spaces tab, which always stays first.
+      ss.setActiveSheet(copy);
+      ss.moveActiveSheet(1);
+      var spaces = ss.getSheetByName("Spaces");
+      if (spaces) {
+        ss.setActiveSheet(spaces);
+        ss.moveActiveSheet(1);
+      }
+      out.created.push(name);
     }
-    ss.setActiveSheet(copy);
-    ss.moveActiveSheet(1);
-    out.created.push(name);
-  }
-  var hide = params.hide || [];
-  for (var j = 0; j < hide.length; j++) {
-    var sheet = ss.getSheetByName(String(hide[j]));
-    if (!sheet) continue;
-    if (!sheet.isSheetHidden()) {
-      var visible = ss.getSheets().filter(function (s) { return !s.isSheetHidden(); }).length;
-      if (visible <= 1) continue;
-      sheet.hideSheet();
+    var hide = params.hide || [];
+    for (var j = 0; j < hide.length; j++) {
+      var sheet = ss.getSheetByName(String(hide[j]));
+      if (!sheet) continue;
+      if (!sheet.isSheetHidden()) {
+        var visible = ss.getSheets().filter(function (s) { return !s.isSheetHidden(); }).length;
+        if (visible <= 1) continue;
+        sheet.hideSheet();
+      }
+      out.hidden.push(sheet.getName());
     }
-    out.hidden.push(sheet.getName());
+    writeStatuses_(ss, params.statuses || [], out, started);
+    return out;
+  } finally {
+    lock.releaseLock();
   }
-  var statuses = params.statuses || [];
-  var refused = false;
-  for (var k = 0; k < statuses.length; k++) {
-    var w = statuses[k];
-    var tab = ss.getSheetByName(String(w.tab));
-    if (!tab) continue;
-    var lastC = tab.getLastColumn();
-    if (lastC < 1 || w.row < 2 || w.row > tab.getLastRow()) continue;
-    var head = tab.getRange(1, 1, 1, lastC).getDisplayValues()[0].map(function (h) { return String(h).trim().toLowerCase(); });
+}
+
+/** A new season tab: formulas, dropdowns and colours kept; typed values, notes and the ALL Members column gone. */
+function clearSeasonCopy_(copy, notes, name) {
+  var lastRow = copy.getLastRow();
+  var lastCol = copy.getLastColumn();
+  if (lastRow >= 2 && lastCol >= 1) {
+    var body = copy.getRange(2, 1, lastRow - 1, lastCol);
+    // Formulas kept, everything typed cleared ("" empties a cell).
+    body.setFormulas(body.getFormulas());
+    body.clearNote();
+  }
+  // The copied tab may carry a filter (Winter 2027 is a Table that hides
+  // Paid rows). Its rows are empty now, so the filter hides nothing, but
+  // rows hidden by hand in the old tab stay hidden in a copy: show them.
+  try { if (copy.getMaxRows() > 1) copy.showRows(1, copy.getMaxRows()); } catch (e) { /* filtered rows: the filter decides */ }
+  var heads = copy.getRange(1, 1, 1, Math.max(lastCol, 1)).getDisplayValues()[0];
+  for (var c = heads.length - 1; c >= 0; c--) {
+    if (!/^all members/i.test(String(heads[c]).trim())) continue;
+    try {
+      copy.deleteColumn(c + 1);
+    } catch (e) {
+      // A Table can refuse; then the column stays, emptied, and directors are told.
+      if (copy.getMaxRows() > 1) copy.getRange(2, c + 1, copy.getMaxRows() - 1, 1).clearContent();
+      notes.push('In "' + name + '", the column "' + heads[c] + '" could not be removed (' + e + "); it was emptied instead.");
+    }
+  }
+}
+
+/**
+ * Paid cells for the bot's own dances. A cell is written only if its row
+ * still has the Dance and Date text the bot read, the cell is empty or still
+ * holds what the bot wrote there (its note), and the Paid dropdown, if any,
+ * offers the value. Each tab is read once.
+ */
+function writeStatuses_(ss, statuses, out, started) {
+  var byTab = {};
+  for (var k = 0; k < statuses.length; k++) (byTab[statuses[k].tab] = byTab[statuses[k].tab] || []).push(statuses[k]);
+  var missing = {};
+  for (var tabName in byTab) {
+    if (Date.now() - started > CALENDAR_BUDGET_MS) {
+      out.notes.push("Ran out of time filling the Paid column; the rest is done tomorrow.");
+      return;
+    }
+    var tab = ss.getSheetByName(tabName);
+    if (!tab || tab.getLastRow() < 2 || tab.getLastColumn() < 1) continue;
+    var values = tab.getRange(1, 1, tab.getLastRow(), tab.getLastColumn()).getDisplayValues();
+    var head = values[0].map(function (h) { return String(h).trim().toLowerCase(); });
     var paidCol = head.indexOf("paid");
-    var danceCol = head.indexOf("dance") >= 0 ? head.indexOf("dance") : head.indexOf("dance name");
+    var danceCol = -1;
+    for (var h = 0; h < head.length; h++) if (head[h] === "dance" || head[h] === "dance name") { danceCol = h; break; }
     var dateCol = head.indexOf("date");
     if (paidCol < 0 || danceCol < 0 || dateCol < 0) continue;
-    var line = tab.getRange(w.row, 1, 1, lastC).getDisplayValues()[0];
-    // The row moved or changed since the bot read it: leave it for tomorrow.
-    if (String(line[danceCol]).trim() !== String(w.dance) || String(line[dateCol]).trim() !== String(w.date)) continue;
-    var cell = tab.getRange(w.row, paidCol + 1);
-    var now = String(cell.getDisplayValue()).trim();
-    // Only an empty cell, or one the bot filled that nobody changed since.
-    if (now && cell.getNote() !== BOT_STATUS_NOTE + now) continue;
-    try {
+    var paidRange = tab.getRange(1, paidCol + 1, values.length, 1);
+    var notesCol = paidRange.getNotes();
+    var rules = paidRange.getDataValidations();
+    var writes = byTab[tabName];
+    for (var n = 0; n < writes.length; n++) {
+      var w = writes[n];
+      var r = Number(w.row) - 1;
+      if (r < 1 || r >= values.length) continue;
+      var line = values[r];
+      // The row moved or changed since the bot read it: leave it for tomorrow.
+      if (String(line[danceCol]).trim() !== String(w.dance) || String(line[dateCol]).trim() !== String(w.date)) continue;
+      var now = String(line[paidCol]).trim();
+      if (now && notesCol[r][0] !== BOT_STATUS_NOTE + now) continue;
+      var rule = rules[r][0];
+      if (rule && rule.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.VALUE_IN_LIST) {
+        var allowed = rule.getCriteriaValues()[0] || [];
+        if (allowed.indexOf(String(w.status)) < 0) {
+          missing[w.status] = true;
+          continue;
+        }
+      }
+      var cell = tab.getRange(r + 1, paidCol + 1);
       cell.setValue(String(w.status));
       cell.setNote(BOT_STATUS_NOTE + w.status);
-      out.statuses.push(w.dance + " (" + w.tab + " row " + w.row + "): " + w.status);
-    } catch (e) {
-      // Most likely the Paid dropdown doesn't offer the value yet.
-      if (!refused) out.notes.push('The Paid column refused "' + w.status + '" (' + e + "). Add Covered, Short and Settled to its dropdown.");
-      refused = true;
+      out.statuses.push(w.dance + " (" + tabName + " row " + w.row + "): " + w.status);
     }
   }
-  return out;
+  var names = Object.keys(missing);
+  if (names.length) out.notes.push("The Paid dropdown doesn't offer " + names.join(", ") + ", so those cells were left empty. Add Covered, Short and Settled to it.");
 }
 
 /** The note on a Paid cell the bot filled. Matches STATUS_NOTE in src/dances/bookingSheet.ts. */

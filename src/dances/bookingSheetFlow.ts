@@ -19,15 +19,18 @@ import { isEnabled } from "../config/flags";
 import { getTimeZone } from "../config/settings";
 import { postMessage, sendDirectMessage } from "../discord/rest";
 import type { Env } from "../env";
-import { localToday, readBookingRows, rehearsalsFor, totalCost, type BookingRow } from "./bookings";
+import { localToday, readBookingRows, type BookingRow } from "./bookings";
 import {
   checkinDue,
   checkinText,
   checkinWhen,
+  FINISHED_GRACE_DAYS,
   newTabsWanted,
   paidStatus,
+  rowsOf,
   statusWrites,
   tabsToHide,
+  type DanceSpan,
   type DanceStatus,
   type NewTab,
   type StatusWrite,
@@ -86,19 +89,9 @@ export async function runBookingSheetMorning(env: Env, now = new Date()): Promis
   const casts = new Map<string, CastRecord | null>();
   for (const d of dances) casts.set(d.id, await getCast(env, d.id));
   const rows = paid || checkin ? readBookingRows(tabs, today).rows : [];
-
-  let statuses: StatusWrite[] = [];
-  if (paid) {
-    const wanted: DanceStatus[] = [];
-    for (const d of dances) {
-      const cast = casts.get(d.id) ?? null;
-      if (d.test || !d.deposit || cast?.cancelled) continue;
-      // Nothing booked, or finished long ago: nothing to write, so no need to add up its money.
-      if (!rehearsalsFor(d, rows).length || (cast?.finished && now.getTime() - Date.parse(cast.finished.at) > STALE_MS)) continue;
-      wanted.push({ name: d.name, startsOn: d.startsOn, status: paidStatus(await moneyFacts(env, d, cast, rows)) });
-    }
-    statuses = statusWrites(tabs, wanted, today);
-  }
+  // Every dance, for matching rows by name: a row goes to the newest dance of that name.
+  const spans = new Map<string, DanceSpan>(dances.map((d) => [d.id, spanOf(d, casts.get(d.id) ?? null)]));
+  const allSpans = [...spans.values()];
 
   // Before the sheet call, so a sheet that refuses doesn't hold up the DMs.
   if (checkin) {
@@ -106,12 +99,27 @@ export async function runBookingSheetMorning(env: Env, now = new Date()): Promis
       const cast = casts.get(d.id) ?? null;
       if (cast?.cancelled || cast?.finished) continue;
       if (await env.KV.get(checkinKey(d.id))) continue;
-      const due = checkinDue(rehearsalsFor(d, rows), iso);
+      const due = checkinDue(rowsOf(spans.get(d.id)!, allSpans, rows), iso);
       if (!due) continue;
-      await sendCheckin(env, d, checkinWhen(due));
+      // Marked first: a DM that half went out is never sent again tomorrow.
       await env.KV.put(checkinKey(d.id), JSON.stringify({ at: now.toISOString(), date: due.date }));
+      const failed = await sendCheckin(env, d, checkinWhen(due)).catch((e: unknown) => [e instanceof Error ? e.message : String(e)]);
+      problems.push(...failed);
       report.checkins.push(d.name);
     }
+  }
+
+  let statuses: StatusWrite[] = [];
+  if (paid) {
+    const wanted: DanceStatus[] = [];
+    for (const d of dances) {
+      const cast = casts.get(d.id) ?? null;
+      const span = spans.get(d.id)!;
+      const mine = rowsOf(span, allSpans, rows);
+      const skip = d.test || !d.deposit || cast?.cancelled || !mine.length || (cast?.finished && now.getTime() - Date.parse(cast.finished.at) > STALE_MS);
+      wanted.push(skip ? span : { ...span, status: paidStatus(await moneyFacts(env, d, cast, mine)) });
+    }
+    statuses = statusWrites(tabs, wanted, today);
   }
 
   if (newTabs.length || hide.length || statuses.length) {
@@ -120,6 +128,7 @@ export async function runBookingSheetMorning(env: Env, now = new Date()): Promis
     report.created = res.created;
     report.hidden = res.hidden;
     report.statuses = res.statuses ?? [];
+    if (statuses.length && !res.statuses) problems.push("The Paid column wasn't filled: the Apps Script is older than this. Redeploy it.");
     problems.push(...(res.notes ?? []));
   }
 
@@ -128,15 +137,23 @@ export async function runBookingSheetMorning(env: Env, now = new Date()): Promis
   return report;
 }
 
+/** The days a dance's booking rows can fall on: from 30 days before it starts until a week after it finished. */
+function spanOf(d: DanceRecord, cast: CastRecord | null): DanceSpan {
+  if (!cast?.finished) return { name: d.name, startsOn: d.startsOn };
+  const until = new Date(Date.parse(cast.finished.at) + FINISHED_GRACE_DAYS * 86_400_000).toISOString().slice(0, 10);
+  return { name: d.name, startsOn: d.startsOn, until };
+}
+
 /** What the deposits add up to against the studios booked, and whether the money is all settled. */
-async function moneyFacts(env: Env, dance: DanceRecord, cast: CastRecord | null, rows: BookingRow[]) {
+async function moneyFacts(env: Env, dance: DanceRecord, cast: CastRecord | null, mine: BookingRow[]) {
   const depositCents = dance.deposit * 100;
   const views = await listSignups(env, dance.id);
   // Once the lineup is locked, only the final dancers' deposits count: the rest go back.
   const counted = cast?.locked ? views.filter((v) => cast.final.includes(v.signup.userId)) : views;
   let inCents = 0;
-  for (const v of counted) inCents += paidCents(v, depositCents, v.receipt ? 0 : await creditUsed(env, dance.id, v.signup.userId));
-  const costCents = Math.round(totalCost(rehearsalsFor(dance, rows)) * 100);
+  // As money.ts counts it: credit used always passed, a confirmed deposit never counts for less.
+  for (const v of counted) inCents += paidCents(v, depositCents, await creditUsed(env, dance.id, v.signup.userId));
+  const costCents = mine.reduce((sum, r) => sum + Math.round(r.cost * 100), 0);
   return { inCents, costCents, settled: !!cast?.finished && (await moneySettled(env, dance.id)) };
 }
 
@@ -163,18 +180,20 @@ async function moneySettled(env: Env, danceId: string): Promise<boolean> {
   return true;
 }
 
-/** DMs the leader and co-leaders; anyone who can't be reached is tagged in the leader thread instead. */
-async function sendCheckin(env: Env, dance: DanceRecord, when: string): Promise<void> {
+/**
+ * DMs the leader and co-leaders; anyone who can't be reached is tagged in the
+ * leader thread instead. Returns what went wrong, for directors.
+ */
+async function sendCheckin(env: Env, dance: DanceRecord, when: string): Promise<string[]> {
   const content = checkinText(dance.name, when);
   const failed: string[] = [];
   for (const id of [...new Set([dance.leaderId, ...dance.coLeaderIds])]) {
     const ok = await sendDirectMessage(env, id, { content, allowed_mentions: { parse: [] } }).catch(() => false);
     if (!ok) failed.push(id);
   }
-  if (!failed.length) return;
-  if (!dance.threadId) throw new Error(`The Dance Loft check-in for ${dance.name} couldn't be DMed to ${failed.map((id) => `<@${id}>`).join(", ")}, and the dance has no leader thread.`);
-  await postMessage(env, dance.threadId, {
-    content: `${failed.map((id) => `<@${id}>`).join(" ")} I couldn't DM you this.\n\n${content}`,
-    allowed_mentions: { parse: [], users: failed },
-  });
+  if (!failed.length) return [];
+  const who = failed.map((id) => `<@${id}>`).join(" ");
+  if (!dance.threadId) return [`The Dance Loft check-in for ${dance.name} couldn't be DMed to ${who}, and the dance has no leader thread.`];
+  await postMessage(env, dance.threadId, { content: `${who} I couldn't DM you this.\n\n${content}`, allowed_mentions: { parse: [], users: failed } });
+  return [];
 }
