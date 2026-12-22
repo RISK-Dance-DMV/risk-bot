@@ -489,7 +489,7 @@ automatic when2dance and Venmo checks, money) build on it.
   credit means the Venmo check expects only the rest. Owing money is shown to
   directors only. Mondays: a summary in #member-deposits.
 - **The activity clock, part 9a (watch only)**, behind
-  `config:features.activity_clock` (`/majors setup switched_on`). Each morning
+  `config:features.activity_clock` (`/activity setup switched_on`). Each morning
   (`/jobs/dances-daily`) the bot reads the Member Directory through Apps Script
   (`readDirectory`: only Name, subunit, status, Last Active and Discord leave
   Google), links each row to a member (a filled Discord cell is believed; a
@@ -501,7 +501,7 @@ automatic when2dance and Venmo checks, money) build on it.
   forward, never over a cell it can't read ("??"), and skips any cell changed
   since it read it. On the clock: Hearts, Spades, Clubs, Diamonds
   (`config:role.<name>`), not directors, coaches or Floating rows. Directors:
-  `/majors list`, `/majors link`, `/majors setup` (`directory_link`,
+  `/activity list`, `/activity link`, `/activity setup` (`directory_link`,
   `diamond_role`, `run_now`); anyone: `/status`. Nobody is messaged, given a
   role or removed: that's 9b and 9c.
   Paused rows are off the clock; the month the bot first sees them not Paused
@@ -513,7 +513,7 @@ automatic when2dance and Venmo checks, money) build on it.
   #directors-bot-confirmation offering the 3 newest unmatched form rows (blank
   Discord and Last Active) as buttons (`majors|link|<id>|<row>`, directors
   only; KV `activity:link-asked`); at most 5 posts a morning.
-  **M&M from YouTube** (`config:features.activity_youtube`, `/majors setup
+  **M&M from YouTube** (`config:features.activity_youtube`, `/activity setup
   youtube_switched_on`, `youtube_channel`): Apps Script `readYouTube` (YouTube
   Data API v3 advanced service, the account's own channel or a handle) returns
   the last year's uploads; the crew lines (Videography, Editing, Social Media;
@@ -523,7 +523,7 @@ automatic when2dance and Venmo checks, money) build on it.
   with a button each (`majors|yt|…`, KV `activity:yt-answer:<key>`/`yt-asked`); an unlinked row that also fits makes it a question too; public videos only, dated when they went public;
   none → one post per name (two names a post, a member picker and Not a member; KV `activity:yt-name:<name>`, undo with `youtube_forget`), the answer counts for every video. "Primarily M&M" rows are on the clock
   without a dance role while this is on.
-  **Inactive steps (9b)** (`config:features.activity_steps`, `/majors setup
+  **Inactive steps (9b)** (`config:features.activity_steps`, `/activity setup
   steps_switched_on`, `inactive_role`, `inactive_channel`, `removal_months`;
   `src/activity/steps.ts` rules, `stepsFlow.ts`): no DMs. The first morning
   someone is due in a month, directors get a heads-up in
@@ -539,7 +539,7 @@ automatic when2dance and Venmo checks, money) build on it.
   where the bot gave it. A Paused row locked into a new dance, or with a credit
   from a month after the pause began, is set back to Active by itself.
   Removal is 9c.
-  **Removal (9c)** (`config:features.activity_removal`, `/majors setup
+  **Removal (9c)** (`config:features.activity_removal`, `/activity setup
   removal_switched_on`; `src/activity/removal.ts` rules, `removalFlow.ts`):
   Alina's answers: removal is a kick from the dance server only, and the
   Directory status becomes "Inactive (removed from dance server)"; nobody is
@@ -552,7 +552,7 @@ automatic when2dance and Venmo checks, money) build on it.
   ping with the date (the next 1st, or the one after if under two weeks), then
   the list. A Stop on a Club holds until another miss. KV `activity:removal`.
   Needs Kick Members.
-  **Subunit sync** (`config:features.subunit_sync`, `/majors setup
+  **Subunit sync** (`config:features.subunit_sync`, `/activity setup
   subunits_switched_on`; `src/activity/subunits.ts` rules, `subunitsFlow.ts`):
   the Directory's "What subunit have you been admitted into?" column follows
   the Heart/Spade/Club/Diamond roles, in the sheet's words ("Heart, Club"),

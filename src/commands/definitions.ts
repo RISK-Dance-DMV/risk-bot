@@ -16,6 +16,7 @@ export const INVITE_PERMISSIONS = "563259459595347";
 
 export const ApplicationCommandOptionType = {
   SUB_COMMAND: 1,
+  SUB_COMMAND_GROUP: 2,
   STRING: 3,
   INTEGER: 4,
   BOOLEAN: 5,
@@ -288,7 +289,7 @@ export const COACH_COMMAND = {
  * Their handlers keep answering the old name for a while, for anyone whose
  * Discord still shows it.
  */
-export const RETIRED_DANCE_GUILD_COMMANDS = ["audition"] as const;
+export const RETIRED_DANCE_GUILD_COMMANDS = ["audition", "majors"] as const;
 
 /**
  * Rank 7's bootstrap. Hidden from everyone by default_member_permissions — it
@@ -460,11 +461,7 @@ const ROUND_OPTION = {
  * dancer's own record: someone who has to know they're in Round 1 to submit is
  * someone the process has already failed.
  */
-export const DIAMONDS_COMMAND = {
-  name: "diamonds",
-  description: "The Diamonds audition — register, start your window, submit",
-  dm_permission: false,
-  options: [
+const DIAMONDS_SUBCOMMANDS = [
     {
       type: ApplicationCommandOptionType.SUB_COMMAND,
       name: "register",
@@ -521,6 +518,12 @@ export const DIAMONDS_COMMAND = {
           type: ApplicationCommandOptionType.BOOLEAN,
           name: "copy_messages_switched_on",
           description: "Copy every message a dancer is sent into their thread in #audition-review (on or off)",
+          required: false,
+        },
+        {
+          type: ApplicationCommandOptionType.ROLE,
+          name: "diamond_role",
+          description: "The Diamond role, given on a pass (also used by Diamonds sets and the activity clock)",
           required: false,
         },
       ],
@@ -875,8 +878,66 @@ export const DIAMONDS_COMMAND = {
       name: "roster",
       description: "Directors: who's where, who's waiting on you, what's still owed",
     },
+] as const;
+
+/** The /diamonds subcommands that are directors' (moved to `/director diamonds`). */
+export const DIAMONDS_DIRECTOR_SUBCOMMANDS = [
+  "config",
+  "schedule",
+  "add",
+  "resend",
+  "extend",
+  "grant",
+  "assign",
+  "assign-all",
+  "score",
+  "result",
+  "feedback",
+  "reset",
+  "undo-result",
+  "status-change",
+  "roster",
+] as const;
+
+const isDirectorSub = (name: string) => (DIAMONDS_DIRECTOR_SUBCOMMANDS as readonly string[]).includes(name);
+
+/**
+ * The Diamonds audition, the dancers' side: register, start, submit, status,
+ * withdraw. Visible to everyone; the channel (#diamonds-bot) is checked in the
+ * handler. The directors' side is `/director diamonds`, hidden from members,
+ * the way coaches' actions moved from /clubs to /coach.
+ */
+export const DIAMONDS_COMMAND = {
+  name: "diamonds",
+  description: "The Diamonds audition — register, start your window, submit",
+  dm_permission: false,
+  options: DIAMONDS_SUBCOMMANDS.filter((one) => !isDirectorSub(one.name)),
+};
+
+/**
+ * `/director`: everything only directors do, grouped by area so other areas
+ * can join later. Hidden from everyone by default_member_permissions, allowed
+ * for directors under Server Settings → Integrations, and checked again in each
+ * handler. Today: `/director diamonds …`, the Diamonds audition's director
+ * subcommands, run in #diamonds-bot as before.
+ */
+export const DIRECTOR_COMMAND = {
+  name: "director",
+  description: "Directors only",
+  default_member_permissions: "0",
+  dm_permission: false,
+  options: [
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND_GROUP,
+      name: "diamonds",
+      description: "The Diamonds audition: scores, results, pieces, settings",
+      options: DIAMONDS_SUBCOMMANDS.filter((one) => isDirectorSub(one.name)).map((one) => ({
+        ...one,
+        description: one.description.replace(/^Directors: /, "").replace(/^./, (c) => c.toUpperCase()),
+      })),
+    },
   ],
-} as const;
+};
 
 /**
  * Dance leader tools (build step 1). Hidden from members by default: a server
@@ -979,11 +1040,11 @@ export const DANCE_COMMAND = {
 };
 
 /**
- * The activity clock (step 9a, watch only). Directors only; the handler
+ * `/activity` (was `/majors`): the activity clock, inactive steps and removal. Directors only; the handler
  * checks again.
  */
-export const MAJORS_COMMAND = {
-  name: "majors",
+export const ACTIVITY_COMMAND = {
+  name: "activity",
   description: "The activity clock (directors)",
   default_member_permissions: "0",
   dm_permission: false,
@@ -1005,7 +1066,6 @@ export const MAJORS_COMMAND = {
       options: [
         { type: ApplicationCommandOptionType.BOOLEAN, name: "switched_on", description: "Turn the activity clock (watch only) on or off", required: false },
         { type: ApplicationCommandOptionType.STRING, name: "directory_link", description: "The Member Directory sheet's link", required: false },
-        { type: ApplicationCommandOptionType.ROLE, name: "diamond_role", description: "The Diamond role", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "run_now", description: "Work out the clock now instead of waiting for the morning", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "youtube_switched_on", description: "Count M&M work from YouTube crew lines, and put Primarily M&M rows on the clock", required: false },
         { type: ApplicationCommandOptionType.STRING, name: "youtube_channel", description: "RISK's YouTube handle, like @riskdancedmv, or own for the Apps Script account's channel", required: false },
@@ -1029,7 +1089,7 @@ export const STATUS_COMMAND = {
 };
 
 /** The dance guild: rank 12's auditions, rank 7's cycles, and Diamonds. */
-export const DANCE_GUILD_COMMANDS = [CLUBS_COMMAND, COACH_COMMAND, CYCLE_COMMAND, DIAMONDS_COMMAND, DANCE_COMMAND, MAJORS_COMMAND, STATUS_COMMAND];
+export const DANCE_GUILD_COMMANDS = [CLUBS_COMMAND, COACH_COMMAND, CYCLE_COMMAND, DIAMONDS_COMMAND, DIRECTOR_COMMAND, DANCE_COMMAND, ACTIVITY_COMMAND, STATUS_COMMAND];
 
 /**
  * Registered in the community guild. Everything built so far — applications,

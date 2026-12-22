@@ -195,7 +195,7 @@ const DEFAULTS: Record<Flag, boolean> = {
    * `/dance new`. The command keeps working. Needs `dances`.
    */
   dance_start_form: false,
-  /** The activity clock, part 9a: watch only (fills the Member Directory, /majors list, /status). */
+  /** The activity clock, part 9a: watch only (fills the Member Directory, /activity list, /status). */
   activity_clock: false,
   /**
    * M&M credit from RISK's YouTube crew lines (Videography, Editing, Social

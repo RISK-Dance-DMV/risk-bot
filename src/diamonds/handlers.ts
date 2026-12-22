@@ -394,7 +394,7 @@ export async function handleDiamondsCommand(
   if (!BEFORE_LAUNCH.includes(sub) && !(await isEnabled(env, "diamonds"))) {
     return json(
       ephemeral(
-        "Diamonds auditions are switched off. Directors: `/diamonds config` to see " +
+        "Diamonds auditions are switched off. Directors: `/director diamonds config` to see " +
           "what's set, and what turning it on would commit you to.",
       ),
     );
@@ -402,7 +402,7 @@ export async function handleDiamondsCommand(
   if (DIRECTOR_ONLY.includes(sub)) {
     const directorIds = await getDirectorIds(env);
     if (!isDirector(directorIds, userId)) {
-      return json(ephemeral(`\`/diamonds ${sub}\` is directors only.`));
+      return json(ephemeral(`\`/director diamonds ${sub}\` is directors only.`));
     }
   }
 
@@ -918,6 +918,9 @@ async function runSubcommand(
     // The one switch here, so turning the copies on needs no trip to KV.
     const copy = option(interaction, "config", "copy_messages_switched_on");
     if (copy) await env.KV.put("config:features.diamonds_dm_log", copy === "true" ? "true" : "false");
+    // The Diamond role: given on a pass, and read by Diamonds sets and the activity clock too.
+    const role = option(interaction, "config", "diamond_role").trim();
+    if (/^\d{5,25}$/.test(role)) await env.KV.put("config:role.diamonds", role);
     return configReadout(await inspectDiamondsConfig(env));
   }
 
@@ -974,7 +977,7 @@ async function runSubcommand(
     const group = await currentGroupPiece(env);
     const line = group
       ? `📌 **Round 2 group piece:** ${group.link} · up since <t:${Math.floor(new Date(group.at).getTime() / 1000)}:D>`
-      : `📌 **Round 2 group piece:** none up yet — \`/diamonds assign-all round:2\` puts one up.`;
+      : `📌 **Round 2 group piece:** none up yet — \`/director diamonds assign-all round:2\` puts one up.`;
     return { ...readout, content: `${line}\n\n${readout.content ?? ""}` };
   }
 
@@ -1090,7 +1093,7 @@ async function handleDiamondsComponentInner(
   }
 
   // Round 0 passed: the form for their Round 1 piece. The same four things as
-  // `/diamonds assign`, and the same call behind it.
+  // `/director diamonds assign`, and the same call behind it.
   if (action === "piece") {
     const dancer = arg;
     if (!/^\d{15,}$/.test(dancer)) return json(ephemeral("That button has gone stale."));
@@ -1189,7 +1192,7 @@ async function handleDiamondsComponentInner(
           const policy = await getDiamondsPolicy(env);
           const newPiece = pending ? await takePendingPiece(env, dancer, pending) : undefined;
           if (pending && !newPiece) {
-            payload = { content: "❌ That form is too old to trust the piece it carried. Run `/diamonds reset` again." };
+            payload = { content: "❌ That form is too old to trust the piece it carried. Run `/director diamonds reset` again." };
           } else {
             const result = await resetRound(
               env,
@@ -1971,7 +1974,7 @@ async function resultForm(
 }
 
 /**
- * `/diamonds result`: the read-back as text, for a director away from the
+ * `/director diamonds result`: the read-back as text, for a director away from the
  * card, with Review & send under it.
  */
 async function resultPreview(
@@ -2260,7 +2263,7 @@ const PIECE_SECTION = "piece-section";
 const PIECE_TARGET = "piece-target";
 const PIECE_BEFORE = "piece-before";
 
-/** Round 1's piece, from the card: the same four things `/diamonds assign` asks. */
+/** Round 1's piece, from the card: the same four things `/director diamonds assign` asks. */
 function pieceModal(dancer: string): unknown {
   const box = (custom_id: string, label: string, placeholder: string, max_length: number) => ({
     type: ComponentType.ACTION_ROW,

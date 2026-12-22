@@ -2,7 +2,7 @@
  * The activity clock, part 9a (watch only): each morning, reads the Member
  * Directory and the dance server, works out everyone's clock, fills in the
  * Directory's Discord and Last Active columns, and keeps the result for
- * `/majors list` and `/status`. Rules and words are in clock.ts.
+ * `/activity list` and `/status`. Rules and words are in clock.ts.
  *
  * Off while `activity_clock` is off. Never DMs anyone, gives or takes a role,
  * or removes anyone.
@@ -56,7 +56,7 @@ const YT_ASKS_PER_RUN = 5;
 /**
  * A crew name that fits nobody in the Directory (a nickname, or outside crew),
  * answered once for every video: looseKey(name) → user id, or "none" for not a
- * member (Alina, Dec 22). `/majors setup youtube_forget:` clears one.
+ * member (Alina, Dec 22). `/activity setup youtube_forget:` clears one.
  */
 export const YT_NAME_PREFIX = "activity:yt-name:";
 /** Unmatched names already posted, one key each (value: the name as written), so each is posted once. */
@@ -209,7 +209,7 @@ export async function answerCrewName(env: Env, key: string, userId: string | "no
   return { name, onClock };
 }
 
-/** `/majors setup youtube_forget:` — clears a name's answer, so it's asked again. Returns whether there was one. */
+/** `/activity setup youtube_forget:` — clears a name's answer, so it's asked again. Returns whether there was one. */
 export async function forgetCrewName(env: Env, name: string): Promise<boolean> {
   const k = nameKey(name);
   if (!k) return false;
@@ -314,7 +314,7 @@ export interface ClockResult {
 export async function runClockMorning(env: Env, now = new Date()): Promise<ClockResult> {
   if (!(await clockOn(env))) return { skipped: "switched off" };
   const url = await getDirectoryUrl(env);
-  if (!url) return { skipped: "no Member Directory link: /majors setup directory_link:" };
+  if (!url) return { skipped: "no Member Directory link: /activity setup directory_link:" };
   const tz = await getTimeZone(env);
   const [directory, members, roles, gathered] = await Promise.all([
     readDirectory(env, url),
@@ -436,20 +436,20 @@ async function postLinkSuggestions(env: Env, suggestions: LinkSuggestion[], now:
 export async function linkFromSuggestion(env: Env, userId: string, rowNumber: number): Promise<LinkOutcome> {
   const asked = (await env.KV.get<LinkAsked>(LINK_ASKED_KEY, "json")) ?? {};
   const offered = asked[userId]?.rows?.find((r) => r.row === rowNumber);
-  if (!offered) return { ok: false, reason: "The bot no longer has that row on record for them. Use `/majors link`." };
+  if (!offered) return { ok: false, reason: "The bot no longer has that row on record for them. Use `/activity link`." };
   return linkMember(env, userId, `row ${offered.row}: ${offered.name}`);
 }
 
 export type LinkOutcome = { ok: true; message: string } | { ok: false; reason: string };
 
 /**
- * `/majors link`: writes the member's @username into the Discord cell of the
+ * `/activity link`: writes the member's @username into the Discord cell of the
  * Directory row with that name. Refused if that row already names someone
  * else, or if the member is already on another row.
  */
 export async function linkMember(env: Env, userId: string, rowName: string): Promise<LinkOutcome> {
   const url = await getDirectoryUrl(env);
-  if (!url) return { ok: false, reason: "Set the Member Directory link first: `/majors setup directory_link:`." };
+  if (!url) return { ok: false, reason: "Set the Member Directory link first: `/activity setup directory_link:`." };
   const [directory, members] = await Promise.all([readDirectory(env, url), listGuildMembers(env, env.GUILD_DANCE_ID) as Promise<MemberLike[]>]);
   const member = members.find((m) => m.user?.id === userId);
   if (!member) return { ok: false, reason: "They're not in the dance server." };
@@ -474,7 +474,7 @@ export async function linkMember(env: Env, userId: string, rowName: string): Pro
   return { ok: true, message: `Linked <@${userId}> to row ${row.row} (${row.name}). They'll show up there in the next morning's list.` };
 }
 
-/** Autocomplete for `/majors link row:`: Directory names, from the last morning's read. */
+/** Autocomplete for `/activity link row:`: Directory names, from the last morning's read. */
 export async function rowChoices(env: Env, typed: string): Promise<{ name: string; value: string }[]> {
   const rows = (await env.KV.get<{ row: number; name: string; linked: boolean }[]>(ROWS_KEY, "json")) ?? [];
   const t = typed.trim().toLowerCase();

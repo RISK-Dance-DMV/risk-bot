@@ -285,7 +285,7 @@ const sealed = {
   targetBefore: 4,
 };
 
-/** What `/diamonds assign` carries for Round 1. */
+/** What `/director diamonds assign` carries for Round 1. */
 const TARGET = { note: "elbows collapse on extensions", before: 4 };
 
 /** Both directors have called it a pass; nothing has been sent yet. */
@@ -2250,7 +2250,7 @@ describe("the daily sweep", () => {
 
   /**
    * The only nudge left that isn't about a clock. Reachable through
-   * `/diamonds add` alone — registering is sending the cover, so a dancer can't
+   * `/director diamonds add` alone — registering is sending the cover, so a dancer can't
    * put themselves in this state — and kept because somebody a director added
    * is the person least likely to know what they owe.
    *
@@ -3396,7 +3396,7 @@ describe("the two-month clock", () => {
     expect(sendDirectMessage.mock.calls[0]![2].content!).toMatch(/audition has closed/);
     expect(alertDirectors.mock.calls[0]![1]).toMatch(/audition has closed/);
     // Points the directors at the way back, because there is one.
-    expect(alertDirectors.mock.calls[0]![1]).toMatch(/diamonds add/);
+    expect(alertDirectors.mock.calls[0]![1]).toMatch(/director diamonds add/);
 
     // Once. The record carries the fact, so tomorrow's sweep says nothing.
     expect(await runDiamondsSweep(env, TIMELINE, POLICY, after)).toEqual(quiet);
@@ -3498,7 +3498,7 @@ describe("the two-month clock", () => {
   });
 
   /**
-   * `/diamonds add` is the only door back into a closed run, now that nobody
+   * `/director diamonds add` is the only door back into a closed run, now that nobody
    * can extend one. It gives them a fresh clock rather than adding days to a
    * date that has gone — somebody being let back in needs days to use.
    */
@@ -3916,7 +3916,7 @@ describe("asking for more days", () => {
 
   /**
    * A granted ask never touches the 60 days — only the window. Moving the run
-   * stays a director's deliberate act through `/diamonds extend scope:run`,
+   * stays a director's deliberate act through `/director diamonds extend scope:run`,
    * which nobody can request.
    */
   it("leaves the 60 days alone when it grants", async () => {
@@ -6104,7 +6104,7 @@ describe("the directors' copy of what a dancer was sent", () => {
   });
 });
 
-describe("the copies switch in /diamonds config", () => {
+describe("the copies switch in /director diamonds config", () => {
   it("reads back off until it's turned on", async () => {
     const { env, store } = envWith();
     expect((await inspectDiamondsConfig(env)).copiesMessages).toBe(false);

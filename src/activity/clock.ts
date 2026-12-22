@@ -391,7 +391,7 @@ const STAGE_LABEL: Record<ClockStage, string> = {
 
 const who = (l: { userId: string }) => `<@${l.userId}>`;
 
-/** `/majors list`: everyone on the clock, the ones furthest along first. Split to fit Discord. */
+/** `/activity list`: everyone on the clock, the ones furthest along first. Split to fit Discord. */
 export function majorsListText(snap: Snapshot): string {
   const out: string[] = [`**Activity clock** (watch only: nobody is messaged, given a role or removed). Worked out ${snap.at.slice(0, 10)}, for ${sheetMonth(snap.month)}.`];
   const groups = new Map<ClockStage | "none", ClockLine[]>();
@@ -412,7 +412,7 @@ export function majorsListText(snap: Snapshot): string {
     out.push(none.map(who).join(", "));
   }
   if (snap.notLinked.length) {
-    out.push("", `**Not linked** (${snap.notLinked.length}): on the clock but no Directory row found. Use \`/majors link\`.`);
+    out.push("", `**Not linked** (${snap.notLinked.length}): on the clock but no Directory row found. Use \`/activity link\`.`);
     out.push(snap.notLinked.map(who).join(", "));
   }
   if (snap.unreadable.length) {
@@ -488,7 +488,7 @@ export function statusText(line: ClockLine | undefined, snapAt: string | undefin
 
 /** Days after joining before a directors' post: the role comes first, the form after (Alina, Dec 22). */
 export const LINK_WAIT_DAYS = 2;
-/** Only people who joined this recently get a post; anyone longer unlinked is in /majors list. */
+/** Only people who joined this recently get a post; anyone longer unlinked is in /activity list. */
 export const NEW_MEMBER_DAYS = 90;
 /** Rows offered per post: the newest unmatched ones. */
 export const ROWS_OFFERED = 3;
@@ -534,7 +534,7 @@ export function linkSuggestionText(s: LinkSuggestion): string {
   return [
     `🔗 **New member to link:** <@${s.userId}> joined the dance server on ${joined}, but the bot couldn't match them to a Member Directory row by name.`,
     s.rows.length
-      ? `The newest form rows not matched to anyone are below. Press theirs, or use \`/majors link\` for another row.`
-      : "Every form row is matched already. Ask them to fill in the Member Directory form, then use `/majors link`.",
+      ? `The newest form rows not matched to anyone are below. Press theirs, or use \`/activity link\` for another row.`
+      : "Every form row is matched already. Ask them to fill in the Member Directory form, then use `/activity link`.",
   ].join("\n");
 }

@@ -101,10 +101,10 @@ describe("the twice-yearly group piece review", () => {
    */
   it("names the command and what it doesn't cover", async () => {
     await runPieceReview(envWith(ON), new Date("2027-01-01T09:00:00Z"));
-    expect(said()).toMatch(/\/diamonds assign-all round:2/);
+    expect(said()).toMatch(/\/director diamonds assign-all round:2/);
     expect(said()).toMatch(/hasn't started Round 2/);
     expect(said()).toMatch(/It sticks/);
-    expect(said()).toMatch(/\/diamonds assign\b/);
+    expect(said()).toMatch(/\/director diamonds assign\b/);
   });
 
   it("tells them to decide now and put it up later", async () => {

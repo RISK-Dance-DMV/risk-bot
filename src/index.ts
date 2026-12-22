@@ -243,13 +243,23 @@ async function handleCommand(
   if (name === "cycle") return handleCycleCommand(env, interaction, ctx);
   // Dance leader tools gate themselves: leaders by role, setup by director.
   if (name === "dance") return handleDanceCommand(env, interaction, ctx);
-  // The activity clock (step 9a): /majors is directors only, /status is anyone's own line.
-  if (name === "majors") return handleMajorsCommand(env, interaction, ctx);
+  // The activity clock (step 9a): /activity is directors only, /status is anyone's own line.
+  // /activity was /majors: the old name is still answered for anyone whose Discord shows it.
+  if (name === "activity" || name === "majors") return handleMajorsCommand(env, interaction, ctx);
   if (name === "status") return handleStatusCommand(env, interaction);
   // Diamonds does its own gating too, and for a third set of reasons: the
   // channel is #diamonds-bot, five of the subcommands are for the people
   // auditioning, and the other five are directors only.
   if (name === "diamonds") return handleDiamondsCommand(env, interaction, ctx);
+  // /director diamonds <sub> is /diamonds <sub> for directors: the same handler,
+  // which checks the director part again, so it's passed on as that.
+  if (name === "director") {
+    const group = (interaction.data?.options ?? [])[0] as { name?: string; options?: unknown[] } | undefined;
+    if (group?.name === "diamonds") {
+      const asDiamonds = { ...interaction, data: { ...interaction.data!, name: "diamonds", options: (group.options ?? []) as never } };
+      return handleDiamondsCommand(env, asDiamonds, ctx);
+    }
+  }
 
   if (name !== "form" && name !== "waitlist") {
     return json({
@@ -629,7 +639,7 @@ async function handleInteraction(
 
   if (interaction.type === InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE) {
     if (interaction.data?.name === "dance") return handleDanceAutocomplete(interaction);
-    if (interaction.data?.name === "majors") return handleMajorsAutocomplete(env, interaction);
+    if (interaction.data?.name === "activity" || interaction.data?.name === "majors") return handleMajorsAutocomplete(env, interaction);
     return json({ type: InteractionResponseType.APPLICATION_COMMAND_AUTOCOMPLETE_RESULT, data: { choices: [] } });
   }
 

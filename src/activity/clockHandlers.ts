@@ -1,9 +1,9 @@
 /**
- * `/majors` (directors) and `/status` (anyone): the activity clock, part 9a.
+ * `/activity` (directors) and `/status` (anyone): the activity clock, part 9a.
  *
- *   /majors list    directors: everyone on the clock, from the last morning's run
- *   /majors link    directors: which Member Directory row is someone's
- *   /majors setup   directors: the switch, the Directory link, the Diamond role, run now
+ *   /activity list    directors: everyone on the clock, from the last morning's run
+ *   /activity link    directors: which Member Directory row is someone's
+ *   /activity setup   directors: the switch, the Directory link, the Diamond role, run now
  *   /status         anyone: their own line
  */
 import { readDirectory } from "../appsScript";
@@ -23,7 +23,7 @@ import { INACTIVE_CHANNEL_KEY, INACTIVE_ROLE_KEY, REMOVAL_MONTHS_KEY, inactiveCh
 import type { MemberLike } from "../dances/pastDances";
 import { CLOCK_ROLES, DIRECTORY_URL_KEY, YT_CHANNEL_KEY, answerCrew, answerCrewName, forgetCrewName, clockRoles, getDirectoryUrl, getSnapshot, linkFromSuggestion, linkMember, rowChoices, runClockMorning } from "./clockFlow";
 
-const OFF = "The activity clock is switched off. A director can turn it on with `/majors setup switched_on:true`.";
+const OFF = "The activity clock is switched off. A director can turn it on with `/activity setup switched_on:true`.";
 
 function deferred(): Response {
   return json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE, data: { flags: MessageFlags.EPHEMERAL } });
@@ -59,13 +59,13 @@ export async function handleMajorsAutocomplete(env: Env, interaction: Interactio
 
 export async function handleMajorsCommand(env: Env, interaction: Interaction, ctx: ExecutionContext): Promise<Response> {
   const userId = (interaction.member?.user ?? interaction.user)?.id;
-  if (!isDirector(await getDirectorIds(env), userId)) return json(ephemeral("`/majors` is for directors."));
+  if (!isDirector(await getDirectorIds(env), userId)) return json(ephemeral("`/activity` is for directors."));
   const sub = subcommandOf(interaction);
 
   if (sub?.name === "list") {
     if (!(await isEnabled(env, "activity_clock"))) return json(ephemeral(OFF));
     const snap = await getSnapshot(env);
-    if (!snap) return json(ephemeral("The clock hasn't been worked out yet. Run `/majors setup run_now:true`, or wait for the morning."));
+    if (!snap) return json(ephemeral("The clock hasn't been worked out yet. Run `/activity setup run_now:true`, or wait for the morning."));
     ctx.waitUntil(answer(env, interaction, majorsListText(snap)).catch((err) => console.error("majors list failed", err)));
     return deferred();
   }
@@ -97,13 +97,6 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
         const lines: string[] = ["**Activity clock setup** (part 9a: watch only. Nobody is messaged, given a role or removed.)"];
         try {
           if (link) await env.KV.put(DIRECTORY_URL_KEY, link);
-          const diamond = o.get("diamond_role");
-          if (diamond) {
-            // The same setting Diamonds uses for its own role, so it's only set here when it's empty.
-            const current = await env.KV.get("config:role.diamonds");
-            if (!current?.trim()) await env.KV.put("config:role.diamonds", diamond);
-            else if (current.trim() !== diamond) lines.push(`⚠️ The Diamond role is already set to <@&${current.trim()}>, which Diamonds auditions use too, so it wasn't changed here. Ask whoever set up Diamonds if that's wrong.`);
-          }
           if (o.has("switched_on")) await env.KV.put("config:features.activity_clock", o.get("switched_on") === "true" ? "true" : "false");
           if (o.has("youtube_switched_on")) await env.KV.put("config:features.activity_youtube", o.get("youtube_switched_on") === "true" ? "true" : "false");
           if (o.has("removal_switched_on")) await env.KV.put("config:features.activity_removal", o.get("removal_switched_on") === "true" ? "true" : "false");
@@ -132,7 +125,7 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
           const roles = await clockRoles(env);
           for (const r of CLOCK_ROLES) {
             const id = roles.on[r];
-            lines.push(id ? `✅ ${r[0]!.toUpperCase()}${r.slice(1)} role: <@&${id}>.` : `⚠️ The ${r} role isn't set${r === "diamonds" ? ": use `diamond_role:`" : ` (\`config:role.${r}\`)`}, so nobody is on the clock through it.`);
+            lines.push(id ? `✅ ${r[0]!.toUpperCase()}${r.slice(1)} role: <@&${id}>.` : `⚠️ The ${r} role isn't set${r === "diamonds" ? ": set it with `/director diamonds config diamond_role:`" : ` (\`config:role.${r}\`)`}, so nobody is on the clock through it.`);
           }
           const yt = o.has("youtube_switched_on") ? o.get("youtube_switched_on") === "true" : await isEnabled(env, "activity_youtube");
           const ytChannel = (await env.KV.get(YT_CHANNEL_KEY))?.trim();
@@ -187,7 +180,7 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
             lines.push(
               r.skipped
                 ? `⚠️ Didn't run: ${r.skipped}.`
-                : `✅ Ran now: ${r.onClock} people on the clock, ${r.wrote} cells filled in the Directory${r.skippedWrites ? ` (${r.skippedWrites} skipped because someone had just changed them)` : ""}, ${r.notLinked} not linked. See \`/majors list\`.`,
+                : `✅ Ran now: ${r.onClock} people on the clock, ${r.wrote} cells filled in the Directory${r.skippedWrites ? ` (${r.skippedWrites} skipped because someone had just changed them)` : ""}, ${r.notLinked} not linked. See \`/activity list\`.`,
             );
           }
         } catch (err) {
@@ -260,7 +253,7 @@ async function pressCrewName(env: Env, interaction: Interaction, ctx: ExecutionC
     (async () => {
       const saved = await answerCrewName(env, key, pick);
       const note = [
-        `✅ **${saved.name}**: ${pick === "none" ? "not a member, so never counted" : `<@${pick}>, counted from the next morning for every video with this name`} (answered by <@${userId}>; undo with \`/majors setup youtube_forget:${saved.name}\`).`,
+        `✅ **${saved.name}**: ${pick === "none" ? "not a member, so never counted" : `<@${pick}>, counted from the next morning for every video with this name`} (answered by <@${userId}>; undo with \`/activity setup youtube_forget:${saved.name}\`).`,
         ...(saved.onClock ? [] : [`⚠️ <@${pick}> isn't on the activity clock (no Heart, Spade, Club or Diamond role, or no linked Directory row), so nothing is written for them until they are.`]),
       ].join("\n");
       await editOriginalResponse(env, interaction.application_id, interaction.token, {
@@ -308,7 +301,7 @@ async function pressPause(env: Env, interaction: Interaction, ctx: ExecutionCont
   if (!isDirector(await getDirectorIds(env), userId)) return json(ephemeral("Only directors can pause someone."));
   if (!(await isEnabled(env, "activity_clock")) || !(await isEnabled(env, "activity_steps"))) return json(ephemeral("The inactive steps are switched off."));
   const url = await getDirectoryUrl(env);
-  if (!url) return json(ephemeral("Set the Member Directory link first: `/majors setup directory_link:`."));
+  if (!url) return json(ephemeral("Set the Member Directory link first: `/activity setup directory_link:`."));
   const msg = interaction.message;
   ctx.waitUntil(
     (async () => {

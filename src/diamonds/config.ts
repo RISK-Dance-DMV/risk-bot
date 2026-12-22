@@ -15,7 +15,7 @@
  * announcement quotes deadlines in prose and is written by hand, so these
  * numbers are the only machine-readable copy; a bot that disagrees with the
  * announcement about a deadline is the worse failure of the two, and an empty
- * KV would give us one silently. `/diamonds config` is what you read against
+ * KV would give us one silently. `/director diamonds config` is what you read against
  * the announcement before turning the flag on.
  */
 import { slotInstant } from "../applications/interviewSlot";
@@ -242,7 +242,7 @@ export async function getDiamondsRoleId(env: Env): Promise<string | null> {
  * can ignore costs nothing.
  */
 /**
- * The Round 2 group piece that's up now, set by `/diamonds assign-all`. Kept so
+ * The Round 2 group piece that's up now, set by `/director diamonds assign-all`. Kept so
  * someone who passes Round 1 later gets it with their result, rather than
  * waiting on a director to assign it to them by hand.
  */

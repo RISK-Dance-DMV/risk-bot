@@ -3,7 +3,7 @@
  *
  *   dancer    /diamonds register                  joins the list
  *   dancer    /diamonds submit  (Round 0)         their own cover, new cohort only
- *   director  /diamonds assign                    one piece per auditionee
+ *   director  /director diamonds assign                    one piece per auditionee
  *   dancer    [Start time now]                    reveals the piece, starts the clock
  *   dancer    /diamonds submit  (Rounds 1, 2)     inside their own window
  *
@@ -318,7 +318,7 @@ export async function register(
           ...existing,
           displayName,
           withdrawnAt: undefined,
-          // A member put on the books with `/diamonds grant` has a record but
+          // A member put on the books with `/director diamonds grant` has a record but
           // has never registered, so this *is* their registration. Without the
           // date, nothing knew a renewal was underway: the 60 days never ran,
           // renewal notices kept coming mid-audition, and the role could come
@@ -393,7 +393,7 @@ export async function register(
   // **The review card goes up on registration**, because registration is now a
   // submission. Merging the two commands left this behind: a cover that arrived
   // with a registration recorded a Round 0 submission and posted no card, so the
-  // only way a director saw it was `/diamonds roster` — the one place nobody is
+  // only way a director saw it was `/director diamonds roster` — the one place nobody is
   // looking when they aren't expecting anybody.
   //
   // For a returning Diamond too, who sends nothing. Their Round 0 is decided on
@@ -876,7 +876,7 @@ async function postReviewCard(
       env,
       `⚠️ <@${record.discordId}> submitted Round ${round}, and the review card ` +
         `couldn't be posted to #${env.CH_AUDITION_REVIEW}. **The submission is ` +
-        `recorded** — score it with \`/diamonds score\`.\n` +
+        `recorded** — score it with \`/director diamonds score\`.\n` +
         (entry.submissionUrl ?? ""),
     );
     return record;
@@ -889,7 +889,7 @@ async function postReviewCard(
  * Swallows its own failure on purpose: this runs after a ballot or a sent
  * result has already been written, and throwing here would report a scoring
  * command as failed when the only thing that went wrong was the decoration.
- * The record is the truth and `/diamonds roster` reads it directly.
+ * The record is the truth and `/director diamonds roster` reads it directly.
  */
 /**
  * Brings the dancer's newest card up to date — the one a director is looking
@@ -980,7 +980,7 @@ export async function assignPiece(
       ok: false,
       reason:
         `<@${discordId}>'s audition has finished (withdrawn, out of time, or ` +
-        `resulted), so there's no round to put a piece up for. \`/diamonds add\` ` +
+        `resulted), so there's no round to put a piece up for. \`/director diamonds add\` ` +
         `puts them back on if that's what you mean.`,
     };
   }
@@ -1290,7 +1290,7 @@ export async function assignToAll(
         round === 1
           ? "Round 1 is one piece per person, picked for the one thing it's " +
             "testing, and it goes up with that person's starting number. Use " +
-            "`/diamonds assign` — there's no all-at-once version of a choice " +
+            "`/director diamonds assign` — there's no all-at-once version of a choice " +
             "that's different for everybody."
           : "Round 0 is their own piece. There's nothing to assign.",
     };
@@ -1470,7 +1470,7 @@ export async function resendFeedback(
  * reach someone after their 60 days are up — and carrying on from there is
  * the directors' explicit choice, made here. Days are added to the run's end
  * as it stands, or counted from today if that end has already passed. An
- * audition already closed for running out is reopened with `/diamonds add`.
+ * audition already closed for running out is reopened with `/director diamonds add`.
  */
 export async function extendRun(
   env: Env,
@@ -1488,7 +1488,7 @@ export async function extendRun(
       ok: false,
       reason:
         `<@${discordId}>'s audition already closed for running out of time. ` +
-        `\`/diamonds add\` puts them back on with a fresh ${policy.runDays} days.`,
+        `\`/director diamonds add\` puts them back on with a fresh ${policy.runDays} days.`,
     };
   }
   if (auditionFinished(record)) {
@@ -1567,9 +1567,9 @@ export function lateWarning(
     `<t:${Math.floor(new Date(ends).getTime() / 1000)}:D>, so they can't start ` +
     `Round ${next} yet. **Give them more time before the next daily sweep ` +
     `(<t:${nextSweepUnix(new Date())}:R> at the earliest), or their audition closes:** ` +
-    `\`/diamonds extend dancer:@them days:7 ` +
+    `\`/director diamonds extend dancer:@them days:7 ` +
     `what:Their 60 days\` (days count from today). If it closes first, ` +
-    `\`/diamonds add\` puts them back with a fresh ${policy.runDays} days.`
+    `\`/director diamonds add\` puts them back with a fresh ${policy.runDays} days.`
   );
 }
 
@@ -1602,7 +1602,7 @@ export async function extendWindow(
       ok: false,
       reason:
         `<@${discordId}>'s audition has finished (withdrawn, out of time, or resulted), ` +
-        `so there's no window to extend. \`/diamonds add\` puts them back on.`,
+        `so there's no window to extend. \`/director diamonds add\` puts them back on.`,
     };
   }
   if (!reason.trim()) return { ok: false, reason: "Give a reason — it's kept on the record." };
@@ -1760,7 +1760,7 @@ async function deliverDocument(
   at: string,
   edited?: string,
 ): Promise<{ record: DiamondsRecord; reached: boolean; late?: string }> {
-  // What was sent, kept as the record's document: `/diamonds resend` reads it.
+  // What was sent, kept as the record's document: `/director diamonds resend` reads it.
   const doc = { ...record.document!, ...composeRoundZero(record)! };
   const settled = settleRound(record, 0, policy);
   const generated = roundZeroMessage(record, policy);
@@ -2238,7 +2238,7 @@ export function reviewDeadlineMessage(
   if (tomorrow.length) parts.push(`⏳ **Due tomorrow (${promiseDays}-day promise):**\n${tomorrow.map(line).join("\n")}`);
   return (
     parts.join("\n\n") +
-    `\nReview time counts toward their ${runDays} days. \`/diamonds roster\` has the rest.`
+    `\nReview time counts toward their ${runDays} days. \`/director diamonds roster\` has the rest.`
   );
 }
 
@@ -2362,7 +2362,7 @@ export async function runDiamondsSweep(
   nudged: number;
   /** Kept at 0: the sitting-on-a-piece nudge went with the plan reminder. */
   headsUp: number;
-  /** On the list with no cover in — only reachable via `/diamonds add`. */
+  /** On the list with no cover in — only reachable via `/director diamonds add`. */
   round0: number;
   /** Kept at 0: the planned-start reminder went, the estimate stayed. */
   planned: number;
@@ -2422,7 +2422,7 @@ export async function runDiamondsSweep(
     let spoke = false;
 
     // **One-time repair, harmless to repeat.** Members put on the books with
-    // `/diamonds grant` used to register for their renewal without getting a
+    // `/director diamonds grant` used to register for their renewal without getting a
     // registration date, so nothing knew a renewal was underway — renewal
     // notices kept coming and the role could lapse mid-audition. `register`
     // sets the date now, but people who registered before that fix won't run
@@ -2504,7 +2504,7 @@ export async function runDiamondsSweep(
     }
 
     // A window that closed with nothing in. The dancer can't reopen it; the
-    // directors can, with \`/diamonds extend\`, but only if they know. Told once.
+    // directors can, with \`/director diamonds extend\`, but only if they know. Told once.
     // Only for an audition still running: an expired or finished one can't be
     // reopened, so the note would point at a command that refuses — and on the
     // first sweep it would have fired for every old closed audition at once.
@@ -2519,7 +2519,7 @@ export async function runDiamondsSweep(
         await alertDirectors(
           env,
           `⌛ <@${current.discordId}>'s **Round ${round}** window closed with nothing ` +
-            `submitted. \`/diamonds extend\` reopens it if you want to give them more time.`,
+            `submitted. \`/director diamonds extend\` reopens it if you want to give them more time.`,
         );
         current = withRound(current, round, { lapseNotedAt: now.toISOString() });
         current = await putPatched(env, saved, current);
@@ -2530,7 +2530,7 @@ export async function runDiamondsSweep(
     // On the list with no cover in.
     //
     // Registering is sending the cover now, so a dancer can't put themselves in
-    // this state — but `/diamonds add` still can, and someone a director added
+    // this state — but `/director diamonds add` still can, and someone a director added
     // is the person least likely to know what they owe. Narrower than it was
     // and worth keeping for exactly that.
     if (!spoke && !quiet && needsRound0Nudge(current, policy.headsUpDays, now)) {
@@ -2617,7 +2617,7 @@ export async function runDiamondsSweep(
         `⌛ **<@${current.discordId}>'s audition has closed** — ${policy.runDays} days ` +
           `up with the rounds unfinished.` +
           (told ? "" : ` ⚠️ Couldn't DM them, so they've not been told.`) +
-          `\n\`/diamonds add\` puts them back on if you want to.`,
+          `\n\`/director diamonds add\` puts them back on if you want to.`,
       );
       await refreshCurrentCard(env, current, policy);
       continue;
@@ -3061,7 +3061,7 @@ export function resetRefusal(
   if (sent) {
     return (
       `Their Round ${round} result has been sent. Undo it first ` +
-      `(\`/diamonds undo-result\`), then reset — two separate decisions.`
+      `(\`/director diamonds undo-result\`), then reset — two separate decisions.`
     );
   }
   const started =
@@ -3072,7 +3072,7 @@ export function resetRefusal(
     Object.keys(entry.docs ?? {}).length > 0;
   if (!started) return `Their Round ${round} hasn't started, so there's nothing to reset.`;
   if (round > 0 && !entry.assignedPiece) {
-    return `They have no Round ${round} piece to start again — put one up with \`/diamonds assign\`.`;
+    return `They have no Round ${round} piece to start again — put one up with \`/director diamonds assign\`.`;
   }
   // A reset takes away what pauses their 60 days (a round with you, a window
   // open), so with too little left the daily check would close the audition
@@ -3082,7 +3082,7 @@ export function resetRefusal(
     return (
       `Less than ${policy.windowDays} days are left of their ${policy.runDays}, so a reset would ` +
       `let their audition close before they could do the round. Give them more time ` +
-      `first (\`/diamonds extend what:Their 60 days\`), then reset.`
+      `first (\`/director diamonds extend what:Their 60 days\`), then reset.`
     );
   }
   return undefined;
@@ -3186,7 +3186,7 @@ export function undoRefusal(
   if (auditionFinished(record) && ends && now.getTime() > new Date(ends).getTime()) {
     return (
       `Their ${runDays} days are up, so undoing this would reopen an audition with ` +
-      `no time left. Give them more first (\`/diamonds extend what:Their 60 days\`), then undo.`
+      `no time left. Give them more first (\`/director diamonds extend what:Their 60 days\`), then undo.`
     );
   }
   const entry = roundOf(record, round);
@@ -3198,7 +3198,7 @@ export function undoRefusal(
     return (
       "This pass was sent before the bot kept track of what a pass changes, so " +
       "undoing it here could take away a membership they already had. Fix this " +
-      "one by hand (`/diamonds grant` sets their date)."
+      "one by hand (`/director diamonds grant` sets their date)."
     );
   }
   if (round < 2) {
@@ -3468,7 +3468,7 @@ export async function noteRound(
     return {
       ok: false,
       reason:
-        "Round 0's feedback is the written document — `/diamonds feedback` opens " +
+        "Round 0's feedback is the written document — `/director diamonds feedback` opens " +
         "that form instead.",
     };
   }
@@ -3633,7 +3633,7 @@ export async function sendResult(
       ok: false,
       reason:
         `<@${discordId}>'s result is being sent right now. Check ` +
-        `\`/diamonds roster\` in a minute rather than pressing Send again.`,
+        `\`/director diamonds roster\` in a minute rather than pressing Send again.`,
     },
     () => sendResultUnlocked(env, discordId, directorIds, ctx, policy, now, expected, edited),
   );
@@ -3772,7 +3772,7 @@ async function sendResultUnlocked(
       reason:
         `Nothing written for Round ${round} yet, and the result **is** the ` +
         `feedback — scores don't go to the dancer, so there'd be no message here ` +
-        `beyond the verdict. Write it with \`/diamonds feedback\` or the **Note** ` +
+        `beyond the verdict. Write it with \`/director diamonds feedback\` or the **Note** ` +
         `button, then send.`,
     };
   }
