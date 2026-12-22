@@ -14,7 +14,7 @@ import {
 } from "../src/dances/lock";
 import { emptyLineup } from "../src/dances/lineup";
 import { withIntro } from "../src/dances/dance";
-import { finalCheckPayload } from "../src/dances/finish";
+import { finalCheckPayload, finishedNote } from "../src/dances/finish";
 
 const NOW = new Date("2027-01-05T13:40:00Z");
 const cast = (over: Partial<CastRecord> = {}): CastRecord => ({
@@ -179,5 +179,12 @@ describe("tagging messages point back to the control panel", () => {
     expect(out.content).toContain("[Go to your control panel](https://discord.com/channels/1/2/3)");
     expect(out.content).toContain("…and more in the booking sheet");
     expect(JSON.stringify(out.components)).not.toContain("confirm");
+  });
+});
+
+describe("$0 dances don't talk about deposits", () => {
+  it("the finished note has no deposit line for a $0 dance", () => {
+    expect(finishedNote({ name: "Genie", deposit: 0 }, "1", [], true).content).toBe("🎬 **Genie** is finished. <@1> finished it: the dance role is deleted.");
+    expect(finishedNote({ name: "Genie", deposit: 20 }, "1", [], true).content).toContain("#member-deposits");
   });
 });

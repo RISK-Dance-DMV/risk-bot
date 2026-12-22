@@ -557,7 +557,9 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
     const cast = lineup.lock.cast ?? castFromLineup(lineup.lineup!, now);
     const cost = panelCost(dance, cast, lineup.lock.bookings);
     // A $0 dance with nothing booked for it has no money to show (a booked studio brings it back).
-    const free = !dance.deposit && !(lineup.lock.bookings?.cost ?? 0) && !(lineup.lock.bookings?.rehearsals?.length ?? 0);
+    const b = lineup.lock.bookings;
+    // Rows the bot couldn't read count as booked, so a real cost is never hidden.
+    const free = !dance.deposit && !(b?.cost ?? 0) && !(b?.rehearsals?.length ?? 0) && !(b?.unreadable?.length ?? 0);
     const panel = (compact: boolean) => schedulingPanel(dance, cast, channel.id, lineup.lock!.bookingUrl, (a) => danceCustomId(a, dance.id), cost, compact, free);
     return { ...panel(false), content: withIntro(dance, lineup.lock.bookingUrl, (c) => panel(c).content ?? "") };
   }
