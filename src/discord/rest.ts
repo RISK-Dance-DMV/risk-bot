@@ -647,3 +647,14 @@ export async function getChannel(env: Env, channelId: string): Promise<{ id: str
   if (!res.ok) throw new DiscordError(res.status, await res.text());
   return (await res.json()) as { id: string; name: string; type: number };
 }
+
+/** Removes someone from a server (a kick: they can come back with an invite). "gone": they'd already left. */
+export async function kickMember(env: Env, guildId: string, userId: string, reason: string): Promise<"kicked" | "gone"> {
+  const res = await discordFetch(env, `/guilds/${guildId}/members/${userId}`, {
+    method: "DELETE",
+    headers: { "X-Audit-Log-Reason": encodeURIComponent(reason).slice(0, 512) },
+  });
+  if (res.status === 404) return "gone";
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
+  return "kicked";
+}

@@ -539,6 +539,19 @@ automatic when2dance and Venmo checks, money) build on it.
   where the bot gave it. A Paused row locked into a new dance, or with a credit
   from a month after the pause began, is set back to Active by itself.
   Removal is 9c.
+  **Removal (9c)** (`config:features.activity_removal`, `/majors setup
+  removal_switched_on`; `src/activity/removal.ts` rules, `removalFlow.ts`):
+  Alina's answers: removal is a kick from the dance server only, and the
+  Directory status becomes "Inactive (removed from dance server)"; nobody is
+  messaged. Three days before a removal date (the 9b deadline), directors get a
+  list in #directors-bot-confirmation with Stop (`majors|stop|<id>`, KV
+  `activity:removal-stop:<id>`: until next month's list) and Pause. A date
+  already past is moved to three days after the list. Clubs: every unexcused
+  miss ever counts (trainee record skipped − excused); two is fine, at three
+  directors get a note with Stop, three days later the Inactive role and a
+  ping with the date (the next 1st, or the one after if under two weeks), then
+  the list. A Stop on a Club holds until another miss. KV `activity:removal`.
+  Needs Kick Members.
   **Subunit sync** (`config:features.subunit_sync`, `/majors setup
   subunits_switched_on`; `src/activity/subunits.ts` rules, `subunitsFlow.ts`):
   the Directory's "What subunit have you been admitted into?" column follows
