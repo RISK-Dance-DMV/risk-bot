@@ -26,10 +26,10 @@ describe("the Directory's subunit column follows the roles", () => {
     expect(wantedSubunits(row("Heart, Spade"), [])).toBeNull();
   });
 
-  it("graduates: Club off, Graduate on, and Graduate is kept afterwards", () => {
-    expect(wantedSubunits(row("Club"), [], true)).toBe("Graduate");
-    expect(wantedSubunits(row("Club, Heart"), ["Heart"], true)).toBe("Heart, Graduate");
-    expect(wantedSubunits(row("Graduate"), [])).toBeNull();
-    expect(wantedSubunits(row("Heart, Graduate"), ["Heart"])).toBeNull();
+  it("graduates: Club comes off, and with nothing else the cell is blank (Alina)", () => {
+    expect(wantedSubunits(row("Club"), [], true)).toBe("");
+    expect(wantedSubunits(row("Club, Heart"), ["Heart"], true)).toBe("Heart");
+    // Afterwards, a blank cell with no roles is left alone.
+    expect(wantedSubunits(row(""), [])).toBeNull();
   });
 });
