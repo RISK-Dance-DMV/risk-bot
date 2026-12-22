@@ -130,6 +130,17 @@ describe("Clubs audition forms", () => {
     expect(discord.originals.at(-1)?.content).toContain("Submitted");
   });
 
+  it("on the public post only trainees can propose; Submit with nothing open is refused before the form", async () => {
+    const env = makeEnv();
+    env.store.set("config:role.clubs", "333");
+    const inGuild = (roles: string[]) => ({ ...press("propose"), user: undefined, member: { user: { id: TRAINEE, username: "t" }, roles } }) as unknown as Interaction;
+    const notTrainee = await body((await routeClubsForm(env, inGuild([]), makeCtx().ctx))!);
+    expect(notTrainee.data?.content).toContain("Only trainees");
+    expect((await body((await routeClubsForm(env, inGuild(["333"]), makeCtx().ctx))!)).type).toBe(9);
+    const nothing = await body((await routeClubsForm(env, press("submit"), makeCtx().ctx))!);
+    expect(nothing.data?.content).toContain("Propose one first");
+  });
+
   it("a request for time needs a number of days from 1 to 30", async () => {
     const env = makeEnv();
     const bad = await body((await routeClubsForm(env, submit("extend-save", { days: "lots", reason: "Sick" }), makeCtx().ctx))!);

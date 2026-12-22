@@ -271,8 +271,12 @@ async function tell(env: Env, audition: AuditionRecord, body: string, components
   });
   if (delivered) return;
 
+  // The buttons don't travel with the notice, so whoever passes it on gets the commands that do the same.
+  const noButtons = components
+    ? `\n(The buttons in that message only work in a DM. In #${env.CH_TRAINEE_BOT} they can use \`/clubs propose\`, \`/clubs submit\` or \`/clubs extend\`.)`
+    : "";
   const notice = {
-    content: `⚠️ Couldn't DM <@${audition.discordId}> — their DMs are closed. Someone will need to tell them:\n> ${body.split("\n").join("\n> ")}`,
+    content: `⚠️ Couldn't DM <@${audition.discordId}> — their DMs are closed. Someone will need to tell them:\n> ${body.split("\n").join("\n> ")}${noButtons}`,
     allowed_mentions: { parse: [] },
   };
 

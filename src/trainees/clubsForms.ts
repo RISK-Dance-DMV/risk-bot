@@ -15,7 +15,9 @@ import { ephemeral, formField, json } from "../discord/respond";
 import { editOriginalResponse } from "../discord/rest";
 import { ComponentType, InteractionResponseType, MessageFlags, TextInputStyle, type Interaction, type MessagePayload } from "../discord/types";
 import type { Env } from "../env";
-import { proposeAudition, requestExtension, submitAudition, type FlowResult } from "./auditionFlow";
+import { currentAudition, proposeAudition, requestExtension, submitAudition, type FlowResult } from "./auditionFlow";
+import { auditionState, isUnresolved } from "./audition";
+import { getCoachRoleId, getDirectorIds, getSubunitRoleId, isCoach } from "../config/directors";
 import { clubsFormId, EXTEND_MAX_DAYS, F, parseClubsFormId, type ClubsFormAction } from "./clubsButtons";
 
 export { clubsButtons } from "./clubsButtons";
@@ -101,21 +103,42 @@ export function routeClubsForm(env: Env, interaction: Interaction, ctx: Executio
 async function handleClubsForm(env: Env, interaction: Interaction, ctx: ExecutionContext, action: ClubsFormAction): Promise<Response> {
   const [auditionsOn, formsOn] = await Promise.all([isEnabled(env, "auditions"), isEnabled(env, "clubs_forms")]);
   if (!auditionsOn) return json(ephemeral("Auditions are switched off."));
-  if (!formsOn) return json(ephemeral("These buttons are switched off for now. Ask a coach what to do instead."));
+  if (!formsOn) return json(ephemeral(`These buttons are switched off for now. Use \`/clubs\` in #${env.CH_TRAINEE_BOT} instead.`));
   const who = callerOf(interaction);
   if (!who) return json(ephemeral("Something went wrong on our side. Try again in a minute."));
 
-  if (action === "propose") return json(proposeModal());
-  if (action === "submit") return json(submitModal());
-  if (action === "extend") return json(extendModal());
+  // Checked on the press, so nobody fills in a whole form only to be refused.
+  if (action === "propose" || action === "propose-save") {
+    // The Propose button sits on a public post; only trainees may use it (or a
+    // coach or director trying it out). In a DM it was sent to a trainee.
+    if (interaction.member) {
+      const [clubRole, coachRole, directorIds] = await Promise.all([getSubunitRoleId(env, "Clubs"), getCoachRoleId(env), getDirectorIds(env)]);
+      const roles = interaction.member.roles ?? [];
+      if (clubRole && !roles.includes(clubRole) && !isCoach(roles, coachRole, directorIds, who.id)) {
+        return json(ephemeral("Only trainees (the Club role) can propose a Clubs audition."));
+      }
+    }
+  }
+  if (action === "propose" || action === "submit" || action === "extend") {
+    const current = await currentAudition(env, who.id);
+    const state = current ? auditionState(current) : null;
+    if (action === "propose" && current && isUnresolved(current)) {
+      return json(ephemeral(state === "proposed" ? "You already have a proposal waiting on a coach. They'll get back to you." : state === "approved" ? "Your song is already approved. Press **Submit my video** when it's ready." : "Your audition is submitted and waiting on a result."));
+    }
+    if (action !== "propose" && (!current || !isUnresolved(current) || state === "proposed")) {
+      return json(ephemeral(!current || !isUnresolved(current) ? "You don't have an audition open. Propose one first." : "Your song hasn't been approved yet. Hold off until a coach answers."));
+    }
+    return json(action === "propose" ? proposeModal() : action === "submit" ? submitModal() : extendModal());
+  }
 
   const value = (id: string) => (formField(interaction, id).value ?? "").trim();
 
   // Checked before the slow part, so a typo is answered straight away.
   let days = 0;
   if (action === "extend-save") {
-    const raw = value(F.days);
-    days = /^\d{1,2}$/.test(raw) ? Number(raw) : 0;
+    // "3", "3 days" and "about 3" all mean 3.
+    const raw = value(F.days).match(/\d{1,2}/)?.[0] ?? "";
+    days = raw ? Number(raw) : 0;
     if (days < 1 || days > EXTEND_MAX_DAYS) {
       return json(ephemeral(`How many more days? Type a number from 1 to ${EXTEND_MAX_DAYS}, then press **Ask for more time** again.`));
     }
@@ -144,7 +167,7 @@ async function handleClubsForm(env: Env, interaction: Interaction, ctx: Executio
         }
       } catch (err) {
         console.error("clubs form failed", action, err);
-        payload = { content: "Something went wrong on our side and nothing was saved. Try again in a minute, or tell a coach." };
+        payload = { content: "Something went wrong on our side, so this may not have gone through. Check with a coach before trying again." };
       }
       await editOriginalResponse(env, interaction.application_id, interaction.token, payload);
     })(),
