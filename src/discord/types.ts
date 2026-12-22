@@ -32,6 +32,8 @@ export const ComponentType = {
   LABEL: 18,
   /** A modal field that takes file uploads. Must sit inside a LABEL. */
   FILE_UPLOAD: 19,
+  /** A modal field: pick exactly one of 2 to 10 round buttons. Must sit inside a LABEL. */
+  RADIO_GROUP: 21,
 } as const;
 
 export const TextInputStyle = { SHORT: 1, PARAGRAPH: 2 } as const;
@@ -81,7 +83,8 @@ export interface Interaction {
      */
     components?: {
       components?: { custom_id?: string; value?: string }[];
-      component?: { custom_id?: string; value?: string; values?: string[] };
+      /** A radio group's value is null when nothing was picked. */
+      component?: { custom_id?: string; value?: string | null; values?: string[] };
     }[];
     /** The users and members a USER option pointed at, as they are now. */
     resolved?: {

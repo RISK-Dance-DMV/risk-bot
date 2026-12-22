@@ -90,3 +90,37 @@ describe("/coach reopen", () => {
     expect(flow.reopenAudition).not.toHaveBeenCalled();
   });
 });
+
+describe("/coach setup", () => {
+  function setup(userId: string, value?: boolean): Interaction {
+    return {
+      application_id: "app",
+      token: "tok",
+      channel_id: "anywhere",
+      member: { roles: [COACH_ROLE], user: { id: userId } },
+      data: {
+        name: "coach",
+        options: [{ name: "setup", options: value === undefined ? [] : [{ name: "forms_switched_on", value }] }],
+      },
+    } as unknown as Interaction;
+  }
+
+  it("is for directors only, coaches included", async () => {
+    expect(await run(envWith(), setup("200000000000000002", true))).toMatch(/Only directors/);
+  });
+
+  it("switches the Clubs forms on and off, and shows how they're set", async () => {
+    const env = envWith(false);
+    const store = new Map<string, string>();
+    const get = env.KV.get as unknown as (k: string) => Promise<string | null>;
+    (env as unknown as { KV: unknown }).KV = {
+      get: async (k: string) => store.get(k) ?? (await get(k)),
+      put: async (k: string, v: string) => void store.set(k, v),
+    };
+    expect(await run(env, setup("900000000000000001"))).toMatch(/off/);
+    expect(await run(env, setup("900000000000000001", true))).toMatch(/Saved[\s\S]*\*\*on\*\*/);
+    expect(store.get("config:features.clubs_forms")).toBe("true");
+    await run(env, setup("900000000000000001", false));
+    expect(store.get("config:features.clubs_forms")).toBe("false");
+  });
+});
