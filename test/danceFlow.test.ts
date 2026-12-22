@@ -145,7 +145,7 @@ import { runDancesDaily } from "../src/dances/lineupFlow";
 import { bookingsMorning, runBookingsTick } from "../src/dances/bookingsFlow";
 import { runWhen2danceTick } from "../src/dances/when2danceFlow";
 import { routeVenmoInteraction, runVenmoTick } from "../src/dances/venmoFlow";
-import { runFinishTick } from "../src/dances/finishFlow";
+import { finishDiagnosis, runFinishTick } from "../src/dances/finishFlow";
 import { getCredit, moneyMorning } from "../src/dances/moneyFlow";
 import type { Env } from "../src/env";
 import type { Interaction } from "../src/discord/types";
@@ -1820,6 +1820,29 @@ describe("step 7: Active, the final check, and finishing", () => {
     rest.parents.set("new-test-genie", "5");
     await runFinishTick(env, new Date("2099-01-11T15:00:00Z"));
     expect(rest.moves).toEqual(["new-test-genie>6"]);
+  });
+
+  it("/dance setup's diagnosis says why a dance hasn't moved to Active", async () => {
+    const { env, id } = await locked();
+    const lines = async (now: string) => (await finishDiagnosis(env, new Date(now))).map((l) => l.line).join("\n");
+    expect(await lines("2099-01-09T15:00:00Z")).toContain("calendar (step 4) is off");
+    env.store.set("config:features.dance_calendar", "true");
+    expect(await lines("2099-01-09T15:00:00Z")).toContain("hasn't read any booking sheet rows");
+    env.store.set(`dance-bookings:${id}`, JSON.stringify({ danceId: id, rehearsals: [{ date: "2099-01-10", start: "14:00", end: "16:30", studio: "DL - Studio 4", cost: 60 }], cost: 60, readAt: "2099-01-09T00:00:00Z" }));
+    expect(await lines("2099-01-09T15:00:00Z")).toContain("first rehearsal day, 2099-01-10");
+    expect(await lines("2099-01-10T15:00:00Z")).toContain("moves to Active at the next 15-minute check");
+    await runFinishTick(env, new Date("2099-01-10T15:00:00Z"));
+    rest.parents.set("new-test-genie", "5");
+    expect(await lines("2099-01-11T15:00:00Z")).toContain("already moved it to Active once");
+    rest.parents.set("new-test-genie", "7");
+    await runFinishTick(env, new Date("2099-01-11T15:00:00Z"));
+    rest.parents.set("new-test-genie", "5");
+    expect(await lines("2099-01-12T15:00:00Z")).toContain("already reached Promoting once");
+    rest.parents.set("new-test-genie", "8");
+    expect(await lines("2099-01-12T15:00:00Z")).toContain("Finishes at the next check if confirmed");
+    env.store.set(`dance-cast:${id}`, JSON.stringify({ ...castOf(env, id), seenIn: "finished" }));
+    expect(await lines("2099-01-12T15:00:00Z")).toContain("leaving this one alone");
+    expect((await finishDiagnosis(env, new Date(), { dance_finish: false })).map((l) => l.line).join()).toContain("finish_switched_on");
   });
 
   it("Promoting → final check; Finished too early → back to Promoting; confirm; Finish dance deletes the role", async () => {
