@@ -21,6 +21,7 @@ export type Flag =
   | "simulate_votes"
   | "diamonds"
   | "diamonds_dm_log"
+  | "diamonds_register_post"
   | "dances"
   | "dance_lineup"
   | "dance_lock"
@@ -31,6 +32,9 @@ export type Flag =
   | "dance_money"
   | "dance_diamonds"
   | "dance_start_form"
+  | "booking_sheet_auto"
+  | "booking_sheet_paid"
+  | "dance_loft_checkin"
   | "activity_clock"
   | "activity_youtube"
   | "activity_steps"
@@ -117,6 +121,7 @@ const DEFAULTS: Record<Flag, boolean> = {
    * buttons. A dancer with no thread yet gets one started by the first copy.
    */
   diamonds_dm_log: false,
+  diamonds_register_post: false,
   /**
    * Dance leader tools: `/dance`, the dance card and leader thread, sign-ups
    * and deposits. While off, every `/dance` subcommand and dance button
@@ -184,6 +189,31 @@ const DEFAULTS: Record<Flag, boolean> = {
    * money, Venmo, when2dance and the calendar follow their own switches.
    */
   dance_diamonds: false,
+  /**
+   * The booking sheet looking after itself, each morning: a new season tab
+   * (January to June, July to December) a week before the season starts, and
+   * old season tabs hidden once every row says Paid or Settled. Never deletes
+   * a tab or changes a cell in an existing one. Needs Apps Script's
+   * `tidyBookingSheet` deployed.
+   */
+  booking_sheet_auto: false,
+  /**
+   * The booking sheet's Paid column for the bot's own dances, once a day:
+   * Covered (deposits confirmed so far cover the studios booked so far),
+   * Short (they don't) or Settled (finished, and every refund or credit
+   * done). Only into an empty cell or one the bot filled that nobody changed.
+   * Test, cancelled and no-deposit dances are left alone. Needs the Apps
+   * Script with `tidyBookingSheet` statuses deployed, and the three values in
+   * the Paid dropdown.
+   */
+  booking_sheet_paid: false,
+  /**
+   * Three days before a dance's first Dance Loft rehearsal in the booking
+   * sheet (Studio & Room starting "DL"), its leader and co-leaders get the
+   * check-in message to paste to dancers, by DM (the leader thread if a DM
+   * fails). Once per dance.
+   */
+  dance_loft_checkin: false,
   /**
    * Start a dance as a form: a pinned button in #dance-leader-bot opens a
    * pop-up (page 1 required answers, page 2 optional), instead of typing

@@ -521,6 +521,12 @@ const DIAMONDS_SUBCOMMANDS = [
           required: false,
         },
         {
+          type: ApplicationCommandOptionType.BOOLEAN,
+          name: "register_buttons_switched_on",
+          description: "Pin Register and Where am I in the process? buttons in #diamonds-bot (on or off)",
+          required: false,
+        },
+        {
           type: ApplicationCommandOptionType.ROLE,
           name: "diamond_role",
           description: "The Diamond role, given on a pass (also used by Diamonds sets and the activity clock)",
@@ -1044,6 +1050,9 @@ export const DANCE_COMMAND = {
         { type: ApplicationCommandOptionType.BOOLEAN, name: "finish_switched_on", description: "Turn moving to Active, the final check at Promoting and Finish dance on or off (step 7)", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "start_button_switched_on", description: "Turn the Start a dance form on or off: the bot pins its button in #dance-leader-bot", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "diamonds_switched_on", description: "Turn Diamonds sets on or off (/dance diamonds, directors only)", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "season_tabs_switched_on", description: "Booking sheet: make each new season tab a week ahead, and hide old paid-up ones", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "paid_column_switched_on", description: "Booking sheet: fill Paid with Covered, Short or Settled for the bot's dances", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "dance_loft_checkin_switched_on", description: "DM leaders the Dance Loft check-in message 3 days before their first Dance Loft rehearsal", required: false },
       ],
     },
   ],

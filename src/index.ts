@@ -75,6 +75,7 @@ import {
 } from "./dances/danceHandlers";
 import { runDancesDaily } from "./dances/lineupFlow";
 import { bookingsMorning, runBookingsTick } from "./dances/bookingsFlow";
+import { runBookingSheetMorning } from "./dances/bookingSheetFlow";
 import { runWhen2danceTick } from "./dances/when2danceFlow";
 import { routeClearTestsInteraction } from "./dances/clearTestsFlow";
 import { routeVenmoInteraction, runVenmoTick } from "./dances/venmoFlow";
@@ -83,6 +84,7 @@ import { routeStartInteraction } from "./dances/startFormFlow";
 import { keepPinnedPosts, routePinnedInteraction } from "./pinnedPosts";
 import { handleDirectorRoles, syncDirectorRoles } from "./config/directorRoles";
 import { routeClubsForm } from "./trainees/clubsForms";
+import { routeRegisterInteraction } from "./diamonds/registerPostFlow";
 import { handleMajorsAutocomplete, handleMajorsCommand, handleStatusCommand, routeCrewInteraction, routeMajorsInteraction, routePauseInteraction, routeStopInteraction, routeSubunitInteraction } from "./activity/clockHandlers";
 import { runClockMorning } from "./activity/clockFlow";
 import { moneyMorning, routeMoneyInteraction } from "./dances/moneyFlow";
@@ -672,6 +674,9 @@ async function handleInteraction(
       );
     }
 
+    const diamondsRegister = routeRegisterInteraction(env, interaction, ctx);
+    if (diamondsRegister) return diamondsRegister;
+
     const clubsForm = routeClubsForm(env, interaction, ctx);
     if (clubsForm) return clubsForm;
 
@@ -737,6 +742,9 @@ async function handleInteraction(
         diamonds.arg,
       );
     }
+
+    const diamondsRegister = routeRegisterInteraction(env, interaction, ctx);
+    if (diamondsRegister) return diamondsRegister;
 
     const clubsForm = routeClubsForm(env, interaction, ctx);
     if (clubsForm) return clubsForm;
@@ -856,6 +864,9 @@ function dancesJobs(env: Env): Job[] {
     ["dance bookings", () => bookingsMorning(env)],
     // Step 8: credit after 7 days with no choice, and Monday's summary. Off while dance_money is off.
     ["dance money", () => moneyMorning(env)],
+    // The booking sheet: new season tab and hiding old ones (booking_sheet_auto), the Paid column
+    // (booking_sheet_paid), the Dance Loft check-in DM (dance_loft_checkin). Each off by default.
+    ["booking sheet", () => runBookingSheetMorning(env)],
   ];
 }
 
