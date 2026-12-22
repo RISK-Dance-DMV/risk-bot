@@ -279,7 +279,6 @@ export function schedulingPanel(
           : [
               "• Check **Final dancers** below: untick anyone who didn't dance, and add anyone missing.",
               `• Check every booked studio is in the ${bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet"} with Dance = ${dance.name}.`,
-              "• Check the YouTube description's Members list has everyone in Final dancers.",
               `• Then press **I confirm the dancers and booked studios are accurate**.${free ? "" : " Refunds and credits are worked out from exactly this."}`,
             ]),
         "",
