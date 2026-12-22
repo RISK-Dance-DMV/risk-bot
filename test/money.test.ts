@@ -65,3 +65,32 @@ describe("settleWhole and the rest", () => {
     expect(creditLine(2500, 0, 0)).toBeNull();
   });
 });
+
+describe("review fixes", () => {
+  it("someone settled at Lock isn't settled again at Finish", () => {
+    const s = settleFinal(dance, cast(), [paid("1", "Ann"), paid("4", "Di")], 3000, now, ["4"]);
+    expect(s.rows.find((r) => r.userId === "4")).toBeUndefined();
+  });
+
+  it("credit put toward a deposit counts as paid when the rest never came", () => {
+    const s = settleWhole(dance, "cancelled", [paid("5", "Ed", false)], [], now, { "5": 1000 });
+    expect(s.rows).toMatchObject([{ userId: "5", paidCents: 1000, leftCents: 1000, how: "credit" }]);
+    const f = settleFinal(dance, cast({ final: ["1"] }), [paid("1", "Ann", false)], 2000, now, [], { "1": 1000 });
+    expect(f.rows[0]).toMatchObject({ paidCents: 1000, leftCents: -1000 });
+  });
+
+  it("a table too long for one message gets short lines, and never a Send button if it still doesn't fit", () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => paid(String(100 + i), `Dancer number ${i} with a long name`));
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => String(100 + i));
+    const mid = settleWhole(dance, "unpicked", many(30), [], now);
+    const t = tablePayload(mid);
+    expect(t.content!.length).toBeLessThanOrEqual(2000);
+    expect(JSON.stringify(t.components)).toContain("money|send|");
+    expect(t.content).toContain("• Dancer number 29 with a long name: $25");
+    const huge = settleWhole(dance, "unpicked", many(80), [], now);
+    const h = tablePayload(huge);
+    expect(h.content).toContain("Settle this one by hand");
+    expect(h.components).toEqual([]);
+    void ids;
+  });
+});

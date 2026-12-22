@@ -484,8 +484,8 @@ automatic when2dance and Venmo checks, money) build on it.
   the table redrawn) if the numbers changed. Each dancer with money left gets
   a DM with **Refund me** / **Keep as credit** (`dance-choice:…`; first choice
   stands; credit after 7 days). Refund me posts "Refund to send" with **Sent**,
-  which tells the dancer it's on its way. Credit (`dance-credit:<user>`, entries
-  with unique ids) is offered at the next Sign up as **Use my credit**; part
+  which tells the dancer it's on its way. Credit (`dance-credit:<user>:<entry>`, one
+  key per entry; test-dance credit only counts on test dances) is offered at the next Sign up as **Use my credit**; part
   credit means the Venmo check expects only the rest. Owing money is shown to
   directors only. Mondays: a summary in #member-deposits.
 - `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the

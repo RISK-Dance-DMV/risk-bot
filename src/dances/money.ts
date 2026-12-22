@@ -25,6 +25,8 @@ import type { CastRecord } from "./lock";
 
 export type SettleKind = "final" | "unpicked" | "cancelled";
 
+type DanceLike = Pick<DanceRecord, "id" | "name" | "deposit"> & { test?: boolean };
+
 export interface SettleRow {
   userId: string;
   name: string;
@@ -77,6 +79,8 @@ export interface CreditEntry {
   /** Positive: credit kept. Negative: credit used. */
   cents: number;
   at: string;
+  /** From or for a test dance: only ever counts toward test dances. */
+  test?: boolean;
 }
 
 export const CHOICE_DAYS = 7;
@@ -102,11 +106,15 @@ function howPaid(v: SignupView): string {
  * left the dance after it was locked gets their whole deposit back.
  */
 export function settleFinal(
-  dance: Pick<DanceRecord, "id" | "name" | "test" | "deposit">,
+  dance: DanceLike,
   cast: CastRecord,
   views: SignupView[],
   costCents: number,
   now: Date,
+  /** Already settled at Lock (not picked): never settled twice. */
+  settledAtLock: string[] = [],
+  /** Credit each dancer put toward the deposit without paying the rest: counts as paid. */
+  creditUsed: Record<string, number> = {},
 ): Settlement {
   const deposit = dance.deposit * 100;
   const byId = new Map(views.map((v) => [v.signup.userId, v]));
@@ -120,19 +128,30 @@ export function settleFinal(
     const v = byId.get(id);
     const name = cast.names[id] ?? v?.signup.name ?? id;
     const share = cast.pays[id] !== undefined ? Math.round(cast.pays[id]! * 100) : evenShare;
-    const paid = v?.receipt ? deposit : 0;
-    if (!v?.receipt && v?.signup.paid) unconfirmed.push({ userId: id, name });
-    rows.push({ userId: id, name, paidCents: paid, shareCents: share, leftCents: paid - share, how: v ? howPaid(v) : "not signed up" });
+    const paid = v?.receipt ? deposit : (creditUsed[id] ?? 0);
+    const pending = !v?.receipt && !!v?.signup.paid;
+    if (pending) unconfirmed.push({ userId: id, name });
+    rows.push({
+      userId: id,
+      name,
+      paidCents: paid,
+      shareCents: share,
+      leftCents: paid - share,
+      how: v ? (v.receipt ? howPaid(v) : creditUsed[id] ? "credit" : howPaid(v)) : "not signed up",
+      ...(pending ? { note: "payment not confirmed yet" } : {}),
+    });
   }
   for (const v of views) {
-    if (!v.receipt || cast.final.includes(v.signup.userId) || !cast.pool.includes(v.signup.userId)) continue;
+    const uid = v.signup.userId;
+    const paidSoFar = v.receipt ? deposit : (creditUsed[uid] ?? 0);
+    if (!paidSoFar || cast.final.includes(uid) || !cast.pool.includes(uid) || settledAtLock.includes(uid)) continue;
     rows.push({
-      userId: v.signup.userId,
-      name: cast.names[v.signup.userId] ?? v.signup.name,
-      paidCents: deposit,
+      userId: uid,
+      name: cast.names[uid] ?? v.signup.name,
+      paidCents: paidSoFar,
       shareCents: 0,
-      leftCents: deposit,
-      how: howPaid(v),
+      leftCents: paidSoFar,
+      how: v.receipt ? howPaid(v) : "credit",
       note: "left the dance before the end",
     });
   }
@@ -151,14 +170,16 @@ export function settleFinal(
 
 /** At Lock (people not picked) or Cancel (everyone): the whole deposit back. */
 export function settleWhole(
-  dance: Pick<DanceRecord, "id" | "name" | "test" | "deposit">,
+  dance: DanceLike,
   kind: "unpicked" | "cancelled",
   views: SignupView[],
   dancing: string[],
   now: Date,
+  creditUsed: Record<string, number> = {},
 ): Settlement {
   const deposit = dance.deposit * 100;
   const out = views.filter((v) => !dancing.includes(v.signup.userId));
+  const paidSoFar = (v: SignupView) => (v.receipt ? deposit : (creditUsed[v.signup.userId] ?? 0));
   return {
     danceId: dance.id,
     danceName: dance.name,
@@ -166,8 +187,8 @@ export function settleWhole(
     kind,
     depositCents: deposit,
     rows: out
-      .filter((v) => v.receipt)
-      .map((v) => ({ userId: v.signup.userId, name: v.signup.name, paidCents: deposit, shareCents: 0, leftCents: deposit, how: howPaid(v) })),
+      .filter((v) => paidSoFar(v) > 0)
+      .map((v) => ({ userId: v.signup.userId, name: v.signup.name, paidCents: paidSoFar(v), shareCents: 0, leftCents: paidSoFar(v), how: v.receipt ? howPaid(v) : "credit" })),
     unconfirmed: out.filter((v) => !v.receipt && v.signup.paid).map((v) => ({ userId: v.signup.userId, name: v.signup.name })),
     createdAt: now.toISOString(),
   };
@@ -231,11 +252,39 @@ function rowLine(s: Settlement, r: SettleRow): string {
 }
 
 /** The table in #member-deposits that a director reads before anything goes to dancers. */
+/** Discord's limit, with room to spare. A table that can't be shown whole can't be sent. */
+const TABLE_MAX = 1950;
+
 export function tablePayload(s: Settlement): MessagePayload {
+  const full = tableText(s, false);
+  if (full.length <= TABLE_MAX) return tableMessage(s, full, true);
+  const compact = tableText(s, true);
+  if (compact.length <= TABLE_MAX) return tableMessage(s, compact, true);
+  return tableMessage(
+    s,
+    `${heading(s)}\n${s.rows.length} people: too many for one message, so the bot can't show the whole table and won't send it. Settle this one by hand.`,
+    false,
+  );
+}
+
+function tableMessage(s: Settlement, content: string, sendable: boolean): MessagePayload {
+  const getting = s.rows.filter((r) => r.leftCents > 0);
+  return {
+    content,
+    components: sendable && !s.sent && getting.length ? [row(btn("Send to dancers", moneyCustomId("send", s.danceId, s.kind, digest(s)), ButtonStyle.PRIMARY))] : [],
+    allowed_mentions: { parse: [] },
+  };
+}
+
+function compactLine(s: Settlement, r: SettleRow): string {
+  return r.leftCents < 0 ? `• ${r.name}: owes ${money(-r.leftCents)}` : `• ${r.name}: ${money(r.leftCents)}${s.kind === "final" ? ` (share ${money(r.shareCents)})` : ""}`;
+}
+
+function tableText(s: Settlement, compact: boolean): string {
   const getting = s.rows.filter((r) => r.leftCents > 0);
   const lines = [
     heading(s),
-    ...s.rows.map((r) => rowLine(s, r)),
+    ...s.rows.map((r) => (compact ? compactLine(s, r) : rowLine(s, r))),
     ...(s.rows.length === 0 ? ["Nobody: no confirmed deposits."] : []),
     ...(s.unconfirmed.length
       ? [`Said they paid, but not confirmed, so left out: ${s.unconfirmed.map((u) => `${u.name} (<@${u.userId}>)`).join(", ")}. Confirm their deposit and settle them by hand.`]
@@ -253,12 +302,7 @@ export function tablePayload(s: Settlement): MessagePayload {
   } else {
     lines.push("Nobody has money to get back, so there's nothing to send.");
   }
-  const content = lines.join("\n");
-  return {
-    content: content.length > 2000 ? `${content.slice(0, 1990)}…` : content,
-    components: !s.sent && getting.length ? [row(btn("Send to dancers", moneyCustomId("send", s.danceId, s.kind, digest(s)), ButtonStyle.PRIMARY))] : [],
-    allowed_mentions: { parse: [] },
-  };
+  return lines.join("\n");
 }
 
 function dmText(s: Settlement, r: SettleRow): string {

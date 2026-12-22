@@ -9,7 +9,7 @@
  * KV keys, one writer each where it matters:
  * - `dance-settle:<dance>:<kind>`: the table (written at Finish/Lock/Cancel, by Send to dancers, by the morning job)
  * - `dance-choice:<dance>:<kind>:<user>`: one dancer's choice (that dancer, then a director's Sent)
- * - `dance-credit:<user>`: their credit, as entries with unique ids, so writing one twice changes nothing
+ * - `dance-credit:<user>:<entry>`: their credit, one key per entry, so two writers never overwrite each other and writing one twice changes nothing
  * - `dance-creditused:<dance>:<user>`: credit put toward this dance's deposit
  */
 import { getDirectorIds, isDirector } from "../config/directors";
@@ -45,7 +45,8 @@ export async function moneyOn(env: Env): Promise<boolean> {
 
 const settleKey = (danceId: string, kind: SettleKind) => `dance-settle:${danceId}:${kind}`;
 const choiceKey = (danceId: string, kind: SettleKind, userId: string) => `dance-choice:${danceId}:${kind}:${userId}`;
-const creditKey = (userId: string) => `dance-credit:${userId}`;
+const creditPrefix = (userId: string) => `dance-credit:${userId}:`;
+const creditKey = (userId: string, entryId: string) => `${creditPrefix(userId)}${entryId}`;
 const usedKey = (danceId: string, userId: string) => `dance-creditused:${danceId}:${userId}`;
 const WEEKLY_KEY = "dance-money:weekly";
 
@@ -86,20 +87,24 @@ async function getChoice(env: Env, danceId: string, kind: SettleKind, userId: st
 /* -------------------------------------------------------------------------- */
 
 export async function getCredit(env: Env, userId: string): Promise<CreditEntry[]> {
-  return ((await env.KV.get(creditKey(userId), "json")) as { entries: CreditEntry[] } | null)?.entries ?? [];
+  const keys = await listKeys(env, creditPrefix(userId));
+  const entries = await Promise.all(keys.map((k) => env.KV.get(k, "json") as Promise<CreditEntry | null>));
+  return entries.filter((e): e is CreditEntry => !!e);
 }
 
-export function balance(entries: CreditEntry[]): number {
-  return entries.reduce((s, e) => s + e.cents, 0);
+/** What they can spend: test credit only on test dances, real credit only on real ones. */
+export function balance(entries: CreditEntry[], test = false): number {
+  return entries.filter((e) => !!e.test === test).reduce((s, e) => s + e.cents, 0);
 }
 
-/** Adds an entry unless one with its id is already there. */
-async function addCredit(env: Env, userId: string, entry: CreditEntry): Promise<CreditEntry[]> {
-  const entries = await getCredit(env, userId);
-  if (entries.some((e) => e.id === entry.id)) return entries;
-  const next = [...entries, entry];
-  await put(env, creditKey(userId), JSON.stringify({ entries: next }));
-  return next;
+/** Adds an entry under its own key; the same id twice is the same key. */
+async function addCredit(env: Env, userId: string, entry: CreditEntry): Promise<void> {
+  if (await env.KV.get(creditKey(userId, entry.id))) return;
+  await put(env, creditKey(userId, entry.id), JSON.stringify(entry));
+}
+
+async function hasCredit(env: Env, userId: string, entryId: string): Promise<boolean> {
+  return !!(await env.KV.get(creditKey(userId, entryId)));
 }
 
 /** Credit put toward a dance's deposit, in cents (0 if none). */
@@ -119,15 +124,17 @@ export async function useCredit(
   now = new Date(),
 ): Promise<{ ok: true; usedCents: number; covered: boolean; receipt?: ReceiptRecord } | { ok: false; reason: string }> {
   if (!dance.deposit) return { ok: false, reason: "This dance has no deposit." };
+  const cast = await getCast(env, dance.id);
+  if (cast?.locked || cast?.cancelled) return { ok: false, reason: "This dance's lineup is already set, so credit can't go toward it. Talk to the leader." };
   if (await getReceipt(env, dance.id, userId)) return { ok: false, reason: "Your deposit is already received." };
   const already = await creditUsed(env, dance.id, userId);
   if (already) return { ok: false, reason: "You've already used credit for this dance." };
   const entries = await getCredit(env, userId);
-  const have = balance(entries);
+  const have = balance(entries, !!dance.test);
   if (have <= 0) return { ok: false, reason: "You don't have any credit." };
   const due = dance.deposit * 100;
   const use = Math.min(have, due);
-  await addCredit(env, userId, { id: `use:${dance.id}`, danceId: dance.id, danceName: dance.name, cents: -use, at: now.toISOString() });
+  await addCredit(env, userId, { id: `use:${dance.id}`, danceId: dance.id, danceName: dance.name, cents: -use, at: now.toISOString(), ...(dance.test ? { test: true } : {}) });
   await put(env, usedKey(dance.id, userId), JSON.stringify({ cents: use, at: now.toISOString() }));
   if (use < due) return { ok: true, usedCents: use, covered: false };
   const receipt: ReceiptRecord = { danceId: dance.id, userId, by: "credit", at: now.toISOString() };
@@ -166,7 +173,20 @@ async function workOutFinal(env: Env, dance: DanceRecord, now: Date): Promise<Se
   if (!cast) return "couldn't read the dancers";
   const bookings = (await isEnabled(env, "dance_calendar")) ? await getBookings(env, dance.id) : null;
   if (!bookings) return "the bot hasn't read the booking sheet for this dance, so it can't work out the shares. Settle it by hand";
-  return settleFinal(dance, cast, await listSignups(env, dance.id), Math.round(bookings.cost * 100), now);
+  const views = await listSignups(env, dance.id);
+  // Settled at Lock already (not picked): never twice.
+  const atLock = (await getSettlement(env, dance.id, "unpicked"))?.rows.map((r) => r.userId) ?? [];
+  return settleFinal(dance, cast, views, Math.round(bookings.cost * 100), now, atLock, await usedBy(env, dance.id, views));
+}
+
+/** Credit put toward this dance by each signed-up dancer. */
+async function usedBy(env: Env, danceId: string, views: SignupView[]): Promise<Record<string, number>> {
+  const out: Record<string, number> = {};
+  for (const v of views) {
+    const c = await creditUsed(env, danceId, v.signup.userId);
+    if (c) out[v.signup.userId] = c;
+  }
+  return out;
 }
 
 /** At Finish (step 7): the table in #member-deposits. Returns a problem to report, if any. */
@@ -189,7 +209,8 @@ export async function settleAtFinish(env: Env, dance: DanceRecord, now = new Dat
 export async function settleWholeDeposits(env: Env, dance: DanceRecord, kind: "unpicked" | "cancelled", dancing: string[], now = new Date()): Promise<string[]> {
   if (!dance.deposit) return [];
   try {
-    const s = settleWhole(dance, kind, await listSignups(env, dance.id), dancing, now);
+    const views = await listSignups(env, dance.id);
+    const s = settleWhole(dance, kind, views, dancing, now, await usedBy(env, dance.id, views));
     if (s.rows.length === 0 && s.unconfirmed.length === 0) return [];
     await postTable(env, s);
     return [];
@@ -254,7 +275,7 @@ export async function choose(
   const c: Choice = { choice, at: now.toISOString(), by };
   await put(env, choiceKey(danceId, kind, userId), JSON.stringify(c));
   if (choice === "credit") {
-    await addCredit(env, userId, { id: `${kind}:${danceId}`, danceId, danceName: s.danceName, cents: r.leftCents, at: now.toISOString() });
+    await addCredit(env, userId, { id: `${kind}:${danceId}`, danceId, danceName: s.danceName, cents: r.leftCents, at: now.toISOString(), ...(s.test ? { test: true } : {}) });
   } else {
     const channelId = await depositsChannel(env);
     const msg = await postMessage(env, channelId, refundToSendPayload(s, r));
@@ -270,6 +291,10 @@ export async function refundSent(env: Env, danceId: string, kind: SettleKind, us
   const c = await getChoice(env, danceId, kind, userId);
   if (!s || !r || c?.choice !== "refund") return { ok: false, reason: "Couldn't find that refund." };
   if (c.sent) return { ok: true, message: `Already marked sent by <@${c.sent.by}>.`, payload: refundToSendPayload(s, r, c.sent) };
+  // Two quick taps (or a tap as the 7 days ran out) can leave credit too: then it isn't also refunded.
+  if (await hasCredit(env, userId, `${kind}:${danceId}`)) {
+    return { ok: false, reason: `<@${userId}> already has this as credit, so don't send a refund. If you already did, tell the Fund Manager to take the credit off.` };
+  }
   const sent = { by, at: now.toISOString() };
   await put(env, choiceKey(danceId, kind, userId), JSON.stringify({ ...c, sent }));
   const told = await sendDirectMessage(env, userId, refundOnItsWayDm(s, r));
@@ -354,6 +379,7 @@ export async function moneyMorning(env: Env, now = new Date()): Promise<{ timedO
     if (now.getTime() - Date.parse(s.sent.at) < CHOICE_DAYS * 24 * 3600e3) continue;
     for (const r of s.rows.filter((x) => x.leftCents > 0)) {
       if (await getChoice(env, s.danceId, s.kind, r.userId)) continue;
+      if (await hasCredit(env, r.userId, `${s.kind}:${s.danceId}`)) continue;
       await choose(env, s.danceId, s.kind, r.userId, "credit", now, "timeout");
       timedOut++;
     }
@@ -393,10 +419,14 @@ async function weeklyNumbers(env: Env, now: Date) {
     const r = s?.rows.find((x) => x.userId === userId);
     if (s && r && !s.test) refundsToSend.push({ name: r.name, userId: r.userId, cents: r.leftCents, dance: s.danceName });
   }
-  const creditsHeld = { count: 0, cents: 0 };
+  const byUser = new Map<string, number>();
   for (const key of await listKeys(env, "dance-credit:")) {
-    const entries = ((await env.KV.get(key, "json")) as { entries: CreditEntry[] } | null)?.entries ?? [];
-    const b = balance(entries);
+    const e = (await env.KV.get(key, "json")) as CreditEntry | null;
+    const userId = key.split(":")[1]!;
+    if (e && !e.test) byUser.set(userId, (byUser.get(userId) ?? 0) + e.cents);
+  }
+  const creditsHeld = { count: 0, cents: 0 };
+  for (const b of byUser.values()) {
     if (b > 0) {
       creditsHeld.count++;
       creditsHeld.cents += b;
@@ -409,7 +439,7 @@ async function weeklyNumbers(env: Env, now: Date) {
 export async function creditView(env: Env, dance: DanceRecord, userId: string): Promise<{ balanceCents: number; usedCents: number } | undefined> {
   if (!dance.deposit || !(await moneyOn(env))) return undefined;
   const [entries, usedCents] = await Promise.all([getCredit(env, userId), creditUsed(env, dance.id, userId)]);
-  return { balanceCents: balance(entries), usedCents };
+  return { balanceCents: balance(entries, !!dance.test), usedCents };
 }
 
 /** Redraws a dance after its deposit was paid with credit. */

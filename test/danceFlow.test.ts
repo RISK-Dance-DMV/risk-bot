@@ -2103,8 +2103,10 @@ describe("step 8: settling the money", () => {
     const env = makeEnv();
     for (const f of ["dance_money", "dance_venmo"]) env.store.set(`config:features.${f}`, "true");
     await setUp(env);
-    env.store.set("dance-credit:202", JSON.stringify({ entries: [{ id: "final:old", danceId: "old", danceName: "Old", cents: 3000, at: "" }] }));
-    env.store.set("dance-credit:203", JSON.stringify({ entries: [{ id: "final:old", danceId: "old", danceName: "Old", cents: 1000, at: "" }] }));
+    env.store.set("dance-credit:202:final:old", JSON.stringify({ id: "final:old", danceId: "old", danceName: "Old", cents: 3000, at: "", test: true }));
+    env.store.set("dance-credit:203:final:old", JSON.stringify({ id: "final:old", danceId: "old", danceName: "Old", cents: 1000, at: "", test: true }));
+    // Real credit doesn't count toward a test dance.
+    env.store.set("dance-credit:203:final:real", JSON.stringify({ id: "final:real", danceId: "real", danceName: "Real", cents: 5000, at: "" }));
     const id = await startDance(env);
     const { ctx, settle } = makeCtx();
     const view = await body((await routeDanceInteraction(env, press(danceCustomId("signup", id), member("202")), ctx))!);
@@ -2113,6 +2115,7 @@ describe("step 8: settling the money", () => {
     await settle();
     expect(used.data?.content).toContain("paid with your credit ✔");
     expect((await getCredit(env, "202")).reduce((s, e) => s + e.cents, 0)).toBe(500);
+    expect((await getCredit(env, "202")).find((e) => e.id === `use:${id}`)!.test).toBe(true);
     // Twice: refused.
     expect((await body((await routeDanceInteraction(env, press(danceCustomId("usecredit", id), member("202")), ctx))!)).data?.content).toContain("already received");
     // Part of it: pay the other $15, and a $15 Venmo ticks it.
@@ -2130,7 +2133,8 @@ describe("step 8: settling the money", () => {
   it("Monday: a summary of deposits in, refunds still to send and credits held", async () => {
     const env = makeEnv();
     env.store.set("config:features.dance_money", "true");
-    env.store.set("dance-credit:202", JSON.stringify({ entries: [{ id: "x", danceId: "d", danceName: "D", cents: 1250, at: "" }] }));
+    env.store.set("dance-credit:202:x", JSON.stringify({ id: "x", danceId: "d", danceName: "D", cents: 1250, at: "" }));
+    env.store.set("dance-credit:202:y", JSON.stringify({ id: "y", danceId: "t", danceName: "T", cents: 900, at: "", test: true }));
     const monday = new Date("2099-01-05T15:00:00Z"); // a Monday
     expect(await moneyMorning(env, monday)).toMatchObject({ summary: true });
     expect(deposits().at(-1)!.payload.content).toContain("Credits held: 1 people ($12.50)");
