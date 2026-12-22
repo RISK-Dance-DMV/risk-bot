@@ -185,17 +185,26 @@ async function main(): Promise<void> {
 
   for (const target of targets) {
   for (const command of target.commands as { name: string }[]) {
-    const res = await fetch(
-      `https://discord.com/api/v10/applications/${appId}/guilds/${target.guildId}/commands`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bot ${token}`,
-          "Content-Type": "application/json",
+    // Discord limits how many commands can be created in a guild per minute;
+    // a 429 says how long to wait, so wait that long and try again.
+    let res: Response;
+    for (let attempt = 0; ; attempt++) {
+      res = await fetch(
+        `https://discord.com/api/v10/applications/${appId}/guilds/${target.guildId}/commands`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bot ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(command),
         },
-        body: JSON.stringify(command),
-      },
-    );
+      );
+      if (res.status !== 429 || attempt >= 5) break;
+      const wait = Number(((await res.clone().json().catch(() => ({}))) as { retry_after?: number }).retry_after ?? 5);
+      console.log(`/${command.name}: rate limited, waiting ${Math.ceil(wait)}s`);
+      await new Promise((r) => setTimeout(r, Math.ceil(wait * 1000) + 500));
+    }
 
     if (!res.ok) {
       const body = await res.text();
