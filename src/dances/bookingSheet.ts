@@ -65,9 +65,9 @@ export function seasonEnd(s: Season): string {
 const order = (s: Season) => s.year * 2 + s.half;
 const same = (a: Season, b: Season) => a.year === b.year && a.half === b.half;
 
-/** "Studio Bookings - Summer-Fall 2027". */
+/** "Studio Bookings - Summer 2027", like the tabs Alina already makes. */
 export function seasonTabName(s: Season): string {
-  return `Studio Bookings - ${s.half === 1 ? "Winter-Spring" : "Summer-Fall"} ${s.year}`;
+  return `Studio Bookings - ${s.half === 1 ? "Winter" : "Summer"} ${s.year}`;
 }
 
 function addDays(iso: string, days: number): string {

@@ -50,7 +50,7 @@ describe("seasons", () => {
     expect(seasonOn("2027-07-01")).toEqual({ year: 2027, half: 2 });
     expect(nextSeason({ year: 2027, half: 2 })).toEqual({ year: 2028, half: 1 });
     expect(seasonEnd({ year: 2027, half: 1 })).toBe("2027-06-30");
-    expect(seasonTabName({ year: 2027, half: 2 })).toBe("Studio Bookings - Summer-Fall 2027");
+    expect(seasonTabName({ year: 2027, half: 2 })).toBe("Studio Bookings - Summer 2027");
   });
 });
 
@@ -63,21 +63,21 @@ describe("new season tab", () => {
 
   it("makes the next season's a week before it starts, copying the newest", () => {
     expect(newTabsWanted(booking, "2027-06-23")).toEqual([]);
-    expect(newTabsWanted(booking, "2027-06-24")).toEqual([{ name: "Studio Bookings - Summer-Fall 2027", copyFrom: "Studio Bookings - Winter 2027" }]);
+    expect(newTabsWanted(booking, "2027-06-24")).toEqual([{ name: "Studio Bookings - Summer 2027", copyFrom: "Studio Bookings - Winter 2027" }]);
   });
 
   it("catches up if the week was missed", () => {
-    expect(newTabsWanted(booking, "2027-08-10")).toEqual([{ name: "Studio Bookings - Summer-Fall 2027", copyFrom: "Studio Bookings - Winter 2027" }]);
+    expect(newTabsWanted(booking, "2027-08-10")).toEqual([{ name: "Studio Bookings - Summer 2027", copyFrom: "Studio Bookings - Winter 2027" }]);
   });
 
   it("once made, doesn't make it again", () => {
-    expect(newTabsWanted([...booking, "Studio Bookings - Summer-Fall 2027"], "2027-06-25")).toEqual([]);
+    expect(newTabsWanted([...booking, "Studio Bookings - Summer 2027"], "2027-06-25")).toEqual([]);
   });
 
   it("makes both when the sheet is far behind", () => {
     expect(newTabsWanted(["Studio Bookings - Summer 2026"], "2027-06-28").map((t) => t.name)).toEqual([
-      "Studio Bookings - Winter-Spring 2027",
-      "Studio Bookings - Summer-Fall 2027",
+      "Studio Bookings - Winter 2027",
+      "Studio Bookings - Summer 2027",
     ]);
   });
 
@@ -117,8 +117,8 @@ describe("hiding old season tabs", () => {
 });
 
 it("tells leaders where the new tab is", () => {
-  expect(newTabLine(["Studio Bookings - Summer-Fall 2027"], "https://sheet")).toBe(
-    "New booking tab ready in the [booking sheet](https://sheet): **Studio Bookings - Summer-Fall 2027**. Log this season's studio bookings there.",
+  expect(newTabLine(["Studio Bookings - Summer 2027"], "https://sheet")).toBe(
+    "New booking tab ready in the [booking sheet](https://sheet): **Studio Bookings - Summer 2027**. Log this season's studio bookings there.",
   );
 });
 
@@ -183,14 +183,14 @@ describe("morning run", () => {
   it("makes the new tab, hides the paid-up old one once, and tells leaders", async () => {
     const env = makeEnv();
     const first = await runBookingSheetMorning(env, new Date("2027-06-25T15:00:00Z"));
-    expect(first).toEqual({ created: ["Studio Bookings - Summer-Fall 2027"], hidden: ["Studio Bookings - Summer-Fall 2025"] });
-    expect(fake.calls[0].newTabs).toEqual([{ name: "Studio Bookings - Summer-Fall 2027", copyFrom: "Studio Bookings - Winter 2027" }]);
+    expect(first).toEqual({ created: ["Studio Bookings - Summer 2027"], hidden: ["Studio Bookings - Summer-Fall 2025"] });
+    expect(fake.calls[0].newTabs).toEqual([{ name: "Studio Bookings - Summer 2027", copyFrom: "Studio Bookings - Winter 2027" }]);
     expect(fake.posts).toHaveLength(1);
-    expect(fake.posts[0].content).toContain("Studio Bookings - Summer-Fall 2027");
+    expect(fake.posts[0].content).toContain("Studio Bookings - Summer 2027");
 
     // Next morning the new tab is there, and the old one was hidden before: nothing to do,
     // even if someone showed it again.
-    fake.tabs.push(sheetTab("Studio Bookings - Summer-Fall 2027", ""));
+    fake.tabs.push(sheetTab("Studio Bookings - Summer 2027", ""));
     expect(await runBookingSheetMorning(env, new Date("2027-06-26T15:00:00Z"))).toEqual({ created: [], hidden: [] });
     expect(fake.calls).toHaveLength(1);
     expect(fake.posts).toHaveLength(1);
