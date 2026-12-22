@@ -206,10 +206,10 @@ export function schedulingSteps(dance: Pick<DanceRecord, "name" | "noWhen2dance"
   return [
     `Schedule however works for you. Whatever you do, **log every booked studio in the ${sheet}**: costs and the calendar come from it. For a foolproof way:`,
     `1️⃣ **Pick times** ${dance.noWhen2dance ? "most dancers can make (ask in the channel)" : "most dancers can make on when2dance"}.`,
-    `2️⃣ **Find a studio**: spaces, prices and how to book are in <#${LEADER_RESOURCES_CHANNEL}>.`,
+    `2️⃣ **Find a space**: the sheet's Spaces tab has spaces (free ones too), prices and how to book. Logins: <#${LEADER_RESOURCES_CHANNEL}>.`,
     "3️⃣ **Book it and log it** in the sheet the same day.",
     `4️⃣ **Post it** in <#${channelId}> (date, time, studio) and ask dancers to confirm.`,
-    "5️⃣ **Plans change?** Cancel the booking in time and update its row in the sheet.",
+    "5️⃣ **Plans change?** Cancel in time and delete its row (or fix the date or time if it moved).",
     "• **When every dancer has confirmed**, press the green button.",
   ];
 }
