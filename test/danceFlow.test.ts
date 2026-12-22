@@ -2697,12 +2697,21 @@ function submit(customId: string, who: ReturnType<typeof member>, answers: Recor
   } as unknown as Interaction;
 }
 
-const PAGE1 = { name: "Genie", deadline: ["2099-01-09"], dates: "Jan 10 2099 to Feb 22 2099", deposit: ["25"], cast: "8" };
+const PAGE1 = { name: "Genie", deadline: ["2099-01-09"], dates: "Jan 10 2099 to Feb 22 2099", cast: "8" };
 
-async function startByForm(env: Env, who = member(LEADER, [ROLE_LEADER]), answers: Record<string, string | string[]> = PAGE1) {
+/** The deposit picked in the step after page 1 (a dropdown in the message). */
+function pickDeposit(arg: string, who: ReturnType<typeof member>, amount: string): Interaction {
+  return press(startCustomId("dep", arg), who, { values: [amount] } as Partial<Interaction["data"]>);
+}
+
+async function startByForm(env: Env, who = member(LEADER, [ROLE_LEADER]), answers: Record<string, string | string[]> = PAGE1, deposit = "25") {
   const go = await body((await routeStartInteraction(env, press(startCustomId("go"), who)))!);
   expect(go.type).toBe(9);
-  const res = await body((await routeStartInteraction(env, submit(startCustomId("p1n", "majors"), who, answers)))!);
+  let res = await body((await routeStartInteraction(env, submit(startCustomId("p1n", "majors"), who, answers)))!);
+  if (JSON.stringify(res.data?.components ?? []).includes("dstart|dep|new")) {
+    // Nothing is saved until the deposit is picked.
+    res = await body((await routeStartInteraction(env, pickDeposit("new", who, deposit)))!);
+  }
   const id = JSON.stringify(res.data?.components).match(/dance\|discard\|([a-z0-9-]+)/)?.[1];
   return { res, id };
 }
@@ -2791,9 +2800,14 @@ describe("Start a dance form", () => {
     expect(upd.type).toBe(7);
     expect(await getDance(env, id!)).toMatchObject({ artist: "SNSD", coLeaderIds: ["150", "151"], noWhen2dance: true, castSize: 8 });
 
-    // Edit keeps page 2's answers.
-    await routeStartInteraction(env, submit(startCustomId("p1e", id!), member(LEADER, [ROLE_LEADER]), { ...PAGE1, deposit: ["30"] }));
-    expect(await getDance(env, id!)).toMatchObject({ deposit: 30, artist: "SNSD", coLeaderIds: ["150", "151"], noWhen2dance: true });
+    // Edit keeps page 2's answers, then asks the deposit again with their own number of dancers.
+    const step = await body((await routeStartInteraction(env, submit(startCustomId("p1e", id!), member(LEADER, [ROLE_LEADER]), { ...PAGE1, cast: "6" })))!);
+    expect(step.type).toBe(7);
+    expect(step.data?.content).toContain("your 6 dancers");
+    expect(JSON.stringify(step.data?.components)).toContain("6 dancers: $150 total");
+    expect((await getDance(env, id!))?.castSize).toBe(8);
+    await routeStartInteraction(env, pickDeposit(id!, member(LEADER, [ROLE_LEADER]), "30"));
+    expect(await getDance(env, id!)).toMatchObject({ deposit: 30, castSize: 6, artist: "SNSD", coLeaderIds: ["150", "151"], noWhen2dance: true });
 
     const { ctx, settle } = makeCtx();
     const posted = await body((await routeDanceInteraction(env, press(danceCustomId("post", id!), member(LEADER, [ROLE_LEADER])), ctx))!);
@@ -2851,14 +2865,20 @@ describe("Start a dance form", () => {
     const form = await body((await routeStartInteraction(env, press(startCustomId("new", "diamonds"), member(DIRECTOR))))!);
     expect(JSON.stringify(form)).not.toContain('"cast"');
     const { cast: _c, ...page1 } = PAGE1;
-    const res = await body((await routeStartInteraction(env, submit(startCustomId("p1n", "diamonds"), member(DIRECTOR), { ...page1, name: "INFINITE" })))!);
+    // The #perf-opportunities post is required.
+    const noPost = await body((await routeStartInteraction(env, submit(startCustomId("p1n", "diamonds"), member(DIRECTOR), { ...page1, deposit: ["25"], name: "INFINITE", post: "" })))!);
+    expect(noPost.data?.content).toContain("link to the #perf-opportunities post");
+    Object.assign(env, { GUILD_DANCE_ID: "136442194980" });
+    rest.channels.set("700000000000000001", { id: "700000000000000001", name: "INFINITE", type: 11, guild_id: "136442194980" });
+    const postLink = "https://discord.com/channels/136442194980/700000000000000001";
+    const res = await body((await routeStartInteraction(env, submit(startCustomId("p1n", "diamonds"), member(DIRECTOR), { ...page1, deposit: ["25"], name: "INFINITE", post: postLink })))!);
     const id = JSON.stringify(res.data?.components).match(/dance\|discard\|([a-z0-9-]+)/)![1]!;
     // No Diamond role set: Post waits until it's set or the set is open to anyone.
     expect(res.data?.content).toContain("Diamond role isn't set");
     expect(JSON.stringify(res.data?.components)).not.toContain("dance|post|");
-    const upd = await body((await routeStartInteraction(env, submit(startCustomId("p2", id), member(DIRECTOR), { opento: "anyone", post: "", coleads: [], w2d: "yes" })))!);
+    const upd = await body((await routeStartInteraction(env, submit(startCustomId("p2", id), member(DIRECTOR), { opento: "anyone", coleads: [], w2d: "yes" })))!);
     expect(JSON.stringify(upd.data?.components)).toContain("dance|post|");
-    expect(await getDance(env, id)).toMatchObject({ name: "test-INFINITE", diamonds: { openTo: "anyone" } });
+    expect(await getDance(env, id)).toMatchObject({ name: "test-INFINITE", deposit: 25, diamonds: { openTo: "anyone", postChannelId: "700000000000000001" } });
     expect((await getDance(env, id))?.castSize).toBeUndefined();
   });
 

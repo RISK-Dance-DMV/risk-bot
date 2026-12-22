@@ -27,6 +27,7 @@ import {
   kindChooserPayload,
   kindOf,
   page1From,
+  depositStepPayload,
   page1Modal,
   page2From,
   page2Modal,
@@ -151,9 +152,18 @@ async function handleStart(env: Env, interaction: Interaction, action: string, a
     const refusal = await mayStart(env, who, kind);
     if (refusal) return json(ephemeral(refusal));
     const page1 = readPage1(interaction, kind);
-    const page2: Page2 = { coLeaderIds: [], usesWhen2dance: true, ...(kind === "diamonds" ? { openTo: "diamonds" as const } : {}) };
+    const page2 = newPage2(kind);
     const settings = await getDanceSettings(env);
-    const built = buildDraft(kind, page1, page2, { test: settings.test, leaderId: who.id }, undefined, today);
+    if (kind === "majors") {
+      // Checked now with a stand-in deposit, so the deposit step never ends in a refusal.
+      const built = buildDraft(kind, { ...page1, deposit: "0" }, page2, { test: settings.test, leaderId: who.id }, undefined, today);
+      if (!built.ok) return refuse(env, who.id, built.reason, { page: 1, kind, page1 });
+      await env.KV.put(pendingKey(who.id), JSON.stringify({ page: 1, kind, page1 } satisfies FixRecord), { expirationTtl: 60 * 60 });
+      return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: depositStepPayload("new", built.fields.castSize!) });
+    }
+    const post = await checkSignupPost(env, page1.post ?? "", "link a different post");
+    if (!post.ok) return refuse(env, who.id, post.reason, { page: 1, kind, page1 });
+    const built = buildDraft(kind, page1, page2, { test: settings.test, leaderId: who.id }, post.channelId, today);
     if (!built.ok) return refuse(env, who.id, built.reason, { page: 1, kind, page1 });
     const draft = await saveDraft(env, {
       ...built.fields,
@@ -162,6 +172,27 @@ async function handleStart(env: Env, interaction: Interaction, action: string, a
       test: settings.test,
     });
     return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: await preview(env, draft) });
+  }
+
+  // The deposit, picked after page 1 of a new Majors dance. Only now is the draft saved.
+  if (action === "dep" && arg === "new") {
+    const refusal = await mayStart(env, who, "majors");
+    if (refusal) return json(ephemeral(refusal));
+    const pending = (await env.KV.get(pendingKey(who.id), "json")) as FixRecord | null;
+    if (!pending?.page1 || pending.draftId) return json(ephemeral("The bot couldn't find your answers (it keeps them for an hour). Press **Start a dance** again."));
+    const page1 = { ...pending.page1, deposit: pickedValue(interaction) };
+    const settings = await getDanceSettings(env);
+    const built = buildDraft("majors", page1, newPage2("majors"), { test: settings.test, leaderId: who.id }, undefined, today);
+    if (!built.ok) return refuse(env, who.id, built.reason, { page: 1, kind: "majors", page1 });
+    const draft = await saveDraft(env, {
+      ...built.fields,
+      leaderId: who.id,
+      trial: who.trialLeader && !who.leader && !who.director,
+      test: settings.test,
+    });
+    await env.KV.delete(pendingKey(who.id));
+    const { flags: _f, ...data } = await preview(env, draft);
+    return json({ type: InteractionResponseType.UPDATE_MESSAGE, data });
   }
 
   if (action === "fix") {
@@ -179,26 +210,42 @@ async function handleStart(env: Env, interaction: Interaction, action: string, a
   if (dance.stage !== "draft") return json(ephemeral("This dance has already been posted, so the form can't change it now."));
   const kind = kindOf(dance);
 
-  if (action === "edit") return json(page1Modal(kind, startCustomId("p1e", dance.id), today, page1From(dance)));
+  if (action === "edit") return json(page1Modal(kind, startCustomId("p1e", dance.id), today, page1From(dance, env.GUILD_DANCE_ID)));
   if (action === "more") return json(page2Modal(kind, dance.id, page2From(dance, env.GUILD_DANCE_ID)));
 
   if (action === "p1e") {
     const page1 = readPage1(interaction, kind);
+    const page2 = page2From(dance, env.GUILD_DANCE_ID);
+    if (kind === "majors") {
+      // On to the deposit, with their own number of dancers; the draft changes once it's picked.
+      const built = buildDraft(kind, { ...page1, deposit: "0" }, page2, { test: dance.test, leaderId: dance.leaderId }, undefined, checkDay(today, dance, page1));
+      if (!built.ok) return refuse(env, who.id, built.reason, { page: 1, kind, draftId: dance.id, page1 });
+      await env.KV.put(pendingKey(who.id), JSON.stringify({ page: 1, kind, draftId: dance.id, page1 } satisfies FixRecord), { expirationTtl: 60 * 60 });
+      const { flags: _f, ...data } = depositStepPayload(dance.id, built.fields.castSize!, dance.deposit);
+      return json({ type: InteractionResponseType.UPDATE_MESSAGE, data });
+    }
+    const post = await checkSignupPost(env, page1.post ?? "", "link a different post");
+    if (!post.ok) return refuse(env, who.id, post.reason, { page: 1, kind, draftId: dance.id, page1 });
+    const built = buildDraft(kind, page1, page2, { test: dance.test, leaderId: dance.leaderId }, post.channelId, checkDay(today, dance, page1));
+    if (!built.ok) return refuse(env, who.id, built.reason, { page: 1, kind, draftId: dance.id, page1 });
+    return saveAndShow(env, { ...replaceFields(dance, built.fields) });
+  }
+
+  if (action === "dep") {
+    // Edit's answers, kept while the deposit was picked. If they're gone, only the deposit changes.
+    const pending = (await env.KV.get(pendingKey(who.id), "json")) as FixRecord | null;
+    const page1 = { ...(pending?.draftId === dance.id && pending.page1 ? pending.page1 : page1From(dance)), deposit: pickedValue(interaction) };
     const built = buildDraft(kind, page1, page2From(dance, env.GUILD_DANCE_ID), { test: dance.test, leaderId: dance.leaderId }, dance.diamonds?.postChannelId, checkDay(today, dance, page1));
     if (!built.ok) return refuse(env, who.id, built.reason, { page: 1, kind, draftId: dance.id, page1 });
+    await env.KV.delete(pendingKey(who.id));
     return saveAndShow(env, { ...replaceFields(dance, built.fields) });
   }
 
   if (action === "p2") {
     const page2 = readPage2(interaction, kind);
-    let postChannelId: string | undefined;
-    if (kind === "diamonds" && page2.post) {
-      const post = await checkSignupPost(env, page2.post, "leave the post link empty");
-      if (!post.ok) return refuse(env, who.id, post.reason, { page: 2, kind, draftId: dance.id, page2 });
-      postChannelId = post.channelId;
-    }
+    // The post link is on page 1 now, so the draft's own stays.
     const page1 = page1From(dance);
-    const built = buildDraft(kind, page1, page2, { test: dance.test, leaderId: dance.leaderId }, postChannelId, checkDay(today, dance, page1));
+    const built = buildDraft(kind, page1, page2, { test: dance.test, leaderId: dance.leaderId }, dance.diamonds?.postChannelId, checkDay(today, dance, page1));
     if (!built.ok) return refuse(env, who.id, built.reason, { page: 2, kind, draftId: dance.id, page2 });
     return saveAndShow(env, replaceFields(dance, built.fields));
   }
@@ -278,9 +325,24 @@ export function readPage1(interaction: Interaction, kind: StartKind): Page1 {
     name: value(FIELD.name),
     deadline: picked(FIELD.deadline),
     dates: value(FIELD.dates),
-    deposit: picked(FIELD.deposit),
-    ...(kind === "majors" ? { cast: value(FIELD.cast) } : {}),
+    deposit: kind === "diamonds" ? picked(FIELD.deposit) : "",
+    ...(kind === "majors" ? { cast: value(FIELD.cast) } : { post: value(FIELD.post) }),
   };
+}
+
+/** The deposit picked in the deposit step's dropdown (a message select, not a form). */
+function pickedValue(interaction: Interaction): string {
+  return interaction.data?.values?.[0] ?? "";
+}
+
+/** A new dance's page 2 before anyone has opened it. */
+function newPage2(kind: StartKind): Page2 {
+  return { coLeaderIds: [], usesWhen2dance: true, ...(kind === "diamonds" ? { openTo: "diamonds" as const } : {}) };
+}
+
+/** Page 1 of a Majors dance, kept while the deposit is picked. */
+function pendingKey(userId: string): string {
+  return `dance-form-pending:${userId}`;
 }
 
 export function readPage2(interaction: Interaction, kind: StartKind): Page2 {
@@ -290,7 +352,6 @@ export function readPage2(interaction: Interaction, kind: StartKind): Page2 {
   const out: Page2 = { coLeaderIds, usesWhen2dance: formField(interaction, FIELD.when2dance).value !== "no" };
   if (kind === "diamonds") {
     out.openTo = formField(interaction, FIELD.openTo).value === "anyone" ? "anyone" : "diamonds";
-    if (value(FIELD.post)) out.post = value(FIELD.post);
   } else {
     if (value(FIELD.artist)) out.artist = value(FIELD.artist);
     if (support) out.supportingLeaderId = support;
