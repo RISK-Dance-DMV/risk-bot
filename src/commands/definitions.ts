@@ -920,6 +920,7 @@ export const DANCE_COMMAND = {
         { type: ApplicationCommandOptionType.BOOLEAN, name: "calendar_switched_on", description: "Turn the booking sheet to calendar, running cost and rehearsal-change posts on or off (step 4)", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "when2dance_switched_on", description: "Turn the automatic when2dance check on or off (step 5)", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "load_past_dances", description: "Match the past dances (from before the bot) to members, for Pick dancers' dance counts", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "venmo_switched_on", description: "Turn the automatic Venmo check from RISK's Gmail on or off (step 6)", required: false },
       ],
     },
   ],

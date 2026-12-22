@@ -34,7 +34,7 @@ the process works.
   and trainees 13:20 UTC, Diamonds and drafts 13:40 UTC (GitHub often runs
   them late). One Cloudflare timer runs every 15 minutes (`[triggers]` in
   `wrangler.toml`, `scheduled` in `src/index.ts`): the attendance checklist,
-  which must follow a session's end closely, and the dance when2dance check. The dance booking
+  which must follow a session's end closely, the dance when2dance check, and the dance Venmo check. The dance booking
   sheet has its own 15-minute timer in Apps Script, which calls
   `/hooks/dance-bookings`.
 - **Slash commands are GUILD commands, never global.** After changing a
@@ -58,6 +58,7 @@ the process works.
 | Dance lock (step 3: scheduling panel, Lock lineup & dance role, Final dancers, Cancel, lock nudges) | `src/dances/lock.ts` (rules) · `lockFlow.ts` |
 | Dance booking sheet (step 4: RISK Calendar, running cost, rehearsal-change posts) | `src/dances/bookings.ts` (rules) · `bookingsFlow.ts` · Apps Script `readBookings`, `syncDanceCalendar`, `danceBookingsTick` |
 | Dance when2dance check (step 5: which tab is theirs, ticking on a change) | `src/dances/when2dance.ts` (rules) · `when2danceFlow.ts` · Apps Script `readWhen2dance` |
+| Dance Venmo check (step 6: Venmo emails from Gmail, matching, #member-deposits asks, Simulate Venmo payment) | `src/dances/venmo.ts` (rules) · `venmoFlow.ts` · Apps Script `readVenmo` |
 | Shared by trainees and Diamonds: asking for time, read-back digest and one-send-at-a-time, the Review & send form | `src/auditions/extensions.ts`, `send.ts`, `sendForm.ts` |
 | A card with a thread under it | `src/discord/cards.ts` |
 | Long messages split for Discord | `src/discord/split.ts` |
