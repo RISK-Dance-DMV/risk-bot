@@ -48,16 +48,18 @@ export function parseVenmoEmail(email: VenmoEmail): VenmoPayment | null {
     .split(/\r?\n/)
     .map((l) => l.replace(/\u00a0/g, " ").trim())
     .filter((l) => l.length > 0);
-  // "Mia paid you $35.00", or "Mia paid your $35.00 request".
-  const payerLine =
-    /^(.+?) paid your?\b/i.exec(email.subject)?.[1] ?? lines.map((l) => /^(.+?) paid your?\b/i.exec(l)?.[1]).find(Boolean);
+  // Subjects: "Mia paid $35.00 to your Venmo account. …", "Mia paid you $35.00", "Mia paid your $35.00 request".
+  // The body says "Mia paid you".
+  const PAID = /^(.+?) paid (?:your?\b|\$)/i;
+  if (/^\s*you paid/i.test(email.subject)) return null;
+  const payerLine = PAID.exec(email.subject)?.[1] ?? lines.map((l) => PAID.exec(l)?.[1]).find(Boolean);
   if (!payerLine) return null;
   const payer = payerLine.replace(/^Fwd?:\s*/i, "").trim();
   let cents: number | null = null;
   const fromSubject = /\$\s*([\d,]+)(?:\.(\d{2}))?/.exec(email.subject);
   if (fromSubject) cents = Number(fromSubject[1]!.replace(/,/g, "")) * 100 + Number(fromSubject[2] ?? 0);
   // The body shows "$", "35", "00" on lines of their own; the note comes right after.
-  const at = lines.findIndex((l) => /^(.+?) paid your?\b/i.test(l));
+  const at = lines.findIndex((l) => PAID.test(l));
   let i = at + 1;
   let dollars: string | null = null;
   let centsPart = "00";

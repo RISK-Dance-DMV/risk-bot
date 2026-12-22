@@ -51,6 +51,16 @@ describe("reading a Venmo email", () => {
     expect(p).toEqual({ id: "txn-7UC14716VV933733D", payer: "Mia park", cents: 3500, note: "Test-danger", date: "2026-12-21T20:00:00Z" });
   });
 
+  it("reads Venmo's current subject", () => {
+    const p = parseVenmoEmail({
+      id: "m9",
+      date: "2026-12-21T20:13:00Z",
+      subject: "Mia Park paid $35.00 to your Venmo account. Leave it in Venmo or transfer it to your bank account.",
+      body: BODY,
+    });
+    expect(p).toMatchObject({ id: "txn-7UC14716VV933733D", payer: "Mia Park", cents: 3500, note: "Test-danger" });
+  });
+
   it("works from the body alone, and with no note", () => {
     const p = parseVenmoEmail({ id: "m2", date: "", subject: "You got paid", body: BODY });
     expect(p).toMatchObject({ payer: "Mia park", cents: 3500, note: "Test-danger" });

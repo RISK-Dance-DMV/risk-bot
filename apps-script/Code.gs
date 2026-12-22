@@ -1028,14 +1028,16 @@ function addToSelectPeople_(ss, name) {
  */
 function readVenmo_(params) {
   var days = Math.max(1, Math.min(7, Number(params.days) || 3));
-  var threads = GmailApp.search('from:venmo.com subject:"paid you" newer_than:' + days + 'd', 0, 100);
+  // Venmo's subject is "Mia Park paid $35.00 to your Venmo account. …" (older ones: "Mia Park paid you $35.00").
+  var threads = GmailApp.search('from:venmo.com subject:paid newer_than:' + days + 'd', 0, 100);
   var since = Date.now() - days * 24 * 60 * 60 * 1000;
   var emails = [];
   threads.forEach(function (thread) {
     thread.getMessages().forEach(function (m) {
       if (m.getDate().getTime() < since) return;
       if (!/venmo\.com>?\s*$/i.test(m.getFrom())) return;
-      if (!/paid you/i.test(m.getSubject())) return;
+      // Someone paying RISK, not RISK paying someone ("You paid …").
+      if (!/ paid /i.test(m.getSubject()) || /^\s*you paid/i.test(m.getSubject())) return;
       // Gmail's own check that Venmo really sent it. The bot only ticks verified
       // payments by itself; anything else goes to the directors.
       var auth = String(m.getHeader("Authentication-Results") || "");
