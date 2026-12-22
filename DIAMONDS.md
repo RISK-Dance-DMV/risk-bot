@@ -59,7 +59,7 @@ handled:
    people with no idea how long. So the turnaround is a **promise with a number
    on it** — `diamonds_review_days`, 3 — stated in the announcement, repeated on
    the panel the moment you submit, and shown to directors as "N waiting on you"
-   on `/diamonds roster`.
+   on `/director diamonds roster`.
 2. **Round 1 needed something to be a response to.** The round asks what someone
    did about a named weakness, and until the weakness has been named *to them*
    there is nothing for it to measure.
@@ -74,7 +74,7 @@ handled:
    Delivering the feedback *is* the transition, and since the feedback carries
    the Round 0 verdict, it is also how they learn they're through. `activeRound`
    keys off `document.deliveredAt`, `canStartWindow` refuses Round 1 without it,
-   and `/diamonds assign` refuses to put a Round 1 piece up before it — which is
+   and `/director diamonds assign` refuses to put a Round 1 piece up before it — which is
    what makes the ordering a property of the system rather than a habit. A DM
    that fails leaves them in Round 0 and records nothing, because a verdict
    nobody received hasn't been delivered.
@@ -281,7 +281,7 @@ So the card carries them.
 - **Once settled — `Read back & send`.** Deliberately a read-back and not a send.
   The result is the one irreversible step, so the button that does it lives on an
   ephemeral preview of the exact words, never one click away on a card in a
-  channel. `/diamonds result` opens the same preview, from the same function.
+  channel. `/director diamonds result` opens the same preview, from the same function.
 - **Once sent — nothing.** The row comes off rather than sitting there refusing.
 
 Three things the buttons have to get right, all of them learned from what a
@@ -300,11 +300,11 @@ button *is* rather than from what it does:
    nothing, and the form says so before anything is recorded.
 
 The commands all still work and still do exactly the same thing — the card names
-`/diamonds score` in #diamonds-bot as the fallback, because a button that stops
+`/director diamonds score` in #diamonds-bot as the fallback, because a button that stops
 working at 11pm is worth a line of text.
 
 A returning Diamond submits nothing, so they have no Round 0 card. Their Round 0
-still needs two verdicts, and `/diamonds roster` is the only thing that says so.
+still needs two verdicts, and `/director diamonds roster` is the only thing that says so.
 
 ## Two directors changes the quorum
 
@@ -603,24 +603,24 @@ the fix belongs to a director.
 /diamonds status     where you are, what's next, who you're waiting on
 /diamonds withdraw   take yourself off the list
 
-/diamonds config     directors: what this will run on — read before the flag
-/diamonds schedule   directors: set the open date, read it back
-/diamonds add        directors: put someone on the list, or back on it
-/diamonds assign     directors: one person's piece — plus, for Round 1, what it
+/director diamonds config     directors: what this will run on — read before the flag
+/director diamonds schedule   directors: set the open date, read it back
+/director diamonds add        directors: put someone on the list, or back on it
+/director diamonds assign     directors: one person's piece — plus, for Round 1, what it
                      tests and the number that thing starts at
-/diamonds assign-all directors: one piece to everyone who hasn't started — Round 2's
-/diamonds grant      directors: record an existing Diamond, no audition
-/diamonds score      directors: your sealed ballot on whichever round is waiting
-/diamonds result     directors: read a settled result back, then send it
-/diamonds feedback   directors: leave feedback — any time, before or after your ballot
-/diamonds roster     directors: who's waiting on you, and who you're waiting on
+/director diamonds assign-all directors: one piece to everyone who hasn't started — Round 2's
+/director diamonds grant      directors: record an existing Diamond, no audition
+/director diamonds score      directors: your sealed ballot on whichever round is waiting
+/director diamonds result     directors: read a settled result back, then send it
+/director diamonds feedback   directors: leave feedback — any time, before or after your ballot
+/director diamonds roster     directors: who's waiting on you, and who you're waiting on
 ```
 
 **And the buttons, which cover most of it now.** A dancer submits, plans,
 withdraws and asks for more time from the panel in their DMs; a director scores,
 writes feedback, sends results and answers extension requests from the cards in
-#audition-review. `/diamonds extend` is gone — an extension happens because
-somebody asked and a director pressed Grant.
+#audition-review. Most extensions come from a director pressing Grant on a
+request; `/director diamonds extend` adds days directly, with a reason.
 
 Neither `start` nor `submit` takes a round. It's derived from the dancer's own
 record: someone who has to know they're in Round 1 in order to submit is someone
@@ -651,7 +651,7 @@ in one run:
 | 1 day before their own window shuts | the deadline, and the ask button | their close time is personal — no two people share one |
 | the morning they said they'd start | you picked today | the one date in the whole process that is theirs, so it outranks anything generic |
 | 10 days after their window became startable | your piece has been waiting | counted from *them*, not from a calendar — there is no shared calendar left to count from |
-| 10 days on the list with no cover in | we haven't got a cover from you | only reachable through `/diamonds add` now, since registering is sending the cover |
+| 10 days on the list with no cover in | we haven't got a cover from you | only reachable through `/director diamonds add` now, since registering is sending the cover |
 | 10 days before their 60 run out | days left on your audition | the only deadline left, and it's theirs alone |
 | the day the 60 run out | your audition has closed | not a reminder but an ending, so it sits outside the one-a-day rule |
 | the renewal ladder, 60/30/20 days out | your membership runs to | last, and silent while a re-audition is live |
@@ -667,7 +667,7 @@ aren't about anybody at all, and they go to #directors-bot-confirmation:
 | When | What |
 | --- | --- |
 | 15 December, 15 June | decide the next Round 2 group piece |
-| 1 January, 1 July | put it up — `/diamonds assign-all round:2 piece:<link>` |
+| 1 January, 1 July | put it up — `/director diamonds assign-all round:2 piece:<link>` |
 
 The second pair are the membership enforcement dates, on purpose: a group piece
 that turned over on some other pair would give the audition two different ideas
@@ -686,7 +686,7 @@ mid-window or already submitted keeps theirs, and `assignedPiece` is stored per
 round per dancer, so a swap cannot lose track of who danced what.
 
 **It doesn't stick.** Nothing stores "the current group piece", so a Round 1
-pass after the swap still needs `/diamonds assign` by hand — which is why the
+pass after the swap still needs `/director diamonds assign` by hand — which is why the
 reminder says so. The fix is a standing piece in KV, stamped onto Round 2 at the
 Round 1 pass; not built, because it moves who owns the piece and that is a
 decision rather than a refactor.
@@ -733,7 +733,7 @@ is false and stays false.
 - `passesFinal` — Round 2 only: the weighted score (40/30/20/10) ≥ 7.5 with
   nothing below 6, so both 10/10/5/5 and a *zero* in musicality fail
 - `overallBand` — derives the deck's holistic anchor by counting notables
-- `fixTarget` — called by `/diamonds assign` for Round 1, never on its own, and
+- `fixTarget` — called by `/director diamonds assign` for Round 1, never on its own, and
   it **refuses to move a target already fixed**. It stores the Round 1 target in
   words and `targetBefore`, that one thing's score on the 0–10 ladder. Free text
   rather than a dimension, because "Execution" is not something anyone can go
@@ -801,7 +801,7 @@ the suite.
 ### Scoring
 
 **Sealed ballots, one per director, keyed by their id.** Nobody sees anybody
-else's until every required ballot is in — `/diamonds score` replies with a
+else's until every required ballot is in — `/director diamonds score` replies with a
 count and nothing more. The seal matters more with two directors than it would
 with three: with three a visible tally nudges the third, with two the first
 number effectively decides the second, because there is nowhere to hide and no
@@ -842,14 +842,14 @@ depending on which evening someone ran a command. Once a result has gone out
 that stops being true, so `scoredAgainst` is recorded at send time and a sent
 result is read back rather than recomputed.
 
-Sending is its own action, behind a preview: `/diamonds result` renders exactly
+Sending is its own action, behind a preview: `/director diamonds result` renders exactly
 what the dancer will read and puts one red button under it. It's the only
 irreversible step in the process, and a failed DM records nothing at all — a
 result marked sent that never arrived is the worst of both.
 
 ### Feedback, the way rank 12 does it
 
-`/diamonds feedback` is **written whenever suits — before or after your ballot.**
+`/director diamonds feedback` is **written whenever suits — before or after your ballot.**
 The useful moment to write something down is while you're watching, which is not
 necessarily the moment you've made up your mind, and `src/trainees/review.ts`
 already works this way.
@@ -880,7 +880,7 @@ having to remember to file it again. Whichever of the two lands second sends it,
 which is the same pattern as the reveal. A split holds it too, and says which
 way each of you went.
 
-**What is still enforced:** `/diamonds assign` refuses to put a Round 1 piece up
+**What is still enforced:** `/director diamonds assign` refuses to put a Round 1 piece up
 before the feedback has reached them, because Round 1 is a response to it — and
 it refuses a Round 1 piece with no target or no starting number, because that is
 a round with nothing to measure. So the ordering is `call it ⇄ write it` in
@@ -888,21 +888,21 @@ either order, then `deliver` automatically, then `assign` *with the target and
 its number*, then they start.
 
 **The documented stall is surfaced.** A recusal leaves one ballot against a
-threshold of two and the round settles never; `/diamonds roster` shows
+threshold of two and the round settles never; `/director diamonds roster` shows
 `⚠️ 1 of 2 ballots — waiting on another director` on the row, so it can't sit
 there unnoticed. `diamonds_min_scores` is in KV precisely so it can drop to 1
 for a case where one of you has to sit out — see the two directors section.
 
 **Not built:** nothing in the dancer- or director-facing flow. What's left is
 the roster page's one remaining nag — nobody is *told* about a stalled tally
-unless they run `/diamonds roster` — and placement, which is what happens to
+unless they run `/director diamonds roster` — and placement, which is what happens to
 someone who passes and whether a non-qualifier can be placed at all.
 
 ### Before it runs
 
 **The flag goes last, and it is not the only step.** Flipping it with the
 timeline still on its shipped defaults would have the bot quoting dates the
-announcement never mentioned, which is why `/diamonds config` exists and why it
+announcement never mentioned, which is why `/director diamonds config` exists and why it
 works while the flag is off.
 
 In order:
@@ -913,13 +913,13 @@ In order:
 3. `config:role.diamonds` in KV — the Diamonds role id. It's what decides
    returning vs new, and so whether Round 0 asks someone for a video. With it
    unset everyone counts as new, which is the safe way round: it asks for a
-   video that won't be held against them. `/diamonds config` says which way it
+   video that won't be held against them. `/director diamonds config` says which way it
    currently is.
-4. `/diamonds config` — **look first.** Read the two dates against the
+4. `/director diamonds config` — **look first.** Read the two dates against the
    announcement you're about to post. A `·` means a value is still the shipped
    default, which is a fine answer where it matches and the only way to know is
    to look.
-5. `/diamonds schedule` only if something's wrong. It validates the dates,
+5. `/director diamonds schedule` only if something's wrong. It validates the dates,
    writes them, and reads the whole timeline straight back — including whether
    the result can be run at all. So there is no separate re-check afterwards;
    setting a date *is* checking it.
@@ -1046,7 +1046,7 @@ audition that is going badly: withdraw before the result, keep the record clean,
 register again next week. So the wait attaches to leaving as well as to losing,
 and it runs from the day they left. The honest cost is that someone with a real
 reason to drop out pays the same six months as someone dodging a result, which is
-what `/diamonds add` is for.
+what `/director diamonds add` is for.
 
 Which makes withdrawing expensive, so it now **asks first**: `/diamonds withdraw`
 explains what it costs and puts the actual withdrawal behind a button. It also
@@ -1056,10 +1056,10 @@ open.
 
 The two doors differ on a dropped audition, deliberately. A dancer registering
 again starts a new one, so the dropped one is archived and they come back as
-`new`, owing a cover. A director using `/diamonds add` **restores** it, because
+`new`, owing a cover. A director using `/director diamonds add` **restores** it, because
 the likeliest reason to override a withdrawal is that it was a mistake.
 
-`/diamonds register` refuses inside the wait and names the date; `/diamonds add`
+`/diamonds register` refuses inside the wait and names the date; `/director diamonds add`
 doesn't check it. That's the same escape hatch registration-after-close uses, and
 for the same reason: a refusal exists to route a judgement to the two people
 entitled to make it, and `add` is where they make it. The wait is also printed on
@@ -1119,7 +1119,7 @@ left, has to show something again.
 
 ### Grandfathering
 
-`/diamonds grant dancer: [until:]` records a membership with no audition behind
+`/director diamonds grant dancer: [until:]` records a membership with no audition behind
 it — the only way one exists without a pass. The roster predates the bot: there
 are Diamonds whose audition happened in a room, and until somebody writes their
 date down, nothing renews and nothing enforces, because every part of this keys
@@ -1194,7 +1194,7 @@ wants another go will look for the thing they used the first time. Someone who
 withdrew part-way and came back is picking up where they left off, which is what
 registering always did and still does.
 
-`/diamonds add` does the same reset, and then the cohort the director picked
+`/director diamonds add` does the same reset, and then the cohort the director picked
 wins — that being the point of the option.
 
 `auditionFinished` and `activeRound` have to agree about what "finished" means,
@@ -1216,7 +1216,7 @@ Two things follow that aren't solved:
   of them, so a recusal leaves one ballot against a threshold of two — the hole
   this document already describes, except it is no longer hypothetical: it is
   their own records. An audition they do for practice will sit unballoted.
-- **Which would make `/diamonds roster` noisy**, if the audition were left
+- **Which would make `/director diamonds roster` noisy**, if the audition were left
   hanging. The roster filters out withdrawn records, so the answer is to
   `/diamonds withdraw` when the practice is done: the entry leaves the
   directors' working view and the membership is untouched. No `practice` flag,
@@ -1256,7 +1256,7 @@ keeping on file because both sounded right:
   shouldn't exist.
 
 What survived from both: **the pass waits for Round 1's piece to be up**, so
-the start button has something behind it. `/diamonds assign` is what releases a
+the start button has something behind it. `/director diamonds assign` is what releases a
 held document, and the two arrive as one message.
 
 ### Four things changed after a read-through
@@ -1335,7 +1335,7 @@ Three decisions inside it:
   finish, and if one of them is free it is the one everybody takes. Quitting is
   a thing you do and running out is a thing that happens to you, which is a real
   difference — but it is handled by **a director putting them back on**, not by
-  a cheaper wait. `/diamonds add` clears `expiredAt` and restarts the clock, so
+  a cheaper wait. `/director diamonds add` clears `expiredAt` and restarts the clock, so
   they come back mid-round with days they can use. Nothing extends a run.
 - **Nothing is invented for a record without `registeredAt`.** A deadline
   somebody was never told about is worse than no deadline.
@@ -1384,7 +1384,7 @@ through); Round 0 is **registration** for returners, and for newcomers
 registration *is* the Round 0 submission.
 
 And the clock: **60 days** for all three rounds, counted from registration,
-stopping when Round 2 is submitted. Nothing extends it — `/diamonds add` is the
+stopping when Round 2 is submitted. Nothing extends it — `/director diamonds add` is the
 way back into a closed one.
 
 And on membership: enforcement is **Jan 1 / Jul 1**, the date is the **second one
@@ -1392,7 +1392,7 @@ after your half closes**; a renewing member does **all three rounds**; the
 directors are **exempt**; an audition that didn't pass — including one dropped
 part-way — carries a **six-month wait**, and that applies to a **failed renewal**
 too, so the role comes off at the date and the next attempt is six months after
-the failure. Grandfathering is `/diamonds grant`. **None of this is
+the failure. Grandfathering is `/director diamonds grant`. **None of this is
 announced yet** — the announcement is yours to write, and what it has to cover
 is in the appendix.
 
@@ -1415,7 +1415,7 @@ is in the appendix.
    is still a conversation between the two of you.
 4. **Write everyone's feedback, and put the Round 1 piece up.** Either order —
    whichever you do second sends the pass as one message, with the start button
-   on it. `/diamonds roster` lists who's owed one. Both are blocking: nothing of
+   on it. `/director diamonds roster` lists who's owed one. Both are blocking: nothing of
    theirs moves until both are done.
 5. **A third voice for recusals and deadlocks.** Two directors and
    `minScores: 2` means one recusal stalls a round, and your own practice

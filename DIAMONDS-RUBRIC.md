@@ -187,7 +187,7 @@ This is the part that makes or breaks the delta model. With no third opinion,
 the same two people record the before and the after.
 
 1. **Fix the before-number as you assign the piece, and never after.** The
-   system enforces this: `/diamonds assign` takes the target and its starting
+   system enforces this: `/director diamonds assign` takes the target and its starting
    score together and refuses to move either once set. The reason it's safe to
    set it *there* is that the video it will be compared against does not exist
    yet — so the number can only be an honest read. Leave it editable afterwards
@@ -196,7 +196,7 @@ the same two people record the before and the after.
 2. **Score the Round 1 submission blind to the other director, then reveal.**
    Exactly the anti-anchoring logic already in `review.ts`'s sealed ballots —
    "she said 6, so I should probably say 6 too" is the failure, and it's
-   invisible from the inside. `/diamonds score` tells you only how many ballots
+   invisible from the inside. `/director diamonds score` tells you only how many ballots
    are in until the last one lands.
 3. **Tell them the thing *and* the number.** Currently both: the Round 1 panel
    quotes the before-number when the piece goes up, and the result quotes both

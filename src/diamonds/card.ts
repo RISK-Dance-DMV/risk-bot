@@ -938,6 +938,9 @@ export function configReadout(readout: {
   policySources: Record<string, "set" | "default">;
   timeZone: string;
   roleConfigured: boolean;
+  roleId?: string;
+  /** Said once, after `diamond_role:` changed it. */
+  roleChangedFrom?: string;
   enabled: boolean;
   /** Optional, so a readout built by older callers still renders. */
   copiesMessages?: boolean;
@@ -975,10 +978,12 @@ export function configReadout(readout: {
     ),
     "",
     "**Everything else**",
-    `${readout.roleConfigured ? "✅" : "⚠️"} \`config:role.diamonds\` — ${
+    `${readout.roleConfigured ? "✅" : "⚠️"} Diamond role — ${
       readout.roleConfigured
-        ? "set, so returning Diamonds are recognised"
-        : "not set, so **everyone counts as new** and Round 0 will ask them all for a cover"
+        ? `${readout.roleId ? `<@&${readout.roleId}>, ` : "set, "}so returning Diamonds are recognised${
+            readout.roleChangedFrom ? ` (changed from <@&${readout.roleChangedFrom}>)` : ""
+          }`
+        : "not set, so **everyone counts as new** and Round 0 will ask them all for a cover. Set it here with `diamond_role:`"
     }`,
     `${readout.enabled ? "✅" : "⬜"} \`config:features.diamonds\` — ${
       readout.enabled ? "**on**" : "off, so everything except config and schedule refuses"
@@ -986,7 +991,7 @@ export function configReadout(readout: {
     `${readout.copiesMessages ? "✅" : "⬜"} Copies of what dancers are sent — ${
       readout.copiesMessages
         ? "**on**: each one goes into their thread in #audition-review"
-        : "off. Turn on with `/diamonds config copy_messages_switched_on:True`"
+        : "off. Turn on with `/director diamonds config copy_messages_switched_on:True`"
     }`,
   ];
 
@@ -1024,7 +1029,7 @@ function splitWarning(splits: readonly Split[]): string {
     `\n\n⚠️ **More than one anchor step apart on:**\n${lines.join("\n")}\n` +
     `The mean of 4 and 9 looks exactly like the mean of 6 and 7 and means ` +
     `something completely different, so this is worth a conversation before the ` +
-    `result goes out. Rescore with \`/diamonds score\` if either of you wants to move.`
+    `result goes out. Rescore with \`/director diamonds score\` if either of you wants to move.`
   );
 }
 
@@ -1052,7 +1057,7 @@ export function ballotReceipt(
       ? ""
       : `\nFeedback: ${written.length} written` +
         (written.length > 0 ? ` (${written.map((id) => `<@${id}>`).join(", ")})` : "") +
-        `. \`/diamonds feedback\` any time, before or after your ballot.`;
+        `. \`/director diamonds feedback\` any time, before or after your ballot.`;
 
   if (!counted.complete) {
     const outstanding = Math.max(0, policy.minScores - counted.count);
@@ -1125,7 +1130,7 @@ export function ballotReceipt(
   lines.push(
     "",
     settled
-      ? `Nothing has reached them yet. \`/diamonds result\` to read it back and send it.${notesLine}`
+      ? `Nothing has reached them yet. \`/director diamonds result\` to read it back and send it.${notesLine}`
       : `Not settled yet — something's missing from the ballots.`,
   );
   return { content: lines.join("\n") + splitWarning(splits) };
@@ -1185,7 +1190,7 @@ function nowLine(record: DiamondsRecord, round: Round, opts: ReviewOptions): str
     );
   }
   if (state === "lapsed") {
-    return `**Now:** **Round ${next}** window closed with nothing in. \`/diamonds extend\` can reopen it — the days count from when it closed.`;
+    return `**Now:** **Round ${next}** window closed with nothing in. \`/director diamonds extend\` can reopen it — the days count from when it closed.`;
   }
   return undefined;
 }

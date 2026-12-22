@@ -243,7 +243,7 @@ export async function runRemoval(
       } catch (err) {
         found = { ok: false, reason: `Discord didn't answer (${err instanceof Error ? err.message : String(err)})` };
       }
-      const problem = !roleId ? "the Inactive role isn't set (`/majors setup inactive_role:`)." : found.ok ? null : found.reason;
+      const problem = !roleId ? "the Inactive role isn't set (`/activity setup inactive_role:`)." : found.ok ? null : found.reason;
       if (problem || !found.ok) {
         out.error = problem ?? "channel not found";
         if (state.pingWarned !== out.error) {

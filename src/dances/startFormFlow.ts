@@ -257,7 +257,7 @@ async function preview(env: Env, dance: DanceRecord) {
   const blocker =
     postBlocker(dance) ??
     (noRole
-      ? "The Diamond role isn't set, so the bot can't tell who's a Diamond. Set it with `/majors setup diamond_role`, or press **Add optional details** and pick Anyone in the dance server."
+      ? "The Diamond role isn't set, so the bot can't tell who's a Diamond. Set it with `/director diamonds config diamond_role` in #diamonds-bot, or press **Add optional details** and pick Anyone in the dance server."
       : null);
   const payload = previewPayload(dance, settings.when2danceUrl, {
     optionalId: startCustomId("more", dance.id),

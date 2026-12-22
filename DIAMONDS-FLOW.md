@@ -75,13 +75,13 @@ what makes the card a console rather than a notification.
 
 Six things, and the flag is last.
 
-1. `/diamonds schedule opens:` — the open date. **Nothing closes**; each
+1. `/director diamonds schedule opens:` — the open date. **Nothing closes**; each
    person's deadline is their own enforcement date.
 2. Set the Diamonds role in KV (`config:role.diamonds`). **Nothing
    revokes a membership while this is unset** — the lapse pass counts what
    it would have done and changes nothing, deliberately.
-3. `/diamonds grant` for the members who are grandfathered in.
-4. `/diamonds config` — read every number and date back, and check it
+3. `/director diamonds grant` for the members who are grandfathered in.
+4. `/director diamonds config` — read every number and date back, and check it
    against the announcement you're about to post. A `·` marks a value
    that's still the shipped default rather than something you set.
 5. Calibrate both directors against reference videos. Under rolling rounds
@@ -132,7 +132,7 @@ Diamond sends nothing and is ready to be judged the moment they register.
 
 `/diamonds submit` still replaces a cover while Round 0 is open; the last one
 in is the one we watch. And it's the way in for anyone a director added with
-`/diamonds add`, since that path skips the registration.
+`/director diamonds add`, since that path skips the registration.
 
 **Both directors call it** — `pass` or `fail`, no numbers. On the review
 card that's two buttons. A **split doesn't settle**: there's no majority of
@@ -141,7 +141,7 @@ two and no mean of a verdict, so it waits for one of you to move.
 **The written feedback carries the verdict out.** It needs at least 3 strengths
 and at most 3 growth areas, and you can write it any time — before the verdicts,
 which is usually when you actually want to. It's held until both land.
-`/diamonds result` refuses Round 0 and says so: this *is* Round 0's result.
+`/director diamonds result` refuses Round 0 and says so: this *is* Round 0's result.
 
 **A pass and a fail then behave differently, on purpose.**
 
@@ -187,7 +187,7 @@ marked done — fix their DMs and file it again.
 This is the only round with a prerequisite: your feedback has to have
 reached you.
 
-**A director assigns your piece** — `/diamonds assign dancer: piece:
+**A director assigns your piece** — `/director diamonds assign dancer: piece:
 target: starting-score:`. Three things, one sitting:
 
 - the piece,
@@ -237,7 +237,7 @@ rather than a measurement.
 
 ## Round 2 — are you a Diamond
 
-**One piece to everyone** — `/diamonds assign-all piece: round:2`. Still
+**One piece to everyone** — `/director diamonds assign-all piece: round:2`. Still
 revealed on start, even though you all dance the same thing, so the window
 measures the same task for everybody: three days with the piece whether you
 start the first day it's up or the last. Yes, the first person to start
@@ -327,7 +327,7 @@ the stake, because the dancer's 60 days keep running while they wait.
   either way.
 - **A practice run costs nothing**, however it ends.
 - **Nobody extends the 60, including you.** The way back into a closed run is
-  `/diamonds add`, which puts them back mid-round with a fresh 60 days — days
+  `/director diamonds add`, which puts them back mid-round with a fresh 60 days — days
   they can use, rather than more of a date that has gone.
 - A pass on day 59 is a pass. The clock only touches auditions that haven't
   finished, and it invents nothing for anyone who registered before it existed.
@@ -347,10 +347,10 @@ than for help with the three days in front of you. With no window open you're
 refused and told why: the clock that matters starts when you press start, so
 there's nothing running down while you wait.
 
-**Granting is the only extension there is.** There's no director command for it
-— `/diamonds extend` is gone. An extension happens because somebody asked and a
-director pressed Grant, which means every extension on file has a reason
-attached to it and a name against the answer.
+**Most extensions come from Grant.** Somebody asked and a director pressed
+Grant, so the extension has a reason attached and a name against the answer.
+A director can also add days directly with `/director diamonds extend`, which
+asks for a reason too.
 
 **It doesn't ask which round, either.** That's a fact about your record.
 
@@ -381,7 +381,7 @@ and the note if there was one. That's the audit trail.
 
 ## What a pass buys
 
-A director sends the result — `/diamonds result dancer:`, or **Read back &
+A director sends the result — `/director diamonds result dancer:`, or **Read back &
 send** on the card. Never a direct send: you read it back first.
 
 Then:
@@ -494,11 +494,11 @@ chasing its own judges for a verdict they'd give themselves. You can audition fo
 with no effect on your membership — passing Round 2 doesn't even set you a
 date.
 
-**Someone's grandfathered.** `/diamonds grant dancer: [until:]` records a
+**Someone's grandfathered.** `/director diamonds grant dancer: [until:]` records a
 membership with no audition. Leave `until` blank and it derives the date
 from today.
 
-**Someone needs letting in late, or inside the wait.** `/diamonds add`
+**Someone needs letting in late, or inside the wait.** `/director diamonds add`
 checks neither. Both refusals exist to route a judgement to the two people
 entitled to make it, and that's where they make it.
 
@@ -514,7 +514,7 @@ In order:
    for more time.
 2. **Heads-up** — your piece has been sitting there 10 days.
 3. **On the list 10 days with no cover in.** Only reachable through
-   `/diamonds add` now, since registering is sending the cover — and someone a
+   `/director diamonds add` now, since registering is sending the cover — and someone a
    director added is the least likely to know what they owe, so the message
    says why they never registered themselves.
 4. **Ten days left of your 60**, with the arithmetic in it.
@@ -530,7 +530,7 @@ Withdrawing silences 1–5 and leaves 6 and 7 running.
 
 **Nothing asks you to pick a start date, and nothing reminds you of one.** There
 was a `/diamonds plan` for that, and it went: the reminders across the 60 days
-cover what it was for, and `/diamonds roster` now shows each person's **days
+cover what it was for, and `/director diamonds roster` now shows each person's **days
 left** where their guessed date used to be — which is the thing the roster was
 always wanted for. A date somebody volunteered was never what told you when to
 expect them.
@@ -559,17 +559,17 @@ someone the process has already failed.
 
 | | |
 | --- | --- |
-| `/diamonds config` | Every number and date, and where each came from. Read before the flag. |
-| `/diamonds schedule opens:` | The open date. Nothing closes. |
-| `/diamonds roster` | Who's where, who's waiting on you, what's owed. |
-| `/diamonds assign dancer: piece: target: starting-score: round:` | One person's piece, and Round 1's fixed before-number. |
-| `/diamonds assign-all piece: round:` | Round 2's piece, to everyone who hasn't started. |
-| `/diamonds score dancer: …` | Your sealed ballot on whichever round is waiting. |
-| `/diamonds feedback dancer:` | The Round 0 document. Any time; held until both verdicts. |
-| `/diamonds result dancer:` | Read a settled result back, then send it. |
+| `/director diamonds config` | Every number and date, and where each came from. Read before the flag. |
+| `/director diamonds schedule opens:` | The open date. Nothing closes. |
+| `/director diamonds roster` | Who's where, who's waiting on you, what's owed. |
+| `/director diamonds assign dancer: piece: target: starting-score: round:` | One person's piece, and Round 1's fixed before-number. |
+| `/director diamonds assign-all piece: round:` | Round 2's piece, to everyone who hasn't started. |
+| `/director diamonds score dancer: …` | Your sealed ballot on whichever round is waiting. |
+| `/director diamonds feedback dancer:` | The Round 0 document. Any time; held until both verdicts. |
+| `/director diamonds result dancer:` | Read a settled result back, then send it. |
 | *(button only)* **Grant / Deny** | Answer a dancer's ask for days, in #audition-review. There's no extend command. |
-| `/diamonds add dancer: cohort:` | Late entry, or inside the wait. Checks neither. |
-| `/diamonds grant dancer: [until:]` | Record an existing Diamond, no audition. |
+| `/director diamonds add dancer: cohort:` | Late entry, or inside the wait. Checks neither. |
+| `/director diamonds grant dancer: [until:]` | Record an existing Diamond, no audition. |
 
 Everything scoring-related is also a button on the review card: Pass /
 Fail / Write feedback on Round 0, Score / Note on Rounds 1–2, and **Read
