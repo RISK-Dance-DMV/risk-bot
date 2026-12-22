@@ -506,7 +506,7 @@ export const DIAMONDS_COMMAND = {
       options: [
         {
           type: ApplicationCommandOptionType.BOOLEAN,
-          name: "copy_messages",
+          name: "copy_messages_switched_on",
           description: "Copy every message a dancer is sent into their thread in #audition-review (on or off)",
           required: false,
         },

@@ -986,7 +986,7 @@ export function configReadout(readout: {
     `${readout.copiesMessages ? "✅" : "⬜"} Copies of what dancers are sent — ${
       readout.copiesMessages
         ? "**on**: each one goes into their thread in #audition-review"
-        : "off. Turn on with `/diamonds config copy_messages:True`"
+        : "off. Turn on with `/diamonds config copy_messages_switched_on:True`"
     }`,
   ];
 

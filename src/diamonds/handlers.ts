@@ -916,7 +916,7 @@ async function runSubcommand(
 
   if (sub === "config") {
     // The one switch here, so turning the copies on needs no trip to KV.
-    const copy = option(interaction, "config", "copy_messages");
+    const copy = option(interaction, "config", "copy_messages_switched_on");
     if (copy) await env.KV.put("config:features.diamonds_dm_log", copy === "true" ? "true" : "false");
     return configReadout(await inspectDiamondsConfig(env));
   }
