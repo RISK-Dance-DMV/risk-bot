@@ -39,6 +39,8 @@ import {
 } from "./clock";
 import { runSteps } from "./stepsFlow";
 import { checkSubunits } from "./subunitsFlow";
+import { runRemoval } from "./removalFlow";
+import { listTrainees } from "../trainees/rosterFlow";
 import { crewCandidates, crewKey, isPrimarilyMM, nameKey, parseCrew, unlinkedFits, type Video } from "./youtube";
 
 export const DIRECTORY_URL_KEY = "config:activity.directory_url";
@@ -380,6 +382,15 @@ export async function runClockMorning(env: Env, now = new Date()): Promise<Clock
     } catch (err) {
       console.error("activity steps failed", err);
       snap.steps = { error: err instanceof Error ? err.message : String(err) };
+    }
+    await env.KV.put(SNAPSHOT_KEY, JSON.stringify(snap));
+  }
+  if (stepsOn && (await isEnabled(env, "activity_removal"))) {
+    try {
+      snap.removal = await runRemoval(env, snap, links, url, await listTrainees(env), members, now);
+    } catch (err) {
+      console.error("activity removal failed", err);
+      snap.removal = { error: err instanceof Error ? err.message : String(err) };
     }
     await env.KV.put(SNAPSHOT_KEY, JSON.stringify(snap));
   }

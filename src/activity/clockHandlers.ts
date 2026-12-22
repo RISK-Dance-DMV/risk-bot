@@ -17,6 +17,8 @@ import { InteractionResponseType, MessageFlags, type Interaction } from "../disc
 import type { Env } from "../env";
 import { majorsListText, statusText } from "./clock";
 import { askedFor, mayUpdate, setAsked, syncSubunit } from "./subunitsFlow";
+import { stopRemoval } from "./removalFlow";
+import { listTrainees } from "../trainees/rosterFlow";
 import { INACTIVE_CHANNEL_KEY, INACTIVE_ROLE_KEY, REMOVAL_MONTHS_KEY, inactiveChannelCheck, pauseFromHeadsUp, removalMonths } from "./stepsFlow";
 import type { MemberLike } from "../dances/pastDances";
 import { CLOCK_ROLES, DIRECTORY_URL_KEY, YT_CHANNEL_KEY, answerCrew, answerCrewName, forgetCrewName, clockRoles, getDirectoryUrl, getSnapshot, linkFromSuggestion, linkMember, rowChoices, runClockMorning } from "./clockFlow";
@@ -104,6 +106,7 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
           }
           if (o.has("switched_on")) await env.KV.put("config:features.activity_clock", o.get("switched_on") === "true" ? "true" : "false");
           if (o.has("youtube_switched_on")) await env.KV.put("config:features.activity_youtube", o.get("youtube_switched_on") === "true" ? "true" : "false");
+          if (o.has("removal_switched_on")) await env.KV.put("config:features.activity_removal", o.get("removal_switched_on") === "true" ? "true" : "false");
           if (o.has("subunits_switched_on")) await env.KV.put("config:features.subunit_sync", o.get("subunits_switched_on") === "true" ? "true" : "false");
           if (o.has("steps_switched_on")) await env.KV.put("config:features.activity_steps", o.get("steps_switched_on") === "true" ? "true" : "false");
           const inactiveRole = o.get("inactive_role");
@@ -137,6 +140,12 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
             yt
               ? `✅ M&M from YouTube is on (${ytChannel ? ytChannel : "the Apps Script account's own channel"}): crew lines count, and Primarily M&M rows are on the clock.`
               : "M&M from YouTube is off. Turn it on with `youtube_switched_on:true`.",
+          );
+          const removalOn = o.has("removal_switched_on") ? o.get("removal_switched_on") === "true" : await isEnabled(env, "activity_removal");
+          lines.push(
+            removalOn
+              ? "✅ Removal is on: a 3-day list with Stop in #directors-bot-confirmation, then a kick from the dance server on the date. Clubs at 3 unexcused misses get the Inactive role and a ping first. The bot needs Kick Members, with its role above members' roles."
+              : "Removal is off. Turn it on with `removal_switched_on:true` (needs the inactive steps on too).",
           );
           const subOn = o.has("subunits_switched_on") ? o.get("subunits_switched_on") === "true" : await isEnabled(env, "subunit_sync");
           lines.push(
@@ -347,6 +356,38 @@ async function pressSubunit(env: Env, interaction: Interaction, ctx: ExecutionCo
       });
     })().catch(async (err) => {
       console.error("subunit update failed", err);
+      await followUp(env, interaction.application_id, interaction.token, { content: errText(err), flags: MessageFlags.EPHEMERAL }).catch(() => {});
+    }),
+  );
+  return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+}
+
+/** Stop on the removal list or the Clubs note: `majors|stop|<userId>`. */
+export function routeStopInteraction(env: Env, interaction: Interaction, ctx: ExecutionContext): Promise<Response> | null {
+  const m = /^majors\|stop\|(\d{1,25})$/.exec(interaction.data?.custom_id ?? "");
+  if (!m) return null;
+  return pressStop(env, interaction, ctx, m[1]!);
+}
+
+async function pressStop(env: Env, interaction: Interaction, ctx: ExecutionContext, memberId: string): Promise<Response> {
+  const userId = (interaction.member?.user ?? interaction.user)?.id;
+  if (!isDirector(await getDirectorIds(env), userId)) return json(ephemeral("Only directors can stop a removal."));
+  const msg = interaction.message;
+  ctx.waitUntil(
+    (async () => {
+      const text = await stopRemoval(env, memberId, userId!, await getSnapshot(env), await listTrainees(env));
+      const note = `\n✋ ${text} (by <@${userId}>)`;
+      const base = msg?.content ?? "";
+      const rows = (msg?.components ?? [])
+        .map((row) => ({ ...row, components: (row.components ?? []).filter((c) => !String(c.custom_id ?? "").endsWith(`|${memberId}`)) }))
+        .filter((row) => row.components.length);
+      await editOriginalResponse(env, interaction.application_id, interaction.token, {
+        content: base.length + note.length <= 2000 ? base + note : `${base.slice(0, 1990 - note.length)}…${note}`,
+        components: rows as unknown[],
+        allowed_mentions: { parse: [] },
+      });
+    })().catch(async (err) => {
+      console.error("removal stop failed", err);
       await followUp(env, interaction.application_id, interaction.token, { content: errText(err), flags: MessageFlags.EPHEMERAL }).catch(() => {});
     }),
   );

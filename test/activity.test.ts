@@ -73,6 +73,10 @@ vi.mock("../src/discord/rest", () => ({
     }
   },
   listGuildChannels: vi.fn(async () => rest.channels),
+  kickMember: vi.fn(async (_e: unknown, _g: string, user: string) => {
+    rest.log.push(`kick ${user}`);
+    rest.members = rest.members.filter((x) => x.user.id !== user);
+  }),
   getChannel: vi.fn(async (_e: unknown, id: string) => {
     if (rest.hidden.includes(id)) {
       const { DiscordError } = await import("../src/discord/rest");
@@ -603,6 +607,66 @@ describe("the morning run", () => {
     await runClockMorning(env, new Date("2026-12-06T13:40:00Z"));
     expect(rest.log).toContain("add 60 999");
     expect(rest.posts.filter((p) => p.channel === "inactive-members")).toHaveLength(1);
+  });
+
+  it("9c: off by default; the 3-day list with Stop, then removal on the 1st with the Directory updated; Stop holds a month", async () => {
+    const env = makeEnv();
+    env.store.set("config:features.activity_steps", "true");
+    env.store.set("config:role.inactive", "999");
+    // Eight: last active June 2026, so 8 months in February and removed March 1. Nine: last active May, removed Feb 1.
+    sheet.rows.push(row(6, "Eight", { lastDancer: "Jun 2026", discord: "@eight", status: "Active" }), row(7, "Nine", { lastDancer: "May 2026", discord: "@nine", status: "Active" }));
+    rest.members.push(m("60", "eight", "Eight"), m("70", "nine", "Nine"));
+    await runClockMorning(env, new Date("2027-02-26T13:40:00Z"));
+    expect(rest.log.filter((l) => l.startsWith("kick"))).toEqual([]);
+    expect(rest.posts.filter((p) => p.payload.content?.includes("Removal from the dance server"))).toEqual([]);
+
+    env.store.set("config:features.activity_removal", "true");
+    await runClockMorning(env, new Date("2027-02-26T14:40:00Z"));
+    const list = rest.posts.filter((p) => p.payload.content?.includes("Removal from the dance server"));
+    expect(list).toHaveLength(1);
+    expect(list[0]!.payload.content).toContain("<@60>: 8 months since their last activity. Removed on **Mon, March 1, 2027**.");
+    // Nine's date (Feb 1) has passed: never sooner than three days after the list.
+    expect(list[0]!.payload.content).toContain("<@70>: 9 months since their last activity. Removed on **Mon, March 1, 2027**.");
+    expect(JSON.stringify(list[0]!.payload.components)).toContain("majors|stop|60");
+    // A director stops Nine.
+    const { stopRemoval } = await import("../src/activity/removalFlow");
+    expect(await stopRemoval(env, "70", "9", await getSnapshot(env), [])).toContain("kept until next month's list");
+    await runClockMorning(env, new Date("2027-02-28T13:40:00Z"));
+    expect(rest.log.filter((l) => l.startsWith("kick"))).toEqual([]);
+    await runClockMorning(env, new Date("2027-03-01T13:40:00Z"));
+    expect(rest.log.filter((l) => l.startsWith("kick"))).toEqual(["kick 60"]);
+    expect(sheet.rows.find((r) => r.row === 6)!.status).toBe("Inactive (removed from dance server)");
+    expect(rest.posts.some((p) => p.payload.content?.includes("**Removed from the dance server today** (1): <@60>"))).toBe(true);
+    // Nine comes back on the list three days before April 1.
+    await runClockMorning(env, new Date("2027-03-29T13:40:00Z"));
+    const last = rest.posts.filter((p) => p.payload.content?.includes("Removal from the dance server")).pop()!.payload.content!;
+    expect(last).toContain("<@70>: 10 months since their last activity. Removed on **Thu, April 1, 2027**.");
+  });
+
+  it("9c: Clubs at 3 unexcused misses: directors told, then the role and a ping, then the list and removal", async () => {
+    const env = makeEnv();
+    env.store.set("config:features.activity_steps", "true");
+    env.store.set("config:features.activity_removal", "true");
+    env.store.set("config:role.inactive", "999");
+    sheet.rows.push(row(6, "Clubby", { lastDancer: "Jan 2027", discord: "@clubby", status: "Active" }), row(7, "Twice", { lastDancer: "Jan 2027", discord: "@twice", status: "Active" }));
+    rest.members.push(m("60", "clubby", "Clubby"), m("70", "twice", "Twice"));
+    const t = (id: string, skipped: number, excused: number) => ({ discordId: id, name: id, startedOn: "2026-01-01", cyclesCompleted: 1, cyclesSkipped: skipped, excusedSkips: excused, status: "active" });
+    env.store.set("trainee:rec:60", JSON.stringify(t("60", 4, 1)));
+    env.store.set("trainee:rec:70", JSON.stringify(t("70", 3, 1)));
+    await runClockMorning(env, new Date("2027-02-10T14:00:00Z"));
+    const note = rest.posts.find((p) => p.payload.content?.includes("unexcused missed cycles"))!;
+    expect(note.payload.content).toContain("<@60>: 3 unexcused misses. Removal date **Mon, March 1, 2027**.");
+    // Two misses is fine.
+    expect(note.payload.content).not.toContain("<@70>");
+    await runClockMorning(env, new Date("2027-02-13T14:00:00Z"));
+    expect(rest.log.indexOf("add 60 999")).toBeLessThan(rest.log.indexOf("post inactive-members"));
+    const ping = rest.posts.filter((p) => p.channel === "inactive-members").pop()!;
+    expect(ping.payload.content).toContain("Hi <@60>! You've missed 3 trainee cycles without an excuse");
+    await runClockMorning(env, new Date("2027-02-26T14:00:00Z"));
+    expect(rest.posts.filter((p) => p.payload.content?.includes("Removal from the dance server")).pop()!.payload.content).toContain("<@60>: 3 unexcused missed cycles");
+    await runClockMorning(env, new Date("2027-03-01T14:00:00Z"));
+    expect(rest.log).toContain("kick 60");
+    expect(rest.log).not.toContain("kick 70");
   });
 
   it("9b: someone who becomes active before send day gets nothing", async () => {

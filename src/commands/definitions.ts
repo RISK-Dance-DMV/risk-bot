@@ -960,6 +960,7 @@ export const MAJORS_COMMAND = {
         { type: ApplicationCommandOptionType.BOOLEAN, name: "run_now", description: "Work out the clock now instead of waiting for the morning", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "youtube_switched_on", description: "Count M&M work from YouTube crew lines, and put Primarily M&M rows on the clock", required: false },
         { type: ApplicationCommandOptionType.STRING, name: "youtube_channel", description: "RISK's YouTube handle, like @riskdancedmv, or own for the Apps Script account's channel", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "removal_switched_on", description: "Turn removal on or off: the directors' 3-day list with Stop, then a kick from the dance server", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "subunits_switched_on", description: "Keep the Directory's subunit column in step with the Heart/Spade/Club/Diamond roles", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "steps_switched_on", description: "Turn the inactive steps on or off: heads-up, pings in #inactive-members, Inactive role", required: false },
         { type: ApplicationCommandOptionType.ROLE, name: "inactive_role", description: "The Inactive role", required: false },

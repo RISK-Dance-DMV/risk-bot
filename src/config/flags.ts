@@ -34,7 +34,8 @@ export type Flag =
   | "activity_clock"
   | "activity_youtube"
   | "activity_steps"
-  | "subunit_sync";
+  | "subunit_sync"
+  | "activity_removal";
 
 const DEFAULTS: Record<Flag, boolean> = {
   applications: false,
@@ -186,6 +187,12 @@ const DEFAULTS: Record<Flag, boolean> = {
    * roles: written when the bot changes a role, asked about each morning otherwise.
    */
   subunit_sync: false,
+  /**
+   * The activity clock, part 9c: removal from the dance server (a kick) at the
+   * deadline or at 3 unexcused missed cycles, after the directors' 3-day list
+   * with Stop. Needs `activity_clock` and `activity_steps`.
+   */
+  activity_removal: false,
 };
 
 export async function isEnabled(env: Env, flag: Flag): Promise<boolean> {
