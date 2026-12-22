@@ -319,6 +319,9 @@ export function setPanelPayload(
     btn("Add a dancer not on the list", customId("add"), ButtonStyle.SECONDARY),
     ...(free ? [] : [btn("Manually adjust payment", customId("adjust"), ButtonStyle.SECONDARY)]),
   );
+  // Once the role exists: a set that falls through can still be called off.
+  const cancelLine = "• **Cancel dance**: if the set falls through. The roles are deleted; studios already booked are shared by the final dancers and the rest of the deposits goes back.";
+  const cancelRow = row(btn("Cancel dance", customId("cancel"), ButtonStyle.DANGER));
   const menu = (placeholder: string) => finalMenus(cast, (i) => customId("final", i ? `p${i + 1}` : undefined), placeholder);
 
   let body: (compact: boolean) => string[];
@@ -353,6 +356,7 @@ export function setPanelPayload(
       "🛠️ **Only if the dancers need to change** (the roles follow right away):",
       ...changeList,
       ...(confirmed ? ["-# Changing Final dancers after confirming means confirming again."] : []),
+      cancelLine,
     ];
     components = [
       row(
@@ -362,6 +366,7 @@ export function setPanelPayload(
       ),
       ...menu("Final dancers: untick anyone who didn't dance"),
       changeRow,
+      cancelRow,
     ];
   } else if (cast.locked) {
     const late = lateSignups(cast, words.signedUp);
@@ -382,6 +387,7 @@ export function setPanelPayload(
       "",
       "🛠️ **Only if the dancers change** (the roles follow right away):",
       ...changeList,
+      cancelLine,
     ];
     components = [
       row(
@@ -392,6 +398,7 @@ export function setPanelPayload(
       ),
       ...menu("Final dancers: untick anyone who isn't dancing"),
       changeRow,
+      cancelRow,
     ];
   } else {
     body = (c) => [

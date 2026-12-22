@@ -52,9 +52,9 @@ import {
   type CastRecord,
 } from "./lock";
 
-import { moneyOn, settleWholeDeposits } from "./moneyFlow";
+import { moneyOn, settleAtFinish, settleWholeDeposits } from "./moneyFlow";
 import { mergeSignups, startCast } from "./diamondSet";
-import { dropFromSongs } from "./diamondSetFlow";
+import { deleteSongRoles, dropFromSongs } from "./diamondSetFlow";
 
 export const CONFIRMED_CATEGORY = "Confirmed Dances";
 export const FINISHED_CATEGORY = "Finished Dances";
@@ -327,18 +327,27 @@ export async function lockLineup(env: Env, dance: DanceRecord, by: string, now =
   };
 }
 
-/** Cancel dance: before Lock only. */
-export async function cancelDance(env: Env, dance: DanceRecord, by: string, now = new Date()): Promise<Outcome> {
+/** How long after the set role is made before Cancel works: Lock's own follow-up steps run first. */
+const CANCEL_AFTER_ROLE_MS = 90_000;
+
+/** Cancel dance: before Lock only, except a Diamonds set (until it's finished). */
+export async function cancelDance(env: Env, dance: DanceRecord, by: string, now = new Date(), readRoleMade?: boolean): Promise<Outcome> {
   const lineup = await getLineup(env, dance.id);
   let refusal: string | null = null;
+  const set = !!dance.diamonds;
   const cancelled = await updateCast(env, dance.id, (cur) => {
-    if (cur.locked) refusal = "The lineup is locked, so the dance can't be cancelled from the bot. Ask a director.";
+    if (cur.locked && !set) refusal = "The lineup is locked, so the dance can't be cancelled from the bot. Ask a director.";
     else if (cur.cancelled) refusal = "This dance is already cancelled.";
+    else if (cur.finished) refusal = "This set is already finished.";
+    else if (set && readRoleMade !== undefined && readRoleMade !== !!cur.locked) refusal = "The set role was made since you opened this, so cancelling works differently now. Press Cancel dance again to read what happens.";
+    // Lock hands out the role and lists unpicked deposits after it saves: let it finish first.
+    else if (set && cur.locked && now.getTime() - Date.parse(cur.locked.at) < CANCEL_AFTER_ROLE_MS) refusal = "The set role was only just made. Try again in a minute.";
     else if (isLocking(cur, now)) refusal = LOCKING;
     if (refusal) return null;
     return { ...cur, cancelled: { by, at: now.toISOString() }, updatedAt: now.toISOString() };
   }, now);
   if (!cancelled) return { ok: false, reason: refusal ?? "Create the channel first." };
+  if (set && cancelled.locked) return cancelMadeSet(env, dance, cancelled, by, now);
   const problems: string[] = [];
   if (lineup?.channel) {
     try {
@@ -356,6 +365,44 @@ export async function cancelDance(env: Env, dance: DanceRecord, by: string, now 
   await refreshDance(env, dance, { cast: cancelled }, now);
   await clearButtons(env, dance.id, ["lock"]);
   return { ok: true, message: `Cancelled.${problems.length ? ` But: ${problems.join("; ")}.` : ""}` };
+}
+
+/**
+ * A Diamonds set cancelled after its role was made: the roles go, and the
+ * money is worked out like Finish (studios already booked split evenly among
+ * the final dancers, the rest goes back). No activity credit: a cancelled
+ * cast never counts.
+ */
+async function cancelMadeSet(env: Env, dance: DanceRecord, cast: CastRecord, by: string, now: Date): Promise<Outcome> {
+  const problems: string[] = [];
+  if (cast.roleId) {
+    await deleteRole(env, env.GUILD_DANCE_ID, cast.roleId).catch((err) =>
+      problems.push(`couldn't delete the set role <@&${cast.roleId}> (${err instanceof Error ? err.message : String(err)}); a director can delete it by hand`),
+    );
+  }
+  problems.push(...(await deleteSongRoles(env, dance.id)));
+  const settling = !!dance.deposit && (await moneyOn(env));
+  const moneyProblem = await settleAtFinish(env, dance, now, cast);
+  if (moneyProblem) problems.push(moneyProblem);
+  if (dance.threadId) {
+    await postMessage(env, dance.threadId, {
+      content: [
+        `❌ **${dance.name}** was cancelled by <@${by}>. The set and song roles are deleted.`,
+        ...(dance.deposit === 0
+          ? []
+          : [settling
+              ? "-# Studios already booked are shared by the final dancers; the deposits are worked out in #member-deposits, where a director checks them before each dancer is asked: refund or credit."
+              : "-# Settling deposits isn't switched on, so a director settles them by hand."]),
+        ...(problems.length ? [`⚠️ But: ${problems.join("; ")}.`] : []),
+      ].join("\n"),
+      allowed_mentions: { parse: [] },
+    }).catch(() => {});
+  }
+  await refreshDance(env, dance, { cast }, now);
+  await clearButtons(env, dance.id, ["lock", "confirm"]);
+  return problems.length
+    ? { ok: true, message: `Cancelled, but: ${problems.join("; ")}.`, notice: true }
+    : { ok: true, message: "Cancelled. The set and song roles are deleted." };
 }
 
 /** A link straight to the pinned panel. */

@@ -705,10 +705,13 @@ async function handleLock(
       later(() => setPays(env, dance, targetUserId, dollars, who.id), false);
       return deferred();
     }
-    case "cancel":
-      return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: cancelConfirmPayload(dance, danceCustomId("cancelyes", dance.id)) });
+    case "cancel": {
+      const roleMade = set ? !!(await getCast(env, dance.id))?.locked : false;
+      return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: cancelConfirmPayload(dance, danceCustomId("cancelyes", dance.id, set ? (roleMade ? "made" : "open") : undefined), roleMade) });
+    }
     case "cancelyes":
-      later(() => cancelDance(env, dance, who.id), false);
+      // A set: what the director read ("made" or "open") must still be true when they confirm.
+      later(() => cancelDance(env, dance, who.id, new Date(), targetUserId === "made" ? true : targetUserId === "open" ? false : undefined), false);
       return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
     case "confirm":
       // On the panel (which redraws itself) or the final-check message (whose button comes off).

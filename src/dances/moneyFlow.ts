@@ -21,6 +21,7 @@ import type { Env } from "../env";
 import { localToday } from "./bookings";
 import type { DanceRecord, ReceiptRecord, SignupView } from "./dance";
 import { getBookings, getCast, getDance, getReceipt, listDances, listSignups, refreshDance } from "./danceFlow";
+import type { CastRecord } from "./lock";
 import {
   CHOICE_DAYS,
   choiceDonePayload,
@@ -168,10 +169,14 @@ async function postTable(env: Env, s: Settlement): Promise<Settlement> {
 }
 
 /** The final table as the numbers stand now, or a reason it can't be worked out. */
-async function workOutFinal(env: Env, dance: DanceRecord, now: Date): Promise<Settlement | string> {
-  const cast = await getCast(env, dance.id);
+async function workOutFinal(env: Env, dance: DanceRecord, now: Date, justWritten?: CastRecord): Promise<Settlement | string> {
+  // The cast just saved by the caller, when there is one: a read straight after a write can be stale.
+  const cast = justWritten ?? (await getCast(env, dance.id));
   if (!cast) return "couldn't read the dancers";
-  const bookings = (await isEnabled(env, "dance_calendar")) ? await getBookings(env, dance.id) : null;
+  const calendar = await isEnabled(env, "dance_calendar");
+  const read = calendar ? await getBookings(env, dance.id) : null;
+  // A set cancelled with nothing on the booking sheet: no studios were booked, so $0.
+  const bookings = read ?? (calendar && cast.cancelled ? { cost: 0 } : null);
   if (!bookings) return "the bot hasn't read the booking sheet for this dance, so it can't work out the shares. Settle it by hand";
   const views = await listSignups(env, dance.id);
   // Settled at Lock already (not picked): never twice.
@@ -189,13 +194,17 @@ async function usedBy(env: Env, danceId: string, views: SignupView[]): Promise<R
   return out;
 }
 
-/** At Finish (step 7): the table in #member-deposits. Returns a problem to report, if any. */
-export async function settleAtFinish(env: Env, dance: DanceRecord, now = new Date()): Promise<string | null> {
+/**
+ * At Finish (step 7), or a Diamonds set cancelled after its role was made:
+ * the table in #member-deposits. Returns a problem to report, if any.
+ */
+export async function settleAtFinish(env: Env, dance: DanceRecord, now = new Date(), cancelledCast?: CastRecord): Promise<string | null> {
   if (!dance.deposit || !(await moneyOn(env))) return null;
+  const cancelled = !!cancelledCast;
   try {
-    const s = await workOutFinal(env, dance, now);
+    const s = await workOutFinal(env, dance, now, cancelledCast);
     if (typeof s === "string") {
-      await postMessage(env, await depositsChannel(env), { content: `${dance.test ? "🧪 Test dance. " : ""}**${dance.name}** is finished, but ${s}.`, allowed_mentions: { parse: [] } });
+      await postMessage(env, await depositsChannel(env), { content: `${dance.test ? "🧪 Test dance. " : ""}**${dance.name}** ${cancelled ? "was cancelled" : "is finished"}, but ${s}.`, allowed_mentions: { parse: [] } });
       return s;
     }
     await postTable(env, s);

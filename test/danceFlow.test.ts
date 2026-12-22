@@ -2283,6 +2283,15 @@ describe("Diamonds sets", () => {
       message: { id: "x", components: [{ type: 1, components: [{ type: 3, custom_id: customId, options: shown.map((v) => ({ label: v, value: v })) }] }] },
     }) as unknown as Interaction;
 
+  /** As if the set role was made a few minutes ago. */
+  const backdateRole = (env: { store: Map<string, string> }, id: string) => {
+    const raw = env.store.get(`dance-cast:${id}`);
+    if (!raw) return;
+    const cast = JSON.parse(raw);
+    if (cast.locked) cast.locked.at = new Date(Date.now() - 5 * 60e3).toISOString();
+    env.store.set(`dance-cast:${id}`, JSON.stringify(cast));
+  };
+
   async function started(options = SET, opts: { anyone?: boolean } = {}) {
     const env = setEnv();
     env.store.set("config:features.dance_diamonds", "true");
@@ -2347,6 +2356,78 @@ describe("Diamonds sets", () => {
     await routeDanceInteraction(env, press(danceCustomId("finishyes", id), member(DIRECTOR)), ctx);
     await settle();
     expect(rest.deletedRoles.sort()).toEqual(["role-1", "role-2", "role-3"]);
+  });
+
+  it("Cancel: a prompt opened before the role was made is refused after; a set with nothing booked gives everything back", async () => {
+    const { env, id, ctx, settle } = await started();
+    for (const f of ["dance_money", "dance_calendar"]) env.store.set(`config:features.${f}`, "true");
+    await routeDanceInteraction(env, press(danceCustomId("signup", id), diamond("200")), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("venmo", id), diamond("200")), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("recv", id, "200"), member(DIRECTOR)), ctx);
+    await settle();
+    const ask = await body((await routeDanceInteraction(env, press(danceCustomId("cancel", id), member(DIRECTOR)), ctx))!);
+    const yes = buttonIds(ask.data).find((c) => c.startsWith("dance|cancelyes|"))!;
+    expect(yes).toBe(danceCustomId("cancelyes", id, "open"));
+    await routeDanceInteraction(env, press(danceCustomId("lock", id), member(DIRECTOR)), ctx);
+    await settle();
+    backdateRole(env, id);
+    await routeDanceInteraction(env, press(yes, member(DIRECTOR)), ctx);
+    await settle();
+    expect((await getCast(env, id))!.cancelled).toBeUndefined();
+    expect(rest.originals.at(-1)?.content).toContain("Press Cancel dance again");
+    // No booking-sheet rows for it: $0 of studios, the whole deposit back.
+    await routeDanceInteraction(env, press(danceCustomId("cancelyes", id, "made"), member(DIRECTOR)), ctx);
+    await settle();
+    expect((await getCast(env, id))!.cancelled).toBeTruthy();
+    const table = rest.posts.filter((p) => p.channel === "ch-member-deposits").at(-1)!.payload.content!;
+    expect(table).toContain("Studios already booked came to $0");
+    expect(table).toContain("gets back **$30**");
+  });
+
+  it("Cancel after the role is made: asks first, deletes the set and song roles, and splits booked studios like Finish", async () => {
+    const { env, id, ctx, settle } = await started();
+    for (const f of ["dance_money", "dance_calendar"]) env.store.set(`config:features.${f}`, "true");
+    for (const d of ["200", "201", "202"]) {
+      await routeDanceInteraction(env, press(danceCustomId("signup", id), diamond(d)), ctx);
+      await routeDanceInteraction(env, press(danceCustomId("venmo", id), diamond(d)), ctx);
+      await routeDanceInteraction(env, press(danceCustomId("recv", id, d), member(DIRECTOR)), ctx);
+      await settle();
+    }
+    await routeDanceInteraction(env, press(danceCustomId("lock", id), member(DIRECTOR)), ctx);
+    await settle();
+    const form = { ...press(danceCustomId("songnew", id), member(DIRECTOR)), type: 5 } as Interaction;
+    (form.data as { components?: unknown }).components = [{ type: 1, components: [{ type: 4, custom_id: "song", value: "Bad" }] }];
+    await routeDanceInteraction(env, form, ctx);
+    await settle();
+    expect(buttonIds(await panelOf(env, id))).toContain(danceCustomId("cancel", id));
+    // Right after the role is made, Lock is still finishing: Cancel waits.
+    await routeDanceInteraction(env, press(danceCustomId("cancelyes", id, "made"), member(DIRECTOR)), ctx);
+    await settle();
+    expect((await getCast(env, id))!.cancelled).toBeUndefined();
+    backdateRole(env, id);
+    env.store.set(`dance-bookings:${id}`, JSON.stringify({ danceId: id, rehearsals: [{ date: "2099-01-10", start: "14:00", end: "16:30", studio: "DL - Studio 4", cost: 30 }], cost: 30, readAt: "" }));
+    const ask = await body((await routeDanceInteraction(env, press(danceCustomId("cancel", id), member(DIRECTOR)), ctx))!);
+    expect(ask.data?.content).toContain("set and song roles are deleted");
+    expect(ask.data?.content).toContain("shared by the final dancers");
+    const yes = buttonIds(ask.data).find((c) => c.startsWith("dance|cancelyes|"))!;
+    expect(yes).toBe(danceCustomId("cancelyes", id, "made"));
+    await routeDanceInteraction(env, press(yes, member(DIRECTOR)), ctx);
+    await settle();
+    const cast = (await getCast(env, id))!;
+    expect(cast.cancelled?.by).toBe(DIRECTOR);
+    expect(rest.deletedRoles.sort()).toEqual(["role-1", "role-2"]);
+    expect((await panelOf(env, id)).content).toContain("Cancelled by");
+    expect(buttonIds(await panelOf(env, id))).toEqual([]);
+    const table = rest.posts.filter((p) => p.channel === "ch-member-deposits").at(-1)!.payload.content!;
+    expect(table).toContain("was cancelled after its role was made");
+    expect(table).toContain("share $10, gets back **$20**");
+    // Nobody gets credit or a dance count for it, and it can't be finished or cancelled again.
+    const { danceCounts } = await import("../src/dances/lineupFlow");
+    expect((await danceCounts(env, "other", new Date()))!.size).toBe(0);
+    await routeDanceInteraction(env, press(danceCustomId("cancelyes", id), member(DIRECTOR)), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("finishyes", id), member(DIRECTOR)), ctx);
+    await settle();
+    expect(rest.deletedRoles).toHaveLength(2);
   });
 
   it("refuses a locked post, a post the bot can't see, and Diamonds-only with no Diamond role set", async () => {
@@ -2507,6 +2588,8 @@ describe("Diamonds sets", () => {
 
   it("directors and dancers in any order: the set role is on exactly the final dancers, song roles only on final dancers in the song", async () => {
     let exercised = 0;
+    let cancelled = 0;
+    let cancelledMade = 0;
     for (let seed = 1; seed <= 25; seed++) {
       let x = seed;
       const rand = (n: number) => ((x = (x * 1103515245 + 12345) % 2147483648), (x >>> 16) % n);
@@ -2542,15 +2625,26 @@ describe("Diamonds sets", () => {
             if (songSel && cast?.locked) await routeDanceInteraction(env, pick(songSel, member(DIRECTOR), cast.final, cast.final.filter(() => rand(2) === 0)), ctx);
             break;
           default:
-            await routeDanceInteraction(env, press(danceCustomId("add", id), member(DIRECTOR)), ctx);
+            // Now and then the set falls through.
+            if (rand(6) === 0) backdateRole(env, id);
+            if (rand(6) === 0) await routeDanceInteraction(env, press(danceCustomId("cancelyes", id), member(DIRECTOR)), ctx);
+            else await routeDanceInteraction(env, press(danceCustomId("add", id), member(DIRECTOR)), ctx);
         }
         await settle();
       }
       const cast = (await getCast(env, id)) ?? null;
+      const songs = [...env.store].filter(([k]) => k.startsWith(`dance-song:${id}:`)).map(([, v]) => JSON.parse(v) as { roleId: string; members: string[] });
+      if (cast?.cancelled) {
+        // Cancelled: every role it made is gone, and nothing was made after.
+        const made = [cast.roleId, ...songs.map((x) => x.roleId)].filter(Boolean);
+        for (const role of made) expect(rest.deletedRoles).toContain(role);
+        cancelled++;
+        if (cast.locked) cancelledMade++;
+        continue;
+      }
       if (cast?.locked && cast.roleId) {
         expect([...(rest.holders.get(cast.roleId) ?? [])].sort()).toEqual([...cast.final].sort());
       }
-      const songs = [...env.store].filter(([k]) => k.startsWith(`dance-song:${id}:`)).map(([, v]) => JSON.parse(v) as { roleId: string; members: string[] });
       for (const song of songs) {
         expect([...(rest.holders.get(song.roleId) ?? [])].sort()).toEqual([...song.members].sort());
         for (const m of song.members) expect(cast?.final).toContain(m);
@@ -2559,5 +2653,7 @@ describe("Diamonds sets", () => {
     }
     // The sequences really reached songs with dancers in them.
     expect(exercised).toBeGreaterThan(3);
+    expect(cancelled).toBeGreaterThan(0);
+    expect(cancelledMade).toBeGreaterThan(0);
   });
 });

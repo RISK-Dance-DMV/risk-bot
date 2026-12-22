@@ -459,9 +459,11 @@ export function adjustModal(dance: Pick<DanceRecord, "name">, name: string, cust
   };
 }
 
-export function cancelConfirmPayload(dance: Pick<DanceRecord, "name" | "diamonds">, customId: string): MessagePayload {
+export function cancelConfirmPayload(dance: Pick<DanceRecord, "name" | "diamonds">, customId: string, roleMade = false): MessagePayload {
   return {
-    content: dance.diamonds
+    content: dance.diamonds && roleMade
+      ? `Cancel **${dance.name}**? The set and song roles are deleted. Studios already booked are shared by the final dancers and the rest of each deposit goes back, worked out in #member-deposits for a director to check. Nobody gets activity credit for it. This can't be undone from the bot.`
+      : dance.diamonds
       ? `Cancel **${dance.name}**? The deposits are listed in #member-deposits to be given back. This can't be undone from the bot.`
       : `Cancel **${dance.name}**? The channel moves to Finished Dances and the deposits are listed in #member-deposits to be given back. This can't be undone from the bot.`,
     components: [row(btn("Yes, cancel the dance", customId, ButtonStyle.DANGER))],
