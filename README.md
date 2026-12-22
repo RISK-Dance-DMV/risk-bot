@@ -488,6 +488,22 @@ automatic when2dance and Venmo checks, money) build on it.
   key per entry; test-dance credit only counts on test dances) is offered at the next Sign up as **Use my credit**; part
   credit means the Venmo check expects only the rest. Owing money is shown to
   directors only. Mondays: a summary in #member-deposits.
+- **The activity clock, part 9a (watch only)**, behind
+  `config:features.activity_clock` (`/majors setup switched_on`). Each morning
+  (`/jobs/dances-daily`) the bot reads the Member Directory through Apps Script
+  (`readDirectory`: only Name, subunit, status, Last Active and Discord leave
+  Google), links each row to a member (a filled Discord cell is believed; a
+  blank one is filled with the @username only on an exact, unique name match),
+  and works out months since the later of Last Active as Dancer / as M&M.
+  Credits the bot sees itself: finished dances' final dancers, holding a dance
+  role (the clock stands still), the past-dances list, and closed trainee
+  cycles completed. Test dances never count. It writes a Last Active date only
+  forward, never over a cell it can't read ("??"), and skips any cell changed
+  since it read it. On the clock: Hearts, Spades, Clubs, Diamonds
+  (`config:role.<name>`), not directors, coaches or Floating rows. Directors:
+  `/majors list`, `/majors link`, `/majors setup` (`directory_link`,
+  `diamond_role`, `run_now`); anyone: `/status`. Nobody is messaged, given a
+  role or removed: that's 9b and 9c.
 - `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the
   Artistic Director(s), the when2dance link and test mode, and checks the
   channels. Test mode names new dances `test-…`, sends sign-ups to

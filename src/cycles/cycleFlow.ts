@@ -138,6 +138,21 @@ export async function listOpenCycles(env: Env): Promise<CycleRecord[]> {
   return out.sort((a, b) => a.startsOn.localeCompare(b.startsOn));
 }
 
+/** Every closed cycle (for the activity clock's Club credits). */
+export async function listClosedCycles(env: Env): Promise<CycleRecord[]> {
+  const out: CycleRecord[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await env.KV.list({ prefix: RECORD_PREFIX, cursor });
+    for (const key of page.keys) {
+      const cycle = await env.KV.get<CycleRecord>(key.name, "json");
+      if (cycle && cycle.status === "closed") out.push(cycle);
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return out;
+}
+
 // ------------------------------------------------------------- the bootstrap
 
 export interface StartCycleInput {

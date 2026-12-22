@@ -12,6 +12,7 @@ import {
   DANCE_COMMAND,
   DANCE_GUILD_COMMANDS,
   DIAMONDS_COMMAND,
+  MAJORS_COMMAND,
   RETIRED_DANCE_GUILD_COMMANDS,
 } from "../src/commands/definitions";
 import { traineeCommandFor } from "../src/trainees/coachHandlers";
@@ -47,6 +48,13 @@ describe("registered commands match their handlers", () => {
     const handledDance = [...new Set([...src.matchAll(/sub\?\.name === "([a-z-]+)"/g)].map((m) => m[1]!))].sort();
     expect(registered(DANCE_COMMAND)).toEqual(handledDance);
     expect(DANCE_COMMAND.default_member_permissions).toBe("0");
+  });
+
+  it("/majors", () => {
+    const src = readFileSync(new URL("../src/activity/clockHandlers.ts", import.meta.url), "utf8");
+    const handledMajors = [...new Set([...src.matchAll(/sub\?\.name === "([a-z-]+)"/g)].map((m) => m[1]!))].sort();
+    expect(registered(MAJORS_COMMAND)).toEqual(handledMajors);
+    expect(MAJORS_COMMAND.default_member_permissions).toBe("0");
   });
 
   it("/clubs is for trainees, so it isn't hidden; /coach is", () => {

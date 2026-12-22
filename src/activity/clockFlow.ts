@@ -1,0 +1,194 @@
+/**
+ * The activity clock, part 9a (watch only): each morning, reads the Member
+ * Directory and the dance server, works out everyone's clock, fills in the
+ * Directory's Discord and Last Active columns, and keeps the result for
+ * `/majors list` and `/status`. Rules and words are in clock.ts.
+ *
+ * Off while `activity_clock` is off. Never DMs anyone, gives or takes a role,
+ * or removes anyone.
+ */
+import { readDirectory, writeDirectory } from "../appsScript";
+import { getCoachRoleId, getDirectorIds, getSubunitRoleId } from "../config/directors";
+import { isEnabled } from "../config/flags";
+import { getTimeZone } from "../config/settings";
+import { getCloseout } from "../cycles/closeoutFlow";
+import { listClosedCycles } from "../cycles/cycleFlow";
+import { localToday } from "../dances/bookings";
+import { getCast, listDances } from "../dances/danceFlow";
+import { PAST_KEY } from "../dances/lineupFlow";
+import type { MemberLike, PastLoaded } from "../dances/pastDances";
+import { listGuildMembers } from "../discord/rest";
+import type { Env } from "../env";
+import {
+  DISCORD_COLUMN,
+  discordCell,
+  linkRows,
+  memberForCell,
+  monthOf,
+  runClock,
+  type Credit,
+  type DirectoryRow,
+  type Snapshot,
+} from "./clock";
+
+export const DIRECTORY_URL_KEY = "config:activity.directory_url";
+export const SNAPSHOT_KEY = "activity:snapshot";
+/** The roles that put someone on the clock, by their `config:role.<name>` key. */
+export const CLOCK_ROLES = ["hearts", "spades", "clubs", "diamonds"] as const;
+
+export async function clockOn(env: Env): Promise<boolean> {
+  return isEnabled(env, "activity_clock");
+}
+
+export async function getDirectoryUrl(env: Env): Promise<string | null> {
+  return (await env.KV.get(DIRECTORY_URL_KEY))?.trim() || null;
+}
+
+export async function getSnapshot(env: Env): Promise<Snapshot | null> {
+  return env.KV.get<Snapshot>(SNAPSHOT_KEY, "json");
+}
+
+const nameOf = (m: MemberLike) => m.nick || m.user?.global_name || m.user?.username || m.user?.id || "?";
+
+/** The role IDs that put someone on the clock, and the ones that keep them off it. */
+export async function clockRoles(env: Env): Promise<{ on: Record<string, string | null>; coach: string | null; directors: string[] }> {
+  const ids = await Promise.all(CLOCK_ROLES.map((r) => getSubunitRoleId(env, r)));
+  return {
+    on: Object.fromEntries(CLOCK_ROLES.map((r, i) => [r, ids[i] ?? null])),
+    coach: await getCoachRoleId(env),
+    directors: await getDirectorIds(env),
+  };
+}
+
+/** Everyone holding a clock role, minus directors and coaches. */
+export function onTheClock(
+  members: (MemberLike & { roles?: string[] })[],
+  roles: { on: Record<string, string | null>; coach: string | null; directors: string[] },
+): { member: MemberLike; name: string }[] {
+  const clockIds = Object.values(roles.on).filter((v): v is string => !!v);
+  return members
+    .filter((m) => m.user?.id && !m.user.bot)
+    .filter((m) => (m.roles ?? []).some((r) => clockIds.includes(r)))
+    .filter((m) => !roles.directors.includes(m.user!.id) && !(roles.coach && (m.roles ?? []).includes(roles.coach)))
+    .map((m) => ({ member: m, name: nameOf(m) }));
+}
+
+/**
+ * Every credit the bot can see for itself, and the dance roles held now.
+ * Test dances never count.
+ */
+export async function gatherCredits(env: Env): Promise<{ credits: Credit[]; holding: Map<string, string> }> {
+  const credits: Credit[] = [];
+  const holding = new Map<string, string>();
+  for (const dance of await listDances(env)) {
+    if (dance.test) continue;
+    const cast = await getCast(env, dance.id);
+    if (!cast?.locked || cast.cancelled) continue;
+    if (cast.finished) {
+      for (const userId of cast.confirmed?.final ?? cast.final) credits.push({ userId, month: monthOf(cast.finished.at), kind: "dancer", why: dance.name });
+    } else {
+      for (const userId of cast.final) holding.set(userId, dance.name);
+    }
+  }
+  const past = await env.KV.get<PastLoaded>(PAST_KEY, "json");
+  for (const d of past?.dances ?? []) for (const userId of d.userIds) credits.push({ userId, month: d.month, kind: "dancer", why: d.dance });
+  for (const cycle of await listClosedCycles(env)) {
+    const co = await getCloseout(env, cycle.cycleId);
+    for (const userId of co?.completed ?? []) credits.push({ userId, month: monthOf(cycle.endsOn), kind: "dancer", why: `the ${cycle.name} trainee cycle` });
+  }
+  return { credits, holding };
+}
+
+export interface ClockResult {
+  skipped?: string;
+  onClock?: number;
+  wrote?: number;
+  skippedWrites?: number;
+  notLinked?: number;
+}
+
+/** The morning run. */
+export async function runClockMorning(env: Env, now = new Date()): Promise<ClockResult> {
+  if (!(await clockOn(env))) return { skipped: "switched off" };
+  const url = await getDirectoryUrl(env);
+  if (!url) return { skipped: "no Member Directory link: /majors setup directory_link:" };
+  const [directory, members, roles, gathered, tz] = await Promise.all([
+    readDirectory(env, url),
+    listGuildMembers(env, env.GUILD_DANCE_ID) as Promise<(MemberLike & { roles?: string[] })[]>,
+    clockRoles(env),
+    gatherCredits(env),
+    getTimeZone(env),
+  ]);
+  const rows: DirectoryRow[] = directory.rows;
+  const links = linkRows(rows, members);
+  const month = monthOf(localToday(now, tz).toISOString());
+  const result = runClock({ onClock: onTheClock(members, roles), rows, links, credits: gathered.credits, holding: gathered.holding, month });
+  const writes = [...links.filled, ...result.writes];
+  const written = writes.length ? await writeDirectory(env, url, writes) : { wrote: 0, skipped: 0 };
+  const snap: Snapshot = {
+    at: now.toISOString(),
+    month,
+    lines: result.lines,
+    notLinked: result.notLinked,
+    unreadable: links.unreadable.map((r) => ({ row: r.row, name: r.name, discord: r.discord })),
+    oddDates: result.oddDates,
+    wrote: written.wrote,
+    skipped: written.skipped,
+  };
+  await env.KV.put(SNAPSHOT_KEY, JSON.stringify(snap));
+  await saveRowNames(env, rows, new Set([...links.byUser.values()].map((r) => r.row)));
+  return { onClock: result.lines.length, wrote: written.wrote, skippedWrites: written.skipped, notLinked: result.notLinked.length };
+}
+
+export type LinkOutcome = { ok: true; message: string } | { ok: false; reason: string };
+
+/**
+ * `/majors link`: writes the member's @username into the Discord cell of the
+ * Directory row with that name. Refused if that row already names someone
+ * else, or if the member is already on another row.
+ */
+export async function linkMember(env: Env, userId: string, rowName: string): Promise<LinkOutcome> {
+  const url = await getDirectoryUrl(env);
+  if (!url) return { ok: false, reason: "Set the Member Directory link first: `/majors setup directory_link:`." };
+  const [directory, members] = await Promise.all([readDirectory(env, url), listGuildMembers(env, env.GUILD_DANCE_ID) as Promise<MemberLike[]>]);
+  const member = members.find((m) => m.user?.id === userId);
+  if (!member) return { ok: false, reason: "They're not in the dance server." };
+  const want = rowName.trim().toLowerCase();
+  const byRow = /^row (\d+)/i.exec(rowName.trim());
+  const matches = directory.rows.filter((r) => (byRow ? r.row === Number(byRow[1]) : r.name.trim().toLowerCase() === want));
+  if (matches.length === 0) return { ok: false, reason: `No row in the Member Directory is named "${rowName}". Pick one from the list as you type.` };
+  if (matches.length > 1) return { ok: false, reason: `${matches.length} rows are named "${rowName}". Pick the one with its row number from the list as you type.` };
+  const row = matches[0]!;
+  const already = directory.rows.find((r) => r.row !== row.row && r.discord.trim() && memberForCell(r.discord, members) === userId);
+  if (already) return { ok: false, reason: `<@${userId}> is already on row ${already.row} (${already.name}). Clear that row's Discord cell first.` };
+  if (row.discord.trim()) {
+    const named = memberForCell(row.discord, members);
+    if (named === userId) return { ok: true, message: `Row ${row.row} (${row.name}) is already <@${userId}>.` };
+    return { ok: false, reason: `Row ${row.row} (${row.name}) already says "${row.discord}". Clear it in the sheet first if that's wrong.` };
+  }
+  const res = await writeDirectory(env, url, [{ row: row.row, column: DISCORD_COLUMN, value: discordCell(member), expect: "" }]);
+  if (!res.wrote) return { ok: false, reason: "Someone changed that row while the bot was writing. Try again." };
+  return { ok: true, message: `Linked <@${userId}> to row ${row.row} (${row.name}). They'll show up there in the next morning's list.` };
+}
+
+/** Autocomplete for `/majors link row:`: Directory names, from the last morning's read. */
+export async function rowChoices(env: Env, typed: string): Promise<{ name: string; value: string }[]> {
+  const rows = (await env.KV.get<{ row: number; name: string; linked: boolean }[]>(ROWS_KEY, "json")) ?? [];
+  const t = typed.trim().toLowerCase();
+  const names = rows.map((r) => r.name.trim().toLowerCase());
+  return rows
+    .filter((r) => !r.linked && (!t || r.name.toLowerCase().includes(t)))
+    .slice(0, 25)
+    .map((r) => {
+      const dup = names.filter((n) => n === r.name.trim().toLowerCase()).length > 1;
+      const label = dup ? `row ${r.row}: ${r.name}` : r.name;
+      return { name: label.slice(0, 100), value: label.slice(0, 100) };
+    });
+}
+
+/** Names and rows only (no other column), for link's autocomplete. */
+export const ROWS_KEY = "activity:rows";
+
+export async function saveRowNames(env: Env, rows: DirectoryRow[], linked: Set<number>): Promise<void> {
+  await env.KV.put(ROWS_KEY, JSON.stringify(rows.filter((r) => r.name.trim()).map((r) => ({ row: r.row, name: r.name.trim(), linked: linked.has(r.row) }))));
+}

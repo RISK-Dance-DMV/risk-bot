@@ -78,6 +78,8 @@ import { bookingsMorning, runBookingsTick } from "./dances/bookingsFlow";
 import { runWhen2danceTick } from "./dances/when2danceFlow";
 import { routeVenmoInteraction, runVenmoTick } from "./dances/venmoFlow";
 import { runFinishTick } from "./dances/finishFlow";
+import { handleMajorsAutocomplete, handleMajorsCommand, handleStatusCommand } from "./activity/clockHandlers";
+import { runClockMorning } from "./activity/clockFlow";
 import { moneyMorning, routeMoneyInteraction } from "./dances/moneyFlow";
 import { runAttendanceTick } from "./cycles/attendanceFlow";
 import { runCloseoutCheck } from "./cycles/closeoutFlow";
@@ -238,6 +240,9 @@ async function handleCommand(
   if (name === "cycle") return handleCycleCommand(env, interaction, ctx);
   // Dance leader tools gate themselves: leaders by role, setup by director.
   if (name === "dance") return handleDanceCommand(env, interaction, ctx);
+  // The activity clock (step 9a): /majors is directors only, /status is anyone's own line.
+  if (name === "majors") return handleMajorsCommand(env, interaction, ctx);
+  if (name === "status") return handleStatusCommand(env, interaction);
   // Diamonds does its own gating too, and for a third set of reasons: the
   // channel is #diamonds-bot, five of the subcommands are for the people
   // auditioning, and the other five are directors only.
@@ -621,6 +626,7 @@ async function handleInteraction(
 
   if (interaction.type === InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE) {
     if (interaction.data?.name === "dance") return handleDanceAutocomplete(interaction);
+    if (interaction.data?.name === "majors") return handleMajorsAutocomplete(env, interaction);
     return json({ type: InteractionResponseType.APPLICATION_COMMAND_AUTOCOMPLETE_RESULT, data: { choices: [] } });
   }
 
@@ -934,6 +940,8 @@ export default {
           ["dance bookings", () => bookingsMorning(env)],
           // Step 8: credit after 7 days with no choice, and Monday's summary. Off while dance_money is off.
           ["dance money", () => moneyMorning(env)],
+          // Step 9a: the activity clock, watch only. Off while activity_clock is off.
+          ["activity clock", () => runClockMorning(env)],
         ]);
       }
 

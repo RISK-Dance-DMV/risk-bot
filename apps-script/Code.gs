@@ -182,6 +182,10 @@ function doPost(e) {
         return reply_({ ok: true, data: createWhen2danceTab_(params) });
       case "readVenmo":
         return reply_({ ok: true, data: readVenmo_(params) });
+      case "readDirectory":
+        return reply_({ ok: true, data: readDirectory_(params) });
+      case "writeDirectory":
+        return reply_({ ok: true, data: writeDirectory_(params) });
       default:
         return reply_({ ok: false, error: "unknown action: " + body.action });
     }
@@ -1059,4 +1063,100 @@ function readVenmo_(params) {
  */
 function authorizeVenmo() {
   Logger.log("Venmo emails in the last 3 days: " + readVenmo_({ days: 3 }).emails.length);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Member Directory (activity clock, step 9)                                   */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The Member Directory's columns the activity clock uses, found by their
+ * header so a moved or added column doesn't break anything. Only these
+ * columns are sent to the Worker: nothing else in the sheet (phone numbers,
+ * birthdays, emails) leaves Google.
+ */
+var DIRECTORY_COLUMNS = {
+  name: function (h) { return h === "name"; },
+  subunit: function (h) { return h.indexOf("what subunit") === 0; },
+  status: function (h) { return h === "current activity status"; },
+  lastDancer: function (h) { return h === "last active as dancer"; },
+  lastMM: function (h) { return h === "last active as m&m"; },
+  discord: function (h) { return h === "discord"; },
+};
+/** The only columns writeDirectory may change. */
+var DIRECTORY_WRITABLE = ["discord", "last active as dancer", "last active as m&m"];
+var MAX_DIRECTORY_ROWS = 2000;
+
+function directorySheet_(spreadsheet) {
+  var id = spreadsheetIdFrom_(spreadsheet);
+  if (!id) fail_("no Member Directory given");
+  var sheets = SpreadsheetApp.openById(id).getSheets();
+  for (var i = 0; i < sheets.length; i++) {
+    var lastCol = sheets[i].getLastColumn();
+    if (lastCol < 1) continue;
+    var headers = sheets[i].getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(function (h) {
+      return String(h).trim().toLowerCase();
+    });
+    if (headers.indexOf("name") !== -1 && headers.indexOf("discord") !== -1 && headers.indexOf("last active as dancer") !== -1) {
+      return { sheet: sheets[i], headers: headers };
+    }
+  }
+  fail_('No tab in the Member Directory has "Name", "Discord" and "Last Active as Dancer" columns.');
+}
+
+function readDirectory_(params) {
+  var found = directorySheet_(params.spreadsheet);
+  var sheet = found.sheet;
+  var cols = {};
+  for (var key in DIRECTORY_COLUMNS) {
+    cols[key] = -1;
+    for (var c = 0; c < found.headers.length; c++) {
+      if (DIRECTORY_COLUMNS[key](found.headers[c])) { cols[key] = c; break; }
+    }
+  }
+  var lastRow = Math.min(sheet.getLastRow(), MAX_DIRECTORY_ROWS);
+  var rows = [];
+  if (lastRow >= 2) {
+    var values = sheet.getRange(2, 1, lastRow - 1, found.headers.length).getDisplayValues();
+    for (var r = 0; r < values.length; r++) {
+      var out = { row: r + 2 };
+      for (var k in cols) out[k] = cols[k] === -1 ? "" : String(values[r][cols[k]]);
+      if (out.name.trim() || out.discord.trim()) rows.push(out);
+    }
+  }
+  return { tab: sheet.getName(), rows: rows };
+}
+
+/**
+ * Writes cells by row and column header. Each write carries what the cell
+ * said when the Worker read it, and is skipped if it says something else
+ * now: someone edited it in between, and a person's edit wins.
+ */
+function writeDirectory_(params) {
+  var found = directorySheet_(params.spreadsheet);
+  var sheet = found.sheet;
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) fail_("Another write to the Member Directory is running; try again in a minute.");
+  try {
+    var wrote = 0;
+    var skipped = 0;
+    var writes = params.writes || [];
+    for (var i = 0; i < writes.length; i++) {
+      var w = writes[i];
+      var header = String(w.column || "").trim().toLowerCase();
+      if (DIRECTORY_WRITABLE.indexOf(header) === -1) fail_("The bot may not write the column " + w.column);
+      var col = found.headers.indexOf(header);
+      var row = Number(w.row);
+      if (col === -1 || !(row >= 2)) { skipped++; continue; }
+      var cell = sheet.getRange(row, col + 1);
+      if (String(cell.getDisplayValue()) !== String(w.expect || "")) { skipped++; continue; }
+      cell.setValue(String(w.value));
+      // Sheets turns "Nov 2026" into a date; keep it reading "Nov 2026".
+      if (header !== "discord" && !/[a-z]/i.test(String(cell.getDisplayValue()))) cell.setNumberFormat("mmm yyyy");
+      wrote++;
+    }
+    return { wrote: wrote, skipped: skipped };
+  } finally {
+    lock.releaseLock();
+  }
 }

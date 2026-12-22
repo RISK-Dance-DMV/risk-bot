@@ -928,8 +928,49 @@ export const DANCE_COMMAND = {
   ],
 };
 
+/**
+ * The activity clock (step 9a, watch only). Directors only; the handler
+ * checks again.
+ */
+export const MAJORS_COMMAND = {
+  name: "majors",
+  description: "The activity clock (directors)",
+  default_member_permissions: "0",
+  dm_permission: false,
+  options: [
+    { type: ApplicationCommandOptionType.SUB_COMMAND, name: "list", description: "Everyone on the activity clock, furthest along first" },
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND,
+      name: "link",
+      description: "Say which Member Directory row is someone's",
+      options: [
+        { type: ApplicationCommandOptionType.USER, name: "member", description: "The person", required: true },
+        { type: ApplicationCommandOptionType.STRING, name: "row", description: "Their name in the Member Directory", required: true, autocomplete: true },
+      ],
+    },
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND,
+      name: "setup",
+      description: "Check the activity clock's setup, or change it",
+      options: [
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "switched_on", description: "Turn the activity clock (watch only) on or off", required: false },
+        { type: ApplicationCommandOptionType.STRING, name: "directory_link", description: "The Member Directory sheet's link", required: false },
+        { type: ApplicationCommandOptionType.ROLE, name: "diamond_role", description: "The Diamond role", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "run_now", description: "Work out the clock now instead of waiting for the morning", required: false },
+      ],
+    },
+  ],
+};
+
+/** `/status`: anyone checks their own activity clock. */
+export const STATUS_COMMAND = {
+  name: "status",
+  description: "Your activity: when you were last active and how long you have",
+  dm_permission: false,
+};
+
 /** The dance guild: rank 12's auditions, rank 7's cycles, and Diamonds. */
-export const DANCE_GUILD_COMMANDS = [CLUBS_COMMAND, COACH_COMMAND, CYCLE_COMMAND, DIAMONDS_COMMAND, DANCE_COMMAND];
+export const DANCE_GUILD_COMMANDS = [CLUBS_COMMAND, COACH_COMMAND, CYCLE_COMMAND, DIAMONDS_COMMAND, DANCE_COMMAND, MAJORS_COMMAND, STATUS_COMMAND];
 
 /**
  * Registered in the community guild. Everything built so far — applications,

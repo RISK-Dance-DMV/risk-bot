@@ -1,0 +1,350 @@
+/**
+ * The activity clock (dance leader tools step 9), part 9a: watch only.
+ *
+ * Works out, for everyone on the clock, their last credit as a dancer and as
+ * M&M, and how many months it's been. Nothing here DMs, gives a role or
+ * removes anyone: that's 9b and 9c. Pure: the reading and writing is in
+ * clockFlow.ts.
+ *
+ * The Member Directory keeps dates by month ("Nov 2026"), so the clock does
+ * too: a month is "YYYY-MM", and months-since is whole calendar months, the
+ * same as the sheet's own Months Since Last Activity.
+ */
+import { looseKey, matchName, type MemberLike } from "../dances/pastDances";
+
+export type Month = string;
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "Nov 2026", "November 2026", "11/2026", "2026-11" or a full date → "2026-11". Anything else (blank, "??") → null. */
+export function parseSheetMonth(text: string | undefined | null): Month | null {
+  const s = (text ?? "").trim().toLowerCase();
+  if (!s) return null;
+  let m = /^([a-z]{3})[a-z]*\.?\s+(\d{4})$/.exec(s);
+  if (m) {
+    const i = MONTHS.indexOf(m[1]!);
+    return i >= 0 ? `${m[2]}-${String(i + 1).padStart(2, "0")}` : null;
+  }
+  m = /^(\d{4})-(\d{1,2})(?:-\d{1,2})?$/.exec(s);
+  if (m) return validMonth(Number(m[1]), Number(m[2]));
+  m = /^(\d{1,2})\/(?:\d{1,2}\/)?(\d{4})$/.exec(s);
+  if (m) return validMonth(Number(m[2]), Number(m[1]));
+  return null;
+}
+
+function validMonth(y: number, mo: number): Month | null {
+  return mo >= 1 && mo <= 12 && y >= 2000 && y <= 2100 ? `${y}-${String(mo).padStart(2, "0")}` : null;
+}
+
+/** "2026-11" → "Nov 2026", the way the Member Directory writes it. */
+export function sheetMonth(month: Month): string {
+  const [y, m] = month.split("-");
+  return `${SHORT[Number(m) - 1]} ${y}`;
+}
+
+/** The month of an ISO date or "YYYY-MM-DD". */
+export function monthOf(iso: string): Month {
+  return iso.slice(0, 7);
+}
+
+/** Whole calendar months from `from` to `to` (Nov → Dec is 1). Never negative. */
+export function monthsBetween(from: Month, to: Month): number {
+  const [fy, fm] = from.split("-").map(Number);
+  const [ty, tm] = to.split("-").map(Number);
+  return Math.max(0, (ty! - fy!) * 12 + (tm! - fm!));
+}
+
+export function laterMonth(a: Month | null | undefined, b: Month | null | undefined): Month | null {
+  if (!a) return b ?? null;
+  if (!b) return a;
+  return a > b ? a : b;
+}
+
+/** Each step of the clock (One process, section 10). 9a only shows them. */
+export const DM_ONE_MONTH_LEFT = 5;
+export const INACTIVE_AT = 6;
+export const LAST_WARNING_AT = 8;
+export const REMOVAL_AT = 9;
+
+export type ClockStage = "active" | "warning" | "inactive" | "last-warning" | "removal";
+
+export function stageFor(months: number): ClockStage {
+  if (months >= REMOVAL_AT) return "removal";
+  if (months >= LAST_WARNING_AT) return "last-warning";
+  if (months >= INACTIVE_AT) return "inactive";
+  if (months >= DM_ONE_MONTH_LEFT) return "warning";
+  return "active";
+}
+
+/** A credit the bot can see for itself. */
+export interface Credit {
+  userId: string;
+  month: Month;
+  kind: "dancer" | "mm";
+  /** "La Vie en Rose", "SEP–OCT 2026 cycle", "holding the Genie role". */
+  why: string;
+}
+
+/** One row of the Member Directory, as read (only the columns the clock uses). */
+export interface DirectoryRow {
+  row: number;
+  name: string;
+  subunit: string;
+  status: string;
+  lastDancer: string;
+  lastMM: string;
+  discord: string;
+}
+
+/** The columns the bot writes. Nothing else in the sheet is ever touched. */
+export const DISCORD_COLUMN = "Discord";
+export const LAST_DANCER_COLUMN = "Last Active as Dancer";
+export const LAST_MM_COLUMN = "Last Active as M&M";
+
+export interface DirectoryWrite {
+  row: number;
+  column: typeof DISCORD_COLUMN | typeof LAST_DANCER_COLUMN | typeof LAST_MM_COLUMN;
+  value: string;
+  /** What the cell said when it was read: the write is skipped if someone changed it since. */
+  expect: string;
+}
+
+export const isFloating = (row: DirectoryRow | undefined) => !!row && /floating/i.test(row.status);
+
+const handle = (s: string) => s.trim().replace(/^@/, "").toLowerCase();
+
+/** "@name" for the Discord column: the @username, which anyone can read and which a director can type. */
+export function discordCell(m: MemberLike): string {
+  return m.user?.username ? `@${m.user.username}` : m.user?.id ?? "";
+}
+
+/**
+ * Which member a row's Discord cell names: an ID, an @username, or (loosely)
+ * a nickname or display name. Null if it names nobody, or several people.
+ */
+export function memberForCell(cell: string, members: MemberLike[]): string | null {
+  const s = cell.trim();
+  if (!s) return null;
+  const id = /^<?@?!?(\d{15,25})>?$/.exec(s)?.[1];
+  if (id) return members.some((m) => m.user?.id === id) ? id : null;
+  const byUsername = members.filter((m) => m.user?.username && m.user.username.toLowerCase() === handle(s));
+  if (byUsername.length === 1) return byUsername[0]!.user!.id;
+  const k = looseKey(s);
+  const loose = members.filter((m) => [m.nick, m.user?.global_name, m.user?.username].some((n) => n && looseKey(n) === k));
+  return loose.length === 1 ? loose[0]!.user!.id : null;
+}
+
+export interface Links {
+  /** Discord ID → Directory row. */
+  byUser: Map<string, DirectoryRow>;
+  /** Blank Discord cells the bot filled with its guess, to be written. */
+  filled: DirectoryWrite[];
+  /** Rows whose Discord cell is filled but names nobody in the server (or several people). */
+  unreadable: DirectoryRow[];
+}
+
+/**
+ * Who each Directory row is. A filled Discord cell is believed; a blank one
+ * gets the bot's guess from the row's Name, but only an exact, unique match
+ * (not a "starts with" guess) to someone not already on another row.
+ */
+export function linkRows(rows: DirectoryRow[], members: MemberLike[]): Links {
+  const people = members.filter((m) => m.user?.id && !m.user.bot);
+  const byUser = new Map<string, DirectoryRow>();
+  const unreadable: DirectoryRow[] = [];
+  for (const row of rows) {
+    if (!row.discord.trim()) continue;
+    const id = memberForCell(row.discord, people);
+    if (!id) unreadable.push(row);
+    else if (!byUser.has(id)) byUser.set(id, row);
+  }
+  const filled: DirectoryWrite[] = [];
+  const guessed = new Map<string, DirectoryRow[]>();
+  for (const row of rows) {
+    if (row.discord.trim() || !row.name.trim()) continue;
+    const hit = matchName(row.name, people);
+    if (hit.kind !== "one" || hit.guess || byUser.has(hit.userId)) continue;
+    guessed.set(hit.userId, [...(guessed.get(hit.userId) ?? []), row]);
+  }
+  for (const [userId, rs] of guessed) {
+    // Two rows with the same name: neither is guessed.
+    if (rs.length !== 1) continue;
+    const row = rs[0]!;
+    const member = people.find((m) => m.user!.id === userId)!;
+    byUser.set(userId, row);
+    filled.push({ row: row.row, column: DISCORD_COLUMN, value: discordCell(member), expect: "" });
+  }
+  return { byUser, filled, unreadable };
+}
+
+/** Everyone on the clock, as worked out each morning. */
+export interface ClockLine {
+  userId: string;
+  name: string;
+  row?: number;
+  lastDancer: Month | null;
+  lastMM: Month | null;
+  /** Months since the later of the two; null when there's no date at all. */
+  months: number | null;
+  stage: ClockStage | null;
+  /** The newest credit the bot saw itself, to say why. */
+  why?: string;
+  /** Holds a dance role right now: the clock stands still. */
+  holding?: string;
+}
+
+export interface Snapshot {
+  at: string;
+  month: Month;
+  lines: ClockLine[];
+  /** On the clock but with no Directory row the bot could find. */
+  notLinked: { userId: string; name: string }[];
+  /** Discord cells that name nobody in the server. */
+  unreadable: { row: number; name: string; discord: string }[];
+  /** Cells the bot left alone because they couldn't be read as a month ("??"). */
+  oddDates: { row: number; name: string; column: string; value: string }[];
+  /** Directory rows the bot filled in this morning. */
+  wrote: number;
+  /** Writes skipped because the cell changed since it was read. */
+  skipped: number;
+}
+
+export interface ClockInput {
+  /** Members of the dance server who hold Heart, Spade, Club or Diamond. */
+  onClock: { member: MemberLike; name: string }[];
+  rows: DirectoryRow[];
+  links: Links;
+  credits: Credit[];
+  /** Dance roles held right now: user → the dance. */
+  holding: Map<string, string>;
+  month: Month;
+}
+
+/**
+ * The clock for everyone on it, and what to write to the Directory: a Last
+ * Active date only ever moves forward, and only from a credit the bot saw.
+ * A cell it can't read as a month is left alone and listed.
+ */
+export function runClock(input: ClockInput): { lines: ClockLine[]; writes: DirectoryWrite[]; notLinked: Snapshot["notLinked"]; oddDates: Snapshot["oddDates"] } {
+  const best = new Map<string, { dancer?: Credit; mm?: Credit }>();
+  for (const c of input.credits) {
+    const cur = best.get(c.userId) ?? {};
+    const prev = cur[c.kind === "dancer" ? "dancer" : "mm"];
+    if (!prev || c.month > prev.month) cur[c.kind === "dancer" ? "dancer" : "mm"] = c;
+    best.set(c.userId, cur);
+  }
+  const lines: ClockLine[] = [];
+  const writes: DirectoryWrite[] = [];
+  const notLinked: Snapshot["notLinked"] = [];
+  const oddDates: Snapshot["oddDates"] = [];
+  for (const { member, name } of input.onClock) {
+    const userId = member.user!.id;
+    const row = input.links.byUser.get(userId);
+    if (row && isFloating(row)) continue;
+    if (!row) notLinked.push({ userId, name });
+    const mine = best.get(userId) ?? {};
+    const holding = input.holding.get(userId);
+    const botDancer = holding ? input.month : mine.dancer?.month ?? null;
+    const botMM = mine.mm?.month ?? null;
+    const sheetDancer = row ? parseSheetMonth(row.lastDancer) : null;
+    const sheetMM = row ? parseSheetMonth(row.lastMM) : null;
+    let lastDancer = laterMonth(sheetDancer, botDancer);
+    let lastMM = laterMonth(sheetMM, botMM);
+    if (row) {
+      for (const [column, cell, sheet, bot] of [
+        [LAST_DANCER_COLUMN, row.lastDancer, sheetDancer, botDancer],
+        [LAST_MM_COLUMN, row.lastMM, sheetMM, botMM],
+      ] as const) {
+        if (!bot) continue;
+        if (cell.trim() && !sheet) {
+          // "??" or a note: someone wrote it on purpose. Left alone, and listed.
+          oddDates.push({ row: row.row, name: row.name, column, value: cell });
+          continue;
+        }
+        if (!sheet || bot > sheet) writes.push({ row: row.row, column, value: sheetMonth(bot), expect: cell });
+      }
+    }
+    const last = laterMonth(lastDancer, lastMM);
+    const months = last ? monthsBetween(last, input.month) : null;
+    lines.push({
+      userId,
+      name,
+      ...(row ? { row: row.row } : {}),
+      lastDancer,
+      lastMM,
+      months,
+      stage: months === null ? null : stageFor(months),
+      ...(holding ? { holding, why: `holding the ${holding} role` } : mine.dancer || mine.mm ? { why: laterCredit(mine.dancer, mine.mm)!.why } : {}),
+    });
+  }
+  lines.sort((a, b) => (b.months ?? 99) - (a.months ?? 99) || a.name.localeCompare(b.name));
+  return { lines, writes, notLinked, oddDates };
+}
+
+function laterCredit(a?: Credit, b?: Credit): Credit | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  return b.month > a.month ? b : a;
+}
+
+const STAGE_LABEL: Record<ClockStage, string> = {
+  active: "Active",
+  warning: "5 months: would get the one-month DM",
+  inactive: "Inactive (6+ months)",
+  "last-warning": "8 months: would get the last DM",
+  removal: "9+ months: would be on the removal list",
+};
+
+const who = (l: { userId: string }) => `<@${l.userId}>`;
+
+/** `/majors list`: everyone on the clock, the ones furthest along first. Split to fit Discord. */
+export function majorsListText(snap: Snapshot): string {
+  const out: string[] = [`**Activity clock** (watch only: nobody is messaged, given a role or removed). Worked out ${snap.at.slice(0, 10)}, for ${sheetMonth(snap.month)}.`];
+  const groups = new Map<ClockStage | "none", ClockLine[]>();
+  for (const l of snap.lines) groups.set(l.stage ?? "none", [...(groups.get(l.stage ?? "none") ?? []), l]);
+  for (const stage of ["removal", "last-warning", "inactive", "warning", "active"] as ClockStage[]) {
+    const ls = groups.get(stage);
+    if (!ls?.length) continue;
+    out.push("", `**${STAGE_LABEL[stage]}** (${ls.length})`);
+    for (const l of ls) out.push(`${who(l)}: ${l.months} month${l.months === 1 ? "" : "s"} (last ${lastText(l)})${l.why ? `, ${l.why}` : ""}`);
+  }
+  const none = groups.get("none");
+  if (none?.length) {
+    out.push("", `**No date anywhere** (${none.length}): no Last Active date in the Directory and no credit the bot can see.`);
+    out.push(none.map(who).join(", "));
+  }
+  if (snap.notLinked.length) {
+    out.push("", `**Not linked** (${snap.notLinked.length}): on the clock but no Directory row found. Use \`/majors link\`.`);
+    out.push(snap.notLinked.map(who).join(", "));
+  }
+  if (snap.unreadable.length) {
+    out.push("", "**Discord cells that name nobody in the server:**");
+    for (const u of snap.unreadable) out.push(`Row ${u.row} (${u.name}): "${u.discord}"`);
+  }
+  if (snap.oddDates.length) {
+    out.push("", "**Dates the bot couldn't read, left as they are:**");
+    for (const o of snap.oddDates) out.push(`Row ${o.row} (${o.name}), ${o.column}: "${o.value}"`);
+  }
+  return out.join("\n");
+}
+
+function lastText(l: ClockLine): string {
+  const parts = [l.lastDancer ? `dancer ${sheetMonth(l.lastDancer)}` : null, l.lastMM ? `M&M ${sheetMonth(l.lastMM)}` : null].filter(Boolean);
+  return parts.join(", ");
+}
+
+/** `/status`: one member's own line. */
+export function statusText(line: ClockLine | undefined, snapAt: string | undefined): string {
+  if (!line) return "You're not on the activity clock (it covers Hearts, Spades, Clubs and Diamonds, not directors or coaches), or the bot hasn't worked it out yet.";
+  const when = snapAt ? ` (as of ${snapAt.slice(0, 10)})` : "";
+  if (line.holding) return `You're active${when}: you're in ${line.holding}, so your clock is standing still.`;
+  if (line.months === null) return `The bot has no activity date for you yet${when}. A director can check your row in the Member Directory.`;
+  const left = INACTIVE_AT - line.months;
+  return [
+    `Your last activity: ${lastText(line)}${line.why ? ` (${line.why})` : ""}${when}.`,
+    left > 0
+      ? `That's ${line.months} month${line.months === 1 ? "" : "s"} ago. You'll count as inactive after ${INACTIVE_AT} months, so you have ${left} month${left === 1 ? "" : "s"} to be in a dance or a reel, do M&M work, or (for Clubs) complete a trainee cycle.`
+      : `That's ${line.months} months ago, so you count as inactive. Being in a dance or a reel, M&M work, or (for Clubs) a completed trainee cycle makes you active again.`,
+  ].join("\n");
+}

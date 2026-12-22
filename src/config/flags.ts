@@ -30,7 +30,8 @@ export type Flag =
   | "dance_when2dance"
   | "dance_venmo"
   | "dance_finish"
-  | "dance_money";
+  | "dance_money"
+  | "activity_clock";
 
 const DEFAULTS: Record<Flag, boolean> = {
   applications: false,
@@ -164,6 +165,8 @@ const DEFAULTS: Record<Flag, boolean> = {
    * sign-up. Monday summary. Needs `dances`.
    */
   dance_money: false,
+  /** The activity clock, part 9a: watch only (fills the Member Directory, /majors list, /status). */
+  activity_clock: false,
 };
 
 export async function isEnabled(env: Env, flag: Flag): Promise<boolean> {
