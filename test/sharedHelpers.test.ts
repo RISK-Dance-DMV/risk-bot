@@ -16,9 +16,12 @@ describe("one shared version", () => {
   it("matches names the same way everywhere, accents and look-alikes included", () => {
     expect(looseKey("José Kim")).toBe("josekim");
     expect(looseKey("ＪＯＳＥ ＫＩＭ")).toBe("josekim");
-    // The booking sheet used to keep accents, so "Pokémon" there didn't match "Pokemon" elsewhere.
-    expect(danceKey("Pokémon")).toBe(danceKey("Pokemon"));
-    expect(venmoKey("Test-danger")).toBe(danceKey("test danger"));
+    expect(venmoKey("Test-danger")).toBe(looseKey("test danger"));
+  });
+
+  it("keeps the booking sheet's key as it was, since calendar events carry it", () => {
+    expect(danceKey("Pokémon")).toBe("pokémon");
+    expect(danceKey("Diamonds: Wings")).toBe("diamondswings");
   });
 
   it("shows money the same way in Venmo lines and money tables", () => {

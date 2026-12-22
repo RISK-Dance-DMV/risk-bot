@@ -18,7 +18,6 @@
  * "Tuesday, September 9") and times often without AM/PM ("7:30"). The
  * readers below are forgiving, and a row they can't read is skipped.
  */
-import { looseKey } from "../names";
 import { readDate } from "../cycles/cycle";
 import type { MessagePayload } from "../discord/types";
 import type { DanceRecord } from "./dance";
@@ -76,7 +75,10 @@ export const CALENDAR_COLOURS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "1
 
 /** Lower-case letters and digits only: "Diamonds: Wings" and "diamonds wings" match. */
 export function danceKey(name: string): string {
-  return looseKey(name);
+  // Not the shared looseKey on purpose: this key is saved on every RISK
+  // Calendar event and with each dance's colour, so changing how it treats
+  // accents or Korean would recreate those events and recolour them.
+  return name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 }
 
 interface Columns {
