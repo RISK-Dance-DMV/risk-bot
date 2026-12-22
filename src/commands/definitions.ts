@@ -950,6 +950,7 @@ export const DANCE_COMMAND = {
         { type: ApplicationCommandOptionType.BOOLEAN, name: "venmo_switched_on", description: "Turn the automatic Venmo check from RISK's Gmail on or off (step 6)", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "money_switched_on", description: "Turn settling money (refunds, credit, Send to dancers) on or off (step 8)", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "finish_switched_on", description: "Turn moving to Active, the final check at Promoting and Finish dance on or off (step 7)", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "start_button_switched_on", description: "Turn the Start a dance form on or off: the bot pins its button in #dance-leader-bot", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "diamonds_switched_on", description: "Turn Diamonds sets on or off (/dance diamonds, directors only)", required: false },
       ],
     },

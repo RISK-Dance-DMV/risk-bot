@@ -41,6 +41,14 @@ const rest = vi.hoisted(() => {
     createThreadOnMessage: vi.fn(async () => "signup-thread"),
     addThreadMember: vi.fn(async (_e: unknown, _t: string, id: string) => void rest.threadMembers.push(id)),
     pinMessage: vi.fn(async (_e: unknown, _c: string, id: string) => void rest.pins.push(id)),
+    /** Pinned button posts: messages someone deleted, and the ones the bot took down. */
+    gone: new Set<string>(),
+    deleted: [] as string[],
+    getMessage: vi.fn(async (_e: unknown, _c: string, id: string) => {
+      if (rest.gone.has(id)) throw new rest.DiscordError(404, "Unknown Message");
+      return { id };
+    }),
+    deleteMessage: vi.fn(async (_e: unknown, _c: string, id: string) => void rest.deleted.push(id)),
     reactors: vi.fn(async (_e: unknown, _c: string, _m: string, emoji: string) => (emoji === "🔥" ? ["301", "302"] : ["302", "303"])),
     listGuildChannels: vi.fn(async (_e: unknown, guild: string) => guild === "community" ? [{ id: "9", name: "💰member-deposits", type: 0 }] : [
       { id: "1", name: "🤖dance-leader-bot", type: 0 },
@@ -166,6 +174,9 @@ const apps = vi.hoisted(() => ({
 vi.mock("../src/appsScript", () => apps);
 
 import { handleDanceAutocomplete, handleDanceCommand, routeDanceInteraction } from "../src/dances/danceHandlers";
+import { routeStartInteraction } from "../src/dances/startFormFlow";
+import { startCustomId } from "../src/dances/startForm";
+import { keepPinnedPosts, routePinnedInteraction } from "../src/pinnedPosts";
 import { danceCustomId, ZELLE_UPLOAD_ID } from "../src/dances/dance";
 import { getCast, getDance, getLineup, listSignups, refreshDance } from "../src/dances/danceFlow";
 import { danceCounts, loadPastDances } from "../src/dances/lineupFlow";
@@ -294,6 +305,8 @@ beforeEach(() => {
   rest.originals.length = 0;
   rest.threadMembers.length = 0;
   rest.pins.length = 0;
+  rest.gone.clear();
+  rest.deleted.length = 0;
   rest.files.length = 0;
   rest.created.length = 0;
   rest.roles.length = 0;
@@ -2655,5 +2668,199 @@ describe("Diamonds sets", () => {
     expect(exercised).toBeGreaterThan(3);
     expect(cancelled).toBeGreaterThan(0);
     expect(cancelledMade).toBeGreaterThan(0);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Start a dance as a form                                                     */
+/* -------------------------------------------------------------------------- */
+
+/** A form submitted: each answer in a label, as Discord sends them. */
+function submit(customId: string, who: ReturnType<typeof member>, answers: Record<string, string | string[]>): Interaction {
+  return {
+    id: "i",
+    type: 5,
+    token: "t",
+    application_id: "a",
+    member: who,
+    data: {
+      custom_id: customId,
+      components: Object.entries(answers).map(([id, v]) => ({ type: 18, component: Array.isArray(v) ? { custom_id: id, values: v } : { custom_id: id, value: v } })),
+    },
+  } as unknown as Interaction;
+}
+
+const PAGE1 = { name: "Genie", deadline: ["2099-01-09"], dates: "Jan 10 2099 to Feb 22 2099", deposit: ["25"], cast: "8" };
+
+async function startByForm(env: Env, who = member(LEADER, [ROLE_LEADER]), answers: Record<string, string | string[]> = PAGE1) {
+  const go = await body((await routeStartInteraction(env, press(startCustomId("go"), who)))!);
+  expect(go.type).toBe(9);
+  const res = await body((await routeStartInteraction(env, submit(startCustomId("p1n", "majors"), who, answers)))!);
+  const id = JSON.stringify(res.data?.components).match(/dance\|discard\|([a-z0-9-]+)/)?.[1];
+  return { res, id };
+}
+
+async function switchForm(env: Env, on: boolean) {
+  const { ctx, settle } = makeCtx();
+  await handleDanceCommand(env, command("setup", [{ name: "start_button_switched_on", type: 5, value: on }], member(DIRECTOR), "anywhere"), ctx);
+  await settle();
+  return rest.originals.at(-1)!;
+}
+
+describe("Start a dance form", () => {
+  it("is off until a director switches it on, which posts and pins the button once", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    const off = await body((await routeStartInteraction(env, press(startCustomId("go"), member(LEADER, [ROLE_LEADER]))))!);
+    expect(off.data?.content).toContain("switched off");
+
+    const report = await switchForm(env, true);
+    expect(report.content).toContain("The Start a dance button is on, pinned in");
+    expect(JSON.stringify(report.components)).toContain("pin|edit|dance-start");
+    const pinned = rest.posts.filter((p) => JSON.stringify(p.payload.components).includes("dstart|go"));
+    expect(pinned).toHaveLength(1);
+    expect(rest.pins).toHaveLength(1);
+
+    // Running setup again doesn't post a second one.
+    await switchForm(env, true);
+    expect(rest.posts.filter((p) => JSON.stringify(p.payload.components).includes("dstart|go"))).toHaveLength(1);
+  });
+
+  it("puts the post back on the timer if someone deletes it, and takes it down when switched off", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    await switchForm(env, true);
+    const first = rest.pins[0]!;
+    await keepPinnedPosts(env);
+    expect(rest.pins).toHaveLength(1);
+    rest.gone.add(first);
+    await keepPinnedPosts(env);
+    expect(rest.pins).toHaveLength(2);
+
+    const second = rest.pins[1]!;
+    await switchForm(env, false);
+    expect(rest.deleted).toEqual([second]);
+    await keepPinnedPosts(env);
+    expect(rest.pins).toHaveLength(2);
+  });
+
+  it("a director changes the post's words, and a re-post keeps them", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    await switchForm(env, true);
+    const leader = await body((await routePinnedInteraction(env, press("pin|edit|dance-start", member(LEADER, [ROLE_LEADER]))))!);
+    expect(leader.data?.content).toContain("Only directors");
+    const form = await body((await routePinnedInteraction(env, press("pin|edit|dance-start", member(DIRECTOR))))!);
+    expect(form.type).toBe(9);
+    expect(JSON.stringify(form)).toContain("Starting a dance?");
+    const saved = await body((await routePinnedInteraction(env, submit("pin|save|dance-start", member(DIRECTOR), { text: "Leaders: start here!" })))!);
+    expect(saved.data?.content).toContain("Saved");
+    expect([...rest.edits.values()].at(-1)?.content).toBe("Leaders: start here!");
+
+    rest.gone.add(rest.pins[0]!);
+    await keepPinnedPosts(env);
+    expect(rest.posts.at(-1)!.payload.content).toBe("Leaders: start here!");
+  });
+
+  it("page 1 gives a preview that posts like /dance new; page 2 adds the optional answers", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    await switchForm(env, true);
+    const { res, id } = await startByForm(env);
+    expect(res.data?.content).toContain("before anything is posted");
+    expect(JSON.stringify(res.data?.components)).toContain("Add optional details");
+    const draft = (await getDance(env, id!))!;
+    expect(draft).toMatchObject({ name: "test-Genie", deadline: "2099-01-09", startsOn: "2099-01-10", endsOn: "2099-02-22", deposit: 25, castSize: 8, coLeaderIds: [] });
+
+    // Page 2 opens with what's there, and saves what's given.
+    const more = await body((await routeStartInteraction(env, press(startCustomId("more", id!), member(LEADER, [ROLE_LEADER]))))!);
+    expect(more.type).toBe(9);
+    const upd = await body(
+      (await routeStartInteraction(
+        env,
+        submit(startCustomId("p2", id!), member(LEADER, [ROLE_LEADER]), { artist: "SNSD", coleads: ["150", "151"], support: [], w2d: "no", dump: "" }),
+      ))!,
+    );
+    expect(upd.type).toBe(7);
+    expect(await getDance(env, id!)).toMatchObject({ artist: "SNSD", coLeaderIds: ["150", "151"], noWhen2dance: true, castSize: 8 });
+
+    // Edit keeps page 2's answers.
+    await routeStartInteraction(env, submit(startCustomId("p1e", id!), member(LEADER, [ROLE_LEADER]), { ...PAGE1, deposit: ["30"] }));
+    expect(await getDance(env, id!)).toMatchObject({ deposit: 30, artist: "SNSD", coLeaderIds: ["150", "151"], noWhen2dance: true });
+
+    const { ctx, settle } = makeCtx();
+    const posted = await body((await routeDanceInteraction(env, press(danceCustomId("post", id!), member(LEADER, [ROLE_LEADER])), ctx))!);
+    expect(posted.data?.content).toBe("Posting…");
+    await settle();
+    expect((await getDance(env, id!))?.stage).toBe("signups");
+  });
+
+  it("refuses unreadable dates with Fix it, which reopens the form as typed", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    await switchForm(env, true);
+    const { res, id } = await startByForm(env, member(LEADER, [ROLE_LEADER]), { ...PAGE1, dates: "sometime in spring" });
+    expect(id).toBeUndefined();
+    expect(res.data?.content).toContain("first to last");
+    const fix = await body((await routeStartInteraction(env, press(startCustomId("fix"), member(LEADER, [ROLE_LEADER]))))!);
+    expect(fix.type).toBe(9);
+    expect(JSON.stringify(fix)).toContain("sometime in spring");
+  });
+
+  it("is for leaders; a trial leader can't post until a supporting leader is added", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    await switchForm(env, true);
+    const nobody = await body((await routeStartInteraction(env, press(startCustomId("go"), member("555"))))!);
+    expect(nobody.data?.content).toContain("Only Dance Leaders and Trial Leaders");
+
+    const { ctx: c2, settle: s2 } = makeCtx();
+    await handleDanceCommand(env, command("setup", [{ name: "trial_leader_role", type: 8, value: "900000002" }], member(DIRECTOR), "anywhere"), c2);
+    await s2();
+    const trial = member("160", ["900000002"]);
+    const { res, id } = await startByForm(env, trial);
+    expect(JSON.stringify(res.data?.components)).not.toContain("dance|post|");
+    expect(res.data?.content).toContain("need a supporting leader");
+    const { ctx } = makeCtx();
+    const refused = await body((await routeDanceInteraction(env, press(danceCustomId("post", id!), trial), ctx))!);
+    expect(refused.data?.content).toContain("need a supporting leader");
+
+    const upd = await body((await routeStartInteraction(env, submit(startCustomId("p2", id!), trial, { coleads: [], support: ["170"], w2d: "yes" })))!);
+    expect(JSON.stringify(upd.data?.components)).toContain("dance|post|");
+  });
+
+  it("a director picks Majors or Diamonds; a Diamonds set skips the paying-dancers question and asks who can sign up", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    await switchForm(env, true);
+    env.store.set("config:features.dance_diamonds", "true");
+    const choose = await body((await routeStartInteraction(env, press(startCustomId("go"), member(DIRECTOR))))!);
+    expect(JSON.stringify(choose.data?.components)).toContain("dstart|new|diamonds");
+    const leaderGo = await body((await routeStartInteraction(env, press(startCustomId("go"), member(LEADER, [ROLE_LEADER]))))!);
+    expect(leaderGo.type).toBe(9);
+    const leaderSet = await body((await routeStartInteraction(env, press(startCustomId("new", "diamonds"), member(LEADER, [ROLE_LEADER]))))!);
+    expect(leaderSet.data?.content).toContain("Only directors");
+
+    const form = await body((await routeStartInteraction(env, press(startCustomId("new", "diamonds"), member(DIRECTOR))))!);
+    expect(JSON.stringify(form)).not.toContain('"cast"');
+    const { cast: _c, ...page1 } = PAGE1;
+    const res = await body((await routeStartInteraction(env, submit(startCustomId("p1n", "diamonds"), member(DIRECTOR), { ...page1, name: "INFINITE" })))!);
+    const id = JSON.stringify(res.data?.components).match(/dance\|discard\|([a-z0-9-]+)/)![1]!;
+    // No Diamond role set: Post waits until it's set or the set is open to anyone.
+    expect(res.data?.content).toContain("Diamond role isn't set");
+    expect(JSON.stringify(res.data?.components)).not.toContain("dance|post|");
+    const upd = await body((await routeStartInteraction(env, submit(startCustomId("p2", id), member(DIRECTOR), { opento: "anyone", post: "", coleads: [], w2d: "yes" })))!);
+    expect(JSON.stringify(upd.data?.components)).toContain("dance|post|");
+    expect(await getDance(env, id)).toMatchObject({ name: "test-INFINITE", diamonds: { openTo: "anyone" } });
+    expect((await getDance(env, id))?.castSize).toBeUndefined();
+  });
+
+  it("someone else can't change a leader's draft", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    await switchForm(env, true);
+    const { id } = await startByForm(env);
+    const other = await body((await routeStartInteraction(env, press(startCustomId("edit", id!), member("101", [ROLE_LEADER]))))!);
+    expect(other.data?.content).toContain("Only the leader who started this");
   });
 });

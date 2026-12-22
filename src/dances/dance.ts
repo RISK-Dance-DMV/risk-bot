@@ -871,7 +871,15 @@ export function depositReceivedPayload(
 }
 
 /** The preview a leader sees before anything is posted. */
-export function previewPayload(dance: DanceRecord, when2danceUrl?: string | null): MessagePayload {
+export function previewPayload(
+  dance: DanceRecord,
+  when2danceUrl?: string | null,
+  /**
+   * Started from the form (startForm.ts): its own last line and buttons. A
+   * blocker (a trial leader with no supporting leader) holds Post back.
+   */
+  form?: { optionalId: string; editId: string; blocker?: string | null },
+): MessagePayload {
   const post = signupPostPayload(dance, when2danceUrl).content ?? "";
   const set = dance.diamonds;
   const where = set?.postChannelId
@@ -897,13 +905,24 @@ export function previewPayload(dance: DanceRecord, when2danceUrl?: string | null
       `**The sign-up message${dance.test && !set ? " (goes to the test channel)" : ""}:**`,
       ...post.split("\n").map((l) => `> ${l}`),
       "",
-      "Press **Post** to post the card and your private thread, and open sign-ups. Or **Discard** and run `/dance new` again to change something.",
+      form
+        ? form.blocker
+          ? `⚠️ ${form.blocker}`
+          : `Press **Post** to post the card and your private thread, and open sign-ups. **Add optional details** for ${set ? "who can sign up, co-leaders and the rest" : "co-leaders, the artist and the rest"}; **Edit** changes the answers above.`
+        : "Press **Post** to post the card and your private thread, and open sign-ups. Or **Discard** and run `/dance new` again to change something.",
     ].join("\n"),
     components: [
-      row(
-        button("Post", danceCustomId("post", dance.id), ButtonStyle.SUCCESS),
-        button("Discard", danceCustomId("discard", dance.id), ButtonStyle.DANGER),
-      ),
+      form
+        ? row(
+            ...(form.blocker ? [] : [button("Post", danceCustomId("post", dance.id), ButtonStyle.SUCCESS)]),
+            button("Add optional details", form.optionalId, form.blocker ? ButtonStyle.PRIMARY : ButtonStyle.SECONDARY),
+            button("Edit", form.editId, ButtonStyle.SECONDARY),
+            button("Discard", danceCustomId("discard", dance.id), ButtonStyle.DANGER),
+          )
+        : row(
+            button("Post", danceCustomId("post", dance.id), ButtonStyle.SUCCESS),
+            button("Discard", danceCustomId("discard", dance.id), ButtonStyle.DANGER),
+          ),
     ],
     flags: MessageFlags.EPHEMERAL | MessageFlags.SUPPRESS_EMBEDS,
     allowed_mentions: NO_PINGS,

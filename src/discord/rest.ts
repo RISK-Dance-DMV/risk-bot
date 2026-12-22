@@ -504,6 +504,12 @@ export async function addThreadMember(env: Env, threadId: string, userId: string
   if (!res.ok) throw new DiscordError(res.status, await res.text());
 }
 
+/** Deletes a message. Already gone counts as done. */
+export async function deleteMessage(env: Env, channelId: string, messageId: string): Promise<void> {
+  const res = await discordFetch(env, `/channels/${channelId}/messages/${messageId}`, { method: "DELETE" });
+  if (!res.ok && res.status !== 404) throw new DiscordError(res.status, await res.text());
+}
+
 /** Pins a message. Needs Pin Messages (or Manage Messages) where it is. */
 export async function pinMessage(env: Env, channelId: string, messageId: string): Promise<void> {
   const res = await discordFetch(env, `/channels/${channelId}/pins/${messageId}`, {
