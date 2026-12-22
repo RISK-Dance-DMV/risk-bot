@@ -6103,3 +6103,12 @@ describe("the directors' copy of what a dancer was sent", () => {
     expect(result.ok).toBe(true);
   });
 });
+
+describe("the copies switch in /diamonds config", () => {
+  it("reads back off until it's turned on", async () => {
+    const { env, store } = envWith();
+    expect((await inspectDiamondsConfig(env)).copiesMessages).toBe(false);
+    store.set("config:features.diamonds_dm_log", "true");
+    expect((await inspectDiamondsConfig(env)).copiesMessages).toBe(true);
+  });
+});

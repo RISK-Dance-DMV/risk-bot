@@ -939,6 +939,8 @@ export function configReadout(readout: {
   timeZone: string;
   roleConfigured: boolean;
   enabled: boolean;
+  /** Optional, so a readout built by older callers still renders. */
+  copiesMessages?: boolean;
 }): MessagePayload {
   const mark = (source: "set" | "default") => (source === "set" ? "✅" : "·");
   const { policy } = readout;
@@ -980,6 +982,11 @@ export function configReadout(readout: {
     }`,
     `${readout.enabled ? "✅" : "⬜"} \`config:features.diamonds\` — ${
       readout.enabled ? "**on**" : "off, so everything except config and schedule refuses"
+    }`,
+    `${readout.copiesMessages ? "✅" : "⬜"} Copies of what dancers are sent — ${
+      readout.copiesMessages
+        ? "**on**: each one goes into their thread in #audition-review"
+        : "off. Turn on with `/diamonds config copy_messages:True`"
     }`,
   ];
 
