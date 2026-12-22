@@ -9,7 +9,7 @@
  * another, which is why page 2 hangs off the preview.
  */
 import { ButtonStyle, ComponentType, InteractionResponseType, TextInputStyle } from "../discord/types";
-import type { DanceRecord } from "./dance";
+import { practiceRange, practicesCovered, type DanceRecord } from "./dance";
 
 export type StartKind = "majors" | "diamonds";
 
@@ -21,9 +21,11 @@ export type StartAction =
   | "p1e" // page 1 submitted for a draft (arg: draft id)
   | "more" // Add optional details: page 2 (arg: draft id)
   | "p2" // page 2 submitted (arg: draft id)
+  | "dep" // the deposit picked, after page 1 of a Majors dance (arg: "new" or the draft id, then ~ and the step's id)
+  | "back" // back to the preview from Edit's deposit step, changing nothing (arg: draft id)
   | "fix"; // Fix it after a refusal: the form again with what they typed
 
-const ACTIONS: readonly StartAction[] = ["go", "new", "p1n", "edit", "p1e", "more", "p2", "fix"];
+const ACTIONS: readonly StartAction[] = ["go", "new", "p1n", "edit", "p1e", "more", "p2", "dep", "back", "fix"];
 
 /** The pinned post's key (see discord/pinnedPost.ts). */
 export const START_PIN_KEY = "dance-start";
@@ -85,10 +87,15 @@ export interface Page1 {
   deadline: string;
   /** "Jan 10 to Feb 22". */
   dates: string;
-  /** "0" to "35", from the dropdown. */
+  /**
+   * "0" to "35", from the dropdown. A Majors dance picks it on the step after
+   * page 1, once the number of dancers is known, so it's "" until then.
+   */
   deposit: string;
   /** Majors only. */
   cast?: string;
+  /** Diamonds only, and required: the #perf-opportunities post link. */
+  post?: string;
 }
 
 /** Page 2, as given. Every answer is optional. */
@@ -100,7 +107,7 @@ export interface Page2 {
   dump?: string;
   /** Diamonds only. */
   openTo?: "diamonds" | "anyone";
-  /** Diamonds only: the #perf-opportunities post link. */
+  /** Older drafts only: the post link is on page 1 now. */
   post?: string;
 }
 
@@ -132,16 +139,34 @@ export function splitDates(text: string): { starts: string; ends: string } | nul
 
 export const DATES_HELP = 'Write the rehearsal dates as first to last, like "Jan 10 to Feb 22".';
 
-/** $0, $5 … $35. A draft's own amount is kept in the list if it's in between. */
-export function depositOptions(current?: number): { label: string; value: string; default?: boolean }[] {
+/**
+ * $0, $5 up to $35. A draft's own amount is kept in the list if it's in between.
+ *
+ * With a number of paying dancers (Majors), each amount says what it covers
+ * under it, as `/dance new`'s deposit suggestions do. A pop-up can't redo the
+ * sums while someone types, so a Majors dance picks it on the step after
+ * page 1 (depositStepPayload).
+ */
+export function depositOptions(
+  current?: number,
+  castSize?: number,
+): { label: string; value: string; description?: string; default?: boolean }[] {
   const amounts = [0, 5, 10, 15, 20, 25, 30, 35];
   if (current !== undefined && !amounts.includes(current)) amounts.push(current);
   amounts.sort((a, b) => a - b);
   return amounts.map((n) => ({
     label: n === 0 ? "$0 (free studios only)" : `$${n}`,
     value: String(n),
+    ...(castSize && n > 0 ? { description: depositEstimate(n, castSize) } : {}),
     ...(current === n ? { default: true } : {}),
   }));
+}
+
+/** "8 dancers: $200 total, about 1 to 3 studio practices". */
+export function depositEstimate(deposit: number, castSize: number): string {
+  const { low, high } = practicesCovered(deposit, castSize);
+  const covers = practiceRange(low, high);
+  return `${castSize} dancer${castSize === 1 ? "" : "s"}: $${deposit * castSize} total, ${covers}`;
 }
 
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -240,22 +265,26 @@ export function page1Modal(kind: StartKind, customId: string, today: Date, prefi
         text(FIELD.name, diamonds ? "Set name" : "Dance name", { placeholder: diamonds ? "INFINITE" : "Genie", value: prefill?.name, max: 60 }),
         select(FIELD.deadline, "Sign-up deadline", deadlineOptions(today, prefill?.deadline || undefined)),
         text(FIELD.dates, "Rehearsal dates, first to last", {
-          description: "Projected is fine.",
+          description: "A rough range is fine. Use the same dates you're asking everyone to fill in on when2dance.",
           placeholder: "Jan 10 to Feb 22",
           value: prefill?.dates,
           max: 60,
         }),
-        select(
-          FIELD.deposit,
-          "Deposit per dancer",
-          depositOptions(Number.isInteger(deposit) ? deposit : undefined),
-          diamonds ? "Studio costs are split evenly across everyone in the set." : undefined,
-        ),
+        // A Majors dance picks its deposit on the next step, where each amount
+        // can say what it covers for this number of dancers.
         ...(diamonds
-          ? []
+          ? [
+              select(FIELD.deposit, "Deposit per dancer", depositOptions(Number.isInteger(deposit) ? deposit : undefined), "Studio costs are split evenly across everyone in the set."),
+              text(FIELD.post, "#perf-opportunities post", {
+                description: "A link to the post the sign-ups go in.",
+                placeholder: "https://discord.com/channels/...",
+                value: prefill?.post,
+                max: 200,
+              }),
+            ]
           : [
               text(FIELD.cast, "Dancers who split studio costs", {
-                description: "Backups and helpers usually don't pay.",
+                description: "Backups and helpers usually don't pay. You pick the deposit next.",
                 placeholder: "8",
                 value: prefill?.cast,
                 max: 2,
@@ -285,12 +314,6 @@ export function page2Modal(kind: StartKind, draftId: string, prefill: Page2): un
               { label: "Diamonds only", value: "diamonds", ...(prefill.openTo !== "anyone" ? { default: true } : {}) },
               { label: "Anyone in the dance server", value: "anyone", ...(prefill.openTo === "anyone" ? { default: true } : {}) },
             ]),
-            text(FIELD.post, "#perf-opportunities post", {
-              description: "A link to the post sign-ups go in. Leave it empty for a new post.",
-              value: prefill.post,
-              required: false,
-              max: 200,
-            }),
             coLeaders,
             w2d,
           ]
@@ -317,7 +340,7 @@ export function page2Modal(kind: StartKind, draftId: string, prefill: Page2): un
 }
 
 /** A draft's page 1, back as the form shows it, for Edit. */
-export function page1From(dance: DanceRecord): Page1 {
+export function page1From(dance: DanceRecord, guildId?: string): Page1 {
   // With the year, so reading it back never moves a date into another year.
   const short = (iso: string) => {
     const d = new Date(`${iso}T12:00:00Z`);
@@ -329,6 +352,7 @@ export function page1From(dance: DanceRecord): Page1 {
     dates: `${short(dance.startsOn)} to ${short(dance.endsOn)}`,
     deposit: String(dance.deposit),
     ...(dance.castSize !== undefined ? { cast: String(dance.castSize) } : {}),
+    ...(dance.diamonds?.postChannelId && guildId ? { post: `https://discord.com/channels/${guildId}/${dance.diamonds.postChannelId}` } : {}),
   };
 }
 
@@ -354,6 +378,32 @@ export function postBlocker(dance: Pick<DanceRecord, "trial" | "supportingLeader
   return dance.trial && !dance.supportingLeaderId
     ? "Trial leaders need a supporting leader. Press **Add optional details** and pick one."
     : null;
+}
+
+/**
+ * The step after page 1 of a Majors dance: the deposit, as a dropdown in the
+ * message, each amount with what it covers for their number of dancers. The
+ * dance isn't saved until one is picked.
+ */
+export function depositStepPayload(arg: string, castSize: number, current?: number, backId?: string): { content: string; components: unknown[]; flags: number } {
+  return {
+    content:
+      `**Last step: the deposit per dancer.**\n` +
+      `Under each amount is what it covers for your ${castSize} dancer${castSize === 1 ? "" : "s"}. ` +
+      "A studio practice is counted as 2.5 hours at $24 to $58 an hour. Nothing is posted yet: you'll see a preview next.",
+    components: [
+      row({
+        type: ComponentType.STRING_SELECT,
+        custom_id: startCustomId("dep", arg),
+        placeholder: "Pick the deposit",
+        min_values: 1,
+        max_values: 1,
+        options: depositOptions(current, castSize),
+      }),
+      ...(backId ? [row(button("Back to the preview", backId))] : []),
+    ],
+    flags: 64, // EPHEMERAL
+  };
 }
 
 /** A refusal, in plain words, with a Fix it button that reopens the form as they left it. */
