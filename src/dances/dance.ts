@@ -528,7 +528,7 @@ export const WHY_LOG_SHORT =
  * bot tracks what it tracks, and how to book a studio. `short` is used when
  * the panel would otherwise be too long for Discord.
  */
-export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string | null = null, short = false): string[] {
+export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string | null = null, short = false, booking = true): string[] {
   const sheet = bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet";
   const head = `# 🎛️ ${dance.name}: control panel`;
   if (short) return [head, `-# Come back to this pinned message for every next step. Locking the lineup keeps your dancers active in RISK. Book studios via <#${LEADER_RESOURCES_CHANNEL}>, then log them in the ${sheet}.`];
@@ -537,7 +537,11 @@ export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string 
     "**This pinned message is your control panel.** Come back here to do every next step in the bot.",
     "",
     WHY_LOG_SHORT,
-    `🏠 **Booking a studio:** 1️⃣ how-to in <#${LEADER_RESOURCES_CHANNEL}> 2️⃣ log it in the ${sheet} with Dance = ${dance.name}, so its cost is counted and split fairly. *Every rehearsal in the sheet goes on the calendar*, so feel free to add them all.`,
+    ...(booking
+      ? [
+          `🏠 **Booking a studio:** 1️⃣ how-to in <#${LEADER_RESOURCES_CHANNEL}> 2️⃣ log it in the ${sheet} with Dance = ${dance.name}, so its cost is counted and split fairly. *Every rehearsal in the sheet goes on the calendar*, so feel free to add them all.`,
+        ]
+      : []),
     "",
   ];
 }
@@ -547,9 +551,10 @@ export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string 
  * limit: full intro, then the short intro, then the body's compact form
  * (counts instead of names), and only then cut, at a whole line.
  */
-export function withIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string | null, body: (compact: boolean) => string, limit = PANEL_LIMIT): string {
+/** `booking` false: the body has the scheduling steps, so the intro's booking line would repeat them. */
+export function withIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string | null, body: (compact: boolean) => string, limit = PANEL_LIMIT, booking = true): string {
   const tries = [
-    [...panelIntro(dance, bookingUrl), body(false)],
+    [...panelIntro(dance, bookingUrl, false, booking), body(false)],
     [...panelIntro(dance, bookingUrl, true), "", body(false)],
     [...panelIntro(dance, bookingUrl, true), "", body(true)],
   ].map((l) => l.join("\n"));
@@ -576,7 +581,7 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
     // Rows the bot couldn't read count as booked, so a real cost is never hidden.
     const free = !dance.deposit && !(b?.cost ?? 0) && !(b?.rehearsals?.length ?? 0) && !(b?.unreadable?.length ?? 0);
     const panel = (compact: boolean) => schedulingPanel(dance, cast, channel.id, lineup.lock!.bookingUrl, (a) => danceCustomId(a, dance.id), cost, compact, free);
-    return { ...panel(false), content: withIntro(dance, lineup.lock.bookingUrl, (c) => panel(c).content ?? "") };
+    return { ...panel(false), content: withIntro(dance, lineup.lock.bookingUrl, (c) => panel(c).content ?? "", undefined, !!(cast.locked || cast.cancelled)) };
   }
   const ready = views.filter((v) => isReady(dance, v));
   const todo = views.filter((v) => !isReady(dance, v));
