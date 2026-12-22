@@ -11,15 +11,10 @@
 import type { DirectoryRow } from "./clock";
 
 export const SUBUNIT_COLUMN = "What subunit have you been admitted into?";
-export type SubunitWord = "Heart" | "Spade" | "Club" | "Diamond" | "Graduate";
+export type SubunitWord = "Heart" | "Spade" | "Club" | "Diamond";
 /** Role key (`config:role.<key>`) → the word the sheet uses. */
 export const SUBUNIT_WORD: Record<string, SubunitWord> = { hearts: "Heart", spades: "Spade", clubs: "Club", diamonds: "Diamond" };
-const ORDER: SubunitWord[] = ["Heart", "Spade", "Club", "Diamond", "Graduate"];
-/**
- * "Graduate" isn't a dance-server role (it's in the community server): the bot
- * adds it when it graduates someone, and otherwise always keeps it.
- */
-const STICKY: SubunitWord[] = ["Graduate"];
+const ORDER: SubunitWord[] = ["Heart", "Spade", "Club", "Diamond"];
 
 function wordFor(token: string): SubunitWord | null {
   const t = token.trim().toLowerCase().replace(/s$/, "");
@@ -40,15 +35,17 @@ export function parseSubunits(cell: string): SubunitWord[] | null {
 
 /**
  * What the cell should say for the roles held, or null to leave it as it is.
- * `graduated`: the bot has just graduated them (Club off, Graduate on).
+ * `graduated`: the bot has just graduated them: Club comes off, and with no
+ * other subunit the cell is left blank (Alina, Dec 22).
  */
 export function wantedSubunits(row: Pick<DirectoryRow, "subunit" | "status">, heldRoles: SubunitWord[], graduated = false): string | null {
   if (/floating/i.test(row.status)) return null;
-  const held = graduated ? [...heldRoles.filter((w) => w !== "Club"), "Graduate" as const] : heldRoles;
-  if (!held.length) return null;
+  const held = graduated ? heldRoles.filter((w) => w !== "Club") : heldRoles;
+  // No roles: leave the row alone (removed, or never joined), except right after a graduation.
+  if (!held.length && !graduated) return null;
   const now = parseSubunits(row.subunit);
   if (!now) return null;
-  const keep = now.filter((w) => held.includes(w) || STICKY.includes(w));
+  const keep = now.filter((w) => held.includes(w));
   const add = ORDER.filter((w) => held.includes(w) && !keep.includes(w));
   const want = [...keep, ...add];
   if (want.length === now.length && want.every((w, i) => w === now[i])) return null;

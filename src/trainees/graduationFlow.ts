@@ -164,7 +164,7 @@ export async function sendGraduation(
         };
       }
 
-      // The Member Directory's subunit column: Club off, Graduate on, written by the next morning's check
+      // The Member Directory's subunit column: Club off (blank if nothing else), written by the next morning's check
       // (behind subunit_sync; one KV write, never fails or slows the send).
       await markSubunitDue(env, discordId, true);
 

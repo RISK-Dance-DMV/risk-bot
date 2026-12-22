@@ -576,7 +576,7 @@ describe("the morning run", () => {
     expect(sheet.rows.find((x) => x.row === 3)!.subunit).toBe("Heart, Club");
   });
 
-  it("subunits: a role the bot changed is written the next morning without asking; a graduate gets Graduate", async () => {
+  it("subunits: a role the bot changed is written the next morning without asking; a graduate's cell goes blank", async () => {
     const env = makeEnv();
     env.store.set("config:role.clubs", "333");
     env.store.set("config:features.subunit_sync", "true");
@@ -586,7 +586,7 @@ describe("the morning run", () => {
     // Skye graduated: Club role off, no other dance role.
     await markSubunitDue(env, "60", true);
     await runClockMorning(env, new Date("2026-12-02T13:40:00Z"));
-    expect(sheet.rows.find((x) => x.row === 6)!.subunit).toBe("Graduate");
+    expect(sheet.rows.find((x) => x.row === 6)!.subunit).toBe("");
     expect([...env.store.keys()].some((k) => k.startsWith("activity:subunit-due:"))).toBe(false);
     // Floating and Primarily M&M rows are left alone, and nobody is asked about them.
     expect(sheet.rows.find((x) => x.row === 7)!.subunit).toBe("Club");
