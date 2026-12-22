@@ -892,8 +892,9 @@ export default {
       case "/jobs/dances-daily": {
         const denied = authorizeInbound(request, env);
         if (denied) return denied;
-        // Dance leader tools step 2: the day-before-deadline reminder, the
-        // deadline tag and the AD nudge. Does nothing while dance_lineup is off.
+        // Dance leader tools: the day-before-deadline reminder and the sign-up post
+        // after the deadline (whenever dances is on); step 2's deadline tag and AD
+        // nudge (dance_lineup); step 3's reminders (dance_lock).
         return runJobs(env, [
           ["dances", () => runDancesDaily(env)],
           // Step 4: rehearsal changes from the booking sheet. Off while dance_calendar is off.

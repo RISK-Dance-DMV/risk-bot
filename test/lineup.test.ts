@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyMenu,
   canApprove,
+  dayBefore,
   candidates,
   channelNameFor,
   emptyLineup,
@@ -126,10 +127,24 @@ describe("the morning job", () => {
 
   it("tags the leader after the deadline unless the lineup has gone to the AD, and never for long-past deadlines", () => {
     const after = new Date("2027-01-10T13:40:00Z");
-    expect(morningActions(dance, null, {}, after)).toEqual(["deadline"]);
-    expect(morningActions(dance, null, {}, new Date("2027-01-12T13:40:00Z"))).toEqual(["deadline"]);
-    expect(morningActions(dance, null, {}, new Date("2027-01-13T13:40:00Z"))).toEqual([]);
-    expect(morningActions(dance, lineup({ picked: ["a"], sentToAdAt: "2027-01-10T12:00:00Z" }), {}, after)).toEqual([]);
+    const closed = { postClosedAt: "x" };
+    expect(morningActions(dance, null, closed, after)).toEqual(["deadline"]);
+    expect(morningActions(dance, null, closed, new Date("2027-01-12T13:40:00Z"))).toEqual(["deadline"]);
+    expect(morningActions(dance, null, closed, new Date("2027-01-13T13:40:00Z"))).toEqual([]);
+    expect(morningActions(dance, lineup({ picked: ["a"], sentToAdAt: "2027-01-10T12:00:00Z" }), closed, after)).toEqual([]);
+  });
+
+  it("changes the sign-up post once after the deadline, even with step 2 off or the channel made", () => {
+    const after = new Date("2027-01-10T13:40:00Z");
+    expect(morningActions(dance, null, {}, after, false)).toEqual(["closed"]);
+    expect(morningActions(dance, null, { postClosedAt: "x" }, after, false)).toEqual([]);
+    expect(morningActions(dance, { ...lineup({ picked: ["a"] }), channel: { id: "c", name: "g", at: "" } }, {}, after)).toEqual(["closed"]);
+    expect(morningActions(dance, null, {}, new Date("2027-01-13T13:40:00Z"), false)).toEqual([]);
+    expect(morningActions(dance, null, {}, NOW, false)).toEqual([]);
+  });
+
+  it("reminds the day before the deadline with step 2 off", () => {
+    expect(morningActions(dance, null, {}, new Date(`${dayBefore(dance.deadline)}T13:40:00Z`), false)).toEqual(["remind"]);
   });
 
   it("nudges the AD a day after Talk, once per Talk, and never after the channel", () => {

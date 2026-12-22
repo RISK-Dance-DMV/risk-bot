@@ -578,7 +578,7 @@ export function changesPayload(
   ];
   const lines = all.length > CHANGE_LINES_MAX ? [...all.slice(0, CHANGE_LINES_MAX - 1), `• …and ${all.length - CHANGE_LINES_MAX + 1} more changes. The calendar has them all.`] : all;
   return {
-    content: [`📅 ${tag ? `${tag} ` : ""}**${dance.name}** schedule update:`, ...lines, "-# From the booking sheet. It's on the RISK Dances calendar too."].join("\n"),
+    content: [`📅 ${tag ? `${tag} ` : ""}**${dance.name}** schedule update:`, ...lines, "-# From the booking sheet. It's on the RISK Calendar too."].join("\n"),
     allowed_mentions: dance.test
       ? { parse: [] }
       : who.roleId

@@ -9,11 +9,11 @@
  */
 import { isEnabled } from "../config/flags";
 import { matchChannel } from "../discord/channelName";
-import { createTextChannel, listGuildChannels, postMessage, reactionUsers } from "../discord/rest";
+import { createTextChannel, DiscordError, editMessage, listGuildChannels, postMessage, reactionUsers } from "../discord/rest";
 import { splitPayload } from "../discord/split";
 import type { Env } from "../env";
 import { lockMorning } from "./lockFlow";
-import { danceCustomId, dayLabel, isReady, lineupCustomId, missing, parseMessageLink, type DanceRecord } from "./dance";
+import { danceCustomId, dayLabel, isReady, lineupCustomId, missing, parseMessageLink, signupPostPayload, type DanceRecord } from "./dance";
 import {
   clearButtons,
   getDanceSettings,
@@ -242,10 +242,12 @@ export async function redrawOpenDances(env: Env, lineupOn: boolean, lockOn?: boo
  * Talk with no approval, tag the AD once more.
  */
 export async function runDancesDaily(env: Env, now = new Date()): Promise<Record<string, number | string>> {
-  if (!(await isEnabled(env, "dances")) || !(await isEnabled(env, "dance_lineup"))) return { skipped: "switched off" };
+  if (!(await isEnabled(env, "dances"))) return { skipped: "switched off" };
   const settings = await getDanceSettings(env);
-  const lockOn = await isEnabled(env, "dance_lock");
-  const counts = { reminders: 0, deadlineTags: 0, nudges: 0, scheduleReminders: 0, lockNudges: 0 };
+  // The reminder and the "deadline has passed" post are step 1's, so they run with step 2 off too.
+  const lineupOn = await isEnabled(env, "dance_lineup");
+  const lockOn = lineupOn && (await isEnabled(env, "dance_lock"));
+  const counts = { reminders: 0, postsClosed: 0, deadlineTags: 0, nudges: 0, scheduleReminders: 0, lockNudges: 0 };
   const failed: string[] = [];
   // Step 3's part runs after step 2's, and merges its own marks in.
   const lockPart = async (dance: DanceRecord) => {
@@ -258,7 +260,7 @@ export async function runDancesDaily(env: Env, now = new Date()): Promise<Record
     if (dance.stage !== "signups") continue;
     try {
       const [lineup, marks] = await Promise.all([getLineup(env, dance.id), getJobMarks(env, dance.id)]);
-      const actions = morningActions(dance, lineup, marks, now);
+      const actions = morningActions(dance, lineup, marks, now, lineupOn);
       if (actions.length === 0) {
         await lockPart(dance);
         continue;
@@ -275,6 +277,22 @@ export async function runDancesDaily(env: Env, now = new Date()): Promise<Record
         }
         nextMarks.remindedAt = now.toISOString();
       }
+      if (actions.includes("closed")) {
+        let done = !dance.signupPost;
+        if (dance.signupPost) {
+          // A failed edit shouldn't stop the rest of the morning for this dance. A deleted
+          // post counts as done; anything else (Discord busy) is tried again tomorrow.
+          try {
+            await editMessage(env, dance.signupPost.channelId, dance.signupPost.messageId, signupPostPayload(dance, settings.when2danceUrl, { closed: true }));
+            counts.postsClosed++;
+            done = true;
+          } catch (err) {
+            if (err instanceof DiscordError && (err.status === 404 || err.status === 403)) done = true;
+            console.error("sign-up post edit failed", dance.id, err);
+          }
+        }
+        if (done) nextMarks.postClosedAt = now.toISOString();
+      }
       if (actions.includes("deadline") && dance.threadId) {
         const signedUp = (await listSignups(env, dance.id)).length;
         const tag = await postMessage(env, dance.threadId, deadlineTagPayload(dance, signedUp, lineupCustomId(dance, "pick")));
@@ -288,7 +306,7 @@ export async function runDancesDaily(env: Env, now = new Date()): Promise<Record
         await updateLineup(env, dance.id, (cur) => ({ ...cur, nudgedAt: now.toISOString() }));
         counts.nudges++;
       }
-      if (nextMarks.remindedAt !== marks.remindedAt || nextMarks.deadlineTaggedAt !== marks.deadlineTaggedAt) {
+      if (nextMarks.remindedAt !== marks.remindedAt || nextMarks.deadlineTaggedAt !== marks.deadlineTaggedAt || nextMarks.postClosedAt !== marks.postClosedAt) {
         await putJobMarks(env, dance.id, nextMarks);
       }
       if (actions.includes("deadline")) await refreshDance(env, dance, {}, now);

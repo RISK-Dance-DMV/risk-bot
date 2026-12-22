@@ -463,7 +463,7 @@ export function cardPayload(dance: DanceRecord, signedUp: number, now: Date, lin
     fromLineup?.next ??
     (deadlinePassed(dance, now)
       ? lineup
-        ? `Next: <@${dance.leaderId}>, the deadline has passed (${signedUp} signed up). Pick your dancers in the thread below.`
+        ? `Next: <@${dance.leaderId}>, pick your dancers in the thread below.`
         : `Next: the deadline has passed (${signedUp} signed up). Picking the lineup comes in the next bot update; for now, pick by hand.`
       : `Next: waiting for sign-ups until ${dayLabel(dance.deadline)} (${signedUp} signed up so far).${lineup ? " You can pick dancers any time." : ""}`);
   return {
@@ -535,7 +535,7 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
 export function threadWelcome(dance: DanceRecord, memberIds: string[]): MessagePayload {
   return {
     content: [
-      `Private thread for **${dance.name}** with ${memberIds.map((id) => `<@${id}>`).join(", ")} (directors can see it too). Everything to press is on the pinned panel above.`,
+      `Private thread for **${dance.name}** with ${memberIds.map((id) => `<@${id}>`).join(", ")} (directors can see it too). DMs work too. Everything to press is on the pinned panel above.`,
     ].join("\n"),
     allowed_mentions: pings(dance, memberIds),
   };
@@ -546,7 +546,7 @@ export function threadWelcome(dance: DanceRecord, memberIds: string[]): MessageP
  * checks when2dance and Venmo itself, dancers tick those off with Sign up.
  * A dance with no when2dance and no deposit needs only the Sign up press.
  */
-export function signupPostPayload(dance: DanceRecord, when2danceUrl?: string | null): MessagePayload {
+export function signupPostPayload(dance: DanceRecord, when2danceUrl?: string | null, opts: { closed?: boolean } = {}): MessagePayload {
   const range = `${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`;
   const steps: string[] = [];
   if (!dance.noWhen2dance) {
@@ -566,7 +566,10 @@ export function signupPostPayload(dance: DanceRecord, when2danceUrl?: string | n
           `Then press **Sign up**: it shows what you still have left.${dance.deposit ? " Paying by Zelle? Pay first, then press Sign up → Paid by Zelle and upload a screenshot." : ""}`,
         ];
   const lines = [
-    `**${title(dance)}** sign-ups are open until **${dayLabel(dance.deadline)}**!${dance.test ? " 🧪 (test dance)" : ""}`,
+    // Sign-ups never close: after the deadline (the morning job edits the post) it says so, and Sign up still works.
+    opts.closed
+      ? `**${title(dance)}** has passed the deadline, but you can still sign up here and talk to the leader.${dance.test ? " 🧪 (test dance)" : ""}`
+      : `**${title(dance)}** sign-ups are open until **${dayLabel(dance.deadline)}**!${dance.test ? " 🧪 (test dance)" : ""}`,
     `Rehearsals are planned for ${range}. ${leadersLine(dance)}`,
     "",
     ...how,
