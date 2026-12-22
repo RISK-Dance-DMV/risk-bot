@@ -1934,7 +1934,8 @@ async function resultBody(
   if (!settled) {
     return { ok: false, reason: `Round ${round} isn't settled — ${counted.count} of ${policy.minScores} ballots in.` };
   }
-  const notes = composeFeedback(roundOf(record, round), await getDiamondsStaffIds(env)).trim();
+  const entry = roundOf(record, round);
+  const notes = composeFeedback(entry, [...new Set([...(await getDiamondsStaffIds(env)), ...Object.keys(entry.feedback ?? {})])]).trim();
   // Refused rather than shown. The result *is* the feedback, so a message with
   // none is one that can't go out.
   if (!notes) {

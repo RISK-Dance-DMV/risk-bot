@@ -16,19 +16,31 @@ export async function getDirectorIds(env: Env): Promise<string[]> {
   // With `director_roles` on, the Director role decides: the 15-minute copy of
   // its holders. An empty or missing copy falls back to the typed list, so a
   // failed read never leaves the bot with no directors.
-  if (await isEnabled(env, "director_roles")) {
-    const fromRole = idList(await env.KV.get(ROLE_DIRECTORS_KEY, { cacheTtl: 60 }));
-    if (fromRole.length > 0) return fromRole;
-  }
-  // Read on every button press, inside Discord's 3-second window, so it's
-  // cached at the edge for a minute rather than fetched cold each time. A
-  // change to the director list takes up to a minute to apply.
-  return idList(await env.KV.get("config:director_ids", { cacheTtl: 60 }));
+  //
+  // Read on every button press, inside Discord's 3-second window, so all three
+  // reads run at once and are cached at the edge for a minute. A change to the
+  // director list takes up to a minute to apply.
+  const [on, fromRole, typed] = await Promise.all([
+    isEnabled(env, "director_roles"),
+    env.KV.get(ROLE_DIRECTORS_KEY, { cacheTtl: 60 }),
+    env.KV.get("config:director_ids", { cacheTtl: 60 }),
+  ]);
+  const roleIds = on ? idList(fromRole) : [];
+  return roleIds.length > 0 ? roleIds : typedList(typed);
 }
 
 /** The 15-minute copies of each role's holders (src/config/directorRoles.ts). */
 export const ROLE_DIRECTORS_KEY = "config:director_ids.from_role";
 export const ROLE_JUDGES_KEY = "config:diamonds_judge_ids.from_role";
+
+/** The typed list as it always read: duplicates and all, so vote counts don't move. */
+function typedList(raw: string | null): string[] {
+  if (!raw) return [];
+  return raw
+    .split(",")
+    .map((id) => id.trim())
+    .filter((id) => /^\d+$/.test(id));
+}
 
 export function idList(raw: string | null | undefined): string[] {
   if (!raw) return [];

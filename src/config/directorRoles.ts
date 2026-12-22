@@ -88,7 +88,7 @@ export function rolesReadout(input: {
   const lines = [
     input.on
       ? "**Who's a director** — ✅ switched on: the Director role decides who's a director, and only the Diamonds Director role scores Diamonds."
-      : "**Who's a director** — switched off: the bot still uses its typed director list. Nothing below has changed anything yet.",
+      : "**Who's a director** — switched off: the bot still uses its typed director list for directors and lets any director score.",
     "",
     `**Typed list today** (${input.typed.length}): ${who(input.typed)}`,
   ];

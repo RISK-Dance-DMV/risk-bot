@@ -3007,6 +3007,9 @@ export async function setFinalCall(
   policy: DiamondsPolicy,
   now: Date,
 ): Promise<FlowResult> {
+  // Deciding pass or fail is scoring: Diamonds Directors only, with director_roles on.
+  const judges = await getDiamondsJudgeIds(env);
+  if (judges && !judges.includes(by)) return { ok: false, reason: NOT_A_JUDGE };
   const record = await getRecord(env, discordId);
   if (!record) return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
   if (roundToScore(record, policy.minScores) !== 0) {
@@ -3423,6 +3426,9 @@ export async function setPassAnyway(
   policy: DiamondsPolicy,
   now: Date,
 ): Promise<FlowResult> {
+  // Deciding pass or fail is scoring: Diamonds Directors only, with director_roles on.
+  const judges = await getDiamondsJudgeIds(env);
+  if (judges && !judges.includes(by)) return { ok: false, reason: NOT_A_JUDGE };
   const record = await getRecord(env, discordId);
   if (!record) return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
 
@@ -3785,7 +3791,10 @@ async function sendResultUnlocked(
   // one this would send a bare verdict, which is the thing the whole shape of
   // these messages exists to avoid. Refused rather than padded: a generated
   // sentence standing in for a director's reading would be worse than waiting.
-  const written = composeFeedback(roundOf(record, round), directorIds).trim();
+  // Everyone who wrote a note, as resend does: a note written before the roles
+  // took over still goes out, whoever holds which role now.
+  const entry = roundOf(record, round);
+  const written = composeFeedback(entry, [...new Set([...directorIds, ...Object.keys(entry.feedback ?? {})])]).trim();
   if (!written) {
     return {
       ok: false,

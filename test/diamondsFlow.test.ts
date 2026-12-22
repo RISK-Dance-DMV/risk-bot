@@ -621,6 +621,12 @@ describe("the review card", () => {
     if (counted.ok) expect(counted.settled).toBeTruthy(); // 201's earlier ballot still counts
   });
 
+  it("with director_roles on, the final call and pass anyway are Diamonds Directors' too", async () => {
+    const { env } = envWith({ "config:features.director_roles": "true", "config:diamonds_judge_ids.from_role": "202" });
+    expect(await setFinalCall(env, "100", "201", "pass", POLICY, OPEN)).toMatchObject({ ok: false, reason: NOT_A_JUDGE });
+    expect(await setPassAnyway(env, "100", "201", true, POLICY, OPEN)).toMatchObject({ ok: false, reason: NOT_A_JUDGE });
+  });
+
   it("puts the scores on once the round has settled", async () => {
     const { env } = envWith(
       Object.fromEntries([
