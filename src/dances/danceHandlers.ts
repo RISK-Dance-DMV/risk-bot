@@ -298,6 +298,21 @@ export async function handleDanceCommand(
               );
             }
           }
+          // The booking sheet looking after itself (bookingSheetFlow.ts): three switches, each its own flag.
+          const sheetLines: { ok: boolean; line: string }[] = [];
+          for (const [option, flag, what] of [
+            ["season_tabs_switched_on", "booking_sheet_auto", "New season tabs and hiding old paid-up ones"],
+            ["paid_column_switched_on", "booking_sheet_paid", "Filling the Paid column (Covered, Short, Settled)"],
+            ["dance_loft_checkin_switched_on", "dance_loft_checkin", "The Dance Loft check-in DM to leaders"],
+          ] as const) {
+            if (!o.has(option)) continue;
+            const on = o.get(option) === "true";
+            await env.KV.put(`config:features.${flag}`, on ? "true" : "false");
+            sheetLines.push({ ok: true, line: `${what} is ${on ? "on. It runs each morning at 13:42 UTC" : "off"}.` });
+          }
+          if (sheetLines.length && !(await getDanceSettings(env)).bookingUrl) {
+            sheetLines.push({ ok: false, line: "There's no booking sheet link, so the booking sheet jobs won't run: set booking_sheet_link." });
+          }
           let venmoLine: { ok: boolean; line: string } | null = null;
           if (o.has("venmo_switched_on")) {
             const on = o.get("venmo_switched_on") === "true";
@@ -348,6 +363,7 @@ export async function handleDanceCommand(
             ...(finishLine ? [finishLine] : []),
             ...diamondsLines,
             ...(formLine ? [formLine] : []),
+            ...sheetLines,
             ...(lockOn ? [{ ok: !!settings2.bookingUrl, line: settings2.bookingUrl ? `Booking sheet link: ${settings2.bookingUrl}` : "No booking sheet link yet: set booking_sheet_link so the panel can link it." }] : []),
           ];
           const text = [

@@ -75,6 +75,7 @@ import {
 } from "./dances/danceHandlers";
 import { runDancesDaily } from "./dances/lineupFlow";
 import { bookingsMorning, runBookingsTick } from "./dances/bookingsFlow";
+import { runBookingSheetMorning } from "./dances/bookingSheetFlow";
 import { runWhen2danceTick } from "./dances/when2danceFlow";
 import { routeClearTestsInteraction } from "./dances/clearTestsFlow";
 import { routeVenmoInteraction, runVenmoTick } from "./dances/venmoFlow";
@@ -852,6 +853,9 @@ function dancesJobs(env: Env): Job[] {
     ["dance bookings", () => bookingsMorning(env)],
     // Step 8: credit after 7 days with no choice, and Monday's summary. Off while dance_money is off.
     ["dance money", () => moneyMorning(env)],
+    // The booking sheet: new season tab and hiding old ones (booking_sheet_auto), the Paid column
+    // (booking_sheet_paid), the Dance Loft check-in DM (dance_loft_checkin). Each off by default.
+    ["booking sheet", () => runBookingSheetMorning(env)],
   ];
 }
 
