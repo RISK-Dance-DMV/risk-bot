@@ -274,7 +274,7 @@ export function panelLineupLines(lineup: LineupRecord | null): string[] {
           : picked.length
             ? "Next: **Talk lineup over with the AD**."
             : "Press **Pick dancers** whenever you're ready. You don't have to wait for the deadline.";
-  return [`**Lineup (${picked.length})**: ${status}`, ...(picked.length ? [mention(picked)] : [])];
+  return [`## 👯 Lineup (${picked.length})`, status, ...(picked.length ? [mention(picked)] : [])];
 }
 
 /** The card's stage and Next line once the lineup has started. */
@@ -303,16 +303,16 @@ export function talkPayload(
   lineup: LineupRecord,
   adIds: string[],
   by: string,
-  approveId: string,
+  panelUrl: string,
 ): MessagePayload {
   return {
     content: [
       `${adName(dance, adIds)}: <@${by}> would like to talk over the **${dance.name}** lineup (${lineup.picked.length}):`,
       mention(lineup.picked),
       "",
-      "Talk it over here. Either of you can change it with **Pick dancers** on the pinned panel. When it's right, the AD or a director presses **Approve lineup**.",
+      "Talk it over here. Either of you can change it with **Pick dancers** on the control panel. When it's right, the AD or a director presses **Approve lineup** there.",
+      ...panelLink(panelUrl),
     ].join("\n"),
-    components: [lineupButtonRow(["approve"], () => approveId)],
     allowed_mentions: pings(dance, adIds),
   };
 }
@@ -322,14 +322,14 @@ export function approvedPayload(
   dance: Pick<DanceRecord, "name" | "test" | "leaderId" | "coLeaderIds" | "supportingLeaderId">,
   lineup: LineupRecord,
   by: string,
-  channelId: string,
+  panelUrl: string,
 ): MessagePayload {
   const leaders = leaderIds(dance);
   return {
     content: [
-      `${mention(leaders)}: your **${dance.name}** lineup (${lineup.picked.length}) was approved by <@${by}>! Press the button to create the channel and post the lineup.`,
+      `${mention(leaders)}: your **${dance.name}** lineup (${lineup.picked.length}) was approved by <@${by}>! Press **Create channel & post lineup** on your control panel.`,
+      ...panelLink(panelUrl),
     ].join("\n"),
-    components: [lineupButtonRow(["channel"], () => channelId)],
     allowed_mentions: pings(dance, leaders),
   };
 }
@@ -467,21 +467,30 @@ export function reminderPayload(
 export function deadlineTagPayload(
   dance: Pick<DanceRecord, "name" | "test" | "leaderId" | "coLeaderIds" | "supportingLeaderId">,
   signedUp: number,
-  pickId: string,
+  panelUrl: string,
 ): MessagePayload {
   const leaders = leaderIds(dance);
   return {
-    content: `${mention(leaders)}: the **${dance.name}** sign-up deadline has passed (${signedUp} signed up). Pick your dancers, then talk the lineup over with the AD. Sign-ups stay open, so late sign-ups still show up in the list.`,
-    components: [lineupButtonRow(["pick"], () => pickId)],
+    content: [
+      `${mention(leaders)}: the **${dance.name}** sign-up deadline has passed (${signedUp} signed up). Press **Pick dancers** on your control panel, then talk the lineup over with the AD. Sign-ups stay open, so late sign-ups still show up in the list.`,
+      ...panelLink(panelUrl),
+    ].join("\n"),
     allowed_mentions: pings(dance, leaders),
   };
 }
 
 /** A day after Talk with no approval: tags the AD once more. */
-export function nudgePayload(dance: Pick<DanceRecord, "name" | "test">, lineup: LineupRecord, adIds: string[], approveId: string): MessagePayload {
+export function nudgePayload(dance: Pick<DanceRecord, "name" | "test">, lineup: LineupRecord, adIds: string[], panelUrl: string): MessagePayload {
   return {
-    content: `${adName(dance, adIds)}: the **${dance.name}** lineup (${lineup.picked.length}) has been waiting a day for approval. Press **Approve lineup** when it's right.`,
-    components: [lineupButtonRow(["approve"], () => approveId)],
+    content: [
+      `${adName(dance, adIds)}: the **${dance.name}** lineup (${lineup.picked.length}) has been waiting a day for approval. Press **Approve lineup** on the control panel when it's right.`,
+      ...panelLink(panelUrl),
+    ].join("\n"),
     allowed_mentions: pings(dance, adIds),
   };
+}
+
+/** "🎛️ Go to your control panel": every tagging message points back to the pinned panel, where the buttons are. */
+export function panelLink(panelUrl: string): string[] {
+  return panelUrl ? [`🎛️ [Go to the control panel](${panelUrl})`] : [];
 }

@@ -73,9 +73,8 @@ async function postFinalCheck(env: Env, dance: DanceRecord, cast: CastRecord, ag
   const msg = await postMessage(
     env,
     dance.threadId,
-    finalCheckPayload(dance, cast, bookings?.rehearsals ?? null, settings.bookingUrl, panelUrl(env, dance), danceCustomId("confirm", dance.id), again),
+    finalCheckPayload(dance, cast, bookings?.rehearsals ?? null, settings.bookingUrl, panelUrl(env, dance), again),
   );
-  await rememberButtons(env, dance.id, { channelId: dance.threadId, messageId: msg.id, action: "confirm" });
   return msg.id;
 }
 

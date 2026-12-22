@@ -193,6 +193,6 @@ describe("the panel with a big lineup", () => {
     const views = ids.map((id) => ({ signup: { danceId: "d", userId: id, name: id, signedUpAt: "", datesAt: "x" } }));
     const out = panelPayload(full, views, NOW, { lineup: lineup({ picked: ids, sentToAdAt: "x" }), adIds: [] });
     expect(out.content!.length).toBeLessThanOrEqual(2000);
-    expect(out.content).toContain("**Lineup (80)**: With the AD");
+    expect(out.content).toContain("## 👯 Lineup (80)\nWith the AD");
   });
 });

@@ -480,9 +480,16 @@ export function depositsCover(dance: Pick<DanceRecord, "deposit" | "castSize">, 
 }
 
 /** The panel's first-line cost: "Cost $230 of $200 ⚠". */
+/**
+ * The panel's money line, said plainly: what the studios logged in the
+ * booking sheet add up to, and what the deposits cover.
+ * "💸 Studios booked so far: $48 · Deposits cover: $35 ($35 × 1 paying dancer) · ⚠ $13 over"
+ */
 export function costLine(cost: number, cover: number, deposit: number): string {
-  if (!deposit) return `Cost ${money(cost)} (no deposit)`;
-  return `Cost ${money(cost)} of ${money(cover)}${cost > cover ? " ⚠" : ""}`;
+  const booked = `💸 Studios booked so far (from the booking sheet): **${money(cost)}**`;
+  if (!deposit) return `${booked} · no deposits for this dance`;
+  const payers = Math.round(cover / deposit);
+  return `${booked} · Deposits cover: **${money(cover)}** (${money(deposit)} × ${payers} paying dancer${payers === 1 ? "" : "s"})${cost > cover ? ` · ⚠ ${money(cost - cover)} over` : ""}`;
 }
 
 export function isOverBudget(cost: number, cover: number, deposit: number): boolean {
@@ -597,7 +604,7 @@ export function payersOf(cast: { final: string[]; pays: Record<string, number> }
 }
 
 export interface PanelCost {
-  /** "Cost $230 of $200 ⚠", for the first line. */
+  /** The money line under the panel's heading (see costLine). */
   line: string;
   /** Rows the bot couldn't read, as a line of its own. */
   warning?: string;

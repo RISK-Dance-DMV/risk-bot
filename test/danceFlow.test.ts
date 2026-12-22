@@ -615,7 +615,9 @@ describe("step 2: the lineup", () => {
     // A test dance: a placeholder instead of tagging the AD, and no pings.
     expect(talk.payload.content).toContain(`**@Artistic Director** (not tagged on test dances): <@${LEADER}> would like to talk over`);
     expect((talk.payload as { allowed_mentions?: unknown }).allowed_mentions).toEqual({ parse: [] });
-    expect(JSON.stringify(talk.payload.components)).toContain(`dance|approve|${id}`);
+    // No button of its own: it points back to the control panel, where Approve lineup is.
+    expect(talk.payload.components ?? []).toEqual([]);
+    expect(talk.payload.content).toContain("Go to the control panel");
 
     // The leader can't approve their own lineup, even as a director-ish role.
     const self = await body((await routeDanceInteraction(env, press(danceCustomId("approve", id), member(LEADER)), ctx))!);
@@ -630,9 +632,9 @@ describe("step 2: the lineup", () => {
     await settle();
     const approved = rest.posts.filter((p) => p.channel === "leader-thread").at(-1)!;
     expect(approved.payload.content).toContain("was approved by <@111>");
-    // The Approve button comes off the talk message once it's approved.
+    // The talk message has no button to strip (Approve is on the control panel).
     const stripped = () => [...rest.edits.entries()].filter(([k, v]) => k.startsWith("leader-thread/") && JSON.stringify(v) === JSON.stringify({ components: [] })).length;
-    expect(stripped()).toBe(1);
+    expect(stripped()).toBe(0);
 
     // Changing the picks after approval needs a new approval.
     const unpick = { ...press(menus[0]!.components[0]!.custom_id, member(AD), { values: ["200"] }), message: { components: menus } } as Interaction;
@@ -647,8 +649,8 @@ describe("step 2: the lineup", () => {
     await routeDanceInteraction(env, press(danceCustomId("channel", id), member(LEADER)), ctx);
     await settle();
     expect(rest.created).toEqual([{ name: "test-genie", parent: "4" }]);
-    // Every lineup button in the thread is gone once the channel exists.
-    expect(stripped()).toBe(3);
+    // Tagging messages carry no buttons now, so there's nothing to strip.
+    expect(stripped()).toBe(0);
     const post = rest.posts.find((p) => p.channel === "new-test-genie")!;
     expect(post.payload.content).toContain("<@200>");
     expect(post.payload.content).not.toContain("<@301>");
@@ -697,7 +699,8 @@ describe("step 2: the lineup", () => {
     expect(await runDancesDaily(env, new Date("2099-01-10T13:40:00Z"))).toMatchObject({ deadlineTags: 1 });
     const tag = rest.posts.filter((p) => p.channel === dance.threadId).at(-1)!;
     expect(tag.payload.content).toContain("sign-up deadline has passed");
-    expect(JSON.stringify(tag.payload.components)).toContain(`dance|pick|${id}`);
+    expect(tag.payload.components ?? []).toEqual([]);
+    expect(tag.payload.content).toContain("**Pick dancers** on your control panel");
     expect(await runDancesDaily(env, new Date("2099-01-11T13:40:00Z"))).toMatchObject({ deadlineTags: 0 });
 
     // Sent to the AD, not approved a day later: one nudge.
@@ -862,8 +865,10 @@ describe("step 3: scheduling and lock", () => {
   it("the panel becomes the scheduling panel once the channel is made", async () => {
     const { dance } = await scheduled();
     const panel = panelOf(dance);
-    expect(panel.content).toContain("Scheduling** in <#new-test-genie>");
-    expect(panel.content).toContain("**What to do now:**");
+    expect(panel.content).toContain("## 📅 Scheduling in <#new-test-genie>");
+    expect(panel.content).toContain("# 🎛️ test-Genie: control panel");
+    expect(panel.content).toContain("<#1373168436347408404>");
+    expect(panel.content).toContain("👉 **What to do now**");
     expect(panel.content).toContain("**Final dancers (2)**: <@200>, <@201>");
     const ids = JSON.stringify(panel.components);
     for (const a of ["lock", "final", "add", "adjust", "cancel"]) expect(ids).toContain(`dance|${a}|`);
@@ -924,7 +929,7 @@ describe("step 3: scheduling and lock", () => {
     expect(owed.payload.content).toContain("weren't picked");
     expect(owed.payload.content).toContain("<@202>): $25, received");
     expect(owed.payload.content).not.toContain("<@201>");
-    expect(panelOf(dance).content).toContain("Locked** 🔒");
+    expect(panelOf(dance).content).toContain("## 🔒 Locked by");
     expect(JSON.stringify(panelOf(dance).components)).not.toContain("dance|lock|");
     const card = rest.edits.get(`${dance.card!.channelId}/${dance.card!.messageId}`)!;
     expect(card.content).toContain("**👉 🔒 Lock**");
@@ -1050,9 +1055,11 @@ describe("step 3: scheduling and lock", () => {
 
     // Dance counts: a locked, real dance counts for its final dancers; test dances and this dance don't.
     expect((await danceCounts(env, "other", new Date("2099-01-12T13:40:00Z")))?.size ?? 0).toBe(0);
-    // The nudge carries the Lock button; pressing it locks, and the button comes off.
+    // The nudge points back to the control panel; Lock is pressed there.
     const nudge = rest.posts.filter((p) => p.channel === dance.threadId).at(-1)!;
-    expect(JSON.stringify(nudge.payload.components)).toContain(danceCustomId("lock", dance.id));
+    expect(nudge.payload.components ?? []).toEqual([]);
+    expect(nudge.payload.content).toContain("deposit refunds are held back from those not in the lineup");
+    expect(nudge.payload.content).toContain("Go to your control panel");
     const { ctx, settle } = makeCtx();
     await routeDanceInteraction(env, press(danceCustomId("lock", dance.id), member(LEADER)), ctx);
     await settle();
@@ -1062,7 +1069,6 @@ describe("step 3: scheduling and lock", () => {
     expect((await danceCounts(env, "other", new Date(lockedAt + 1000)))?.get("200")).toBe(1);
     expect((await danceCounts(env, dance.id, new Date(lockedAt + 1000)))?.get("200")).toBeUndefined();
     expect((await danceCounts(env, "other", new Date(lockedAt + 210 * 24 * 3600e3)))?.get("200")).toBeUndefined();
-    expect([...rest.edits.entries()].some(([k, v]) => k.startsWith(`${dance.threadId}/`) && Array.isArray((v as { components?: unknown[] }).components) && (v as { components: unknown[] }).components.length === 0)).toBe(true);
   });
   describe("step 4: the booking sheet", () => {
     const HEADER = ["Paid", "Dance", "Leader", "Date", "Start Time", "End Time", "Studio & Room", "Cost"];
@@ -1096,7 +1102,7 @@ describe("step 3: scheduling and lock", () => {
       const r = await runBookingsTick(env, NOW);
       expect(r).toMatchObject({ rows: 2, changed: 1, overBudget: 1 });
       // Two final dancers × $25 = $50.
-      expect(panelOf(dance).content).toContain("· Cost $60 of $50 ⚠");
+      expect(panelOf(dance).content).toContain("Studios booked so far (from the booking sheet): **$60** · Deposits cover: **$50** ($25 × 2 paying dancers) · ⚠ $10 over");
       const thread = rest.posts.filter((p) => p.channel === dance.threadId).map((p) => p.payload.content ?? "");
       expect(thread.at(-1)).toContain("now cost **$60**, more than the **$50**");
       const sync = apps.syncs.at(-1)!;
@@ -1123,7 +1129,7 @@ describe("step 3: scheduling and lock", () => {
       sheet([]);
       expect(await runBookingsTick(env, NOW)).toMatchObject({ rows: 0 });
       expect(apps.syncs).toEqual([]);
-      expect(panelOf(dance).content).toContain("· Cost $30 of $50");
+      expect(panelOf(dance).content).toContain("Studios booked so far (from the booking sheet): **$30** · Deposits cover: **$50**");
       await expect(bookingsMorning(env, new Date("2099-01-06T13:40:00Z"))).rejects.toThrow("read as empty");
       expect(rest.posts).toEqual([]);
     });
@@ -1239,8 +1245,8 @@ describe("step 3: scheduling and lock", () => {
 
       await routeDanceInteraction(env, press(danceCustomId("lock", id), member(LEADER)), ctx);
       await settle();
-      expect(panelOf(dance).content).toContain("Locked** 🔒");
-      expect(panelOf(dance).content).toContain("· Cost $20 of $50");
+      expect(panelOf(dance).content).toContain("## 🔒 Locked by");
+      expect(panelOf(dance).content).toContain("Studios booked so far (from the booking sheet): **$20** · Deposits cover: **$50**");
       sheet([
         ["", dance.name, "Mia", "1/8/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "20"],
         ["", dance.name, "Mia", "1/15/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "20"],
@@ -1317,7 +1323,7 @@ describe("step 3: scheduling and lock", () => {
       await handleDanceCommand(env, command("setup", [{ name: "calendar_switched_on", type: 5, value: true }], member(DIRECTOR), "anywhere"), ctx);
       await settle();
       expect(rest.originals.at(-1)!.content).toContain("Read 1 booked rehearsal from the booking sheet");
-      expect(panelOf(dance).content).toContain("· Cost $30 of $50");
+      expect(panelOf(dance).content).toContain("Studios booked so far (from the booking sheet): **$30** · Deposits cover: **$50**");
       await handleDanceCommand(env, command("setup", [{ name: "calendar_switched_on", type: 5, value: false }], member(DIRECTOR), "anywhere"), ctx);
       await settle();
       expect(panelOf(dance).content).not.toContain("Cost");
@@ -1866,7 +1872,9 @@ describe("step 7: Active, the final check, and finishing", () => {
     expect(check.payload.content).toContain("**Final dancers (2)**: <@200>, <@201>");
     expect(check.payload.content).toContain("Sat Jan 10 2-4:30pm Dance Loft Studio 4 · $145");
     expect(check.payload.content).toContain("YouTube description's Members list");
-    expect(JSON.stringify(check.payload.components)).toContain(`dance|confirm|${id}`);
+    // The confirm button is on the control panel, not on this message.
+    expect(JSON.stringify(check.payload.components ?? [])).not.toContain("dance|confirm|");
+    expect(check.payload.content).toContain("on your control panel");
     // A test dance tags nobody.
     expect((check.payload as { allowed_mentions?: unknown }).allowed_mentions).toEqual({ parse: [] });
     expect(cardOf(dance).content).toContain("**👉 ✅ Final check**");
@@ -1912,7 +1920,7 @@ describe("step 7: Active, the final check, and finishing", () => {
     expect(rest.moves.at(-1)).toBe("new-test-genie>8");
     expect(threadPosts(dance).at(-1)!.payload.content).toContain("is finished");
     expect(cardOf(dance).content).toContain("**👉 🎬 Done**");
-    expect(panelOf(dance).content).toContain("Finished** 🎬");
+    expect(panelOf(dance).content).toContain("## 🎬 Finished");
     expect(panelOf(dance).components).toEqual([]);
     // Nothing changes after.
     await routeDanceInteraction(env, press(danceCustomId("final", id), member(LEADER), { values: ["200", "201"] }), ctx);

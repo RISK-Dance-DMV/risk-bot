@@ -183,7 +183,7 @@ function finalMenu(cast: CastRecord, customId: string): unknown {
 
 function bookingLine(dance: Pick<DanceRecord, "name">, bookingUrl: string | null): string {
   const sheet = bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet";
-  return `Book studios. Log every booked studio in the ${sheet} with Dance = ${dance.name} (it goes on the calendar by itself).`;
+  return `Book studios and log each one in the ${sheet} with Dance = ${dance.name} (see 🏠 above).`;
 }
 
 function castLines(cast: CastRecord): string[] {
@@ -208,11 +208,12 @@ export function schedulingPanel(
   /** Step 4: "Cost $230 of $200 ⚠", once the booking sheet has been read. */
   cost?: { line: string; warning?: string },
 ): MessagePayload {
-  const costPart = cost ? ` · ${cost.line}` : "";
+  // The cost has its own line under the heading, so it reads as a sentence.
+  const costLines = cost ? [cost.line] : [];
   const warning = cost?.warning ? [cost.warning] : [];
   if (cast.cancelled) {
     return {
-      content: [`**${dance.name} · Cancelled** by <@${cast.cancelled.by}>.`, "", ...castLines(cast)].join("\n"),
+      content: [`## ❌ Cancelled by <@${cast.cancelled.by}>`, "", ...castLines(cast)].join("\n"),
       components: [],
       allowed_mentions: { parse: [] },
     };
@@ -225,7 +226,9 @@ export function schedulingPanel(
   if (cast.finished) {
     return {
       content: [
-        `**${dance.name} · Finished** 🎬 ${cast.finished.by === "channel" ? "(the channel was moved to Finished Dances)" : `by <@${cast.finished.by}>`}${costPart}. The dance role is deleted.`,
+        `## 🎬 Finished ${cast.finished.by === "channel" ? "(the channel was moved to Finished Dances)" : `by <@${cast.finished.by}>`}`,
+        ...costLines,
+        "The dance role is deleted.",
         "",
         ...castLines(cast),
       ].join("\n"),
@@ -237,12 +240,13 @@ export function schedulingPanel(
     const confirmed = cast.confirmed;
     return {
       content: [
-        `**${dance.name} · Final check** ✅${costPart}`,
+        "## ✅ Final check",
+        ...costLines,
         ...warning,
         "",
         ...castLines(cast),
         "",
-        "**What to do now:**",
+        "👉 **What to do now**",
         ...(confirmed
           ? [
               `• Confirmed by <@${confirmed.by}> on ${dayLabel(confirmed.at)}.`,
@@ -255,7 +259,7 @@ export function schedulingPanel(
               "• Then press **I confirm the dancers and booked studios are accurate**. Refunds and credits are worked out from exactly this.",
             ]),
         "",
-        "**Only if the lineup needs to change** (the role follows right away):",
+        "🛠️ **Only if the lineup needs to change** (the role follows right away):",
         ...changeList,
         ...(confirmed ? ["-# Changing Final dancers after confirming means confirming again."] : []),
       ].join("\n"),
@@ -274,16 +278,18 @@ export function schedulingPanel(
   if (cast.locked) {
     return {
       content: [
-        `**${dance.name} · Locked** 🔒 by <@${cast.locked.by}>${costPart}. The final dancers have the dance role.`,
+        `## 🔒 Locked by <@${cast.locked.by}>`,
+        "The final dancers have the dance role.",
+        ...costLines,
         ...warning,
         "",
         ...castLines(cast),
         "",
-        "**What to do now:**",
+        "👉 **What to do now**",
         `• ${bookingLine(dance, bookingUrl)}`,
         "• Talk member assignments over with the AD here.",
         "",
-        "**Only if the lineup needs to change** (the role follows right away):",
+        "🛠️ **Only if the lineup needs to change** (the role follows right away):",
         ...changeList,
       ].join("\n"),
       components: [
@@ -295,17 +301,18 @@ export function schedulingPanel(
   }
   return {
     content: [
-      `**${dance.name} · Scheduling** in <#${channelId}>${costPart}`,
+      `## 📅 Scheduling in <#${channelId}>`,
+      ...costLines,
       ...warning,
       "",
       ...castLines(cast),
       "",
-      "**What to do now:**",
+      "👉 **What to do now**",
       `• ${bookingLine(dance, bookingUrl)}`,
       `• Post your rehearsal times in <#${channelId}> and ask dancers to confirm.`,
       "• **When every dancer has confirmed**, press the green button.",
       "",
-      "**Only if the lineup needs to change:**",
+      "🛠️ **Only if the lineup needs to change:**",
       ...changeList,
       "• **Cancel dance**: if the dance isn't happening.",
     ].join("\n"),
@@ -531,7 +538,7 @@ export function scheduleReminderPayload(
       `• Book studios and log every one in the ${bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet"}.`,
       `• Post your rehearsal times in <#${channelId}> and ask dancers to confirm.`,
       "• When every dancer has confirmed, press **Lock lineup & create dance role**.",
-      `[Jump to your panel](${panelUrl})`,
+      `🎛️ [Go to your control panel](${panelUrl})`,
     ].join("\n"),
     allowed_mentions: pings(dance, leaders),
   };
@@ -542,14 +549,12 @@ export function lockNudgePayload(
   withAd: boolean,
   adIds: string[],
   panelUrl: string,
-  lockId?: string,
 ): MessagePayload {
   const leaders = leaderIds(dance);
   return {
-    ...(lockId ? { components: [row(btn("Lock lineup & create dance role", lockId, ButtonStyle.SUCCESS))] } : {}),
     content: [
-      `${mention(leaders)}${withAd ? ` (and ${adName(dance, adIds)})` : ""}: rehearsals for **${dance.name}** have started, but the lineup isn't locked yet. Until it is, the dancers don't have the role, so the dance doesn't count toward staying active, and unpicked deposits are stuck.`,
-      `When every dancer has confirmed, press **Lock lineup & create dance role**${lockId ? " below" : ""}. [Jump to your panel](${panelUrl})`,
+      `${mention(leaders)}${withAd ? ` (and ${adName(dance, adIds)})` : ""}: rehearsals for **${dance.name}** have started, but the lineup isn't locked yet. Until it is, the dance won't get a server role, and deposit refunds are held back from those not in the lineup.`,
+      `When every dancer has confirmed, press **Lock lineup & create dance role** on your control panel. 🎛️ [Go to your control panel](${panelUrl})`,
     ].join("\n"),
     allowed_mentions: pings(dance, [...leaders, ...(withAd ? adIds : [])]),
   };

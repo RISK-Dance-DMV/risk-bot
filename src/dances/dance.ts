@@ -492,6 +492,35 @@ export function cardPayload(dance: DanceRecord, signedUp: number, now: Date, lin
   };
 }
 
+/** #dance-leader-resources in the dance server: how to book a studio. */
+export const LEADER_RESOURCES_CHANNEL = "1373168436347408404";
+
+/**
+ * The top of the control panel (Alina's wording, Dec 22): what it is, why the
+ * bot tracks what it tracks, and how to book a studio. `short` is used when
+ * the panel would otherwise be too long for Discord.
+ */
+export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string | null = null, short = false): string[] {
+  const sheet = bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet";
+  const head = `# 🎛️ ${dance.name}: control panel`;
+  if (short) return [head, `-# Come back to this pinned message for every next step. Book studios via <#${LEADER_RESOURCES_CHANNEL}>, then log them in the ${sheet}.`];
+  return [
+    head,
+    "**This pinned message is your control panel.** Come back here to do every next step in the bot.",
+    "",
+    "💰 Tracking dancers, deposits and booked studios is how we **manage the money smoothly**. Calendar events, reminders, and channel & role creation are bonus features.",
+    `🏠 **Booking a studio:** 1️⃣ how-to in <#${LEADER_RESOURCES_CHANNEL}> 2️⃣ log it in the ${sheet} with Dance = ${dance.name}, so its cost is counted and split fairly. *Every rehearsal in the sheet goes on the calendar*, so feel free to add them all.`,
+    "",
+  ];
+}
+
+/** The intro and a panel body together, the intro shortened if Discord's limit needs it. */
+export function withIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string | null, body: string, limit = 2000): string {
+  const full = [...panelIntro(dance, bookingUrl), body].join("\n");
+  if (full.length <= limit) return full;
+  return [...panelIntro(dance, bookingUrl, true), "", body].join("\n").slice(0, limit);
+}
+
 /**
  * The pinned panel at the top of the private thread. In step 1 it only lists
  * where everyone is; the lineup buttons come with step 2.
@@ -503,23 +532,25 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
     const cast = lineup.lock.cast ?? castFromLineup(lineup.lineup!, now);
     const cost = panelCost(dance, cast, lineup.lock.bookings);
     const p = schedulingPanel(dance, cast, channel.id, lineup.lock.bookingUrl, (a) => danceCustomId(a, dance.id), cost);
-    return { ...p, content: (p.content ?? "").slice(0, 2000) };
+    return { ...p, content: withIntro(dance, lineup.lock.bookingUrl, p.content ?? "") };
   }
   const ready = views.filter((v) => isReady(dance, v));
   const todo = views.filter((v) => !isReady(dance, v));
   const todoLines = todo.map((v) => `• <@${v.signup.userId}>: ${missing(dance, v).join(", ")}`);
   const build = (shown: string[], compact = false) => [
-    `**${dance.name} · Sign-ups** · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""}${dance.castSize ? ` · ${dance.castSize} paying dancers` : ""} · ${dance.deposit ? `$${dance.deposit} deposit` : "no deposit"}${dance.noWhen2dance ? " · no when2dance" : ""}`,
+    ...panelIntro(dance, null, compact),
+    ...(compact ? [""] : []),
+    `## 📝 Sign-ups · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""}${dance.castSize ? ` · ${dance.castSize} paying dancers` : ""} · ${dance.deposit ? `$${dance.deposit} deposit` : "no deposit"}${dance.noWhen2dance ? " · no when2dance" : ""}`,
     `Projected dance timeline: ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`,
     "",
-    `**Done (${ready.length})**`,
+    `✅ **Done (${ready.length})**`,
     ready.length ? (compact ? `${ready.length} people: too many to list here.${lineup ? " See Pick dancers." : ""}` : ready.map((v) => `<@${v.signup.userId}>`).join(", ")) : "Nobody yet.",
     "",
-    `**Signed up, still to do (${todo.length})**`,
+    `⏳ **Signed up, still to do (${todo.length})**`,
     ...(todo.length ? shown : ["Nobody."]),
     ...(shown.length < todoLines.length ? [`…and ${todoLines.length - shown.length} more`] : []),
     "",
-    ...(lineup ? [...panelLineupLines(lineup.lineup).slice(0, compact ? 1 : undefined), ""] : []),
+    ...(lineup ? [...panelLineupLines(lineup.lineup).slice(0, compact ? 2 : undefined), ""] : []),
     lineup
       ? "-# This panel updates by itself."
       : "-# This list updates by itself. Picking the lineup with the AD comes in the next bot update.",
@@ -548,7 +579,8 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
 export function threadWelcome(dance: DanceRecord, memberIds: string[]): MessagePayload {
   return {
     content: [
-      `Private thread for **${dance.name}** with ${memberIds.map((id) => `<@${id}>`).join(", ")} (directors can see it too). DMs work too. Everything to press is on the pinned panel above.`,
+      `Private thread for **${dance.name}** with ${memberIds.map((id) => `<@${id}>`).join(", ")} (directors can see it too). DMs work too.`,
+      "🎛️ Every next step is on the **control panel** pinned at the top of this thread.",
     ].join("\n"),
     allowed_mentions: pings(dance, memberIds),
   };

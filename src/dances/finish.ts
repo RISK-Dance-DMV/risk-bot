@@ -109,7 +109,6 @@ export function finalCheckPayload(
   rehearsals: Rehearsal[] | null,
   bookingUrl: string | null,
   panelUrl: string,
-  confirmId: string,
   again = false,
 ): MessagePayload {
   const leaders = leaderIds(dance);
@@ -123,16 +122,13 @@ export function finalCheckPayload(
     ...studioLines(rehearsals, bookingUrl),
     "",
     "Also check the YouTube description's Members list has everyone in Final dancers.",
-    `-# Someone missing or extra? Change Final dancers in your [panel](${panelUrl}) first, then confirm.`,
+    "Then press **I confirm the dancers and booked studios are accurate** on your control panel. Someone missing or extra? Change Final dancers there first.",
+    ...(panelUrl ? [`🎛️ [Go to your control panel](${panelUrl})`] : []),
   ].join("\n");
   return {
     content: content.length > 2000 ? `${content.slice(0, 1990)}…` : content,
-    components: [
-      row(
-        { type: ComponentType.BUTTON, style: ButtonStyle.SUCCESS, label: "I confirm the dancers and booked studios are accurate", custom_id: confirmId },
-        ...(bookingUrl ? [{ type: ComponentType.BUTTON, style: ButtonStyle.LINK, label: "Booking sheet", emoji: { name: "📒" }, url: bookingUrl }] : []),
-      ),
-    ],
+    // The confirm button is on the control panel (Alina, Dec 22); only the sheet link rides here.
+    components: bookingUrl ? [row({ type: ComponentType.BUTTON, style: ButtonStyle.LINK, label: "Booking sheet", emoji: { name: "📒" }, url: bookingUrl })] : [],
     allowed_mentions: pings(dance, leaders),
   };
 }
