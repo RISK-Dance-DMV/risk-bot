@@ -36,7 +36,7 @@ alone — they're filled in at send time. Tell me when you're done.
 | `{note}` `{reason}` | something a director or dancer wrote |
 
 Numbers are kept — they just stay with the directors. The review card, the
-ballot receipt and `/diamonds roster` all still show them. **Instruments on one
+ballot receipt and `/director diamonds roster` all still show them. **Instruments on one
 side, prose on the other.**
 
 ---
@@ -54,7 +54,7 @@ If something's gone wrong, there's an **Ask for more time** button on your panel
 
 ### M4 · On the list 10 days with no cover
 
-Only reachable through `/diamonds add` — registering is sending the cover.
+Only reachable through `/director diamonds add` — registering is sending the cover.
 
 ```
 **Round 0 — we don't have your cover yet.**
@@ -328,7 +328,7 @@ We noted where that sat before this piece went up, and we'll look at the same th
 Sorry to say no. If any of that needs explaining, ask a director.
 ```
 
-### M20 · `/diamonds grant`
+### M20 · `/director diamonds grant`
 
 ```
 💎 **Your Diamonds membership is on the books until {date}.**
@@ -336,7 +336,7 @@ Sorry to say no. If any of that needs explaining, ask a director.
 Diamonds is re-auditioned rather than permanent — re-audition before then and it renews, and going early in the half is worth a longer next term. You'll get reminders well ahead of the date; there's nothing to do now.
 ```
 
-### M21 · `/diamonds add` — somebody put on who owes a cover
+### M21 · `/director diamonds add` — somebody put on who owes a cover
 
 ```
 **Round 0 · Diamonds {year}**
@@ -414,7 +414,7 @@ Granted by {director} {when}.
 
 ```
 ⌛ **{dancer}'s audition has closed** — {run} days up with the rounds unfinished.
-`/diamonds add` puts them back on if you want to.
+`/director diamonds add` puts them back on if you want to.
 ```
 
 ### M27 · Somebody came off the role — #directors-bot-confirmation
@@ -431,13 +431,13 @@ The only message that repeats. Daily until the list empties.
 ⏰ **{count} waiting on a ballot longer than the {review} days we promise:**
 · {dancer} — Round {round}, **{days} days**
 
-Their {run} days keep running while they wait, so this is the thing most likely to cost somebody an audition they'd have finished. `/diamonds roster` has the rest.
+Their {run} days keep running while they wait, so this is the thing most likely to cost somebody an audition they'd have finished. `/director diamonds roster` has the rest.
 ```
 
 ### M29 · A review card couldn't be posted
 
 ```
-⚠️ {dancer} submitted Round {round}, and the review card couldn't be posted to #audition-review. **The submission is recorded** — score it from `/diamonds roster`.
+⚠️ {dancer} submitted Round {round}, and the review card couldn't be posted to #audition-review. **The submission is recorded** — score it from `/director diamonds roster`.
 ```
 
 **M26 and M27** add this when the DM also failed:
@@ -451,7 +451,7 @@ Their {run} days keep running while they wait, so this is the thing most likely 
 The reason the written note is mandatory.
 
 ```
-❌ **Nothing written for Round {round} yet.** The result *is* the feedback — the scores don't go to the dancer — so there's no message to read back until one of you has written something. Use the **Note** button on the card, or `/diamonds feedback`.
+❌ **Nothing written for Round {round} yet.** The result *is* the feedback — the scores don't go to the dancer — so there's no message to read back until one of you has written something. Use the **Note** button on the card, or `/director diamonds feedback`.
 ```
 
 ---

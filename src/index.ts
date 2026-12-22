@@ -57,7 +57,7 @@ import {
   skipDraft,
   sweepDrafts,
 } from "./drafts/service";
-import { ephemeral, json, modalValue } from "./discord/respond";
+import { ephemeral, json, modalValue, callerId } from "./discord/respond";
 import { getDirectorIds, isDirector } from "./config/directors";
 import { runAuditionDeadlines } from "./trainees/auditionFlow";
 import {
@@ -243,13 +243,23 @@ async function handleCommand(
   if (name === "cycle") return handleCycleCommand(env, interaction, ctx);
   // Dance leader tools gate themselves: leaders by role, setup by director.
   if (name === "dance") return handleDanceCommand(env, interaction, ctx);
-  // The activity clock (step 9a): /majors is directors only, /status is anyone's own line.
-  if (name === "majors") return handleMajorsCommand(env, interaction, ctx);
+  // The activity clock (step 9a): /activity is directors only, /status is anyone's own line.
+  // /activity was /majors: the old name is still answered for anyone whose Discord shows it.
+  if (name === "activity" || name === "majors") return handleMajorsCommand(env, interaction, ctx);
   if (name === "status") return handleStatusCommand(env, interaction);
   // Diamonds does its own gating too, and for a third set of reasons: the
   // channel is #diamonds-bot, five of the subcommands are for the people
   // auditioning, and the other five are directors only.
   if (name === "diamonds") return handleDiamondsCommand(env, interaction, ctx);
+  // /director diamonds <sub> is /diamonds <sub> for directors: the same handler,
+  // which checks the director part again, so it's passed on as that.
+  if (name === "director") {
+    const group = (interaction.data?.options ?? [])[0] as { name?: string; options?: unknown[] } | undefined;
+    if (group?.name === "diamonds") {
+      const asDiamonds = { ...interaction, data: { ...interaction.data!, name: "diamonds", options: (group.options ?? []) as never } };
+      return handleDiamondsCommand(env, asDiamonds, ctx);
+    }
+  }
 
   if (name !== "form" && name !== "waitlist") {
     return json({
@@ -294,10 +304,6 @@ async function handleCommand(
     type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
     data: { flags: MessageFlags.EPHEMERAL },
   });
-}
-
-function callerId(interaction: Interaction): string | undefined {
-  return interaction.member?.user?.id ?? interaction.user?.id;
 }
 
 async function applyDecisionAction(
@@ -629,7 +635,7 @@ async function handleInteraction(
 
   if (interaction.type === InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE) {
     if (interaction.data?.name === "dance") return handleDanceAutocomplete(interaction);
-    if (interaction.data?.name === "majors") return handleMajorsAutocomplete(env, interaction);
+    if (interaction.data?.name === "activity" || interaction.data?.name === "majors") return handleMajorsAutocomplete(env, interaction);
     return json({ type: InteractionResponseType.APPLICATION_COMMAND_AUTOCOMPLETE_RESULT, data: { choices: [] } });
   }
 
@@ -785,6 +791,90 @@ async function handleInteraction(
   });
 }
 
+type Job = [string, () => Promise<unknown>];
+
+/**
+ * The daily jobs. Each list runs from Cloudflare's own timer each morning
+ * (`[triggers]` in wrangler.toml, see DAILY_CRON), and from its /jobs/
+ * endpoint when someone runs the GitHub workflow by hand.
+ */
+function applicationsJobs(env: Env): Job[] {
+  // Order matters. Backstop first, so a row that was never carded gets its
+  // card. Then reconcile auditions, so anyone who submitted is off
+  // `awaiting`. Only then does the sweep decide what has run out of time.
+  return [
+    ["backstop", () => runBackstop(env)],
+    ["auditions", () => runAuditionReconcile(env)],
+    ["stale", () => runStaleSweep(env)],
+    ["waitlist", () => runWaitlistRevisit(env)],
+    // Last, and unrelated to the rest: the others are about rows that
+    // arrived, this one is a date in the year telling the directors to
+    // look at the forms those rows come from.
+    ["form review", () => runFormReview(env)],
+  ];
+}
+
+function traineeJobs(env: Env): Job[] {
+  return [
+    ["trainee list", () => runTraineeSync(env)],
+    ["audition deadlines", () => runAuditionDeadlines(env)],
+    ["cycle prompt", () => runCyclePrompt(env)],
+    ["poll close", () => runPollClose(env)],
+    ["booking window", () => runBookingWindow(env)],
+    ["session reminders", () => runSessionReminders(env)],
+    ["auditions open", () => runAuditionsOpen(env)],
+    ["cycle close-out", () => runCloseoutCheck(env)],
+  ];
+}
+
+function diamondsJobs(env: Env): Job[] {
+  return [
+    ["diamonds", () => runDiamondsDaily(env)],
+    // The sweep above is about records — windows closing, clocks running
+    // out. This is the other kind: a date in the year telling the two of
+    // them to change the group piece, which is why it's a job of its own
+    // rather than another counter on the sweep.
+    ["piece review", () => runPieceReview(env)],
+  ];
+}
+
+function dancesJobs(env: Env): Job[] {
+  return [
+    ["dances", () => runDancesDaily(env)],
+    // Step 4: rehearsal changes from the booking sheet. Off while dance_calendar is off.
+    ["dance bookings", () => bookingsMorning(env)],
+    // Step 8: credit after 7 days with no choice, and Monday's summary. Off while dance_money is off.
+    ["dance money", () => moneyMorning(env)],
+  ];
+}
+
+/** Step 9: the activity clock, inactive steps and removal. Its own job, so its report isn't mixed with the dances'. */
+function activityJobs(env: Env): Job[] {
+  return [["activity clock", () => runClockMorning(env)]];
+}
+
+function draftsJobs(env: Env): Job[] {
+  return [["drafts", () => sweepDrafts(env)]];
+}
+
+/**
+ * The daily jobs on Cloudflare's timer: one timer string (DAILY_CRON, which
+ * must match wrangler.toml [triggers]) that fires at several minutes, and the
+ * batch each minute runs. A batch a minute, so each runs as its own
+ * invocation with Cloudflare's per-run limits to itself, the way each GitHub
+ * workflow call did. Times are UTC: 13:20 is 8:20 AM in New York in winter,
+ * 9:20 in summer, as the GitHub schedule was.
+ */
+export const DAILY_CRON = "20,21,40,41,42,43 13 * * *";
+export const DAILY_BATCHES: Record<number, { name: string; jobs: (env: Env) => Job[] }> = {
+  20: { name: "applications", jobs: applicationsJobs },
+  21: { name: "trainees", jobs: traineeJobs },
+  40: { name: "diamonds", jobs: diamondsJobs },
+  41: { name: "drafts", jobs: draftsJobs },
+  42: { name: "dances", jobs: dancesJobs },
+  43: { name: "activity", jobs: activityJobs },
+};
+
 /**
  * Runs a batch of cron jobs, reporting what each one did or why it failed.
  *
@@ -824,13 +914,24 @@ async function runJobs(
 
 export default {
   /**
-   * Cloudflare's 15-minute timer (wrangler.toml [triggers]): the attendance
-   * checklist, because "right when a session ends" is the one thing the daily
-   * GitHub jobs can't do, and the when2dance check (dance tools step 5), so a
+   * Cloudflare's timers (wrangler.toml [triggers]). The morning jobs
+   * (DAILY_CRON), and every 15 minutes: the attendance checklist, because
+   * "right when a session ends" is the one thing a daily job can't do, and the when2dance check (dance tools step 5), so a
    * dancer's tick follows their edit closely. Each does nothing while its
    * switch is off.
    */
-  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    // The morning jobs: this minute's batch. Failures are posted to directors
+    // by runJobs; the run is also marked failed, so Cloudflare's history shows it.
+    if (controller.cron === DAILY_CRON) {
+      const batch = DAILY_BATCHES[new Date(controller.scheduledTime).getUTCMinutes()];
+      if (!batch) return;
+      const res = await runJobs(env, batch.jobs(env));
+      const body = await res.text();
+      console.log(`daily ${batch.name}`, body);
+      if (!res.ok) throw new Error(`daily ${batch.name} had failures: ${body.slice(0, 500)}`);
+      return;
+    }
     ctx.waitUntil(
       runAttendanceTick(env).then(
         (result) => {
@@ -920,16 +1021,7 @@ export default {
         // Kept off /jobs/applications-daily: that one is about applicants and
         // this one is about trainees, and a failure in either shouldn't be
         // reported as the other having gone wrong.
-        return runJobs(env, [
-          ["trainee list", () => runTraineeSync(env)],
-          ["audition deadlines", () => runAuditionDeadlines(env)],
-          ["cycle prompt", () => runCyclePrompt(env)],
-          ["poll close", () => runPollClose(env)],
-          ["booking window", () => runBookingWindow(env)],
-          ["session reminders", () => runSessionReminders(env)],
-          ["auditions open", () => runAuditionsOpen(env)],
-          ["cycle close-out", () => runCloseoutCheck(env)],
-        ]);
+        return runJobs(env, traineeJobs(env));
       }
 
       case "/jobs/diamonds-daily": {
@@ -938,14 +1030,7 @@ export default {
         // Its own endpoint rather than a line in trainee-daily: the Diamonds
         // audition isn't the trainee program, and a Diamonds reminder failing
         // shouldn't be reported as a trainee deadline having gone wrong.
-        return runJobs(env, [
-          ["diamonds", () => runDiamondsDaily(env)],
-          // The sweep above is about records — windows closing, clocks running
-          // out. This is the other kind: a date in the year telling the two of
-          // them to change the group piece, which is why it's a job of its own
-          // rather than another counter on the sweep.
-          ["piece review", () => runPieceReview(env)],
-        ]);
+        return runJobs(env, diamondsJobs(env));
       }
 
       case "/jobs/dances-daily": {
@@ -954,15 +1039,13 @@ export default {
         // Dance leader tools: the day-before-deadline reminder and the sign-up post
         // after the deadline (whenever dances is on); step 2's deadline tag and AD
         // nudge (dance_lineup); step 3's reminders (dance_lock).
-        return runJobs(env, [
-          ["dances", () => runDancesDaily(env)],
-          // Step 4: rehearsal changes from the booking sheet. Off while dance_calendar is off.
-          ["dance bookings", () => bookingsMorning(env)],
-          // Step 8: credit after 7 days with no choice, and Monday's summary. Off while dance_money is off.
-          ["dance money", () => moneyMorning(env)],
-          // Step 9a: the activity clock, watch only. Off while activity_clock is off.
-          ["activity clock", () => runClockMorning(env)],
-        ]);
+        return runJobs(env, dancesJobs(env));
+      }
+
+      case "/jobs/activity-daily": {
+        const denied = authorizeInbound(request, env);
+        if (denied) return denied;
+        return runJobs(env, activityJobs(env));
       }
 
       case "/hooks/dance-bookings": {
@@ -982,7 +1065,7 @@ export default {
       case "/jobs/drafts-sweep": {
         const denied = authorizeInbound(request, env);
         if (denied) return denied;
-        return runJobs(env, [["drafts", () => sweepDrafts(env)]]);
+        return runJobs(env, draftsJobs(env));
       }
 
       case "/jobs/applications-daily": {
@@ -991,16 +1074,7 @@ export default {
         // Order matters. Backstop first, so a row that was never carded gets its
         // card. Then reconcile auditions, so anyone who submitted is off
         // `awaiting`. Only then does the sweep decide what has run out of time.
-        return runJobs(env, [
-          ["backstop", () => runBackstop(env)],
-          ["auditions", () => runAuditionReconcile(env)],
-          ["stale", () => runStaleSweep(env)],
-          ["waitlist", () => runWaitlistRevisit(env)],
-          // Last, and unrelated to the rest: the others are about rows that
-          // arrived, this one is a date in the year telling the directors to
-          // look at the forms those rows come from.
-          ["form review", () => runFormReview(env)],
-        ]);
+        return runJobs(env, applicationsJobs(env));
       }
 
       default:

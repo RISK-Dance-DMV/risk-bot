@@ -43,7 +43,7 @@ import {
   isClosed,
   isLocking,
   castFromLineup,
-  money,
+  dollars as asDollars,
   lockedPostPayload,
   lockMorningActions,
   lockNudgePayload,
@@ -187,10 +187,10 @@ export async function setPays(env: Env, dance: DanceRecord, userId: string, doll
   if (!after) return { ok: false, reason: refusal };
   const name = after.names[userId] ?? `<@${userId}>`;
   if (dance.threadId) {
-    await postMessage(env, dance.threadId, { content: `${name} now pays ${money(dollars)} (set by <@${by}>).`, allowed_mentions: { parse: [] } }).catch(() => {});
+    await postMessage(env, dance.threadId, { content: `${name} now pays ${asDollars(dollars)} (set by <@${by}>).`, allowed_mentions: { parse: [] } }).catch(() => {});
   }
   await refreshDance(env, dance, { cast: after }, now);
-  return { ok: true, message: `${name} pays ${money(dollars)}. Everyone else splits the rest evenly.${reconfirmNote(before, after)}` };
+  return { ok: true, message: `${name} pays ${asDollars(dollars)}. Everyone else splits the rest evenly.${reconfirmNote(before, after)}` };
 }
 
 /** People whose deposits are owed back: paid or received, and not dancing. */

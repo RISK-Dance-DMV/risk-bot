@@ -30,9 +30,12 @@ the process works.
   `apps-script/Code.gs`), never a service account. All sheet access goes
   through that bridge.
 - **Deploys are automatic.** Every push to `main` runs typecheck, tests and
-  `wrangler deploy` (`.github/workflows/deploy.yml`). Daily jobs: applications
-  and trainees 13:20 UTC, Diamonds and drafts 13:40 UTC (GitHub often runs
-  them late). One Cloudflare timer runs every 15 minutes (`[triggers]` in
+  `wrangler deploy` (`.github/workflows/deploy.yml`). Daily jobs run on
+  Cloudflare's timer (`DAILY_BATCHES` in `src/index.ts`, `[triggers]` in
+  `wrangler.toml`), one batch a minute: applications 13:20, trainees 13:21,
+  Diamonds 13:40, drafts 13:41, dances 13:42, activity (clock, steps,
+  removal) 13:43 UTC. A failure is posted to directors. The GitHub workflows
+  for them are by-hand only. Another Cloudflare timer runs every 15 minutes (`[triggers]` in
   `wrangler.toml`, `scheduled` in `src/index.ts`): the attendance checklist,
   which must follow a session's end closely, the dance when2dance check, the dance Venmo check, the dance category check (step 7), and putting back any pinned button post someone deleted (`src/pinnedPosts.ts`). The dance booking
   sheet has its own 15-minute timer in Apps Script, which calls
@@ -62,7 +65,7 @@ the process works.
 | Dance Venmo check (step 6: Venmo emails from Gmail, matching, #member-deposits asks, Simulate Venmo payment) | `src/dances/venmo.ts` (rules) · `venmoFlow.ts` · Apps Script `readVenmo` |
 | Dance final check (step 7: moving to Active, the final check at Promoting, Finish dance) | `src/dances/finish.ts` (rules) · `finishFlow.ts` |
 | Dance money (step 8: the table in #member-deposits, Send to dancers, Refund me / Keep as credit, Sent, credit at sign-up, Monday summary) | `src/dances/money.ts` (rules) · `moneyFlow.ts` |
-| Activity clock (step 9a, watch only: Member Directory Discord/Last Active columns, `/majors list` · `link` · `setup`, `/status`): rules · flow · commands. Apps Script `readDirectory`, `writeDirectory` | `src/activity/clock.ts` · `clockFlow.ts` · `clockHandlers.ts` |
+| Activity clock (step 9a, watch only: Member Directory Discord/Last Active columns, `/activity list` · `link` · `setup`, `/status`): rules · flow · commands. Apps Script `readDirectory`, `writeDirectory` | `src/activity/clock.ts` · `clockFlow.ts` · `clockHandlers.ts` |
 | Inactive steps (step 9b: directors' heads-up with Pause, Inactive role, pings in #inactive-members, automatic unpause) | `src/activity/steps.ts` (rules) · `stepsFlow.ts` |
 | Removal (step 9c: the directors' 3-day list with Stop, the kick, Clubs at 3 unexcused misses) | `src/activity/removal.ts` (rules) · `removalFlow.ts` |
 | Subunit sync (Directory subunit column follows the roles; written on audition pass and graduation, asked about otherwise) | `src/activity/subunits.ts` (rules) · `subunitsFlow.ts` |
@@ -95,7 +98,8 @@ the process works.
 - **An independent review before every merge** (a fresh agent given the diff,
   not your conclusions), findings fixed, then a plain risk summary for the maintainer:
   what changes for dancers and directors, and what to check once it's live.
-- **Tests:** `npm test` (includes random-sequence tests). For more runs:
+- **Tests:** `npm test` (includes random-sequence tests). Every pull request
+  runs typecheck and tests automatically (`.github/workflows/check.yml`). For more runs:
   `FUZZ_SEEDS=2000 npx vitest run test/diamondsFuzz.test.ts`; add
   `FUZZ_STATS=1` to see which steps ran. New behaviour gets a test, and a step
   in the fuzz test when it's something directors or dancers do.

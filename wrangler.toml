@@ -74,7 +74,9 @@ preview_id = "d2d8406da4054a07977b35f94830edf1"
 #   APPS_SCRIPT_SECRET   - Worker -> Apps Script
 #   INBOUND_SECRET       - Apps Script notifier + Actions cron -> Worker
 
-# Every 15 minutes: posts the attendance checklist once a session has ended,
-# and its reminder a day later. Does nothing while `attendance` is off.
+# Every 15 minutes: the attendance checklist, and the dance when2dance, Venmo
+# and final checks. Each does nothing while its switch is off.
+# 13:20-13:43 UTC: the daily jobs, one batch a minute (DAILY_BATCHES in
+# src/index.ts). Cloudflare runs these on time; GitHub's were hours late.
 [triggers]
-crons = ["*/15 * * * *"]
+crons = ["*/15 * * * *", "20,21,40,41,42,43 13 * * *"]

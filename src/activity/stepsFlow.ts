@@ -49,7 +49,7 @@ export interface StepsResult {
   pingFailed?: number;
 }
 
-/** The saved setting: a channel id (picked in /majors setup), or a name. "<#id>" (a pasted mention) counts as the id. */
+/** The saved setting: a channel id (picked in /activity setup), or a name. "<#id>" (a pasted mention) counts as the id. */
 export async function inactiveChannelName(env: Env): Promise<string> {
   const raw = (await env.KV.get(INACTIVE_CHANNEL_KEY))?.trim() || "inactive-members";
   return raw.replace(/^<#(\d+)>$/, "$1").replace(/^#/, "");
@@ -78,7 +78,7 @@ export async function findInactiveChannel(env: Env): Promise<ChannelFound> {
       const near = channels.filter((c) => (c.type === 0 || c.type === 5) && /inactive/i.test(c.name)).map((c) => `#${c.name}`);
       return {
         ok: false,
-        reason: `No text channel in the dance server is named #${setting}${near.length ? ` (close: ${near.slice(0, 5).join(", ")})` : ""}. Pick the channel with \`inactive_channel:\` in /majors setup; the bot then remembers it by id.`,
+        reason: `No text channel in the dance server is named #${setting}${near.length ? ` (close: ${near.slice(0, 5).join(", ")})` : ""}. Pick the channel with \`inactive_channel:\` in /activity setup; the bot then remembers it by id.`,
       };
     }
     ch = channels.find((c) => c.id === match.id)!;
@@ -112,7 +112,7 @@ function sendOnLabel(postedAt: string): string {
 export async function runSteps(env: Env, snap: Snapshot, members: (MemberLike & { roles?: string[] })[], now: Date): Promise<StepsResult> {
   if (!(await isEnabled(env, "activity_steps"))) return { skipped: "switched off" };
   const roleId = (await env.KV.get(INACTIVE_ROLE_KEY))?.trim();
-  if (!roleId) return { skipped: "no Inactive role: /majors setup inactive_role:" };
+  if (!roleId) return { skipped: "no Inactive role: /activity setup inactive_role:" };
   const out: StepsResult = {};
   const roleHolders = new Set(members.filter((m) => m.roles?.includes(roleId)).map((m) => m.user!.id));
   const done = (await env.KV.get<StepsDone>(STEPS_DONE_KEY, "json")) ?? {};
@@ -259,7 +259,7 @@ export async function pauseFromHeadsUp(env: Env, userId: string, url: string, me
   return { ok: true, message: `<@${userId}> is paused (row ${row.row}, ${row.name}). Their clock stops and they get no pings.` };
 }
 
-/** For `/majors setup`: whether people at 5 months, who don't have the Inactive role yet, can see #inactive-members. */
+/** For `/activity setup`: whether people at 5 months, who don't have the Inactive role yet, can see #inactive-members. */
 export async function inactiveChannelCheck(env: Env, _clockRoleIds: string[], inactiveRoleId: string | null): Promise<string> {
   const found = await findInactiveChannel(env);
   if (!found.ok) return `⚠️ ${found.reason}`;

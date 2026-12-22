@@ -179,7 +179,7 @@ const DEFAULTS: Record<SettingKey, number> = {
    * never settles. DIAMONDS.md argues the fix is a third voice in
    * `config:director_ids`; until there is one, this is the number to drop to 1
    * for a case where one of you has to sit out. Editable in KV for exactly that
-   * reason, and `/diamonds roster` shows who is stuck on one ballot so it can't
+   * reason, and `/director diamonds roster` shows who is stuck on one ballot so it can't
    * sit there unnoticed.
    */
   diamonds_min_scores: 2,
@@ -215,7 +215,7 @@ const DEFAULTS: Record<SettingKey, number> = {
    * ended. Not to someone who withdrew — withdrawing is leaving, not failing,
    * and the record never got far enough to say otherwise.
    *
-   * Directors can put someone back on the list inside it with `/diamonds add`,
+   * Directors can put someone back on the list inside it with `/director diamonds add`,
    * which is the same escape hatch registration-after-close uses. Whether an
    * exception is right is their call to make and not this file's.
    */

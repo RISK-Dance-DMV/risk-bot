@@ -1,0 +1,29 @@
+# Runs the typecheck and the tests on every pull request, so a PR shows a
+# green tick or a red cross before anyone merges it. Nothing is deployed and
+# no secrets are used: deploying stays with deploy.yml, on main only.
+name: check
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to the same PR replaces the run in flight.
+concurrency:
+  group: check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test

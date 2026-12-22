@@ -1,11 +1,11 @@
+# Runs by hand only (Actions -> Run workflow). Each morning Cloudflare's own
+# timer runs the same jobs on time (DAILY_CRONS in src/index.ts).
 # Re-pings drafts still unactioned 48h before the date they reference
 # (design doc rank 6). Scheduled Actions run 5-30 minutes late; nothing here
 # assumes a minute.
 name: drafts-sweep
 
 on:
-  schedule:
-    - cron: "40 13 * * *"
   workflow_dispatch:
 
 jobs:

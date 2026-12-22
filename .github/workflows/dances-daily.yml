@@ -1,11 +1,11 @@
+# Runs by hand only (Actions -> Run workflow). Each morning Cloudflare's own
+# timer runs the same jobs on time (DAILY_CRONS in src/index.ts).
 # Dance leader tools, build step 2: the day-before-deadline reminder, the
 # deadline tag and the 24-hour AD nudge. Does nothing while dance_lineup is off.
 # Scheduled Actions run 5-30 minutes late; nothing here assumes a minute.
 name: dances-daily
 
 on:
-  schedule:
-    - cron: "40 13 * * *"
   workflow_dispatch:
 
 jobs:

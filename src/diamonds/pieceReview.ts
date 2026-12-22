@@ -46,7 +46,7 @@ const STAGES: readonly YearlyStage[] = [
     ],
     message:
       `💎 **Time to put the new Round 2 group piece up.**\n\n` +
-      `\`/diamonds assign-all round:2 piece:<link>\`\n\n` +
+      `\`/director diamonds assign-all round:2 piece:<link>\`\n\n` +
       `It reaches everyone who's through Round 1 and hasn't started Round 2 — ` +
       `and costs them nothing, because Round 2 only reveals the piece when they ` +
       `press start, so the link they're holding is one they've never seen. ` +

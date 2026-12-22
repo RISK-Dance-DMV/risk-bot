@@ -11,8 +11,10 @@ import {
   COACH_COMMAND,
   DANCE_COMMAND,
   DANCE_GUILD_COMMANDS,
+  ACTIVITY_COMMAND,
   DIAMONDS_COMMAND,
-  MAJORS_COMMAND,
+  DIAMONDS_DIRECTOR_SUBCOMMANDS,
+  DIRECTOR_COMMAND,
   RETIRED_DANCE_GUILD_COMMANDS,
 } from "../src/commands/definitions";
 import { traineeCommandFor } from "../src/trainees/coachHandlers";
@@ -31,8 +33,26 @@ const handled = (path: string) =>
   ].sort();
 
 describe("registered commands match their handlers", () => {
-  it("/diamonds", () => {
-    expect(registered(DIAMONDS_COMMAND)).toEqual(handled("src/diamonds/handlers.ts"));
+  it("/diamonds and /director diamonds, between them", () => {
+    const group = DIRECTOR_COMMAND.options.find((o) => o.name === "diamonds")!;
+    const both = [...registered(DIAMONDS_COMMAND), ...registered(group)].sort();
+    expect(both).toEqual(handled("src/diamonds/handlers.ts"));
+  });
+
+  it("/diamonds shows dancers only their own subcommands; the directors' are under /director", () => {
+    const group = DIRECTOR_COMMAND.options.find((o) => o.name === "diamonds")!;
+    expect(registered(DIAMONDS_COMMAND)).toEqual(["register", "start", "status", "submit", "withdraw"]);
+    expect(registered(group)).toEqual([...DIAMONDS_DIRECTOR_SUBCOMMANDS].sort());
+    expect(DIRECTOR_COMMAND.default_member_permissions).toBe("0");
+    expect("default_member_permissions" in DIAMONDS_COMMAND).toBe(false);
+    for (const sub of group.options) expect(sub.description).not.toMatch(/^Directors: /);
+  });
+
+  it("the director subcommands are the ones the handler refuses to non-directors", () => {
+    const src = readFileSync(new URL("../src/diamonds/handlers.ts", import.meta.url), "utf8");
+    const list = /const DIRECTOR_ONLY = \[([^\]]*)\]/.exec(src)![1]!;
+    const names = [...list.matchAll(/"([a-z-]+)"/g)].map((m) => m[1]!).sort();
+    expect(names).toEqual([...DIAMONDS_DIRECTOR_SUBCOMMANDS].sort());
   });
 
   it("/clubs", () => {
@@ -50,11 +70,11 @@ describe("registered commands match their handlers", () => {
     expect(DANCE_COMMAND.default_member_permissions).toBe("0");
   });
 
-  it("/majors", () => {
+  it("/activity", () => {
     const src = readFileSync(new URL("../src/activity/clockHandlers.ts", import.meta.url), "utf8");
     const handledMajors = [...new Set([...src.matchAll(/sub\?\.name === "([a-z-]+)"/g)].map((m) => m[1]!))].sort();
-    expect(registered(MAJORS_COMMAND)).toEqual(handledMajors);
-    expect(MAJORS_COMMAND.default_member_permissions).toBe("0");
+    expect(registered(ACTIVITY_COMMAND)).toEqual(handledMajors);
+    expect(ACTIVITY_COMMAND.default_member_permissions).toBe("0");
   });
 
   it("/clubs is for trainees, so it isn't hidden; /coach is", () => {

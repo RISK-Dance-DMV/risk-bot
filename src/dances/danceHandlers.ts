@@ -275,7 +275,7 @@ export async function handleDanceCommand(
               diamondsLines.push(
                 role
                   ? { ok: true, line: `Diamond role: <@&${role}>. Diamonds-only sets check it at Sign up.` }
-                  : { ok: false, line: "The Diamond role isn't set, so Diamonds-only sets can't start: set it with `/majors setup diamond_role`." },
+                  : { ok: false, line: "The Diamond role isn't set, so Diamonds-only sets can't start: set it with `/director diamonds config diamond_role` in #diamonds-bot." },
               );
               const forum = await findPerfForum(env).catch(() => null);
               diamondsLines.push(
@@ -410,14 +410,15 @@ export async function handleDanceCommand(
       delete (input as { castSize?: number }).castSize;
       delete (input as { supportingLeaderId?: string }).supportingLeaderId;
     }
-    const check = checkNewDance(input, { trial, test: settings.test, leaderId: who.id });
+    // "Today" is the group's day, not UTC's: in the evening a deadline of today is still today.
+    const check = checkNewDance(input, { trial, test: settings.test, leaderId: who.id }, localToday(new Date(), await getTimeZone(env)));
     if (!check.ok) return json(ephemeral(check.reason));
 
     let set: SetSetup | undefined;
     if (diamonds) {
       const openTo = o.get("open_to") === "anyone" ? "anyone" : "diamonds";
       if (openTo === "diamonds" && !(await getDiamondsRoleId(env))) {
-        return json(ephemeral("The Diamond role isn't set, so the bot can't tell who's a Diamond. Set it with `/majors setup diamond_role`, or use `open_to:anyone`."));
+        return json(ephemeral("The Diamond role isn't set, so the bot can't tell who's a Diamond. Set it with `/director diamonds config diamond_role` in #diamonds-bot, or use `open_to:anyone`."));
       }
       set = { openTo };
       const raw = o.get("signup_post")?.trim();
@@ -909,7 +910,7 @@ async function handle(
       return json(ephemeral("Still saving your last change. Press **Post** again in a few seconds."));
     }
     if (action === "post" && dance.diamonds?.openTo === "diamonds" && !(await getDiamondsRoleId(env))) {
-      return json(ephemeral("The Diamond role isn't set, so nobody could sign up to a Diamonds-only set. Set it with `/majors setup diamond_role`, or make the set open to anyone."));
+      return json(ephemeral("The Diamond role isn't set, so nobody could sign up to a Diamonds-only set. Set it with `/director diamonds config diamond_role` in #diamonds-bot, or make the set open to anyone."));
     }
     if (action === "discard") {
       await discardDraft(env, dance);

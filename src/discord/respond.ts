@@ -48,3 +48,8 @@ export function formField(interaction: Interaction, id: string): { value?: strin
   }
   return { values: [] };
 }
+
+/** Who ran the command or pressed the button: a member in a server, a user in a DM. */
+export function callerId(interaction: Interaction): string | undefined {
+  return interaction.member?.user?.id ?? interaction.user?.id;
+}

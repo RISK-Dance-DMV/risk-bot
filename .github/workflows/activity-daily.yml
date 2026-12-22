@@ -1,0 +1,33 @@
+# Runs by hand only (Actions -> Run workflow). Each morning Cloudflare's own
+# timer runs the same jobs on time (DAILY_CRONS in src/index.ts).
+# The activity clock, inactive steps and removal (step 9). Each does nothing
+# while its switch is off.
+name: activity-daily
+
+on:
+  workflow_dispatch:
+
+jobs:
+  activity:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run activity jobs
+        env:
+          WORKER_URL: ${{ secrets.WORKER_URL }}
+          INBOUND_SECRET: ${{ secrets.INBOUND_SECRET }}
+        run: |
+          # GitHub starts this shell as `bash -e`, so a failing curl would exit
+          # before the echo. Clearing -e is what makes the error message reachable.
+          set +e -uo pipefail
+
+          # --fail-with-body so a failure prints the Worker's explanation rather
+          # than a bare exit code.
+          body=$(curl -sS --fail-with-body -X POST \
+            -H "X-RISK-Secret: ${INBOUND_SECRET}" \
+            -H "Content-Type: application/json" \
+            -d '{}' \
+            "${WORKER_URL%/}/jobs/activity-daily")
+          status=$?
+
+          echo "$body"
+          exit $status
