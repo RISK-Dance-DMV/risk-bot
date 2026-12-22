@@ -61,6 +61,7 @@ the process works.
 | Dance lineup (step 2: Pick dancers, AD approval, the dance channel, the morning job) | `src/dances/lineup.ts` (rules) · `lineupFlow.ts` |
 | Dance lock (step 3: scheduling panel, Lock lineup & dance role, Final dancers, Cancel, lock nudges) | `src/dances/lock.ts` (rules) · `lockFlow.ts` |
 | Dance booking sheet (step 4: RISK Calendar, running cost, rehearsal-change posts) | `src/dances/bookings.ts` (rules) · `bookingsFlow.ts` · Apps Script `readBookings`, `syncDanceCalendar`, `danceBookingsTick` |
+| Booking sheet looking after itself (season tabs and hiding, flag `booking_sheet_auto`; Paid column Covered/Short/Settled, `booking_sheet_paid`; Dance Loft check-in DM, `dance_loft_checkin`). Spec: "Booking revamp spec" tab of the studio booking Claude Doc | `src/dances/bookingSheet.ts` (rules) · `bookingSheetFlow.ts` · Apps Script `tidyBookingSheet` |
 | Dance when2dance check (step 5: which tab is theirs, ticking on a change) | `src/dances/when2dance.ts` (rules) · `when2danceFlow.ts` · Apps Script `readWhen2dance` |
 | Dance Venmo check (step 6: Venmo emails from Gmail, matching, #member-deposits asks, Simulate Venmo payment) | `src/dances/venmo.ts` (rules) · `venmoFlow.ts` · Apps Script `readVenmo` |
 | Dance final check (step 7: moving to Active, the final check at Promoting, Finish dance) | `src/dances/finish.ts` (rules) · `finishFlow.ts` |

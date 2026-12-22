@@ -83,7 +83,7 @@ export async function getSettlement(env: Env, danceId: string, kind: SettleKind)
   return (await env.KV.get(settleKey(danceId, kind), "json")) as Settlement | null;
 }
 
-async function getChoice(env: Env, danceId: string, kind: SettleKind, userId: string): Promise<Choice | null> {
+export async function getChoice(env: Env, danceId: string, kind: SettleKind, userId: string): Promise<Choice | null> {
   return (await env.KV.get(choiceKey(danceId, kind, userId), "json")) as Choice | null;
 }
 

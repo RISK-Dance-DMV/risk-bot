@@ -242,17 +242,28 @@ export interface TidyBookingSheetResult {
   created: string[];
   /** Tabs now hidden, including any that already were. */
   hidden: string[];
+  /** Paid cells filled, as "Genie (Studio Bookings - Winter 2027 row 7): Covered". Absent from an older script. */
+  statuses?: string[];
+  /** Things that didn't go as planned, for directors. Absent from an older script. */
+  notes?: string[];
 }
 
 /**
  * The booking sheet looking after itself (bookingSheetFlow.ts): makes each
  * new season tab as a copy of `copyFrom` with every typed value cleared
- * (formulas, dropdowns and colours kept), and hides the tabs in `hide`. Never
- * deletes a tab and never changes a cell in an existing one.
+ * (formulas, dropdowns and colours kept), hides the tabs in `hide`, and fills
+ * Paid cells in `statuses`. A Paid cell is written only if its row still has
+ * that Dance and Date text, and the cell is empty or still holds what the bot
+ * wrote there (its note says so). Never deletes a tab.
  */
 export function tidyBookingSheet(
   env: Env,
-  params: { spreadsheet: string; newTabs: { name: string; copyFrom: string }[]; hide: string[] },
+  params: {
+    spreadsheet: string;
+    newTabs: { name: string; copyFrom: string }[];
+    hide: string[];
+    statuses?: { tab: string; row: number; dance: string; date: string; status: string }[];
+  },
 ): Promise<TidyBookingSheetResult> {
   return call<TidyBookingSheetResult>(env, "tidyBookingSheet", params);
 }

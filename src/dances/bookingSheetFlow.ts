@@ -2,29 +2,65 @@
  * The booking sheet looking after itself. Does things (Apps Script, KV,
  * Discord); the rules are in bookingSheet.ts.
  *
- * Once a day, from the dances batch, behind `booking_sheet_auto`: makes the
- * next season's tab a week ahead, and hides old season tabs that are all
- * paid, in one Apps Script call (`tidyBookingSheet`). It never writes a cell
- * in an existing tab: the Paid column stays set by hand.
+ * Once a day, from the dances batch, three parts, each behind its own flag
+ * (all off by default), sharing one read of the sheet:
+ *
+ * - `booking_sheet_auto`: makes the next season's tab a week ahead, and hides
+ *   old season tabs that are all Paid or Settled.
+ * - `booking_sheet_paid`: fills the Paid column for the bot's own dances with
+ *   Covered, Short or Settled, never over a value set by hand.
+ * - `dance_loft_checkin`: DMs a dance's leaders the Dance Loft check-in
+ *   message three days before its first Dance Loft rehearsal.
+ *
+ * The sheet changes go in one Apps Script call (`tidyBookingSheet`).
  */
-import { readBookings, tidyBookingSheet } from "../appsScript";
+import { readBookings, tidyBookingSheet, type TidyBookingSheetResult } from "../appsScript";
 import { isEnabled } from "../config/flags";
 import { getTimeZone } from "../config/settings";
+import { postMessage, sendDirectMessage } from "../discord/rest";
 import type { Env } from "../env";
-import { localToday } from "./bookings";
-import { newTabsWanted, tabsToHide } from "./bookingSheet";
-import { getDanceSettings } from "./danceFlow";
+import { localToday, readBookingRows, rehearsalsFor, totalCost, type BookingRow } from "./bookings";
+import {
+  checkinDue,
+  checkinText,
+  checkinWhen,
+  newTabsWanted,
+  paidStatus,
+  statusWrites,
+  tabsToHide,
+  type DanceStatus,
+  type NewTab,
+  type StatusWrite,
+} from "./bookingSheet";
+import type { DanceRecord } from "./dance";
+import { getCast, getDanceSettings, listDances, listSignups } from "./danceFlow";
+import type { CastRecord } from "./lock";
+import { paidCents, type SettleKind } from "./money";
+import { creditUsed, getChoice, getSettlement } from "./moneyFlow";
 
 /** Season tabs hidden once already: one shown again by hand stays shown. */
 const HIDDEN_KEY = "booking-sheet:hidden";
+/** The check-in DM went out for this dance. Not under "dance:", which listDances reads as dances. */
+/** A dance finished more than this long ago isn't looked at again for the Paid column. */
+const STALE_MS = 180 * 24 * 60 * 60 * 1000;
+const checkinKey = (danceId: string) => `dance-checkin:${danceId}`;
 
 export interface TidyReport {
   created: string[];
   hidden: string[];
+  /** Paid cells filled ("Genie row 7: Covered"). */
+  statuses: string[];
+  /** Dances whose leaders got the Dance Loft check-in. */
+  checkins: string[];
 }
 
 export async function runBookingSheetMorning(env: Env, now = new Date()): Promise<TidyReport | { skipped: string }> {
-  if (!(await isEnabled(env, "booking_sheet_auto"))) return { skipped: "switched off" };
+  const [auto, paid, checkin] = await Promise.all([
+    isEnabled(env, "booking_sheet_auto"),
+    isEnabled(env, "booking_sheet_paid"),
+    isEnabled(env, "dance_loft_checkin"),
+  ]);
+  if (!auto && !paid && !checkin) return { skipped: "switched off" };
   const settings = await getDanceSettings(env);
   if (!settings.bookingUrl) return { skipped: "no booking sheet link (booking_sheet_link in /dance setup)" };
   const today = localToday(now, await getTimeZone(env));
@@ -32,15 +68,113 @@ export async function runBookingSheetMorning(env: Env, now = new Date()): Promis
 
   const { tabs } = await readBookings(env, settings.bookingUrl);
   if (!tabs.length) throw new Error("The booking sheet has no tab with a Dance and a Date column, so it wasn't tidied.");
-  const done = ((await env.KV.get(HIDDEN_KEY, "json")) as string[] | null) ?? [];
-  const newTabs = newTabsWanted(
-    tabs.map((t) => t.tab),
-    iso,
-  );
-  const hide = tabsToHide(tabs, iso, done);
-  if (!newTabs.length && !hide.length) return { created: [], hidden: [] };
+  const report: TidyReport = { created: [], hidden: [], statuses: [], checkins: [] };
+  const problems: string[] = [];
 
-  const res = await tidyBookingSheet(env, { spreadsheet: settings.bookingUrl, newTabs, hide });
-  if (res.hidden.length) await env.KV.put(HIDDEN_KEY, JSON.stringify([...new Set([...done, ...res.hidden])]));
-  return { created: res.created, hidden: res.hidden };
+  let newTabs: NewTab[] = [];
+  let hide: string[] = [];
+  const done = ((await env.KV.get(HIDDEN_KEY, "json")) as string[] | null) ?? [];
+  if (auto) {
+    newTabs = newTabsWanted(
+      tabs.map((t) => t.tab),
+      iso,
+    );
+    hide = tabsToHide(tabs, iso, done);
+  }
+
+  const dances = paid || checkin ? (await listDances(env)).filter((d) => d.stage === "signups") : [];
+  const casts = new Map<string, CastRecord | null>();
+  for (const d of dances) casts.set(d.id, await getCast(env, d.id));
+  const rows = paid || checkin ? readBookingRows(tabs, today).rows : [];
+
+  let statuses: StatusWrite[] = [];
+  if (paid) {
+    const wanted: DanceStatus[] = [];
+    for (const d of dances) {
+      const cast = casts.get(d.id) ?? null;
+      if (d.test || !d.deposit || cast?.cancelled) continue;
+      // Nothing booked, or finished long ago: nothing to write, so no need to add up its money.
+      if (!rehearsalsFor(d, rows).length || (cast?.finished && now.getTime() - Date.parse(cast.finished.at) > STALE_MS)) continue;
+      wanted.push({ name: d.name, startsOn: d.startsOn, status: paidStatus(await moneyFacts(env, d, cast, rows)) });
+    }
+    statuses = statusWrites(tabs, wanted, today);
+  }
+
+  // Before the sheet call, so a sheet that refuses doesn't hold up the DMs.
+  if (checkin) {
+    for (const d of dances) {
+      const cast = casts.get(d.id) ?? null;
+      if (cast?.cancelled || cast?.finished) continue;
+      if (await env.KV.get(checkinKey(d.id))) continue;
+      const due = checkinDue(rehearsalsFor(d, rows), iso);
+      if (!due) continue;
+      await sendCheckin(env, d, checkinWhen(due));
+      await env.KV.put(checkinKey(d.id), JSON.stringify({ at: now.toISOString(), date: due.date }));
+      report.checkins.push(d.name);
+    }
+  }
+
+  if (newTabs.length || hide.length || statuses.length) {
+    const res: TidyBookingSheetResult = await tidyBookingSheet(env, { spreadsheet: settings.bookingUrl, newTabs, hide, statuses });
+    if (res.hidden.length) await env.KV.put(HIDDEN_KEY, JSON.stringify([...new Set([...done, ...res.hidden])]));
+    report.created = res.created;
+    report.hidden = res.hidden;
+    report.statuses = res.statuses ?? [];
+    problems.push(...(res.notes ?? []));
+  }
+
+  // Reported as a failure, so directors see it (the daily batch posts failures).
+  if (problems.length) throw new Error(`The booking sheet was tidied, but: ${problems.join(" ")}`);
+  return report;
+}
+
+/** What the deposits add up to against the studios booked, and whether the money is all settled. */
+async function moneyFacts(env: Env, dance: DanceRecord, cast: CastRecord | null, rows: BookingRow[]) {
+  const depositCents = dance.deposit * 100;
+  const views = await listSignups(env, dance.id);
+  // Once the lineup is locked, only the final dancers' deposits count: the rest go back.
+  const counted = cast?.locked ? views.filter((v) => cast.final.includes(v.signup.userId)) : views;
+  let inCents = 0;
+  for (const v of counted) inCents += paidCents(v, depositCents, v.receipt ? 0 : await creditUsed(env, dance.id, v.signup.userId));
+  const costCents = Math.round(totalCost(rehearsalsFor(dance, rows)) * 100);
+  return { inCents, costCents, settled: !!cast?.finished && (await moneySettled(env, dance.id)) };
+}
+
+/**
+ * Settled: the Finish table was sent, nobody's payment is still unconfirmed,
+ * nobody owes, and everyone due money chose credit or had their refund sent.
+ * The same for the people not picked at Lock, if any.
+ */
+async function moneySettled(env: Env, danceId: string): Promise<boolean> {
+  const final = await getSettlement(env, danceId, "final");
+  if (!final) return false;
+  for (const kind of ["final", "unpicked"] as SettleKind[]) {
+    const s = kind === "final" ? final : await getSettlement(env, danceId, kind);
+    if (!s) continue;
+    if (!s.sent || s.unconfirmed.length) return false;
+    for (const r of s.rows) {
+      if (r.leftCents < 0) return false;
+      if (r.leftCents === 0) continue;
+      const c = await getChoice(env, danceId, kind, r.userId);
+      if (!c) return false;
+      if (c.choice === "refund" && !c.sent) return false;
+    }
+  }
+  return true;
+}
+
+/** DMs the leader and co-leaders; anyone who can't be reached is tagged in the leader thread instead. */
+async function sendCheckin(env: Env, dance: DanceRecord, when: string): Promise<void> {
+  const content = checkinText(dance.name, when);
+  const failed: string[] = [];
+  for (const id of [...new Set([dance.leaderId, ...dance.coLeaderIds])]) {
+    const ok = await sendDirectMessage(env, id, { content, allowed_mentions: { parse: [] } }).catch(() => false);
+    if (!ok) failed.push(id);
+  }
+  if (!failed.length) return;
+  if (!dance.threadId) throw new Error(`The Dance Loft check-in for ${dance.name} couldn't be DMed to ${failed.map((id) => `<@${id}>`).join(", ")}, and the dance has no leader thread.`);
+  await postMessage(env, dance.threadId, {
+    content: `${failed.map((id) => `<@${id}>`).join(" ")} I couldn't DM you this.\n\n${content}`,
+    allowed_mentions: { parse: [], users: failed },
+  });
 }

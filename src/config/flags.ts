@@ -35,6 +35,8 @@ export type Flag =
   | "dance_diamonds"
   | "dance_start_form"
   | "booking_sheet_auto"
+  | "booking_sheet_paid"
+  | "dance_loft_checkin"
   | "activity_clock"
   | "activity_youtube"
   | "activity_steps"
@@ -198,6 +200,23 @@ const DEFAULTS: Record<Flag, boolean> = {
    * `tidyBookingSheet` deployed.
    */
   booking_sheet_auto: false,
+  /**
+   * The booking sheet's Paid column for the bot's own dances, once a day:
+   * Covered (deposits confirmed so far cover the studios booked so far),
+   * Short (they don't) or Settled (finished, and every refund or credit
+   * done). Only into an empty cell or one the bot filled that nobody changed.
+   * Test, cancelled and no-deposit dances are left alone. Needs the Apps
+   * Script with `tidyBookingSheet` statuses deployed, and the three values in
+   * the Paid dropdown.
+   */
+  booking_sheet_paid: false,
+  /**
+   * Three days before a dance's first Dance Loft rehearsal in the booking
+   * sheet (Studio & Room starting "DL"), its leader and co-leaders get the
+   * check-in message to paste to dancers, by DM (the leader thread if a DM
+   * fails). Once per dance.
+   */
+  dance_loft_checkin: false,
   /**
    * Start a dance as a form: a pinned button in #dance-leader-bot opens a
    * pop-up (page 1 required answers, page 2 optional), instead of typing

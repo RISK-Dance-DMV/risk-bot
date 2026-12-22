@@ -840,7 +840,8 @@ function dancesJobs(env: Env): Job[] {
     ["dance bookings", () => bookingsMorning(env)],
     // Step 8: credit after 7 days with no choice, and Monday's summary. Off while dance_money is off.
     ["dance money", () => moneyMorning(env)],
-    // The booking sheet's new season tab, and hiding old ones. Off while booking_sheet_auto is off.
+    // The booking sheet: new season tab and hiding old ones (booking_sheet_auto), the Paid column
+    // (booking_sheet_paid), the Dance Loft check-in DM (dance_loft_checkin). Each off by default.
     ["booking sheet", () => runBookingSheetMorning(env)],
   ];
 }
