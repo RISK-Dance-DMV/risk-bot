@@ -9,15 +9,19 @@ import type { Interaction } from "./discord/types";
 import type { Env } from "./env";
 import { START_PIN_KEY } from "./dances/startForm";
 import { keepStartPin, startPinSpec } from "./dances/startFormFlow";
+import { REGISTER_PIN_KEY } from "./diamonds/registerPost";
+import { keepRegisterPin, registerPinSpec } from "./diamonds/registerPostFlow";
 
 function specFor(env: Env, key: string): PinnedSpec | null {
   if (key === START_PIN_KEY) return startPinSpec(env);
+  if (key === REGISTER_PIN_KEY) return registerPinSpec(env);
   return null;
 }
 
 /** The 15-minute timer: each post that's switched on, put back if it was deleted. */
 export async function keepPinnedPosts(env: Env): Promise<void> {
-  await keepStartPin(env);
+  // One post failing to come back mustn't stop the other.
+  await Promise.allSettled([keepStartPin(env), keepRegisterPin(env)]);
 }
 
 /** Edit the pinned post (directors): the button opens the form; the form saves. */
