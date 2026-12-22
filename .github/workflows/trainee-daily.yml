@@ -1,3 +1,5 @@
+# Runs by hand only (Actions -> Run workflow). Each morning Cloudflare's own
+# timer runs the same jobs on time (DAILY_CRONS in src/index.ts).
 # Trainee audition deadlines (design doc rank 12): the DM reminder the day
 # before, and the auto-lapse audition_lapse_days after. Scheduled Actions run
 # 5-30 minutes late; nothing here assumes a minute.
@@ -8,8 +10,6 @@
 name: trainee-daily
 
 on:
-  schedule:
-    - cron: "20 13 * * *"
   workflow_dispatch:
 
 jobs:

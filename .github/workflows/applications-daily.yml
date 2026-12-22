@@ -1,3 +1,5 @@
+# Runs by hand only (Actions -> Run workflow). Each morning Cloudflare's own
+# timer runs the same jobs on time (DAILY_CRONS in src/index.ts).
 # Daily application jobs (design doc rank 22).
 #
 #   1. Backstop        - the form trigger fails silently, which looks exactly like
@@ -11,8 +13,6 @@
 name: applications-daily
 
 on:
-  schedule:
-    - cron: "20 13 * * *"
   workflow_dispatch:
 
 jobs:

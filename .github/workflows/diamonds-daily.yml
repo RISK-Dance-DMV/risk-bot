@@ -1,3 +1,5 @@
+# Runs by hand only (Actions -> Run workflow). Each morning Cloudflare's own
+# timer runs the same jobs on time (DAILY_CRONS in src/index.ts).
 # Diamonds audition reminders (DIAMONDS.md): the DM the day before someone's
 # own window shuts, and the nudge as the last possible start date comes up.
 #
@@ -12,8 +14,6 @@
 name: diamonds-daily
 
 on:
-  schedule:
-    - cron: "40 13 * * *"
   workflow_dispatch:
 
 jobs:
