@@ -113,6 +113,16 @@ export interface DirectoryWrite {
 }
 
 export const isFloating = (row: DirectoryRow | undefined) => !!row && /floating/i.test(row.status);
+/** "Paused" in Current Activity Status: excused time away, so the clock stops. */
+export const isPaused = (row: DirectoryRow | undefined) => !!row && /paus/i.test(row.status);
+
+/**
+ * What the bot remembers about pauses, per member: the last month it saw the
+ * row Paused, and the month it first saw it not Paused again. That month
+ * counts like activity, so time away never counts toward the 6 and 9 months
+ * (decided Dec 22: the clock restarts from the month they come back).
+ */
+export type Pauses = Record<string, { last: Month; back?: Month }>;
 
 const handle = (s: string) => s.trim().replace(/^@/, "").toLowerCase();
 
@@ -200,6 +210,8 @@ export interface ClockLine {
   why?: string;
   /** Holds a dance role right now: the clock stands still. */
   holding?: string;
+  /** Came back from a pause this month: the clock counts from here. */
+  back?: Month;
 }
 
 export interface Snapshot {
@@ -216,6 +228,8 @@ export interface Snapshot {
   wrote: number;
   /** Writes skipped because the cell changed since it was read. */
   skipped: number;
+  /** Paused in the Directory: off the clock. Absent on snapshots from before pauses. */
+  paused?: { userId: string; name: string }[];
 }
 
 export interface ClockInput {
@@ -227,6 +241,8 @@ export interface ClockInput {
   /** Dance roles held right now: user → the dance. */
   holding: Map<string, string>;
   month: Month;
+  /** What the bot remembered about pauses before this run. */
+  pauses?: Pauses;
 }
 
 /**
@@ -234,7 +250,16 @@ export interface ClockInput {
  * Active date only ever moves forward, and only from a credit the bot saw.
  * A cell it can't read as a month is left alone and listed.
  */
-export function runClock(input: ClockInput): { lines: ClockLine[]; writes: DirectoryWrite[]; notLinked: Snapshot["notLinked"]; oddDates: Snapshot["oddDates"] } {
+export function runClock(input: ClockInput): {
+  lines: ClockLine[];
+  writes: DirectoryWrite[];
+  notLinked: Snapshot["notLinked"];
+  oddDates: Snapshot["oddDates"];
+  paused: NonNullable<Snapshot["paused"]>;
+  pauses: Pauses;
+} {
+  const pauses: Pauses = { ...(input.pauses ?? {}) };
+  const paused: NonNullable<Snapshot["paused"]> = [];
   const best = new Map<string, { dancer?: Credit; mm?: Credit }>();
   for (const c of input.credits) {
     const cur = best.get(c.userId) ?? {};
@@ -250,6 +275,15 @@ export function runClock(input: ClockInput): { lines: ClockLine[]; writes: Direc
     const userId = member.user!.id;
     const row = input.links.byUser.get(userId);
     if (row && isFloating(row)) continue;
+    if (row && isPaused(row)) {
+      // Paused again after coming back: the earlier comeback no longer matters.
+      pauses[userId] = { last: input.month };
+      paused.push({ userId, name });
+      continue;
+    }
+    const pause = pauses[userId];
+    if (pause && !pause.back) pauses[userId] = { ...pause, back: input.month };
+    const back = pauses[userId]?.back ?? null;
     if (!row) notLinked.push({ userId, name });
     const mine = best.get(userId) ?? {};
     const holding = input.holding.get(userId);
@@ -273,7 +307,10 @@ export function runClock(input: ClockInput): { lines: ClockLine[]; writes: Direc
         if (!sheet || bot > sheet) writes.push({ row: row.row, column, value: sheetMonth(bot), expect: cell, name: row.name });
       }
     }
-    const last = laterMonth(lastDancer, lastMM);
+    const activity = laterMonth(lastDancer, lastMM);
+    // The month they came back from a pause counts like activity, but only in the bot: the sheet's dates stay real activity.
+    const fromPause = !!back && (!activity || back > activity);
+    const last = fromPause ? back : activity;
     const months = last ? monthsBetween(last, input.month) : null;
     lines.push({
       userId,
@@ -283,11 +320,17 @@ export function runClock(input: ClockInput): { lines: ClockLine[]; writes: Direc
       lastMM,
       months,
       stage: months === null ? null : stageFor(months),
-      ...(holding ? { holding, why: `holding the ${holding} role` } : mine.dancer || mine.mm ? { why: laterCredit(mine.dancer, mine.mm)!.why } : {}),
+      ...(holding
+        ? { holding, why: `holding the ${holding} role` }
+        : fromPause
+          ? { back: back!, why: "back from a pause" }
+          : mine.dancer || mine.mm
+            ? { why: laterCredit(mine.dancer, mine.mm)!.why }
+            : {}),
     });
   }
   lines.sort((a, b) => (b.months ?? 99) - (a.months ?? 99) || a.name.localeCompare(b.name));
-  return { lines, writes, notLinked, oddDates };
+  return { lines, writes, notLinked, oddDates, paused, pauses };
 }
 
 function laterCredit(a?: Credit, b?: Credit): Credit | undefined {
@@ -317,6 +360,10 @@ export function majorsListText(snap: Snapshot): string {
     out.push("", `**${STAGE_LABEL[stage]}** (${ls.length})`);
     for (const l of ls) out.push(`${who(l)}: ${l.months} month${l.months === 1 ? "" : "s"} (last ${lastText(l)})${l.why ? `, ${l.why}` : ""}`);
   }
+  if (snap.paused?.length) {
+    out.push("", `**Paused** (${snap.paused.length}): off the clock while Paused in the Directory. When you change it back, the clock restarts from that month.`);
+    out.push(snap.paused.map(who).join(", "));
+  }
   const none = groups.get("none");
   if (none?.length) {
     out.push("", `**No date anywhere** (${none.length}): no Last Active date in the Directory and no credit the bot can see.`);
@@ -338,12 +385,17 @@ export function majorsListText(snap: Snapshot): string {
 }
 
 function lastText(l: ClockLine): string {
-  const parts = [l.lastDancer ? `dancer ${sheetMonth(l.lastDancer)}` : null, l.lastMM ? `M&M ${sheetMonth(l.lastMM)}` : null].filter(Boolean);
+  const parts = [
+    l.lastDancer ? `dancer ${sheetMonth(l.lastDancer)}` : null,
+    l.lastMM ? `M&M ${sheetMonth(l.lastMM)}` : null,
+    l.back ? `back ${sheetMonth(l.back)}` : null,
+  ].filter(Boolean);
   return parts.join(", ");
 }
 
 /** `/status`: one member's own line. */
-export function statusText(line: ClockLine | undefined, snapAt: string | undefined): string {
+export function statusText(line: ClockLine | undefined, snapAt: string | undefined, paused = false): string {
+  if (paused) return "You're paused, so your activity clock is stopped. When a director takes the pause off, it starts again from that month.";
   if (!line) return "You're not on the activity clock (it covers Hearts, Spades, Clubs and Diamonds, not directors or coaches), or the bot hasn't worked it out yet.";
   const when = snapAt ? ` (as of ${snapAt.slice(0, 10)})` : "";
   if (line.holding) return `You're active${when}: you're in ${line.holding}, so your clock is standing still.`;

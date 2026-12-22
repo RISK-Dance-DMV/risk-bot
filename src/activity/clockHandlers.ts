@@ -38,7 +38,7 @@ export async function handleStatusCommand(env: Env, interaction: Interaction): P
   if (!userId) return json(ephemeral("Couldn't tell who ran that."));
   if (!(await isEnabled(env, "activity_clock"))) return json(ephemeral("The activity clock isn't switched on yet."));
   const snap = await getSnapshot(env);
-  const reply = ephemeral(statusText(snap?.lines.find((l) => l.userId === userId), snap?.at));
+  const reply = ephemeral(statusText(snap?.lines.find((l) => l.userId === userId), snap?.at, !!snap?.paused?.some((p) => p.userId === userId)));
   return json({ ...reply, data: { ...reply.data, allowed_mentions: { parse: [] } } });
 }
 
