@@ -249,6 +249,7 @@ describe("messages", () => {
   it("the preview says whether when2dance is used", () => {
     expect(previewPayload(dance({ noWhen2dance: true })).content).toContain("**when2dance:** not used for this dance");
     expect(previewPayload(dance()).content).toContain("**when2dance:** dancers fill it in");
+    expect(previewPayload(dance()).content).toContain("**Why log your dance here?**\n1️⃣ **Your dancers stay active.**");
   });
 
   it("Sign up says which dates to fill in, and the late note after the deadline", () => {

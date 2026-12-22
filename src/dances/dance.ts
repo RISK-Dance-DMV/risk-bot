@@ -500,14 +500,14 @@ export { LEADER_RESOURCES_CHANNEL };
  */
 export const WHY_LOG = [
   "**Why log your dance here?**",
-  "1️⃣ **Your dancers get credit.** Being in a locked dance keeps them active in RISK.",
-  "2️⃣ **Money stays clear.** If you book studios, the bot tracks deposits, payments and costs.",
+  "1️⃣ **Your dancers stay active.** Being in a locked dance keeps them active in RISK.",
+  "2️⃣ **Money stays clear.** The bot tracks deposits, payments and studio costs.",
   "Not booking a studio? You only need your list of dancers. Calendar events, reminders, and the channel & role are bonuses.",
 ];
 
 /** The same two reasons in one paragraph, for the panel, which must fit Discord's limit. */
 export const WHY_LOG_SHORT =
-  "**Why log your dance here?** 1️⃣ **Your dancers get credit:** a locked dance keeps them active in RISK. 2️⃣ **Money stays clear:** if you book studios, the bot tracks deposits, payments and costs. No studio? You only need your list of dancers.";
+  "**Why log it here?** 1️⃣ A locked dance keeps your dancers active in RISK. 2️⃣ Deposits, payments and studio costs stay clear.";
 
 /**
  * The top of the control panel (Alina's wording, Dec 22): what it is, why the
@@ -517,7 +517,7 @@ export const WHY_LOG_SHORT =
 export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string | null = null, short = false): string[] {
   const sheet = bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet";
   const head = `# 🎛️ ${dance.name}: control panel`;
-  if (short) return [head, `-# Come back to this pinned message for every next step. Locking the lineup gives your dancers activity credit. Book studios via <#${LEADER_RESOURCES_CHANNEL}>, then log them in the ${sheet}.`];
+  if (short) return [head, `-# Come back to this pinned message for every next step. Locking the lineup keeps your dancers active in RISK. Book studios via <#${LEADER_RESOURCES_CHANNEL}>, then log them in the ${sheet}.`];
   return [
     head,
     "**This pinned message is your control panel.** Come back here to do every next step in the bot.",
