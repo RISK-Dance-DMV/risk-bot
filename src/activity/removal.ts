@@ -46,10 +46,12 @@ export interface Stop {
 /** A Club flagged for 3+ misses: role and ping first, then the list. */
 export interface CycleFlag {
   misses: number;
-  /** The 1st of this month is their removal date. */
-  on: Month;
+  /** The 1st of this month is their removal date: set when the ping goes out, so the notice is real. */
+  on?: Month;
   flaggedAt: string;
   pingedAt?: string;
+  /** The bot gave them the Inactive role (so it may take it off again). */
+  roleGiven?: boolean;
 }
 
 export interface Candidate {
@@ -108,7 +110,7 @@ export function removalCandidates(
       found.push({ userId: l.userId, name: l.name, why: "months", on, months: l.months });
     }
     const flag = flags[l.userId];
-    if (flag?.pingedAt && !stopHolds(stops[l.userId], { why: "cycles", on: flag.on, misses: flag.misses })) {
+    if (flag?.pingedAt && flag.on && !stopHolds(stops[l.userId], { why: "cycles", on: flag.on, misses: flag.misses })) {
       found.push({ userId: l.userId, name: l.name, why: "cycles", on: flag.on, months: l.months, misses: flag.misses });
     }
     // The earlier date wins when both apply.
@@ -141,19 +143,19 @@ export function removalListText(cs: Candidate[], listedOn: Day): string {
     ...lines,
     "",
     "Removal is a kick from the dance server only (they stay in the community server), and the Member Directory status becomes \"Inactive (removed from dance server)\". Nobody is messaged.",
-    "**Stop** keeps someone for now: until next month's list, or for Clubs until they miss another cycle. **Pause** sets them to Paused in the Directory. Anyone who becomes active before the date drops off by themselves.",
+    "**Stop** keeps someone for now: until next month's list, or for Clubs until they miss another cycle. **Pause** sets them to Paused in the Directory and keeps them. Someone on the list for months drops off by themselves if they become active; a Club on it for missed cycles stays on it until stopped.",
   ].join("\n");
 }
 
 /** The note to directors when Clubs reach three misses: they'll see it before the ping goes out. */
-export function cyclesFlagText(flagged: { userId: string; misses: number; on: Month }[], pingOn: Day): string {
+export function cyclesFlagText(flagged: { userId: string; misses: number }[], pingOn: Day): string {
   return [
-    `**Clubs with ${MISSES_TO_REMOVE} or more unexcused missed cycles.** On **${label(pingOn)}** they get the Inactive role and a ping in #inactive-members with their removal date. Press **Stop** if a miss should have been excused (fix it with \`/coach edit\`), or to keep them for now.`,
-    ...flagged.map((f) => `<@${f.userId}>: ${f.misses} unexcused misses. Removal date **${label(dayOf(f.on))}**.`),
+    `**Clubs with ${MISSES_TO_REMOVE} or more unexcused missed cycles.** On **${label(pingOn)}** they get the Inactive role and a ping with their removal date: **${label(dayOf(cyclesRemovalMonth(pingOn)))}** (at least two weeks' notice). Press **Stop** if a miss should have been excused (fix it with \`/coach edit\`), or to keep them for now.`,
+    ...flagged.map((f) => `<@${f.userId}>: ${f.misses} unexcused misses.`),
   ].join("\n");
 }
 
 /** The ping in #inactive-members for Clubs at three misses. */
-export function cyclesPingText(on: Month, pings: string): string {
-  return `Hi ${pings}! You've missed ${MISSES_TO_REMOVE} trainee cycles without an excuse, so you'll be removed from the RISK dance server on **${label(dayOf(on))}**. If something isn't right, or you'd like to talk it over, reach out to a director before then.`;
+export function cyclesPingText(on: Month, pings: string, misses = MISSES_TO_REMOVE): string {
+  return `Hi ${pings}! You've missed ${misses} trainee cycles without an excuse, so you'll be removed from the RISK dance server on **${label(dayOf(on))}**. If something isn't right, or you'd like to talk it over, reach out to a director before then.`;
 }

@@ -142,8 +142,11 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
               : "M&M from YouTube is off. Turn it on with `youtube_switched_on:true`.",
           );
           const removalOn = o.has("removal_switched_on") ? o.get("removal_switched_on") === "true" : await isEnabled(env, "activity_removal");
+          const stepsNow = o.has("steps_switched_on") ? o.get("steps_switched_on") === "true" : await isEnabled(env, "activity_steps");
           lines.push(
-            removalOn
+            removalOn && !stepsNow
+              ? "⚠️ Removal is switched on but does nothing until the inactive steps are on too (`steps_switched_on:true`)."
+              : removalOn
               ? "✅ Removal is on: a 3-day list with Stop in #directors-bot-confirmation, then a kick from the dance server on the date. Clubs at 3 unexcused misses get the Inactive role and a ping first. The bot needs Kick Members, with its role above members' roles."
               : "Removal is off. Turn it on with `removal_switched_on:true` (needs the inactive steps on too).",
           );
@@ -311,12 +314,21 @@ async function pressPause(env: Env, interaction: Interaction, ctx: ExecutionCont
     (async () => {
       const members = (await listGuildMembers(env, env.GUILD_DANCE_ID)) as (MemberLike & { roles?: string[] })[];
       const res = await pauseFromHeadsUp(env, memberId, url, members);
+      // On a removal list, Pause also stops the removal straight away, whatever the Directory write did.
+      let held = "";
+      if (await isEnabled(env, "activity_removal")) {
+        const stop = await stopRemoval(env, memberId, userId!, await getSnapshot(env), await listTrainees(env));
+        if (stop.ok) held = " They won't be removed this time.";
+      }
       const rows = (msg?.components ?? [])
-        .map((row) => ({ ...row, components: (row.components ?? []).filter((c) => c.custom_id !== `majors|pause|${memberId}`) }))
+        .map((row) => ({
+          ...row,
+          components: (row.components ?? []).filter((c) => c.custom_id !== `majors|pause|${memberId}` && (!held || c.custom_id !== `majors|stop|${memberId}`)),
+        }))
         .filter((row) => row.components.length);
       await editOriginalResponse(env, interaction.application_id, interaction.token, {
         content: (() => {
-          const note = `\n⏸️ ${res.ok ? res.message : res.reason} (by <@${userId}>)`;
+          const note = `\n⏸️ ${res.ok ? res.message : res.reason}${held} (by <@${userId}>)`;
           const base = msg?.content ?? "";
           // Keep the confirmation whole; trim the list above it if the post is full.
           return base.length + note.length <= 2000 ? base + note : `${base.slice(0, 1990 - note.length)}…${note}`;
@@ -375,8 +387,8 @@ async function pressStop(env: Env, interaction: Interaction, ctx: ExecutionConte
   const msg = interaction.message;
   ctx.waitUntil(
     (async () => {
-      const text = await stopRemoval(env, memberId, userId!, await getSnapshot(env), await listTrainees(env));
-      const note = `\n✋ ${text} (by <@${userId}>)`;
+      const res = await stopRemoval(env, memberId, userId!, await getSnapshot(env), await listTrainees(env));
+      const note = res.ok ? `\n✋ ${res.message} (by <@${userId}>)` : `\nℹ️ ${res.reason} (pressed by <@${userId}>)`;
       const base = msg?.content ?? "";
       const rows = (msg?.components ?? [])
         .map((row) => ({ ...row, components: (row.components ?? []).filter((c) => !String(c.custom_id ?? "").endsWith(`|${memberId}`)) }))

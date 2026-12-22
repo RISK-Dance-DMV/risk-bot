@@ -236,9 +236,9 @@ export interface Snapshot {
   paused?: { userId: string; name: string }[];
   /** 9b: paused members set back to Active this morning. */
   unpaused?: { userId: string; why: string }[];
-  /** 9b: what this morning's inactive steps did. */
   /** 9c: removal. */
-  removal?: { skipped?: string; flagged?: number; cyclesPinged?: number; listed?: number; removed?: number; failed?: string[]; error?: string };
+  removal?: { skipped?: string; flagged?: number; cyclesPinged?: number; listed?: number; removed?: number; failed?: string[]; blocked?: number; error?: string };
+  /** 9b: what this morning's inactive steps did. */
   steps?: { skipped?: string; headsUp?: number; pinged?: number; rolesGiven?: number; rolesTaken?: number; roleFailed?: string[]; pingFailed?: number; channelError?: string; error?: string };
   /** M&M from YouTube crew lines, when that part is on. */
   youtube?: { videos: number; credited: number; nobody: { video: string; videoId?: string; role: string; name: string }[]; asked: number; error?: string };
@@ -425,7 +425,7 @@ export function majorsListText(snap: Snapshot): string {
       "",
       r.skipped
         ? `**Removal:** ${r.skipped}.`
-        : `**Removal** this morning: ${[r.flagged ? `${r.flagged} Clubs at 3+ misses flagged` : "", r.cyclesPinged ? `${r.cyclesPinged} Clubs pinged` : "", r.listed ? `${r.listed} on the 3-day list` : "", r.removed ? `${r.removed} removed` : "", r.failed?.length ? `⚠️ ${r.failed.length} couldn't be removed` : "", r.error ? `⚠️ ${r.error}` : ""].filter(Boolean).join(", ") || "nothing due"}.`,
+        : `**Removal** this morning: ${[r.flagged ? `${r.flagged} Clubs at 3+ misses flagged` : "", r.cyclesPinged ? `${r.cyclesPinged} Clubs pinged` : "", r.listed ? `${r.listed} on the 3-day list` : "", r.removed ? `${r.removed} removed` : "", r.failed?.length ? `⚠️ ${r.failed.length} couldn't be removed` : "", r.blocked ? `${r.blocked} never removed until their Directory row is linked and its dates read` : "", r.error ? `⚠️ ${r.error}` : ""].filter(Boolean).join(", ") || "nothing due"}.`,
     );
   }
   if (snap.steps) {
