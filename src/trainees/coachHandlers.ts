@@ -12,6 +12,7 @@
  *   list     the trainee list                                (trainee_list)
  *   add      someone with the Club role, straight away       (trainee_list)
  *   edit     a trainee's counts, start date or status        (trainee_list)
+ *   setup    directors' switches for the trainee side          (always on)
  */
 import { withRetry } from "../auditions/send";
 import { getCoachRoleId, getDirectorIds, isCoach } from "../config/directors";
@@ -89,6 +90,8 @@ export async function handleCoachCommand(
   // Each subcommand belongs to a feature, and a switched-off feature says so
   // before anything else — the order /audition reopen always answered in.
   const sub = subcommandName(interaction);
+  // setup is the switch itself, so no switch sits in front of it.
+  if (sub === "setup") return json(ephemeral(await coachSetup(env, interaction)));
   const flag = SUBCOMMAND_FLAGS[sub];
   if (!flag) return json(ephemeral("Unknown /coach subcommand."));
   if (!(await isEnabled(env, flag))) {
@@ -135,6 +138,31 @@ export async function handleCoachCommand(
     type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
     data: { flags: MessageFlags.EPHEMERAL },
   });
+}
+
+/**
+ * `/coach setup`: directors' switches for the trainee side. Today only the
+ * Clubs audition buttons and forms (flag `clubs_forms`).
+ */
+async function coachSetup(env: Env, interaction: Interaction): Promise<string> {
+  const userId = interaction.member?.user?.id ?? interaction.user?.id;
+  if (!userId || !(await getDirectorIds(env)).includes(userId)) {
+    return "Only directors can change the trainee settings.";
+  }
+  const given = option(interaction, "forms_switched_on");
+  let formsOn: boolean;
+  if (given !== "") {
+    formsOn = given === "true";
+    await env.KV.put("config:features.clubs_forms", formsOn ? "true" : "false");
+  } else {
+    formsOn = await isEnabled(env, "clubs_forms");
+  }
+  return [
+    given !== "" ? "Saved. A change takes up to a minute to reach everyone." : "Trainee settings:",
+    formsOn
+      ? "✅ Clubs audition buttons and forms are **on**. New audition posts and DMs carry Propose, Submit and Ask for more time buttons."
+      : "⬜ Clubs audition buttons and forms are **off**. Trainees use `/clubs` in #trainee-bot.",
+  ].join("\n");
 }
 
 async function runSubcommand(
