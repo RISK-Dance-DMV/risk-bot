@@ -50,6 +50,11 @@ export interface CastRecord {
    * isn't retried every 15 minutes.
    */
   seenIn?: string;
+  /**
+   * A Diamonds set (diamondSet.ts): the cast starts from the sign-ups rather
+   * than a lineup, and every write takes in anyone who signed up since.
+   */
+  set?: true;
   /** The leader confirmed the dancers and booked studios: exactly who danced. Cleared if Final dancers change after. */
   confirmed?: { by: string; at: string; final: string[] };
   /** The dance is over: role deleted, channel in Finished Dances. `by` is "channel" when someone dragged it there. */
@@ -91,8 +96,10 @@ export function castDiff(before: string[], after: string[]): { added: string[]; 
  * what's ticked. People past the dropdown's 25 aren't on it, so they stay as
  * they were.
  */
-export function setFinal(cast: CastRecord, ticked: string[], now: Date): CastRecord {
-  const final = cast.pool.filter((id, i) => ticked.includes(id) || (i >= FINAL_MAX && cast.final.includes(id)));
+export function setFinal(cast: CastRecord, ticked: string[], now: Date, shown?: string[]): CastRecord {
+  // `shown`: who was on the dropdown pressed. Anyone else (signed up since it was drawn) stays as they were.
+  const onMenu = (id: string, i: number) => (shown ? shown.includes(id) : i < FINAL_MAX);
+  const final = cast.pool.filter((id, i) => (onMenu(id, i) ? ticked.includes(id) : cast.final.includes(id)));
   return { ...cast, final, updatedAt: now.toISOString() };
 }
 
@@ -158,18 +165,18 @@ export function dayLabel(iso: string): string {
 const btn = (label: string, custom_id: string, style: number) => ({ type: ComponentType.BUTTON, style, label, custom_id });
 const row = (...components: unknown[]) => ({ type: ComponentType.ACTION_ROW, components });
 /** A grey button that opens the booking sheet, when its link is set. */
-const sheetButton = (bookingUrl: string | null) =>
+export const sheetButton = (bookingUrl: string | null) =>
   bookingUrl ? [{ type: ComponentType.BUTTON, style: ButtonStyle.LINK, label: "Booking sheet", emoji: { name: "📒" }, url: bookingUrl }] : [];
 
 /** Discord: 25 options in a dropdown. */
 export const FINAL_MAX = 25;
 
-function finalMenu(cast: CastRecord, customId: string): unknown {
+export function finalMenu(cast: CastRecord, customId: string, placeholder = "Final dancers: untick anyone who dropped out"): unknown {
   const pool = cast.pool.slice(0, FINAL_MAX);
   return row({
     type: ComponentType.STRING_SELECT,
     custom_id: customId,
-    placeholder: "Final dancers: untick anyone who dropped out",
+    placeholder,
     min_values: 0,
     max_values: Math.max(1, pool.length),
     options: (pool.length ? pool : ["none"]).map((id) => ({
@@ -194,7 +201,7 @@ function bookingLine(dance: Pick<DanceRecord, "name">, bookingUrl: string | null
  * a big lineup together would pass Discord's limit. The names are still ticked
  * in the Final dancers list under the panel.
  */
-function castLinesFor(cast: CastRecord, compact = false): string[] {
+export function castLinesFor(cast: CastRecord, compact = false): string[] {
   const differs = Object.entries(cast.pays).filter(([id]) => cast.final.includes(id));
   if (compact) {
     return [
@@ -451,9 +458,13 @@ export function adjustModal(dance: Pick<DanceRecord, "name">, name: string, cust
   };
 }
 
-export function cancelConfirmPayload(dance: Pick<DanceRecord, "name">, customId: string): MessagePayload {
+export function cancelConfirmPayload(dance: Pick<DanceRecord, "name" | "diamonds">, customId: string, roleMade = false): MessagePayload {
   return {
-    content: `Cancel **${dance.name}**? The channel moves to Finished Dances and the deposits are listed in #member-deposits to be given back. This can't be undone from the bot.`,
+    content: dance.diamonds && roleMade
+      ? `Cancel **${dance.name}**? The set and song roles are deleted. Studios already booked are shared by the final dancers and the rest of each deposit goes back, worked out in #member-deposits for a director to check. Nobody gets activity credit for it. This can't be undone from the bot.`
+      : dance.diamonds
+      ? `Cancel **${dance.name}**? The deposits are listed in #member-deposits to be given back. This can't be undone from the bot.`
+      : `Cancel **${dance.name}**? The channel moves to Finished Dances and the deposits are listed in #member-deposits to be given back. This can't be undone from the bot.`,
     components: [row(btn("Yes, cancel the dance", customId, ButtonStyle.DANGER))],
     flags: MessageFlags.EPHEMERAL,
     allowed_mentions: { parse: [] },

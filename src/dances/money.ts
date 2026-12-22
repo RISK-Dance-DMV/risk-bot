@@ -46,6 +46,8 @@ export interface Settlement {
   test?: boolean;
   kind: SettleKind;
   depositCents: number;
+  /** A Diamonds set cancelled after its role was made: worked out like Finish, worded as a cancel. */
+  cancelled?: true;
   /** The studio cost it was worked out from (Finish only). */
   costCents?: number;
   rows: SettleRow[];
@@ -160,6 +162,7 @@ export function settleFinal(
     danceName: dance.name,
     ...(dance.test ? { test: true } : {}),
     kind: "final",
+    ...(cast.cancelled ? { cancelled: true as const } : {}),
     depositCents: deposit,
     costCents,
     rows,
@@ -236,6 +239,9 @@ const btn = (label: string, custom_id: string, style: number, disabled = false) 
 
 function heading(s: Settlement): string {
   const test = s.test ? "🧪 Test dance. " : "";
+  if (s.kind === "final" && s.cancelled) {
+    return `${test}**${s.danceName}** was cancelled after its role was made. Studios already booked came to ${money(s.costCents ?? 0)} (from the booking sheet), shared by the final dancers. Here's what each dancer gets back:`;
+  }
   if (s.kind === "final") {
     return `${test}**${s.danceName}** is finished. Studios came to ${money(s.costCents ?? 0)} (from the booking sheet). Here's what each dancer gets back:`;
   }
@@ -307,6 +313,9 @@ function tableText(s: Settlement, compact: boolean): string {
 
 function dmText(s: Settlement, r: SettleRow): string {
   const choose = `Would you like it back, or kept as credit for your next dance? If you don't choose within ${CHOICE_DAYS} days, it's kept as credit.`;
+  if (s.kind === "final" && s.cancelled) {
+    return `**${s.danceName}** was cancelled. Studios already booked came to ${money(s.costCents ?? 0)}, so your share is ${money(r.shareCents)}. ${money(r.leftCents)} of your ${money(r.paidCents)} deposit is left.\n${choose}`;
+  }
   if (s.kind === "final") {
     return `**${s.danceName}** is done! 🎉 Studios came to ${money(s.costCents ?? 0)}, so your share is ${money(r.shareCents)}. ${money(r.leftCents)} of your ${money(r.paidCents)} deposit is left.\n${choose}`;
   }

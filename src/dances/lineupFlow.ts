@@ -308,7 +308,8 @@ export async function runDancesDaily(env: Env, now = new Date()): Promise<Record
     counts.lockNudges += r.nudges;
   };
   for (const dance of await listDances(env)) {
-    if (dance.stage !== "signups") continue;
+    // A Diamonds set has no reminders, deadline tags or nudges: sign-ups just stay open.
+    if (dance.stage !== "signups" || dance.diamonds) continue;
     try {
       const [lineup, marks] = await Promise.all([getLineup(env, dance.id), getJobMarks(env, dance.id)]);
       const actions = morningActions(dance, lineup, marks, now, lineupOn);

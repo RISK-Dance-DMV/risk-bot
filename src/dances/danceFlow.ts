@@ -22,6 +22,9 @@
  * tab changed. That's the same "done" the dancer's own press writes, so the
  * two can't undo each other.
  *
+ * Diamonds sets add:
+ *   dance-song:<id>:<song>       one song of a set and its role. Only the set's leaders and directors write it.
+ *
  * Dates and payment are separate keys so a quick "dates" then "Venmo" can't
  * have the second write erase the first. KV also refuses more than about one
  * write a second to a key, so writes retry once after a pause.
@@ -31,9 +34,11 @@ import { isEnabled } from "../config/flags";
 import { matchChannel } from "../discord/channelName";
 import {
   addThreadMember,
+  createForumPost,
   createPrivateThread,
   createThreadOnMessage,
   editMessage,
+  getChannel,
   listGuildChannels,
   pinMessage,
   postMessage,
@@ -41,8 +46,10 @@ import {
   postToChannelByName,
   reactors,
   resolveChannelId,
+  unarchiveThread,
 } from "../discord/rest";
 import { splitPayload } from "../discord/split";
+import type { MessagePayload } from "../discord/types";
 import type { Env } from "../env";
 import {
   cardPayload,
@@ -63,6 +70,7 @@ import {
 import type { BookingSnapshot, Rehearsal } from "./bookings";
 import { emptyLineup, type DanceJobMarks, type LineupRecord } from "./lineup";
 import { castFromLineup, type CastRecord } from "./lock";
+import { mergeSignups, PERF_FORUM, startCast, type SetView, type SongRecord } from "./diamondSet";
 import type { Baseline } from "./when2dance";
 
 /* -------------------------------------------------------------------------- */
@@ -360,9 +368,12 @@ export async function updateCast(
   let current = await getCast(env, danceId);
   if (!current) {
     const lineup = await getLineup(env, danceId);
-    if (!lineup?.channel) return null;
-    current = castFromLineup(lineup, now);
+    if (lineup?.channel) current = castFromLineup(lineup, now);
+    else if ((await getDance(env, danceId))?.diamonds) current = startCast(danceId, now);
+    else return null;
   }
+  // A Diamonds set: everyone who signed up since the last write comes in first.
+  if (current.set) current = mergeSignups(current, (await listSignups(env, danceId)).map((v) => v.signup), now);
   const next = change(current);
   if (!next) return null;
   // Lock, Cancel, the role and step 7's marks are never undone by a write that started
@@ -373,6 +384,49 @@ export async function updateCast(
   }
   await put(env, castKey(danceId), JSON.stringify(next));
   return next;
+}
+
+const songPrefix = (id: string) => `dance-song:${id}:`;
+
+/**
+ * A Diamonds set's songs, oldest first. Each song is its own key, so two
+ * directors adding or changing different songs at once never undo each
+ * other. KV lists can be a minute behind, so `fresh` (what was just written
+ * or deleted) wins over what the list says.
+ */
+export async function getSongs(env: Env, danceId: string, fresh: { song?: SongRecord; gone?: string } = {}): Promise<SongRecord[]> {
+  const ids = new Set((await listKeys(env, songPrefix(danceId))).map((k) => k.slice(songPrefix(danceId).length)));
+  if (fresh.song) ids.add(fresh.song.id);
+  if (fresh.gone) ids.delete(fresh.gone);
+  const songs = await Promise.all([...ids].map((id) => (fresh.song?.id === id ? fresh.song : getSong(env, danceId, id))));
+  return songs.filter((x): x is SongRecord => !!x).sort((a, b) => a.at.localeCompare(b.at) || a.name.localeCompare(b.name));
+}
+
+export async function getSong(env: Env, danceId: string, songId: string): Promise<SongRecord | null> {
+  return (await env.KV.get(`${songPrefix(danceId)}${songId}`, "json")) as SongRecord | null;
+}
+
+export async function putSong(env: Env, danceId: string, song: SongRecord): Promise<void> {
+  await put(env, `${songPrefix(danceId)}${song.id}`, JSON.stringify(song));
+}
+
+export async function deleteSong(env: Env, danceId: string, songId: string): Promise<void> {
+  await env.KV.delete(`${songPrefix(danceId)}${songId}`);
+}
+
+/** What a Diamonds set's card and panel are drawn with. */
+export async function setView(
+  env: Env,
+  danceId: string,
+  fresh: { cast?: CastRecord | null; songs?: SongRecord[]; bookings?: BookingSnapshot | null } = {},
+): Promise<SetView> {
+  const [cast, songs, settings, bookings] = await Promise.all([
+    fresh.cast !== undefined ? fresh.cast : getCast(env, danceId),
+    fresh.songs ?? getSongs(env, danceId),
+    getDanceSettings(env),
+    fresh.bookings !== undefined ? fresh.bookings : isEnabled(env, "dance_calendar").then((on) => (on ? getBookings(env, danceId) : null)),
+  ]);
+  return { cast, songs, bookingUrl: settings.bookingUrl, bookings };
 }
 
 export async function getLineup(env: Env, danceId: string): Promise<LineupRecord | null> {
@@ -626,13 +680,22 @@ export async function publishDance(
   // Everything is written once, at the end: KV refuses rapid writes to one key.
   const dance: DanceRecord = { ...draft, stage: "signups", postedAt: now.toISOString() };
 
-  const lineup = (await isEnabled(env, "dance_lineup")) ? { lineup: null, adIds: settings.adIds } : undefined;
+  const lineup: LineupView | undefined = dance.diamonds
+    ? { lineup: null, adIds: [], set: { cast: null, songs: [], bookingUrl: settings.bookingUrl } }
+    : (await isEnabled(env, "dance_lineup"))
+      ? { lineup: null, adIds: settings.adIds }
+      : undefined;
   const card = await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_DANCE_LEADER_BOT, cardPayload(dance, 0, now, lineup));
   dance.card = { channelId: card.channelId, messageId: card.id };
 
   const members = [
-    // A test dance leaves the AD out, so testing never pulls them in.
-    ...new Set([dance.leaderId, ...dance.coLeaderIds, ...(dance.supportingLeaderId ? [dance.supportingLeaderId] : []), ...(dance.test ? [] : settings.adIds)]),
+    // A test dance leaves the AD out, so testing never pulls them in. A Diamonds set has no AD.
+    ...new Set([
+      dance.leaderId,
+      ...dance.coLeaderIds,
+      ...(dance.supportingLeaderId ? [dance.supportingLeaderId] : []),
+      ...(dance.test || dance.diamonds ? [] : settings.adIds),
+    ]),
   ];
   try {
     dance.threadId = await createPrivateThread(env, card.channelId, `${dance.name} · leader thread`);
@@ -663,6 +726,22 @@ export async function publishDance(
     }
   }
 
+  // A Diamonds set: in the post the director gave, or a new #perf-opportunities post.
+  if (dance.diamonds && (dance.diamonds.postChannelId || !dance.test)) {
+    try {
+      const venmo = (await isEnabled(env, "dance_venmo")) && (await isEnabled(env, "dances"));
+      dance.signupPost = await postSetSignup(env, dance, signupPostPayload(dance, settings.when2danceUrl, { venmo }));
+    } catch (err) {
+      problems.push(`Couldn't post the sign-up message (${String(err)}). Sign up won't show until it's posted: tell a director.`);
+    }
+    try {
+      await putDance(env, dance);
+    } catch (err) {
+      problems.push(`Everything was posted, but the bot couldn't save it (${String(err)}), so Sign up won't work. Tell a director.`);
+    }
+    return { dance, problems };
+  }
+
   // The test mark the leader saw in the preview decides, not today's setting.
   const channel = signupChannel(env, { test: dance.test });
   try {
@@ -672,7 +751,7 @@ export async function publishDance(
   } catch (err) {
     problems.push(`Couldn't post the sign-up message in #${channel} (${String(err)}).`);
   }
-  if (dance.signupPost) {
+  if (dance.signupPost && !dance.diamonds) {
     try {
       const threadId = await createThreadOnMessage(env, dance.signupPost.channelId, dance.signupPost.messageId, `${dance.name} sign-ups`);
       dance.signupPost.threadId = threadId;
@@ -689,6 +768,33 @@ export async function publishDance(
     problems.push(`Everything was posted, but the bot couldn't save it (${String(err)}), so Sign up won't work. Tell a director.`);
   }
   return { dance, problems };
+}
+
+/** The #perf-opportunities forum in the dance server, or null if it can't be found. */
+export async function findPerfForum(env: Env): Promise<string | null> {
+  const forums = (await listGuildChannels(env, env.GUILD_DANCE_ID)).filter((c) => c.type === 15);
+  const m = matchChannel(forums, PERF_FORUM);
+  return m.ok ? m.id : null;
+}
+
+/**
+ * A Diamonds set's sign-up message: a reply in the post the director gave
+ * (reopened first if it was archived), or else a new #perf-opportunities post.
+ */
+async function postSetSignup(env: Env, dance: DanceRecord, payload: MessagePayload): Promise<{ channelId: string; messageId: string }> {
+  const where = dance.diamonds?.postChannelId;
+  if (where) {
+    const channel = await getChannel(env, where);
+    if (channel.thread_metadata?.locked) throw new Error("that post is locked, so the bot can't reply in it");
+    if (channel.thread_metadata?.archived) await unarchiveThread(env, where);
+    const msg = await postMessage(env, where, payload);
+    return { channelId: where, messageId: msg.id };
+  }
+  const forum = await findPerfForum(env);
+  if (!forum) throw new Error(`couldn't find the #${PERF_FORUM} forum`);
+  const post = await createForumPost(env, forum, dance.name, payload);
+  // In a forum, the first message's id is the post's own id.
+  return { channelId: post.id, messageId: post.id };
 }
 
 /**
@@ -842,11 +948,17 @@ export async function refreshDance(
     cast?: CastRecord;
     lockOn?: boolean;
     bookings?: BookingSnapshot | null;
+    songs?: SongRecord[];
   } = {},
   now = new Date(),
 ): Promise<void> {
   try {
-    const [views, lineup] = await Promise.all([listSignups(env, dance.id, fresh), lineupView(env, dance.id, fresh.lineup, fresh.lineupOn, fresh.cast, fresh.lockOn, fresh.bookings)]);
+    const [views, lineup] = await Promise.all([
+      listSignups(env, dance.id, fresh),
+      dance.diamonds
+        ? setView(env, dance.id, fresh).then((set): LineupView => ({ lineup: null, adIds: [], set }))
+        : lineupView(env, dance.id, fresh.lineup, fresh.lineupOn, fresh.cast, fresh.lockOn, fresh.bookings),
+    ]);
     if (dance.card) await editMessage(env, dance.card.channelId, dance.card.messageId, cardPayload(dance, views.length, now, lineup));
     if (dance.panel) {
       await editMessage(env, dance.panel.channelId, dance.panel.messageId, panelPayload(dance, views, now, lineup));

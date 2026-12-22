@@ -642,10 +642,32 @@ export async function postMessageWithFileFrom(
 }
 
 /** One channel, as the bot sees it: a 403 means the bot can't view it, a 404 that it's gone. */
-export async function getChannel(env: Env, channelId: string): Promise<{ id: string; name: string; type: number }> {
+export async function getChannel(
+  env: Env,
+  channelId: string,
+): Promise<{ id: string; name: string; type: number; guild_id?: string; parent_id?: string | null; thread_metadata?: { archived?: boolean; locked?: boolean } }> {
   const res = await discordFetch(env, `/channels/${channelId}`);
   if (!res.ok) throw new DiscordError(res.status, await res.text());
-  return (await res.json()) as { id: string; name: string; type: number };
+  return (await res.json()) as { id: string; name: string; type: number; guild_id?: string; parent_id?: string | null; thread_metadata?: { archived?: boolean; locked?: boolean } };
+}
+
+/**
+ * A new post in a forum channel, with its first message. In a forum the first
+ * message's id is the post's (thread's) id. Needs Send Messages there.
+ */
+export async function createForumPost(env: Env, forumId: string, name: string, payload: MessagePayload): Promise<{ id: string }> {
+  const res = await discordFetch(env, `/channels/${forumId}/threads`, {
+    method: "POST",
+    body: JSON.stringify({ name: name.slice(0, 100), message: payload }),
+  });
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
+  return (await res.json()) as { id: string };
+}
+
+/** Reopens an archived thread or forum post, so the bot can reply in it. A locked one stays shut. */
+export async function unarchiveThread(env: Env, threadId: string): Promise<void> {
+  const res = await discordFetch(env, `/channels/${threadId}`, { method: "PATCH", body: JSON.stringify({ archived: false }) });
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
 }
 
 /** Removes someone from a server (a kick: they can come back with an invite). "gone": they'd already left. */

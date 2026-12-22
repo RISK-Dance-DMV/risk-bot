@@ -50,6 +50,7 @@ const rest = vi.hoisted(() => {
       { id: "8", name: "🏁 Finished・Dances", type: 4 },
       { id: "6", name: "💃 Active・Dances", type: 4 },
       { id: "7", name: "📣 Promoting・Dances", type: 4 },
+      { id: "15", name: "🎤perf-opportunities", type: 15 },
       // Step 7: dance channels, in whichever category a test put them.
       ...[...rest.parents].map(([id, parent]) => ({ id, name: id, type: 0, parent_id: parent })),
     ]),
@@ -82,10 +83,37 @@ const rest = vi.hoisted(() => {
     moves: [] as string[],
     createRole: vi.fn(async (_e: unknown, _g: string, name: string) => {
       rest.roles.push(name);
-      return "role-1";
+      return `role-${rest.roles.length}`;
     }),
-    addRole: vi.fn(async (_e: unknown, _g: string, user: string) => void rest.roleOps.push(`+${user}`)),
-    removeRole: vi.fn(async (_e: unknown, _g: string, user: string) => void rest.roleOps.push(`-${user}`)),
+    /** Who holds each role, as the server would show it. */
+    holders: new Map<string, Set<string>>(),
+    addRole: vi.fn(async (_e: unknown, _g: string, user: string, role: string) => {
+      rest.roleOps.push(`+${user}`);
+      rest.holders.set(role, new Set([...(rest.holders.get(role) ?? []), user]));
+    }),
+    removeRole: vi.fn(async (_e: unknown, _g: string, user: string, role: string) => {
+      rest.roleOps.push(`-${user}`);
+      rest.holders.get(role)?.delete(user);
+    }),
+    /** Diamonds sets: the #perf-opportunities posts the bot can see, and what it did to them. */
+    channels: new Map<string, { id: string; name: string; type: number; guild_id?: string; thread_metadata?: { archived?: boolean; locked?: boolean } }>(),
+    unarchived: [] as string[],
+    forumPosts: [] as { forum: string; name: string; payload: { content?: string } }[],
+    getChannel: vi.fn(async (_e: unknown, id: string) => {
+      const c = rest.channels.get(id);
+      if (!c) throw Object.assign(new Error("Unknown Channel"), { status: 404 });
+      return c;
+    }),
+    unarchiveThread: vi.fn(async (_e: unknown, id: string) => void rest.unarchived.push(id)),
+    createForumPost: vi.fn(async (_e: unknown, forum: string, name: string, payload: { content?: string }) => {
+      rest.forumPosts.push({ forum, name, payload });
+      return { id: `post-${rest.forumPosts.length}` };
+    }),
+    DiscordError: class extends Error {
+      constructor(public status: number, body: string) {
+        super(body);
+      }
+    },
     moveChannel: vi.fn(async (_e: unknown, channel: string, parent: string) => {
       rest.moves.push(`${channel}>${parent}`);
       if (rest.parents.has(channel)) rest.parents.set(channel, parent);
@@ -275,6 +303,10 @@ beforeEach(() => {
   rest.deletedRoles.length = 0;
   rest.dms.length = 0;
   rest.closedDms.clear();
+  rest.holders.clear();
+  rest.channels.clear();
+  rest.unarchived.length = 0;
+  rest.forumPosts.length = 0;
   apps.tabs = [];
   apps.syncs.length = 0;
   apps.w2d.clear();
@@ -994,6 +1026,7 @@ describe("step 3: scheduling and lock", () => {
   });
 
   it("leaders and directors in any order: once locked, the role is on exactly the final dancers", async () => {
+    let exercised = 0;
     for (let seed = 1; seed <= 25; seed++) {
       let x = seed;
       const rand = () => ((x = (x * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
@@ -2216,5 +2249,411 @@ describe("step 8: settling the money", () => {
         if (process.env.MONEY_STATS) console.log("money", seed, u, asked, credit, refunds);
       }
     }
+  });
+});
+
+
+describe("Diamonds sets", () => {
+  const DIAMOND_ROLE = "777000001";
+  const POST = "555000001";
+  const GUILD = "136442194980";
+  /** The link check compares the guild, so these tests use a real-looking one. */
+  const setEnv = () => Object.assign(makeEnv(), { GUILD_DANCE_ID: GUILD });
+  const diamond = (id: string) => member(id, [DIAMOND_ROLE]);
+  const SET = [
+    { name: "name", type: 3, value: "INFINITE" },
+    { name: "deadline", type: 3, value: "2099-01-09" },
+    { name: "starts", type: 3, value: "2099-01-10" },
+    { name: "ends", type: 3, value: "2099-03-14" },
+    { name: "deposit", type: 4, value: 30 },
+    { name: "signup_post", type: 3, value: `https://discord.com/channels/${GUILD}/${POST}` },
+  ];
+  const buttonIds = (payload: { components?: unknown[]; content?: string } | undefined) => [...JSON.stringify(payload?.components ?? []).matchAll(/"custom_id":"([^"]+)"/g)].map((m) => m[1]!);
+  const panelOf = async (env: Env, id: string) => {
+    const dance = (await getDance(env, id))!;
+    return (
+      rest.edits.get(`${dance.panel!.channelId}/${dance.panel!.messageId}`) ??
+      rest.posts.filter((p) => p.channel === dance.panel!.channelId && p.payload.content?.includes(": control panel")).at(0)!.payload
+    );
+  };
+  /** A press on a dropdown of the panel, carrying the dropdown as Discord sends it back. */
+  const pick = (customId: string, who: ReturnType<typeof member>, shown: string[], values: string[]) =>
+    ({
+      ...press(customId, who, { values }),
+      message: { id: "x", components: [{ type: 1, components: [{ type: 3, custom_id: customId, options: shown.map((v) => ({ label: v, value: v })) }] }] },
+    }) as unknown as Interaction;
+
+  /** As if the set role was made a few minutes ago. */
+  const backdateRole = (env: { store: Map<string, string> }, id: string) => {
+    const raw = env.store.get(`dance-cast:${id}`);
+    if (!raw) return;
+    const cast = JSON.parse(raw);
+    if (cast.locked) cast.locked.at = new Date(Date.now() - 5 * 60e3).toISOString();
+    env.store.set(`dance-cast:${id}`, JSON.stringify(cast));
+  };
+
+  async function started(options = SET, opts: { anyone?: boolean } = {}) {
+    const env = setEnv();
+    env.store.set("config:features.dance_diamonds", "true");
+    env.store.set("config:role.diamonds", DIAMOND_ROLE);
+    await setUp(env);
+    rest.channels.set(POST, { id: POST, name: "Comp season", type: 11, guild_id: "g", thread_metadata: { archived: true } });
+    const { ctx, settle } = makeCtx();
+    const all = opts.anyone ? [...options, { name: "open_to", type: 3, value: "anyone" }] : options;
+    const preview = await body(await handleDanceCommand(env, command("diamonds", all, member(DIRECTOR)), ctx));
+    expect(preview.data?.content).toContain("Diamonds set");
+    const id = JSON.stringify(preview.data?.components).match(/dance\|post\|([a-z0-9-]+)/)![1]!;
+    await routeDanceInteraction(env, press(danceCustomId("post", id), member(DIRECTOR)), ctx);
+    await settle();
+    return { env, id, ctx, settle };
+  }
+
+  it("is switched off by default, and only directors can start one", async () => {
+    const env = setEnv();
+    env.store.set("config:role.diamonds", DIAMOND_ROLE);
+    await setUp(env);
+    const { ctx } = makeCtx();
+    expect((await body(await handleDanceCommand(env, command("diamonds", SET, member(DIRECTOR)), ctx))).data?.content).toContain("switched off");
+    env.store.set("config:features.dance_diamonds", "true");
+    expect((await body(await handleDanceCommand(env, command("diamonds", SET), ctx))).data?.content).toContain("Only directors");
+  });
+
+  it("over 25 sign-ups: a second Final dancers list, and someone on it can be unticked", async () => {
+    const { env, id, ctx, settle } = await started(SET, { anyone: true });
+    const people = Array.from({ length: 30 }, (_, i) => String(400 + i));
+    for (const p of people) await routeDanceInteraction(env, press(danceCustomId("signup", id), member(p)), ctx);
+    await settle();
+    const panel = await panelOf(env, id);
+    const second = danceCustomId("final", id, "p2");
+    expect(buttonIds(panel)).toContain(danceCustomId("final", id));
+    expect(buttonIds(panel)).toContain(second);
+    const page2 = people.slice(25);
+    await routeDanceInteraction(env, pick(second, member(DIRECTOR), page2, page2.filter((p) => p !== "427")), ctx);
+    await settle();
+    const cast = (await getCast(env, id))!;
+    expect(cast.final).toHaveLength(29);
+    expect(cast.final).not.toContain("427");
+  });
+
+  it("two songs added one after the other both stay, and Finish deletes both roles", async () => {
+    const { env, id, ctx, settle } = await started();
+    await routeDanceInteraction(env, press(danceCustomId("signup", id), diamond("200")), ctx);
+    await settle();
+    await routeDanceInteraction(env, press(danceCustomId("lock", id), member(DIRECTOR)), ctx);
+    await settle();
+    for (const name of ["Bad", "Chaser"]) {
+      const form = { ...press(danceCustomId("songnew", id), member(DIRECTOR)), type: 5 } as Interaction;
+      (form.data as { components?: unknown }).components = [{ type: 1, components: [{ type: 4, custom_id: "song", value: name }] }];
+      await routeDanceInteraction(env, form, ctx);
+    }
+    await settle();
+    expect([...env.store.keys()].filter((k) => k.startsWith(`dance-song:${id}:`))).toHaveLength(2);
+    expect((await panelOf(env, id)).content).toContain("Chaser");
+    await routeDanceInteraction(env, press(danceCustomId("fcheck", id), member(DIRECTOR)), ctx);
+    await settle();
+    await routeDanceInteraction(env, press(danceCustomId("confirm", id), member(DIRECTOR)), ctx);
+    await settle();
+    await routeDanceInteraction(env, press(danceCustomId("finishyes", id), member(DIRECTOR)), ctx);
+    await settle();
+    expect(rest.deletedRoles.sort()).toEqual(["role-1", "role-2", "role-3"]);
+  });
+
+  it("Cancel: a prompt opened before the role was made is refused after; a set with nothing booked gives everything back", async () => {
+    const { env, id, ctx, settle } = await started();
+    for (const f of ["dance_money", "dance_calendar"]) env.store.set(`config:features.${f}`, "true");
+    await routeDanceInteraction(env, press(danceCustomId("signup", id), diamond("200")), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("venmo", id), diamond("200")), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("recv", id, "200"), member(DIRECTOR)), ctx);
+    await settle();
+    const ask = await body((await routeDanceInteraction(env, press(danceCustomId("cancel", id), member(DIRECTOR)), ctx))!);
+    const yes = buttonIds(ask.data).find((c) => c.startsWith("dance|cancelyes|"))!;
+    expect(yes).toBe(danceCustomId("cancelyes", id, "open"));
+    await routeDanceInteraction(env, press(danceCustomId("lock", id), member(DIRECTOR)), ctx);
+    await settle();
+    backdateRole(env, id);
+    await routeDanceInteraction(env, press(yes, member(DIRECTOR)), ctx);
+    await settle();
+    expect((await getCast(env, id))!.cancelled).toBeUndefined();
+    expect(rest.originals.at(-1)?.content).toContain("Press Cancel dance again");
+    // No booking-sheet rows for it: $0 of studios, the whole deposit back.
+    await routeDanceInteraction(env, press(danceCustomId("cancelyes", id, "made"), member(DIRECTOR)), ctx);
+    await settle();
+    expect((await getCast(env, id))!.cancelled).toBeTruthy();
+    const table = rest.posts.filter((p) => p.channel === "ch-member-deposits").at(-1)!.payload.content!;
+    expect(table).toContain("Studios already booked came to $0");
+    expect(table).toContain("gets back **$30**");
+  });
+
+  it("Cancel after the role is made: asks first, deletes the set and song roles, and splits booked studios like Finish", async () => {
+    const { env, id, ctx, settle } = await started();
+    for (const f of ["dance_money", "dance_calendar"]) env.store.set(`config:features.${f}`, "true");
+    for (const d of ["200", "201", "202"]) {
+      await routeDanceInteraction(env, press(danceCustomId("signup", id), diamond(d)), ctx);
+      await routeDanceInteraction(env, press(danceCustomId("venmo", id), diamond(d)), ctx);
+      await routeDanceInteraction(env, press(danceCustomId("recv", id, d), member(DIRECTOR)), ctx);
+      await settle();
+    }
+    await routeDanceInteraction(env, press(danceCustomId("lock", id), member(DIRECTOR)), ctx);
+    await settle();
+    const form = { ...press(danceCustomId("songnew", id), member(DIRECTOR)), type: 5 } as Interaction;
+    (form.data as { components?: unknown }).components = [{ type: 1, components: [{ type: 4, custom_id: "song", value: "Bad" }] }];
+    await routeDanceInteraction(env, form, ctx);
+    await settle();
+    expect(buttonIds(await panelOf(env, id))).toContain(danceCustomId("cancel", id));
+    // Right after the role is made, Lock is still finishing: Cancel waits.
+    await routeDanceInteraction(env, press(danceCustomId("cancelyes", id, "made"), member(DIRECTOR)), ctx);
+    await settle();
+    expect((await getCast(env, id))!.cancelled).toBeUndefined();
+    backdateRole(env, id);
+    env.store.set(`dance-bookings:${id}`, JSON.stringify({ danceId: id, rehearsals: [{ date: "2099-01-10", start: "14:00", end: "16:30", studio: "DL - Studio 4", cost: 30 }], cost: 30, readAt: "" }));
+    const ask = await body((await routeDanceInteraction(env, press(danceCustomId("cancel", id), member(DIRECTOR)), ctx))!);
+    expect(ask.data?.content).toContain("set and song roles are deleted");
+    expect(ask.data?.content).toContain("shared by the final dancers");
+    const yes = buttonIds(ask.data).find((c) => c.startsWith("dance|cancelyes|"))!;
+    expect(yes).toBe(danceCustomId("cancelyes", id, "made"));
+    await routeDanceInteraction(env, press(yes, member(DIRECTOR)), ctx);
+    await settle();
+    const cast = (await getCast(env, id))!;
+    expect(cast.cancelled?.by).toBe(DIRECTOR);
+    expect(rest.deletedRoles.sort()).toEqual(["role-1", "role-2"]);
+    expect((await panelOf(env, id)).content).toContain("Cancelled by");
+    expect(buttonIds(await panelOf(env, id))).toEqual([]);
+    const table = rest.posts.filter((p) => p.channel === "ch-member-deposits").at(-1)!.payload.content!;
+    expect(table).toContain("was cancelled after its role was made");
+    expect(table).toContain("share $10, gets back **$20**");
+    // Nobody gets credit or a dance count for it, and it can't be finished or cancelled again.
+    const { danceCounts } = await import("../src/dances/lineupFlow");
+    expect((await danceCounts(env, "other", new Date()))!.size).toBe(0);
+    await routeDanceInteraction(env, press(danceCustomId("cancelyes", id), member(DIRECTOR)), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("finishyes", id), member(DIRECTOR)), ctx);
+    await settle();
+    expect(rest.deletedRoles).toHaveLength(2);
+  });
+
+  it("refuses a locked post, a post the bot can't see, and Diamonds-only with no Diamond role set", async () => {
+    const env = setEnv();
+    env.store.set("config:features.dance_diamonds", "true");
+    await setUp(env);
+    const { ctx } = makeCtx();
+    const say = async (opts = SET) => (await body(await handleDanceCommand(env, command("diamonds", opts, member(DIRECTOR)), ctx))).data?.content ?? "";
+    expect(await say()).toContain("Diamond role isn't set");
+    env.store.set("config:role.diamonds", DIAMOND_ROLE);
+    expect(await say()).toContain("Couldn't open that post");
+    rest.channels.set(POST, { id: POST, name: "Comp", type: 11, thread_metadata: { locked: true } });
+    expect(await say()).toContain("locked");
+    expect(await say([...SET.filter((o) => o.name !== "signup_post"), { name: "signup_post", type: 3, value: "not a link" }])).toContain("link");
+  });
+
+  it("posts in the given post (reopened), with no AD, no sign-up thread and no lineup buttons", async () => {
+    const { env, id } = await started();
+    const dance = (await getDance(env, id))!;
+    expect(dance.diamonds).toEqual({ openTo: "diamonds", postChannelId: POST });
+    expect(rest.unarchived).toEqual([POST]);
+    const signup = rest.posts.find((p) => p.channel === POST)!;
+    expect(signup.payload.content).toContain("open to Diamonds");
+    expect(dance.signupPost).toEqual({ channelId: POST, messageId: expect.any(String) });
+    expect(rest.threadMembers).toEqual([DIRECTOR]);
+    expect(rest.forumPosts).toHaveLength(0);
+    const panel = await panelOf(env, id);
+    expect(buttonIds(panel)).toContain(danceCustomId("lock", id));
+    expect(buttonIds(panel)).not.toContain(danceCustomId("pick", id));
+    expect(panel.content).toContain("Create dance role");
+    const card = rest.edits.get(`${dance.card!.channelId}/${dance.card!.messageId}`)!;
+    expect(card.content).toContain("Diamonds set");
+    expect(card.content).toContain("Roles");
+  });
+
+  it("with no post given, makes a new #perf-opportunities post titled with the set", async () => {
+    const env = setEnv();
+    env.store.set("config:features.dance_diamonds", "true");
+    env.store.set("config:role.diamonds", DIAMOND_ROLE);
+    await setUp(env, false);
+    const { ctx, settle } = makeCtx();
+    const preview = await body(await handleDanceCommand(env, command("diamonds", SET.filter((o) => o.name !== "signup_post"), member(DIRECTOR)), ctx));
+    expect(preview.data?.content).toContain("a new post in #perf-opportunities");
+    const id = JSON.stringify(preview.data?.components).match(/dance\|post\|([a-z0-9-]+)/)![1]!;
+    await routeDanceInteraction(env, press(danceCustomId("post", id), member(DIRECTOR)), ctx);
+    await settle();
+    expect(rest.forumPosts).toEqual([{ forum: "15", name: "INFINITE", payload: expect.objectContaining({ content: expect.stringContaining("INFINITE") }) }]);
+    expect((await getDance(env, id))!.signupPost).toEqual({ channelId: "post-1", messageId: "post-1" });
+  });
+
+  it("Diamonds-only: someone without the role can't sign up; a director can; open to anyone lets everyone in", async () => {
+    const { env, id, ctx, settle } = await started();
+    const no = await body((await routeDanceInteraction(env, press(danceCustomId("signup", id), member("300")), ctx))!);
+    expect(no.data?.content).toContain("for Diamonds");
+    const yes = await body((await routeDanceInteraction(env, press(danceCustomId("signup", id), diamond("200")), ctx))!);
+    expect(yes.data?.content).not.toContain("for Diamonds");
+    await routeDanceInteraction(env, press(danceCustomId("signup", id), member(DIRECTOR)), ctx);
+    await settle();
+    expect((await listSignups(env, id)).map((v) => v.signup.userId).sort()).toEqual([DIRECTOR, "200"].sort());
+
+    const open = await started(SET, { anyone: true });
+    const any = await body((await routeDanceInteraction(open.env, press(danceCustomId("signup", open.id), member("300")), open.ctx))!);
+    expect(any.data?.content).not.toContain("for Diamonds");
+  });
+
+  it("untick, Create dance role, a late sign-up, songs, a drop-out, final check and finish", async () => {
+    const { env, id, ctx, settle } = await started();
+    for (const d of ["200", "201", "202"]) await routeDanceInteraction(env, press(danceCustomId("signup", d === "202" ? id : id), diamond(d)), ctx);
+    await settle();
+    // Everyone who signed up starts ticked; 202 isn't dancing.
+    await routeDanceInteraction(env, pick(danceCustomId("final", id), member(DIRECTOR), ["200", "201", "202"], ["200", "201"]), ctx);
+    await settle();
+    expect((await getCast(env, id))!.final).toEqual(["200", "201"]);
+    // Create dance role.
+    const made = await body((await routeDanceInteraction(env, press(danceCustomId("lock", id), member(DIRECTOR)), ctx))!);
+    expect(made.data?.content).toContain("Making the role");
+    await settle();
+    expect(rest.roles).toEqual(["test-INFINITE"]);
+    expect([...rest.holders.get("role-1")!].sort()).toEqual(["200", "201"]);
+    expect(rest.moves).toEqual([]);
+    expect(rest.posts.some((p) => p.payload.content?.includes("made the <@&role-1> role"))).toBe(true);
+
+    // A late sign-up comes in unticked, and doesn't get the role by themselves.
+    await routeDanceInteraction(env, press(danceCustomId("signup", id), diamond("203")), ctx);
+    await settle();
+    let panel = await panelOf(env, id);
+    expect(panel.content).toContain("Signed up since the role was made");
+    expect(rest.holders.get("role-1")!.has("203")).toBe(false);
+    // Ticking them gives them the role.
+    await routeDanceInteraction(env, pick(danceCustomId("final", id), member(DIRECTOR), ["200", "201", "202", "203"], ["200", "201", "203"]), ctx);
+    await settle();
+    expect([...rest.holders.get("role-1")!].sort()).toEqual(["200", "201", "203"]);
+
+    // Add a song: a modal, then the role and the picker.
+    const modal = await body((await routeDanceInteraction(env, press(danceCustomId("songadd", id), member(DIRECTOR)), ctx))!);
+    expect(modal.type).toBe(9);
+    const form = { ...press(danceCustomId("songnew", id), member(DIRECTOR)), type: 5 } as Interaction;
+    (form.data as { components?: unknown }).components = [{ type: 1, components: [{ type: 4, custom_id: "song", value: " Bad " }] }];
+    await routeDanceInteraction(env, form, ctx);
+    await settle();
+    expect(rest.roles).toEqual(["test-INFINITE", "test-INFINITE · Bad"]);
+    const picker = rest.originals.at(-1)!;
+    const songSel = buttonIds(picker).find((c) => c.startsWith(`dance|songsel|${id}|`))!;
+    expect(songSel).toBeTruthy();
+    await routeDanceInteraction(env, pick(songSel, member(DIRECTOR), ["200", "201", "203"], ["200", "203"]), ctx);
+    await settle();
+    expect([...rest.holders.get("role-2")!].sort()).toEqual(["200", "203"]);
+    panel = await panelOf(env, id);
+    expect(panel.content).toContain("**Bad** (2)");
+    // The same name again is refused, and makes no role.
+    (form.data as { components?: unknown }).components = [{ type: 1, components: [{ type: 4, custom_id: "song", value: "bad" }] }];
+    await routeDanceInteraction(env, form, ctx);
+    await settle();
+    expect(rest.originals.at(-1)!.content).toContain("already has a song called");
+    expect(rest.roles).toHaveLength(2);
+
+    // 203 drops out: off the set role and the song role.
+    await routeDanceInteraction(env, pick(danceCustomId("final", id), member(DIRECTOR), ["200", "201", "202", "203"], ["200", "201"]), ctx);
+    await settle();
+    expect([...rest.holders.get("role-1")!].sort()).toEqual(["200", "201"]);
+    expect([...rest.holders.get("role-2")!]).toEqual(["200"]);
+
+    // Only leaders and directors use the panel.
+    const refused = await body((await routeDanceInteraction(env, press(danceCustomId("fcheck", id), diamond("200")), ctx))!);
+    expect(refused.data?.content).toContain("leaders and directors");
+
+    // Final check, confirm, finish: every role deleted.
+    await routeDanceInteraction(env, press(danceCustomId("fcheck", id), member(DIRECTOR)), ctx);
+    await settle();
+    panel = await panelOf(env, id);
+    expect(buttonIds(panel)).toContain(danceCustomId("confirm", id));
+    expect(panel.content).not.toContain("YouTube");
+    await routeDanceInteraction(env, press(danceCustomId("confirm", id), member(DIRECTOR)), ctx);
+    await settle();
+    await routeDanceInteraction(env, press(danceCustomId("finishyes", id), member(DIRECTOR)), ctx);
+    await settle();
+    expect(rest.deletedRoles.sort()).toEqual(["role-1", "role-2"]);
+    expect((await getCast(env, id))!.finished).toBeTruthy();
+    expect((await getCast(env, id))!.confirmed!.final).toEqual(["200", "201"]);
+  });
+
+  it("the morning job and the step 7 diagnosis leave a set alone", async () => {
+    const { env, id, ctx, settle } = await started();
+    env.store.set("config:features.dance_lineup", "true");
+    env.store.set("config:features.dance_lock", "true");
+    env.store.set("config:features.dance_finish", "true");
+    await routeDanceInteraction(env, press(danceCustomId("signup", id), diamond("200")), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("lock", id), member(DIRECTOR)), ctx);
+    await settle();
+    const before = rest.posts.length;
+    await runDancesDaily(env, new Date("2099-01-12T14:00:00Z"));
+    expect(rest.posts.length).toBe(before);
+    expect((await finishDiagnosis(env)).some((l) => l.line.includes("INFINITE"))).toBe(false);
+    // The Majors lineup buttons refuse on a set.
+    const pickRes = await body((await routeDanceInteraction(env, press(danceCustomId("pick", id), member(DIRECTOR)), ctx))!);
+    expect(pickRes.data?.content).toContain("doesn't use this");
+  });
+
+  it("directors and dancers in any order: the set role is on exactly the final dancers, song roles only on final dancers in the song", async () => {
+    let exercised = 0;
+    let cancelled = 0;
+    let cancelledMade = 0;
+    for (let seed = 1; seed <= 25; seed++) {
+      let x = seed;
+      const rand = (n: number) => ((x = (x * 1103515245 + 12345) % 2147483648), (x >>> 16) % n);
+      rest.holders.clear();
+      rest.roles.length = 0;
+      const { env, id, ctx, settle } = await started();
+      const people = ["200", "201", "202", "203", "204"];
+      let songSel: string | null = null;
+      for (let step = 0; step < 30; step++) {
+        const who = people[rand(people.length)]!;
+        const cast = await getCast(env, id);
+        const pool = cast ? cast.pool : (await listSignups(env, id)).map((v) => v.signup.userId);
+        const some = pool.filter(() => rand(2) === 0);
+        switch (rand(6)) {
+          case 0:
+            await routeDanceInteraction(env, press(danceCustomId("signup", id), diamond(who)), ctx);
+            break;
+          case 1:
+            await routeDanceInteraction(env, pick(danceCustomId("final", id), member(DIRECTOR), pool, some), ctx);
+            break;
+          case 2:
+            await routeDanceInteraction(env, press(danceCustomId("lock", id), member(DIRECTOR)), ctx);
+            break;
+          case 3: {
+            const form = { ...press(danceCustomId("songnew", id), member(DIRECTOR)), type: 5 } as Interaction;
+            (form.data as { components?: unknown }).components = [{ type: 1, components: [{ type: 4, custom_id: "song", value: `Song ${rand(3)}` }] }];
+            await routeDanceInteraction(env, form, ctx);
+            await settle();
+            songSel = buttonIds(rest.originals.at(-1)).find((c) => c.startsWith(`dance|songsel|${id}|`)) ?? songSel;
+            break;
+          }
+          case 4:
+            if (songSel && cast?.locked) await routeDanceInteraction(env, pick(songSel, member(DIRECTOR), cast.final, cast.final.filter(() => rand(2) === 0)), ctx);
+            break;
+          default:
+            // Now and then the set falls through.
+            if (rand(6) === 0) backdateRole(env, id);
+            if (rand(6) === 0) await routeDanceInteraction(env, press(danceCustomId("cancelyes", id), member(DIRECTOR)), ctx);
+            else await routeDanceInteraction(env, press(danceCustomId("add", id), member(DIRECTOR)), ctx);
+        }
+        await settle();
+      }
+      const cast = (await getCast(env, id)) ?? null;
+      const songs = [...env.store].filter(([k]) => k.startsWith(`dance-song:${id}:`)).map(([, v]) => JSON.parse(v) as { roleId: string; members: string[] });
+      if (cast?.cancelled) {
+        // Cancelled: every role it made is gone, and nothing was made after.
+        const made = [cast.roleId, ...songs.map((x) => x.roleId)].filter(Boolean);
+        for (const role of made) expect(rest.deletedRoles).toContain(role);
+        cancelled++;
+        if (cast.locked) cancelledMade++;
+        continue;
+      }
+      if (cast?.locked && cast.roleId) {
+        expect([...(rest.holders.get(cast.roleId) ?? [])].sort()).toEqual([...cast.final].sort());
+      }
+      for (const song of songs) {
+        expect([...(rest.holders.get(song.roleId) ?? [])].sort()).toEqual([...song.members].sort());
+        for (const m of song.members) expect(cast?.final).toContain(m);
+      }
+      if (cast?.locked && songs.some((x) => x.members.length)) exercised++;
+    }
+    // The sequences really reached songs with dancers in them.
+    expect(exercised).toBeGreaterThan(3);
+    expect(cancelled).toBeGreaterThan(0);
+    expect(cancelledMade).toBeGreaterThan(0);
   });
 });

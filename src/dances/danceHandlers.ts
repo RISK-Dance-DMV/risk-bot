@@ -2,9 +2,10 @@
  * `/dance` and the dance buttons (build step 1). Who may do what:
  *
  *   /dance new       directors, Dance Leaders and Trial Leaders, in #dance-leader-bot
+ *   /dance diamonds  directors only, in #dance-leader-bot: a Diamonds set
  *   /dance setup     directors, anywhere, even while the tools are switched off
  *   Post / Discard   the leader who ran /dance new, or a director
- *   Sign up …        anyone
+ *   Sign up …        anyone (a Diamonds-only set: the Diamond role, or a director)
  *   Received         directors (in the private #member-deposits)
  */
 import { getDirectorIds, isDirector } from "../config/directors";
@@ -12,7 +13,7 @@ import { isEnabled } from "../config/flags";
 import { getTimeZone } from "../config/settings";
 import { subcommandOf } from "../commands/options";
 import { ephemeral, json } from "../discord/respond";
-import { editOriginalResponse, followUp, resolveChannelId } from "../discord/rest";
+import { DiscordError, editOriginalResponse, followUp, getChannel, resolveChannelId } from "../discord/rest";
 import {
   InteractionResponseType,
   MessageFlags,
@@ -73,6 +74,10 @@ import { createWhen2danceTab, readVenmo, readWhen2dance } from "../appsScript";
 import { SIM_AMOUNT, SIM_NOTE, SIM_PAYER, simulatedPayment, simulateModal, VENMO_DAYS } from "./venmo";
 import { checksVenmo, redrawSignupPosts, simulatePayment } from "./venmoFlow";
 import { guessTab } from "./when2dance";
+import { getDiamondsRoleId } from "../diamonds/config";
+import { parseChannelLink, songChooserPayload, songModal, songPickerPayload, SONG_INPUT_ID, type SetAction, type SetSetup } from "./diamondSet";
+import { addSong, openFinalCheck, removeSong, saveSongDancers, setCast } from "./diamondSetFlow";
+import { findPerfForum, getCast, getSignup, getSongs } from "./danceFlow";
 
 const OFF = "The dance tools are switched off.";
 
@@ -244,6 +249,26 @@ export async function handleDanceCommand(
               }`,
             };
           }
+          let diamondsLines: { ok: boolean; line: string }[] = [];
+          if (o.has("diamonds_switched_on")) {
+            const on = o.get("diamonds_switched_on") === "true";
+            await env.KV.put("config:features.dance_diamonds", on ? "true" : "false");
+            diamondsLines = [{ ok: true, line: `Diamonds sets are ${on ? "on: directors can run `/dance diamonds`" : "off"}.` }];
+            if (on) {
+              const role = await getDiamondsRoleId(env);
+              diamondsLines.push(
+                role
+                  ? { ok: true, line: `Diamond role: <@&${role}>. Diamonds-only sets check it at Sign up.` }
+                  : { ok: false, line: "The Diamond role isn't set, so Diamonds-only sets can't start: set it with `/majors setup diamond_role`." },
+              );
+              const forum = await findPerfForum(env).catch(() => null);
+              diamondsLines.push(
+                forum
+                  ? { ok: true, line: `#perf-opportunities forum found: <#${forum}>.` }
+                  : { ok: false, line: "Couldn't find the #perf-opportunities forum. A set started without a post link needs it." },
+              );
+            }
+          }
           let venmoLine: { ok: boolean; line: string } | null = null;
           if (o.has("venmo_switched_on")) {
             const on = o.get("venmo_switched_on") === "true";
@@ -292,6 +317,7 @@ export async function handleDanceCommand(
             ...pastLines,
             ...(venmoLine ? [venmoLine] : []),
             ...(finishLine ? [finishLine] : []),
+            ...diamondsLines,
             ...(lockOn ? [{ ok: !!settings2.bookingUrl, line: settings2.bookingUrl ? `Booking sheet link: ${settings2.bookingUrl}` : "No booking sheet link yet: set booking_sheet_link so the panel can link it." }] : []),
           ];
           const text = [
@@ -322,10 +348,15 @@ export async function handleDanceCommand(
     return deferred();
   }
 
-  if (sub?.name === "new") {
+  if (sub?.name === "new" || sub?.name === "diamonds") {
     if (!(await isEnabled(env, "dances"))) return json(ephemeral(OFF));
     const settings = await getDanceSettings(env);
     const roles = interaction.member?.roles ?? [];
+    const diamonds = sub.name === "diamonds";
+    if (diamonds) {
+      if (!director) return json(ephemeral("Only directors can start a Diamonds set."));
+      if (!(await isEnabled(env, "dance_diamonds"))) return json(ephemeral("Diamonds sets are switched off for now. A director can turn them on with `/dance setup diamonds_switched_on:true`."));
+    }
     const leader = !!settings.danceLeaderRoleId && roles.includes(settings.danceLeaderRoleId);
     const trialLeader = !!settings.trialLeaderRoleId && roles.includes(settings.trialLeaderRoleId);
     if (!director && !leader && !trialLeader) {
@@ -354,8 +385,38 @@ export async function handleDanceCommand(
       artist: (o.get("artist") ?? "").trim(),
     };
     const trial = trialLeader && !leader && !director;
+    // A Diamonds set skips the dump post, the paying-dancers estimate and the supporting leader.
+    if (diamonds) {
+      delete (input as { dumpUrl?: string }).dumpUrl;
+      delete (input as { castSize?: number }).castSize;
+      delete (input as { supportingLeaderId?: string }).supportingLeaderId;
+    }
     const check = checkNewDance(input, { trial, test: settings.test, leaderId: who.id });
     if (!check.ok) return json(ephemeral(check.reason));
+
+    let set: SetSetup | undefined;
+    if (diamonds) {
+      const openTo = o.get("open_to") === "anyone" ? "anyone" : "diamonds";
+      if (openTo === "diamonds" && !(await getDiamondsRoleId(env))) {
+        return json(ephemeral("The Diamond role isn't set, so the bot can't tell who's a Diamond. Set it with `/majors setup diamond_role`, or use `open_to:anyone`."));
+      }
+      set = { openTo };
+      const raw = o.get("signup_post")?.trim();
+      if (raw) {
+        const link = parseChannelLink(raw);
+        if (!link) return json(ephemeral("The sign-up post link should be a link to the #perf-opportunities post (long-press or right-click the post → Copy Link)."));
+        if (link.guildId !== env.GUILD_DANCE_ID) return json(ephemeral("That post isn't in the dance server."));
+        try {
+          const channel = await getChannel(env, link.channelId);
+          if (channel.thread_metadata?.locked) return json(ephemeral("That post is locked, so the bot can't reply in it. Unlock it, or leave `signup_post` out for a new post."));
+          if (![0, 5, 10, 11, 12].includes(channel.type)) return json(ephemeral("That link isn't a post or a channel the bot can reply in. Link the #perf-opportunities post itself."));
+        } catch (err) {
+          const why = err instanceof DiscordError && (err.status === 403 || err.status === 404) ? "the bot can't see it" : errorText(err);
+          return json(ephemeral(`Couldn't open that post (${why}).`));
+        }
+        set.postChannelId = link.channelId;
+      }
+    }
 
     const draft = await saveDraft(env, {
       name: check.name,
@@ -372,6 +433,7 @@ export async function handleDanceCommand(
       endsOn: check.endsOn,
       deposit: input.deposit,
       ...(input.usesWhen2dance ? {} : { noWhen2dance: true }),
+      ...(set ? { diamonds: set } : {}),
     });
     return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: previewPayload(draft, settings.when2danceUrl) });
   }
@@ -410,6 +472,7 @@ async function handleLineup(
   dance: DanceRecord,
   who: { id: string; name: string },
 ): Promise<Response> {
+  if (dance.diamonds) return json(ephemeral("A Diamonds set doesn't use this: use Final dancers and Create dance role on the panel."));
   if (!(await isEnabled(env, "dance_lineup"))) return json(ephemeral("Picking the lineup is switched off for now."));
   const [directorIds, settings] = await Promise.all([getDirectorIds(env), getDanceSettings(env)]);
   const role: LineupRole = {
@@ -512,18 +575,26 @@ async function handleLock(
   who: { id: string; name: string },
   targetUserId?: string,
 ): Promise<Response> {
-  if (!(await isEnabled(env, "dance_lineup")) || !(await isEnabled(env, "dance_lock"))) {
-    return json(ephemeral("Locking the lineup is switched off for now."));
-  }
-  if (FINISH_ACTIONS.includes(action) && !(await finishOn(env))) {
-    return json(ephemeral("The final check is switched off for now."));
+  const set = !!dance.diamonds;
+  if (set) {
+    // A Diamonds set has its own switch, and no lineup, lock or promoting steps.
+    if (!(await isEnabled(env, "dance_diamonds"))) return json(ephemeral("Diamonds sets are switched off for now."));
+  } else {
+    if (!(await isEnabled(env, "dance_lineup")) || !(await isEnabled(env, "dance_lock"))) {
+      return json(ephemeral("Locking the lineup is switched off for now."));
+    }
+    if (FINISH_ACTIONS.includes(action) && !(await finishOn(env))) {
+      return json(ephemeral("The final check is switched off for now."));
+    }
   }
   const directorIds = await getDirectorIds(env);
   if (!leaderIds(dance).includes(who.id) && !isDirector(directorIds, who.id)) {
     return json(ephemeral("Only this dance's leaders and directors can use the panel."));
   }
-  const lineup = await getLineup(env, dance.id);
-  if (!lineup?.channel) return json(ephemeral("Create the channel first."));
+  if (!set) {
+    const lineup = await getLineup(env, dance.id);
+    if (!lineup?.channel) return json(ephemeral("Create the channel first."));
+  }
 
   /** Runs `work` after a deferred reply, then shows its outcome to the presser. */
   const later = (work: () => Promise<{ ok: boolean; message?: string; reason?: string; notice?: boolean }>, update: boolean) => {
@@ -573,7 +644,7 @@ async function handleLock(
           content:
             interaction.message?.id && interaction.message.id !== dance.panel?.messageId
               ? (interaction.message?.content ?? "")
-              : `${interaction.message?.content ?? ""}\n\n🔒 Locking…`.slice(0, 2000),
+              : `${interaction.message?.content ?? ""}\n\n${set ? "🎭 Making the role…" : "🔒 Locking…"}`.slice(0, 2000),
           components: [],
           allowed_mentions: { parse: [] },
         },
@@ -581,10 +652,14 @@ async function handleLock(
     case "final": {
       // A dropdown on the pinned panel: the panel redraws itself; problems come privately.
       const ticked = interaction.data?.values ?? [];
+      // A Diamonds set: only who was on the dropdown changes, so someone who signed up since it was drawn isn't unticked.
+      const shown = set
+        ? (interaction.message?.components ?? []).flatMap((r) => r.components ?? []).find((c) => c.custom_id === interaction.data?.custom_id)?.options?.map((op) => op.value)
+        : undefined;
       ctx.waitUntil(
         (async () => {
           try {
-            const res = await saveFinal(env, dance, ticked, who.id);
+            const res = await saveFinal(env, dance, ticked, who.id, new Date(), shown?.length ? shown : undefined);
             if (!res.ok || res.notice) {
               await followUp(env, interaction.application_id, interaction.token, { content: res.ok ? res.message : res.reason, flags: MessageFlags.EPHEMERAL, allowed_mentions: { parse: [] } });
             }
@@ -630,10 +705,13 @@ async function handleLock(
       later(() => setPays(env, dance, targetUserId, dollars, who.id), false);
       return deferred();
     }
-    case "cancel":
-      return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: cancelConfirmPayload(dance, danceCustomId("cancelyes", dance.id)) });
+    case "cancel": {
+      const roleMade = set ? !!(await getCast(env, dance.id))?.locked : false;
+      return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: cancelConfirmPayload(dance, danceCustomId("cancelyes", dance.id, set ? (roleMade ? "made" : "open") : undefined), roleMade) });
+    }
     case "cancelyes":
-      later(() => cancelDance(env, dance, who.id), false);
+      // A set: what the director read ("made" or "open") must still be true when they confirm.
+      later(() => cancelDance(env, dance, who.id, new Date(), targetUserId === "made" ? true : targetUserId === "open" ? false : undefined), false);
       return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
     case "confirm":
       // On the panel (which redraws itself) or the final-check message (whose button comes off).
@@ -644,6 +722,130 @@ async function handleLock(
     case "finishyes":
       later(() => finishDance(env, dance, who.id), false);
       return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Diamonds sets: Final check and songs                                        */
+/* -------------------------------------------------------------------------- */
+
+const SET_ACTION_LIST: readonly SetAction[] = ["fcheck", "songadd", "songnew", "songedit", "songpick", "songsel", "songdel"];
+
+/** Why someone can't sign up for a Diamonds-only set, or null if they can. */
+async function diamondsOnly(env: Env, interaction: Interaction, dance: DanceRecord, userId: string): Promise<string | null> {
+  const roleId = await getDiamondsRoleId(env);
+  // No Diamond role set: /dance new refuses Diamonds-only sets then, so this is a set from before; let them in.
+  if (!roleId || (interaction.member?.roles ?? []).includes(roleId)) return null;
+  if (isDirector(await getDirectorIds(env), userId)) return null;
+  if (await getSignup(env, dance.id, userId)) return null;
+  return `**${dance.name}** sign-ups are for Diamonds. If you think you should be in it, ask a director to add you.`;
+}
+
+async function handleSet(
+  env: Env,
+  interaction: Interaction,
+  ctx: ExecutionContext,
+  action: SetAction,
+  dance: DanceRecord,
+  who: { id: string; name: string },
+  slot?: string,
+): Promise<Response> {
+  // A song's second dropdown carries "~2" after the song's id.
+  const songId = slot?.split("~")[0];
+  if (!dance.diamonds) return json(ephemeral("That's only for Diamonds sets."));
+  if (!(await isEnabled(env, "dance_diamonds"))) return json(ephemeral("Diamonds sets are switched off for now."));
+  if (!leaderIds(dance).includes(who.id) && !isDirector(await getDirectorIds(env), who.id)) {
+    return json(ephemeral("Only this set's leaders and directors can use the panel."));
+  }
+  const picker = (cast: Awaited<ReturnType<typeof setCast>>, song: Parameters<typeof songPickerPayload>[2]) =>
+    songPickerPayload(dance, cast, song, { select: danceCustomId("songsel", dance.id, song.id), remove: danceCustomId("songdel", dance.id, song.id) });
+  const problem = (content: string) =>
+    followUp(env, interaction.application_id, interaction.token, { content, flags: MessageFlags.EPHEMERAL, allowed_mentions: { parse: [] } }).catch(() => {});
+
+  switch (action) {
+    case "fcheck":
+      // On the pinned panel, which redraws itself: only a problem is said.
+      ctx.waitUntil(
+        (async () => {
+          try {
+            const res = await openFinalCheck(env, dance);
+            if (!res.ok) await problem(res.reason);
+          } catch (err) {
+            await problem(errorText(err));
+          }
+        })(),
+      );
+      return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+    case "songadd":
+      return json(songModal(dance, danceCustomId("songnew", dance.id)));
+    case "songnew": {
+      const raw =
+        (interaction.data?.components ?? [])
+          .flatMap((r) => [...(r.components ?? []), ...(r.component ? [r.component] : [])])
+          .find((c) => c.custom_id === SONG_INPUT_ID)?.value ?? "";
+      ctx.waitUntil(
+        (async () => {
+          let payload: MessagePayload;
+          try {
+            const res = await addSong(env, dance, raw, who.id);
+            payload = res.ok ? asEdit(picker(await setCast(env, dance), res.song)) : { content: res.reason, components: [], allowed_mentions: { parse: [] } };
+          } catch (err) {
+            payload = { content: errorText(err), components: [] };
+          }
+          await editOriginalResponse(env, interaction.application_id, interaction.token, payload).catch(() => {});
+        })(),
+      );
+      return deferred();
+    }
+    case "songedit":
+      return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: songChooserPayload(await getSongs(env, dance.id), danceCustomId("songpick", dance.id)) });
+    case "songpick": {
+      const id = interaction.data?.values?.[0];
+      const song = (await getSongs(env, dance.id)).find((x) => x.id === id);
+      if (!song) return json(ephemeral("That song was removed. Press Edit a song again."));
+      // Read quickly (this answers at once): after the role is made, sign-ups never change who's ticked.
+      const cast = await getCast(env, dance.id);
+      if (!cast) return json(ephemeral("Couldn't read the dancers."));
+      return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: asEdit(picker(cast, song)) });
+    }
+    case "songsel": {
+      if (!songId) return json(ephemeral("That list is missing which song it's for."));
+      const menu = (interaction.message?.components ?? []).flatMap((r) => r.components ?? []).find((c) => c.custom_id === interaction.data?.custom_id);
+      const shown = (menu?.options ?? []).map((op) => op.value);
+      const ticked = interaction.data?.values ?? [];
+      ctx.waitUntil(
+        (async () => {
+          try {
+            const res = await saveSongDancers(env, dance, songId, shown, ticked);
+            if (!res.ok) {
+              await editOriginalResponse(env, interaction.application_id, interaction.token, { content: res.reason, components: [], allowed_mentions: { parse: [] } }).catch(() => {});
+              return;
+            }
+            await editOriginalResponse(env, interaction.application_id, interaction.token, asEdit(picker(await setCast(env, dance), res.song)));
+            if (res.problems.length) await problem(`Saved, but ${res.problems.join("; ")}.`);
+          } catch (err) {
+            await problem(`${errorText(err)} Press Edit a song and try again.`);
+          }
+        })(),
+      );
+      return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+    }
+    case "songdel": {
+      if (!songId) return json(ephemeral("That button is missing which song it's for."));
+      ctx.waitUntil(
+        (async () => {
+          let content: string;
+          try {
+            const res = await removeSong(env, dance, songId);
+            content = res.ok ? res.message : res.reason;
+          } catch (err) {
+            content = errorText(err);
+          }
+          await editOriginalResponse(env, interaction.application_id, interaction.token, { content, components: [], allowed_mentions: { parse: [] } }).catch(() => {});
+        })(),
+      );
+      return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+    }
   }
 }
 
@@ -729,6 +931,14 @@ async function handle(
   }
   if (LOCK_ACTIONS.includes(action as LockAction)) {
     return handleLock(env, interaction, ctx, action as LockAction, dance, who, targetUserId);
+  }
+  if (SET_ACTION_LIST.includes(action as SetAction)) {
+    return handleSet(env, interaction, ctx, action as SetAction, dance, who, targetUserId);
+  }
+  // A Diamonds-only set: someone without the Diamond role can't sign up (anyone already signed up carries on).
+  if (dance.diamonds?.openTo === "diamonds" && action !== "recv" && action !== "vmsim" && action !== "vmsimsave") {
+    const refusal = await diamondsOnly(env, interaction, dance, who.id);
+    if (refusal) return json(ephemeral(refusal));
   }
   const settings = await getDanceSettings(env);
   const venmoOn = await checksVenmo(env);

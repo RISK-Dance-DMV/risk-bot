@@ -905,6 +905,32 @@ export const DANCE_COMMAND = {
     },
     {
       type: ApplicationCommandOptionType.SUB_COMMAND,
+      name: "diamonds",
+      description: "Directors: start a Diamonds set (sign-ups, deposits, studio costs, roles). Preview first",
+      options: [
+        { type: ApplicationCommandOptionType.STRING, name: "name", description: "The set, e.g. INFINITE", required: true, max_length: 60 },
+        { type: ApplicationCommandOptionType.STRING, name: "deadline", description: "Sign-up deadline, e.g. Jan 9", required: true },
+        { type: ApplicationCommandOptionType.STRING, name: "starts", description: "First rehearsal date (projected), e.g. Jan 10", required: true },
+        { type: ApplicationCommandOptionType.STRING, name: "ends", description: "Last rehearsal or competition date (projected), e.g. Mar 14", required: true },
+        { type: ApplicationCommandOptionType.INTEGER, name: "deposit", description: "Deposit per dancer, $1 to $35, or 0 for none. Studio costs are split evenly", required: true, min_value: 0, max_value: 35 },
+        { type: ApplicationCommandOptionType.STRING, name: "signup_post", description: "Link to the #perf-opportunities post the sign-ups go in (none: a new post)", required: false },
+        {
+          type: ApplicationCommandOptionType.STRING,
+          name: "open_to",
+          description: "Who can sign up (default: Diamonds only)",
+          required: false,
+          choices: [
+            { name: "Diamonds only", value: "diamonds" },
+            { name: "Anyone in the dance server", value: "anyone" },
+          ],
+        },
+        { type: ApplicationCommandOptionType.USER, name: "co_leader", description: "A co-leader (another director, or the Diamonds coach)", required: false },
+        { type: ApplicationCommandOptionType.USER, name: "co_leader_2", description: "A second co-leader", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "uses_when2dance", description: "Are dancers filling in when2dance for this set? (default: yes)", required: false },
+      ],
+    },
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND,
       name: "setup",
       description: "Directors: check what the dance tools need, and set it",
       options: [
@@ -924,6 +950,7 @@ export const DANCE_COMMAND = {
         { type: ApplicationCommandOptionType.BOOLEAN, name: "venmo_switched_on", description: "Turn the automatic Venmo check from RISK's Gmail on or off (step 6)", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "money_switched_on", description: "Turn settling money (refunds, credit, Send to dancers) on or off (step 8)", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "finish_switched_on", description: "Turn moving to Active, the final check at Promoting and Finish dance on or off (step 7)", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "diamonds_switched_on", description: "Turn Diamonds sets on or off (/dance diamonds, directors only)", required: false },
       ],
     },
   ],
