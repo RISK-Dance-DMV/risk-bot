@@ -4,7 +4,6 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  newTabLine,
   newTabsWanted,
   nextSeason,
   seasonEnd,
@@ -116,12 +115,6 @@ describe("hiding old season tabs", () => {
   });
 });
 
-it("tells leaders where the new tab is", () => {
-  expect(newTabLine(["Studio Bookings - Summer 2027"], "https://sheet")).toBe(
-    "New booking tab ready in the [booking sheet](https://sheet): **Studio Bookings - Summer 2027**. Log this season's studio bookings there.",
-  );
-});
-
 /* -------------------------------------------------------------------------- */
 /* The morning run                                                             */
 /* -------------------------------------------------------------------------- */
@@ -137,12 +130,6 @@ vi.mock("../src/appsScript", () => ({
   tidyBookingSheet: vi.fn(async (_e: unknown, p: { newTabs: { name: string; copyFrom: string }[]; hide: string[] }) => {
     fake.calls.push({ newTabs: p.newTabs, hide: p.hide });
     return { created: p.newTabs.map((t) => t.name), hidden: p.hide };
-  }),
-}));
-vi.mock("../src/discord/rest", () => ({
-  postMessage: vi.fn(async (_e: unknown, channel: string, payload: { content?: string }) => {
-    fake.posts.push({ channel, content: payload.content });
-    return { id: "m1" };
   }),
 }));
 
@@ -180,20 +167,17 @@ describe("morning run", () => {
     expect(fake.calls).toEqual([]);
   });
 
-  it("makes the new tab, hides the paid-up old one once, and tells leaders", async () => {
+  it("makes the new tab and hides the paid-up old one once", async () => {
     const env = makeEnv();
     const first = await runBookingSheetMorning(env, new Date("2027-06-25T15:00:00Z"));
     expect(first).toEqual({ created: ["Studio Bookings - Summer 2027"], hidden: ["Studio Bookings - Summer-Fall 2025"] });
     expect(fake.calls[0].newTabs).toEqual([{ name: "Studio Bookings - Summer 2027", copyFrom: "Studio Bookings - Winter 2027" }]);
-    expect(fake.posts).toHaveLength(1);
-    expect(fake.posts[0].content).toContain("Studio Bookings - Summer 2027");
 
     // Next morning the new tab is there, and the old one was hidden before: nothing to do,
     // even if someone showed it again.
     fake.tabs.push(sheetTab("Studio Bookings - Summer 2027", ""));
     expect(await runBookingSheetMorning(env, new Date("2027-06-26T15:00:00Z"))).toEqual({ created: [], hidden: [] });
     expect(fake.calls).toHaveLength(1);
-    expect(fake.posts).toHaveLength(1);
   });
 
   it("uses the crew's day, not UTC's", async () => {

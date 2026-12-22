@@ -6,7 +6,8 @@
  *
  * - Seasons are January to June and July to December. A week before a season
  *   starts, a tab for it is made by copying the newest season tab with every
- *   typed value cleared (formulas, dropdowns and colours kept).
+ *   typed value cleared (formulas, dropdowns and colours kept) and without the
+ *   ALL Members column, which nothing reads. No post: it's the same sheet.
  * - The Paid column (Paid / Requested / N/A) stays Alina's, set by hand. The
  *   bot never writes it: dances on the new deposit method are tracked
  *   differently (still being drafted).
@@ -126,10 +127,4 @@ export function tabsToHide(tabs: BookingTab[], today: string, done: string[] = [
     if (bookings.every((r) => SORTED.includes(String(r[paid] ?? "").trim().toLowerCase()))) out.push(tab.tab);
   }
   return out;
-}
-
-/** The post in #dance-leader-resources when a new season tab is ready. */
-export function newTabLine(names: string[], sheetUrl: string): string {
-  const tabs = names.map((n) => `**${n}**`).join(" and ");
-  return `New booking tab ready in the [booking sheet](${sheetUrl}): ${tabs}. Log this season's studio bookings there.`;
 }

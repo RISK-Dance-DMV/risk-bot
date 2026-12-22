@@ -10,12 +10,10 @@
 import { readBookings, tidyBookingSheet } from "../appsScript";
 import { isEnabled } from "../config/flags";
 import { getTimeZone } from "../config/settings";
-import { postMessage } from "../discord/rest";
 import type { Env } from "../env";
 import { localToday } from "./bookings";
-import { newTabLine, newTabsWanted, tabsToHide } from "./bookingSheet";
+import { newTabsWanted, tabsToHide } from "./bookingSheet";
 import { getDanceSettings } from "./danceFlow";
-import { LEADER_RESOURCES_CHANNEL } from "./lock";
 
 /** Season tabs hidden once already: one shown again by hand stays shown. */
 const HIDDEN_KEY = "booking-sheet:hidden";
@@ -44,6 +42,5 @@ export async function runBookingSheetMorning(env: Env, now = new Date()): Promis
 
   const res = await tidyBookingSheet(env, { spreadsheet: settings.bookingUrl, newTabs, hide });
   if (res.hidden.length) await env.KV.put(HIDDEN_KEY, JSON.stringify([...new Set([...done, ...res.hidden])]));
-  if (res.created.length) await postMessage(env, LEADER_RESOURCES_CHANNEL, { content: newTabLine(res.created, settings.bookingUrl) });
   return { created: res.created, hidden: res.hidden };
 }

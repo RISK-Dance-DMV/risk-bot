@@ -644,8 +644,9 @@ function readBookings_(params) {
  *
  * params.newTabs: [{ name, copyFrom }]. Each is a copy of the tab copyFrom,
  * put first, with every typed value below the header cleared and its notes
- * removed; formulas (the Cost column), dropdowns, colours and widths stay. A
- * tab already called name is left alone.
+ * removed; formulas (the Cost column), dropdowns, colours and widths stay.
+ * The "ALL Members" column is left out: nothing reads it. A tab already
+ * called name is left alone.
  *
  * params.hide: tab names to hide. Never the last visible tab.
  *
@@ -672,6 +673,10 @@ function tidyBookingSheet_(params) {
       // Formulas kept, everything typed cleared ("" empties a cell).
       body.setFormulas(body.getFormulas());
       body.clearNote();
+    }
+    var heads = copy.getRange(1, 1, 1, Math.max(lastCol, 1)).getDisplayValues()[0];
+    for (var c = heads.length - 1; c >= 0; c--) {
+      if (/^all members/i.test(String(heads[c]).trim())) copy.deleteColumn(c + 1);
     }
     ss.setActiveSheet(copy);
     ss.moveActiveSheet(1);
