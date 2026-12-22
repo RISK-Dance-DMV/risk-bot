@@ -266,6 +266,19 @@ export const COACH_COMMAND = {
         },
       ],
     },
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND,
+      name: "setup",
+      description: "Directors: switch trainee features on or off, or see how they're set",
+      options: [
+        {
+          type: ApplicationCommandOptionType.BOOLEAN,
+          name: "forms_switched_on",
+          description: "Clubs audition buttons and pop-up forms instead of /clubs commands",
+          required: false,
+        },
+      ],
+    },
   ],
 } as const;
 
