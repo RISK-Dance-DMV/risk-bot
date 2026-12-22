@@ -61,11 +61,11 @@ export async function checksVenmo(env: Env): Promise<boolean> {
   return (await isEnabled(env, "dances")) && (await isEnabled(env, "dance_venmo"));
 }
 
-/** Dances taking deposits now: posted and not cancelled. */
+/** Dances taking deposits now: posted, not cancelled and not finished. */
 async function openDances(env: Env): Promise<DanceRecord[]> {
   const posted = (await listDances(env)).filter((d) => d.stage === "signups");
   const casts = await Promise.all(posted.map((d) => getCast(env, d.id)));
-  return posted.filter((_, i) => !casts[i]?.cancelled);
+  return posted.filter((_, i) => !casts[i]?.cancelled && !casts[i]?.finished);
 }
 
 async function rememberName(env: Env, payment: VenmoPayment, userId: string): Promise<void> {

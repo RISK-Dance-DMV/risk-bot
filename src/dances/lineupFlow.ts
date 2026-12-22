@@ -15,6 +15,7 @@ import { splitPayload } from "../discord/split";
 import type { Env } from "../env";
 import { lockMorning } from "./lockFlow";
 import { danceCustomId, dayLabel, isReady, lineupCustomId, missing, parseMessageLink, signupPostPayload, type DanceRecord } from "./dance";
+import { dancedBy } from "./finish";
 import {
   clearButtons,
   getCast,
@@ -83,7 +84,8 @@ export async function danceCounts(env: Env, exceptId: string, now: Date): Promis
     const counts = new Map<string, number>();
     for (const cast of casts) {
       if (!cast?.locked || cast.cancelled || Date.parse(cast.locked.at) < since) continue;
-      for (const id of new Set(cast.final)) counts.set(id, (counts.get(id) ?? 0) + 1);
+      // Step 7: once the leader confirmed the final check, exactly who danced.
+      for (const id of new Set(dancedBy(cast))) counts.set(id, (counts.get(id) ?? 0) + 1);
     }
     // Dances from before the bot, once a director loaded them.
     const past = (await env.KV.get(PAST_KEY, "json")) as PastLoaded | null;
