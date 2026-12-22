@@ -216,7 +216,7 @@ export async function bookingsMorning(env: Env, now = new Date()): Promise<{ pos
     try {
       const [lineup, cast, told] = await Promise.all([getLineup(env, dance.id), getCast(env, dance.id), getTold(env, dance.id)]);
       const snapshot = snapshots.get(dance.id) ?? null;
-      if (!lineup?.channel || cast?.cancelled) continue;
+      if (!lineup?.channel || cast?.cancelled || cast?.finished) continue;
       const current = snapshot?.rehearsals ?? [];
       let before = told?.rehearsals;
       if (!before) {

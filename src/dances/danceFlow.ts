@@ -209,7 +209,7 @@ export async function setupChecklist(
     out.push({
       ok: missingCats.length === 0,
       line: missingCats.length
-        ? `Categories not found: ${missingCats.join(", ")}. (Not used until the next steps.) Categories the bot sees: ${categories.map((c) => c.name).join(", ") || "none"}.`
+        ? `Categories not found: ${missingCats.join(", ")}. Categories the bot sees: ${categories.map((c) => c.name).join(", ") || "none"}.`
         : "All five dance categories found.",
     });
   } catch (err) {
@@ -258,7 +258,7 @@ const buttonsKey = (id: string) => `dance-buttons:${id}`;
 export interface ButtonMessage {
   channelId: string;
   messageId: string;
-  action: "pick" | "approve" | "channel" | "lock";
+  action: "pick" | "approve" | "channel" | "lock" | "confirm";
 }
 
 /** Cosmetic only, so it never throws: a failure just leaves an old button on. */
@@ -365,10 +365,10 @@ export async function updateCast(
   }
   const next = change(current);
   if (!next) return null;
-  // Lock, Cancel and the role are never undone by a write that started
+  // Lock, Cancel, the role and step 7's marks are never undone by a write that started
   // before them: carry them over from what's stored now.
   const stored = await getCast(env, danceId);
-  for (const k of ["locked", "cancelled", "roleId"] as const) {
+  for (const k of ["locked", "cancelled", "roleId", "activeAt", "finalCheck", "finished"] as const) {
     if (stored?.[k] && !next[k]) (next as unknown as Record<string, unknown>)[k] = stored[k];
   }
   await put(env, castKey(danceId), JSON.stringify(next));

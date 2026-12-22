@@ -77,6 +77,7 @@ import { runDancesDaily } from "./dances/lineupFlow";
 import { bookingsMorning, runBookingsTick } from "./dances/bookingsFlow";
 import { runWhen2danceTick } from "./dances/when2danceFlow";
 import { routeVenmoInteraction, runVenmoTick } from "./dances/venmoFlow";
+import { runFinishTick } from "./dances/finishFlow";
 import { runAttendanceTick } from "./cycles/attendanceFlow";
 import { runCloseoutCheck } from "./cycles/closeoutFlow";
 import {
@@ -823,6 +824,15 @@ export default {
           if (result.ticked || result.asked) console.log("venmo tick", result);
         },
         (err) => console.error("venmo tick failed", err),
+      ),
+    );
+    // Dance tools step 7: categories after Lock, the final check, finishing. Off while dance_finish is off.
+    ctx.waitUntil(
+      runFinishTick(env).then(
+        (result) => {
+          if (result.activated || result.checks || result.finished || result.bounced || result.failed) console.log("finish tick", result);
+        },
+        (err) => console.error("finish tick failed", err),
       ),
     );
   },

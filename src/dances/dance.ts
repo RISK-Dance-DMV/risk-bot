@@ -377,6 +377,9 @@ const ACTIONS: readonly DanceAction[] = [
   "adjsave",
   "cancel",
   "cancelyes",
+  "confirm",
+  "finish",
+  "finishyes",
 ];
 
 /** The step 2 lineup state a card or panel is drawn with; absent while step 2 is off. */

@@ -459,6 +459,21 @@ automatic when2dance and Venmo checks, money) build on it.
   test dances get **Simulate Venmo payment** (a form with name, amount and
   note, run through the same matching, against test dances only). Apps Script
   needs Gmail permission once: run `authorizeVenmo` in the editor.
+- **Categories after Lock, the final check, finishing (build step 7)**, behind
+  `config:features.dance_finish` (`/dance setup finish_switched_on`). Every 15
+  minutes (the Cloudflare timer) the bot reads which category each locked
+  dance's channel is in (`finish.ts` rules, `finishFlow.ts`). On the first
+  rehearsal day in the booking sheet it moves Confirmed to Active, once. In
+  Promoting it posts the final check in the leader thread, once: Final
+  dancers, booked studios, a YouTube Members reminder, and **I confirm the
+  dancers and booked studios are accurate**. Confirming marks Final dancers as
+  exactly who danced (the dance counts use them); changing who dances or pays
+  after that means confirming again. Finished counts only when a channel
+  arrives there, so dances finished by hand before step 7 are left alone. **Finish
+  dance** on the panel (greyed out until confirmed), or dragging the channel
+  to Finished once confirmed, deletes the dance role. Dragged to Finished
+  before confirming, the bot moves it back to Promoting and tags the leader
+  again. Settling the money is step 8.
 - `/dance setup` (directors) sets the Dance Leader and Trial Leader roles, the
   Artistic Director(s), the when2dance link and test mode, and checks the
   channels. Test mode names new dances `test-…`, sends sign-ups to

@@ -38,6 +38,22 @@ export interface CastRecord {
   lockingAt?: string;
   locked?: { by: string; at: string };
   cancelled?: { by: string; at: string };
+  /* Step 7 (finish.ts). Absent on records from before it, which read as "not yet". */
+  /** The bot moved the channel to Active Dances (on the first rehearsal day). */
+  activeAt?: string;
+  /** The final check was posted in the thread, after the channel reached Promoting Dances. */
+  finalCheck?: { at: string; messageId?: string; /** Posting it failed: the next check tries again. */ failed?: boolean };
+  /**
+   * The category the 15-minute check last saw the channel in. Finished only
+   * counts when the channel newly arrives there, so a dance already in
+   * Finished when step 7 was switched on is left alone, and a failed move back
+   * isn't retried every 15 minutes.
+   */
+  seenIn?: string;
+  /** The leader confirmed the dancers and booked studios: exactly who danced. Cleared if Final dancers change after. */
+  confirmed?: { by: string; at: string; final: string[] };
+  /** The dance is over: role deleted, channel in Finished Dances. `by` is "channel" when someone dragged it there. */
+  finished?: { by: string; at: string };
   updatedAt: string;
 }
 
@@ -123,13 +139,21 @@ export type LockAction =
   | "adjsel" // that dropdown: opens the amount form
   | "adjsave" // the amount form (user slot = the dancer)
   | "cancel" // asks to confirm
-  | "cancelyes"; // confirmed
+  | "cancelyes" // confirmed
+  | "confirm" // step 7: I confirm the dancers and booked studios are accurate
+  | "finish" // step 7: Finish dance, asks to confirm
+  | "finishyes"; // step 7: confirmed
 
 /* -------------------------------------------------------------------------- */
 /* The panel                                                                   */
 /* -------------------------------------------------------------------------- */
 
 const mention = (ids: string[]) => ids.map((id) => `<@${id}>`).join(", ");
+
+/** "Jan 3", from an ISO time (read as a UTC date). */
+export function dayLabel(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+}
 
 const btn = (label: string, custom_id: string, style: number) => ({ type: ComponentType.BUTTON, style, label, custom_id });
 const row = (...components: unknown[]) => ({ type: ComponentType.ACTION_ROW, components });
@@ -198,6 +222,55 @@ export function schedulingPanel(
     "• **Add a dancer not on the list**: for a replacement who never signed up.",
     "• **Manually adjust payment**: for someone who pays less, or nothing (a backup dancer, a director helping out). Everyone else splits the rest evenly.",
   ];
+  if (cast.finished) {
+    return {
+      content: [
+        `**${dance.name} · Finished** 🎬 ${cast.finished.by === "channel" ? "(the channel was moved to Finished Dances)" : `by <@${cast.finished.by}>`}${costPart}. The dance role is deleted.`,
+        "",
+        ...castLines(cast),
+      ].join("\n"),
+      components: [],
+      allowed_mentions: { parse: [] },
+    };
+  }
+  if (cast.locked && cast.finalCheck) {
+    const confirmed = cast.confirmed;
+    return {
+      content: [
+        `**${dance.name} · Final check** ✅${costPart}`,
+        ...warning,
+        "",
+        ...castLines(cast),
+        "",
+        "**What to do now:**",
+        ...(confirmed
+          ? [
+              `• Confirmed by <@${confirmed.by}> on ${dayLabel(confirmed.at)}.`,
+              "• When promoting is done, press **Finish dance** (or drag the channel to Finished Dances). It deletes the dance role.",
+            ]
+          : [
+              "• Check **Final dancers** below: untick anyone who didn't dance, and add anyone missing.",
+              `• Check every booked studio is in the ${bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet"} with Dance = ${dance.name}.`,
+              "• Check the YouTube description's Members list has everyone in Final dancers.",
+              "• Then press **I confirm the dancers and booked studios are accurate**. Refunds and credits are worked out from exactly this.",
+            ]),
+        "",
+        "**Only if the lineup needs to change** (the role follows right away):",
+        ...changeList,
+        ...(confirmed ? ["-# Changing Final dancers after confirming means confirming again."] : []),
+      ].join("\n"),
+      components: [
+        row(
+          ...(confirmed ? [] : [btn("I confirm the dancers and booked studios are accurate", customId("confirm"), ButtonStyle.SUCCESS)]),
+          { ...btn("Finish dance", customId("finish"), ButtonStyle.PRIMARY), ...(confirmed ? {} : { disabled: true }) },
+          ...sheetButton(bookingUrl),
+        ),
+        finalMenu(cast, customId("final")),
+        row(btn("Add a dancer not on the list", customId("add"), ButtonStyle.SECONDARY), btn("Manually adjust payment", customId("adjust"), ButtonStyle.SECONDARY)),
+      ],
+      allowed_mentions: { parse: [] },
+    };
+  }
   if (cast.locked) {
     return {
       content: [
@@ -253,8 +326,22 @@ export function castStage(
   channelId: string,
   adIds: string[],
   bookingUrl: string | null = null,
-): { stage: "Scheduling" | "Lock" | "Done"; next: string } {
+): { stage: "Scheduling" | "Lock" | "Final check" | "Done"; next: string } {
   if (cast?.cancelled) return { stage: "Done", next: `Cancelled by <@${cast.cancelled.by}>.` };
+  if (cast?.finished) {
+    return { stage: "Done", next: `Finished${cast.finished.by === "channel" ? "" : ` by <@${cast.finished.by}>`} on ${dayLabel(cast.finished.at)}. Great work! 🎉` };
+  }
+  if (cast?.locked && cast.finalCheck) {
+    return cast.confirmed
+      ? {
+          stage: "Final check",
+          next: `Confirmed by <@${cast.confirmed.by}>. Next: <@${dance.leaderId}>, when promoting is done, press **Finish dance** in the thread (or drag the channel to Finished Dances).`,
+        }
+      : {
+          stage: "Final check",
+          next: `Next: <@${dance.leaderId}>, check the final dancers and booked studios in the thread below, then press **I confirm**.`,
+        };
+  }
   // Locked: the card sits on Lock until step 7's final check (when the dance moves to Promoting).
   if (cast?.locked) {
     return {

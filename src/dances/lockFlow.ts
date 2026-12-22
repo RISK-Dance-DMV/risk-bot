@@ -68,6 +68,26 @@ export async function currentCast(env: Env, dance: DanceRecord, now = new Date()
 }
 
 const LOCKING = "The lineup is being locked right now. Try again in a minute.";
+const FINISHED = "This dance is finished, so its dancers can't change any more.";
+const RECONFIRM = " The final check needs confirming again.";
+
+/** Step 7: a change to who dances or pays after the final check was confirmed means confirming again. */
+function unconfirm(before: CastRecord, after: CastRecord): CastRecord {
+  if (!after.confirmed || !changedWhoOrPays(before, after)) return after;
+  const out = { ...after };
+  delete out.confirmed;
+  return out;
+}
+
+function changedWhoOrPays(before: CastRecord, after: CastRecord): boolean {
+  const d = castDiff(before.final, after.final);
+  return d.added.length > 0 || d.removed.length > 0 || JSON.stringify(before.pays) !== JSON.stringify(after.pays);
+}
+
+/** " The final check needs confirming again." when a change undid a confirmation. */
+function reconfirmNote(before: CastRecord | null, after: CastRecord): string {
+  return before?.confirmed && !after.confirmed ? RECONFIRM : "";
+}
 
 /** Puts the role on the added and takes it off the removed. Returns what failed. */
 async function followRole(env: Env, roleId: string, diff: { added: string[]; removed: string[] }): Promise<string[]> {
@@ -93,19 +113,24 @@ export async function saveFinal(env: Env, dance: DanceRecord, ticked: string[], 
   let refusal = "This dance was cancelled.";
   const after = await updateCast(env, dance.id, (cur) => {
     if (cur.cancelled) return null;
+    if (cur.finished) {
+      refusal = FINISHED;
+      return null;
+    }
     if (isLocking(cur, now)) {
       refusal = LOCKING;
       return null;
     }
     before = cur;
-    return setFinal(cur, ticked, now);
+    return unconfirm(cur, setFinal(cur, ticked, now));
   }, now);
   if (!after || !before) {
     await refreshDance(env, dance, {}, now); // puts the dropdown back as it was
     return { ok: false, reason: refusal };
   }
   const failed = await afterCastChange(env, dance, before, after, by, now);
-  return failed.length ? { ok: false, reason: `Saved, but ${failed.join("; ")}.` } : { ok: true, message: "Saved." };
+  const again = reconfirmNote(before, after);
+  return failed.length ? { ok: false, reason: `Saved, but ${failed.join("; ")}.${again}` } : { ok: true, message: `Saved.${again}`, ...(again ? { notice: true } : {}) };
 }
 
 /** Add a dancer not on the list. */
@@ -120,26 +145,36 @@ export async function addToCast(
   let refusal = "This dance was cancelled.";
   const after = await updateCast(env, dance.id, (cur) => {
     if (cur.cancelled) return null;
+    if (cur.finished) {
+      refusal = FINISHED;
+      return null;
+    }
     if (isLocking(cur, now)) {
       refusal = LOCKING;
       return null;
     }
     before = cur;
-    return addDancers(cur, people, now);
+    return unconfirm(cur, addDancers(cur, people, now));
   }, now);
   if (!after || !before) return { ok: false, reason: refusal };
   const failed = await afterCastChange(env, dance, before, after, by, now);
   const who = people.map((p) => p.name).join(", ");
-  return failed.length ? { ok: false, reason: `Added ${who}, but ${failed.join("; ")}.` } : { ok: true, message: `Added ${who} to Final dancers.` };
+  const again = reconfirmNote(before, after);
+  return failed.length ? { ok: false, reason: `Added ${who}, but ${failed.join("; ")}.${again}` } : { ok: true, message: `Added ${who} to Final dancers.${again}` };
 }
 
 /** Manually adjust payment. */
 export async function setPays(env: Env, dance: DanceRecord, userId: string, dollars: number, by: string, now = new Date()): Promise<Outcome> {
+  let before: CastRecord | null = null;
   let refusal = "The channel isn't made yet.";
   const after = await updateCast(env, dance.id, (cur) => {
     if (cur.cancelled) refusal = "This dance was cancelled.";
+    else if (cur.finished) refusal = FINISHED;
     else if (isLocking(cur, now)) refusal = LOCKING;
-    else return { ...cur, pays: { ...cur.pays, [userId]: dollars }, updatedAt: now.toISOString() };
+    else {
+      before = cur;
+      return unconfirm(cur, { ...cur, pays: { ...cur.pays, [userId]: dollars }, updatedAt: now.toISOString() });
+    }
     return null;
   }, now);
   if (!after) return { ok: false, reason: refusal };
@@ -148,7 +183,7 @@ export async function setPays(env: Env, dance: DanceRecord, userId: string, doll
     await postMessage(env, dance.threadId, { content: `${name} now pays ${money(dollars)} (set by <@${by}>).`, allowed_mentions: { parse: [] } }).catch(() => {});
   }
   await refreshDance(env, dance, { cast: after }, now);
-  return { ok: true, message: `${name} pays ${money(dollars)}. Everyone else splits the rest evenly.` };
+  return { ok: true, message: `${name} pays ${money(dollars)}. Everyone else splits the rest evenly.${reconfirmNote(before, after)}` };
 }
 
 /** People whose deposits are owed back: paid or received, and not dancing. */

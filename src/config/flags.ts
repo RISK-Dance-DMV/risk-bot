@@ -28,7 +28,8 @@ export type Flag =
   | "dance_lock"
   | "dance_calendar"
   | "dance_when2dance"
-  | "dance_venmo";
+  | "dance_venmo"
+  | "dance_finish";
 
 const DEFAULTS: Record<Flag, boolean> = {
   applications: false,
@@ -145,6 +146,15 @@ const DEFAULTS: Record<Flag, boolean> = {
    * dances get Simulate Venmo payment. Needs `dances`.
    */
   dance_venmo: false,
+  /**
+   * Dance tools build step 7: every 15 minutes the bot looks at which
+   * category each locked dance's channel is in. On the first rehearsal day it
+   * moves Confirmed to Active; in Promoting it posts the final check (the
+   * leader confirms the dancers and booked studios); in Finished, once
+   * confirmed, it deletes the dance role (else moves it back to Promoting).
+   * Adds Finish dance to the panel. Needs `dances`, `dance_lineup`, `dance_lock`.
+   */
+  dance_finish: false,
 };
 
 export async function isEnabled(env: Env, flag: Flag): Promise<boolean> {

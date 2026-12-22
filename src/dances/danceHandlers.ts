@@ -43,6 +43,8 @@ import {
   type LockAction,
 } from "./lock";
 import { addToCast, cancelDance, currentCast, lockLineup, saveFinal, setPays } from "./lockFlow";
+import { finishConfirmPayload } from "./finish";
+import { confirmFinalCheck, finishDance, finishOn } from "./finishFlow";
 import { localToday } from "./bookings";
 import { readSheet, redrawCosts, updateSnapshots } from "./bookingsFlow";
 import { approveLineup, createDanceChannel, loadPastDances, pickerFor, redrawOpenDances, savePicks, talkToAd } from "./lineupFlow";
@@ -218,6 +220,17 @@ export async function handleDanceCommand(
               pastLines = [{ ok: false, line: `Loading past dances failed: ${err instanceof Error ? err.message : String(err)}` }];
             }
           }
+          let finishLine: { ok: boolean; line: string } | null = null;
+          if (o.has("finish_switched_on")) {
+            const on = o.get("finish_switched_on") === "true";
+            await env.KV.put("config:features.dance_finish", on ? "true" : "false");
+            finishLine = {
+              ok: true,
+              line: on
+                ? "The final check (step 7) is on. Every 15 minutes the bot moves locked dances to Active on their first rehearsal day, posts the final check when a channel reaches Promoting, and finishes a confirmed dance dragged to Finished."
+                : "The final check (step 7) is off.",
+            };
+          }
           let venmoLine: { ok: boolean; line: string } | null = null;
           if (o.has("venmo_switched_on")) {
             const on = o.get("venmo_switched_on") === "true";
@@ -254,6 +267,7 @@ export async function handleDanceCommand(
             ...(w2dLine ? [w2dLine] : []),
             ...pastLines,
             ...(venmoLine ? [venmoLine] : []),
+            ...(finishLine ? [finishLine] : []),
             ...(lockOn ? [{ ok: !!settings2.bookingUrl, line: settings2.bookingUrl ? `Booking sheet link: ${settings2.bookingUrl}` : "No booking sheet link yet: set booking_sheet_link so the panel can link it." }] : []),
           ];
           payload = {
@@ -447,7 +461,9 @@ async function handleLineup(
 /* Step 3: scheduling, lock and the dance role                                 */
 /* -------------------------------------------------------------------------- */
 
-const LOCK_ACTIONS: readonly LockAction[] = ["lock", "final", "add", "addsel", "adjust", "adjsel", "adjsave", "cancel", "cancelyes"];
+const LOCK_ACTIONS: readonly LockAction[] = ["lock", "final", "add", "addsel", "adjust", "adjsel", "adjsave", "cancel", "cancelyes", "confirm", "finish", "finishyes"];
+/** Step 7's buttons: also need `dance_finish`. */
+const FINISH_ACTIONS: readonly LockAction[] = ["confirm", "finish", "finishyes"];
 
 async function handleLock(
   env: Env,
@@ -460,6 +476,9 @@ async function handleLock(
 ): Promise<Response> {
   if (!(await isEnabled(env, "dance_lineup")) || !(await isEnabled(env, "dance_lock"))) {
     return json(ephemeral("Locking the lineup is switched off for now."));
+  }
+  if (FINISH_ACTIONS.includes(action) && !(await finishOn(env))) {
+    return json(ephemeral("The final check is switched off for now."));
   }
   const directorIds = await getDirectorIds(env);
   if (!leaderIds(dance).includes(who.id) && !isDirector(directorIds, who.id)) {
@@ -528,8 +547,8 @@ async function handleLock(
         (async () => {
           try {
             const res = await saveFinal(env, dance, ticked, who.id);
-            if (!res.ok) {
-              await followUp(env, interaction.application_id, interaction.token, { content: res.reason, flags: MessageFlags.EPHEMERAL, allowed_mentions: { parse: [] } });
+            if (!res.ok || res.notice) {
+              await followUp(env, interaction.application_id, interaction.token, { content: res.ok ? res.message : res.reason, flags: MessageFlags.EPHEMERAL, allowed_mentions: { parse: [] } });
             }
           } catch (err) {
             await followUp(env, interaction.application_id, interaction.token, { content: errorText(err), flags: MessageFlags.EPHEMERAL }).catch(() => {});
@@ -577,6 +596,15 @@ async function handleLock(
       return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: cancelConfirmPayload(dance, danceCustomId("cancelyes", dance.id)) });
     case "cancelyes":
       later(() => cancelDance(env, dance, who.id), false);
+      return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+    case "confirm":
+      // On the panel (which redraws itself) or the final-check message (whose button comes off).
+      later(() => confirmFinalCheck(env, dance, who.id), true);
+      return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+    case "finish":
+      return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: finishConfirmPayload(dance, danceCustomId("finishyes", dance.id)) });
+    case "finishyes":
+      later(() => finishDance(env, dance, who.id), false);
       return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
   }
 }

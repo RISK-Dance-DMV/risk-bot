@@ -48,7 +48,15 @@ const rest = vi.hoisted(() => {
       { id: "4", name: "✅ Confirming・Dances", type: 4 },
       { id: "5", name: "🔒 Confirmed・Dances", type: 4 },
       { id: "8", name: "🏁 Finished・Dances", type: 4 },
+      { id: "6", name: "💃 Active・Dances", type: 4 },
+      { id: "7", name: "📣 Promoting・Dances", type: 4 },
+      // Step 7: dance channels, in whichever category a test put them.
+      ...[...rest.parents].map(([id, parent]) => ({ id, name: id, type: 0, parent_id: parent })),
     ]),
+    /** Step 7: channel id → category id, as the server shows it. */
+    parents: new Map<string, string>(),
+    deletedRoles: [] as string[],
+    deleteRole: vi.fn(async (_e: unknown, _g: string, role: string) => void rest.deletedRoles.push(role)),
     editOriginalResponse: vi.fn(async (_e: unknown, _a: string, _t: string, payload: { content?: string }) => {
       rest.originals.push(payload);
     }),
@@ -70,7 +78,10 @@ const rest = vi.hoisted(() => {
     }),
     addRole: vi.fn(async (_e: unknown, _g: string, user: string) => void rest.roleOps.push(`+${user}`)),
     removeRole: vi.fn(async (_e: unknown, _g: string, user: string) => void rest.roleOps.push(`-${user}`)),
-    moveChannel: vi.fn(async (_e: unknown, channel: string, parent: string) => void rest.moves.push(`${channel}>${parent}`)),
+    moveChannel: vi.fn(async (_e: unknown, channel: string, parent: string) => {
+      rest.moves.push(`${channel}>${parent}`);
+      if (rest.parents.has(channel)) rest.parents.set(channel, parent);
+    }),
     createTextChannel: vi.fn(async (_e: unknown, _g: string, name: string, parent: string) => {
       rest.created.push({ name, parent });
       return { id: `new-${name}`, name };
@@ -126,6 +137,7 @@ import { runDancesDaily } from "../src/dances/lineupFlow";
 import { bookingsMorning, runBookingsTick } from "../src/dances/bookingsFlow";
 import { runWhen2danceTick } from "../src/dances/when2danceFlow";
 import { routeVenmoInteraction, runVenmoTick } from "../src/dances/venmoFlow";
+import { runFinishTick } from "../src/dances/finishFlow";
 import type { Env } from "../src/env";
 import type { Interaction } from "../src/discord/types";
 
@@ -250,6 +262,8 @@ beforeEach(() => {
   rest.roles.length = 0;
   rest.roleOps.length = 0;
   rest.moves.length = 0;
+  rest.parents.clear();
+  rest.deletedRoles.length = 0;
   apps.tabs = [];
   apps.syncs.length = 0;
   apps.w2d.clear();
@@ -270,7 +284,7 @@ describe("/dance setup", () => {
     expect(report).toContain("✅ #dance-leader-bot found (#🤖dance-leader-bot).");
     expect(report).toContain("✅ #member-deposits found in RISK Community (#💰member-deposits).");
     expect(report).toContain("✅ #test-dance-coordination found (#test・dance・coordination).");
-    expect(report).toContain("⚠️ Categories not found: Active Dances");
+    expect(report).toContain("✅ All five dance categories found.");
     expect(report).not.toMatch(/not found: Confirming/);
     expect(env.store.get("config:role.dance_leader")).toBe(ROLE_LEADER);
   });
@@ -1721,3 +1735,211 @@ describe("step 6: Venmo", () => {
   });
 });
 
+
+describe("step 7: Active, the final check, and finishing", () => {
+  /** A locked test dance (Ann 200 and Bo 201) whose channel sits in Confirmed Dances. */
+  async function locked(opts: { finishOn?: boolean } = {}) {
+    const env = makeEnv();
+    env.store.set("config:features.dance_lineup", "true");
+    env.store.set("config:features.dance_lock", "true");
+    if (opts.finishOn !== false) env.store.set("config:features.dance_finish", "true");
+    await setUp(env);
+    const id = await startDance(env);
+    const { ctx, settle } = makeCtx();
+    env.store.set(
+      `dance-lineup:${id}`,
+      JSON.stringify({
+        danceId: id, picked: ["200", "201"], names: { "200": "Ann", "201": "Bo" }, updatedAt: "", updatedBy: LEADER,
+        approved: { by: DIRECTOR, at: "", picked: ["200", "201"] },
+      }),
+    );
+    await routeDanceInteraction(env, press(danceCustomId("channel", id), member(LEADER)), ctx);
+    await settle();
+    await routeDanceInteraction(env, press(danceCustomId("lock", id), member(LEADER)), ctx);
+    await settle();
+    rest.parents.set("new-test-genie", "5");
+    rest.moves.length = 0;
+    return { env, id, ctx, settle, dance: (await getDance(env, id))! };
+  }
+
+  const panelOf = (dance: { panel?: { channelId: string; messageId: string } }) =>
+    rest.edits.get(`${dance.panel!.channelId}/${dance.panel!.messageId}`)! as { content?: string; components?: { components: { custom_id?: string; disabled?: boolean }[] }[] };
+  const cardOf = (dance: { card?: { channelId: string; messageId: string } }) => rest.edits.get(`${dance.card!.channelId}/${dance.card!.messageId}`)!;
+  const threadPosts = (dance: { threadId?: string }) => rest.posts.filter((p) => p.channel === dance.threadId);
+  const castOf = (env: { store: Map<string, string> }, id: string) => JSON.parse(env.store.get(`dance-cast:${id}`)!);
+
+  it("is off by default: nothing is read or moved", async () => {
+    const { env } = await locked({ finishOn: false });
+    rest.parents.set("new-test-genie", "7");
+    expect(await runFinishTick(env)).toEqual({ skipped: "switched off" });
+    expect(rest.moves).toEqual([]);
+  });
+
+  it("a dance already in Finished when it's switched on is left alone; one already in Promoting gets its check", async () => {
+    const { env, dance } = await locked();
+    rest.parents.set("new-test-genie", "8");
+    expect(await runFinishTick(env)).toMatchObject({ bounced: 0, finished: 0 });
+    await runFinishTick(env);
+    expect(rest.moves).toEqual([]);
+    expect(rest.deletedRoles).toEqual([]);
+    rest.parents.set("new-test-genie", "7");
+    expect(await runFinishTick(env)).toMatchObject({ checks: 1 });
+    expect(threadPosts(dance).at(-1)!.payload.content).toContain("moved to Promoting");
+  });
+
+  it("a final check that couldn't be posted is tried again next time", async () => {
+    const { env, id } = await locked();
+    rest.parents.set("new-test-genie", "7");
+    rest.postMessage.mockRejectedValueOnce(new Error("Discord 500"));
+    expect((await runFinishTick(env)).failed).toHaveLength(1);
+    expect(castOf(env, id).finalCheck.failed).toBe(true);
+    expect(await runFinishTick(env)).toMatchObject({ checks: 1 });
+  });
+
+  it("moves to Active on the first rehearsal day, once, and not before", async () => {
+    const { env, id } = await locked();
+    env.store.set("config:features.dance_calendar", "true");
+    const snap = (date: string) => JSON.stringify({ danceId: id, rehearsals: [{ date, start: "14:00", end: "16:30", studio: "DL - Studio 4", cost: 60 }], cost: 60, readAt: "" });
+    env.store.set(`dance-bookings:${id}`, snap("2099-01-10"));
+    await runFinishTick(env, new Date("2099-01-09T15:00:00Z"));
+    expect(rest.moves).toEqual([]);
+    await runFinishTick(env, new Date("2099-01-10T15:00:00Z"));
+    expect(rest.moves).toEqual(["new-test-genie>6"]);
+    // Dragged back by hand: the bot leaves it.
+    rest.parents.set("new-test-genie", "5");
+    await runFinishTick(env, new Date("2099-01-11T15:00:00Z"));
+    expect(rest.moves).toEqual(["new-test-genie>6"]);
+  });
+
+  it("Promoting → final check; Finished too early → back to Promoting; confirm; Finish dance deletes the role", async () => {
+    const { env, id, ctx, settle, dance } = await locked();
+    env.store.set("config:features.dance_calendar", "true");
+    env.store.set(`dance-bookings:${id}`, JSON.stringify({ danceId: id, rehearsals: [{ date: "2099-01-10", start: "14:00", end: "16:30", studio: "DL - Studio 4", cost: 145 }], cost: 145, readAt: "" }));
+    // Finish is refused before the final check.
+    await routeDanceInteraction(env, press(danceCustomId("finishyes", id), member(LEADER)), ctx);
+    await settle();
+    expect(rest.originals.at(-1)!.content).toContain("Confirm the final dancers");
+
+    rest.parents.set("new-test-genie", "7");
+    expect(await runFinishTick(env)).toMatchObject({ checks: 1 });
+    const check = threadPosts(dance).at(-1)!;
+    expect(check.payload.content).toContain("**test-Genie** moved to Promoting");
+    expect(check.payload.content).toContain("**Final dancers (2)**: <@200>, <@201>");
+    expect(check.payload.content).toContain("Sat Jan 10 2-4:30pm Dance Loft Studio 4 · $145");
+    expect(check.payload.content).toContain("YouTube description's Members list");
+    expect(JSON.stringify(check.payload.components)).toContain(`dance|confirm|${id}`);
+    // A test dance tags nobody.
+    expect((check.payload as { allowed_mentions?: unknown }).allowed_mentions).toEqual({ parse: [] });
+    expect(cardOf(dance).content).toContain("**👉 ✅ Final check**");
+    const finishBtn = panelOf(dance).components!.flatMap((r) => r.components).find((c) => c.custom_id === `dance|finish|${id}`)!;
+    expect(finishBtn.disabled).toBe(true);
+    // Only once.
+    const before = rest.posts.length;
+    await runFinishTick(env);
+    expect(rest.posts.length).toBe(before);
+
+    // Dragged to Finished before confirming: moved back, leader told again.
+    rest.parents.set("new-test-genie", "8");
+    expect(await runFinishTick(env)).toMatchObject({ bounced: 1 });
+    expect(rest.moves.at(-1)).toBe("new-test-genie>7");
+    expect(threadPosts(dance).at(-1)!.payload.content).toContain("before the final check, so the bot moved it back to Promoting");
+    expect(rest.deletedRoles).toEqual([]);
+
+    // Confirm, then a change to Final dancers needs confirming again.
+    await routeDanceInteraction(env, press(danceCustomId("confirm", id), member(LEADER)), ctx);
+    await settle();
+    expect(castOf(env, id).confirmed.final).toEqual(["200", "201"]);
+    expect(threadPosts(dance).at(-1)!.payload.content).toContain("confirmed the final dancers (2) and booked studios ($145)");
+    await routeDanceInteraction(env, press(danceCustomId("final", id), member(LEADER), { values: ["200"] }), ctx);
+    await settle();
+    expect(castOf(env, id).confirmed).toBeUndefined();
+    expect(rest.originals.at(-1)!.content).toContain("needs confirming again");
+    // The same ticks again change nothing, so a confirmation stays.
+    await routeDanceInteraction(env, press(danceCustomId("confirm", id), member(LEADER)), ctx);
+    await settle();
+    await routeDanceInteraction(env, press(danceCustomId("final", id), member(LEADER), { values: ["200"] }), ctx);
+    await settle();
+    expect(castOf(env, id).confirmed.final).toEqual(["200"]);
+    expect(panelOf(dance).components!.flatMap((r) => r.components).find((c) => c.custom_id === `dance|finish|${id}`)!.disabled).toBeUndefined();
+
+    const counts = (await danceCounts(env, "other", new Date()))!;
+    expect(counts.get("200")).toBeUndefined(); // test dances never count
+    // Finish dance asks first, then deletes the role and moves the channel.
+    const ask = await body((await routeDanceInteraction(env, press(danceCustomId("finish", id), member(LEADER)), ctx))!);
+    expect(JSON.stringify(ask.data?.components)).toContain(`dance|finishyes|${id}`);
+    await routeDanceInteraction(env, press(danceCustomId("finishyes", id), member(LEADER)), ctx);
+    await settle();
+    expect(rest.deletedRoles).toEqual(["role-1"]);
+    expect(rest.moves.at(-1)).toBe("new-test-genie>8");
+    expect(threadPosts(dance).at(-1)!.payload.content).toContain("is finished");
+    expect(cardOf(dance).content).toContain("**👉 🎬 Done**");
+    expect(panelOf(dance).content).toContain("Finished** 🎬");
+    expect(panelOf(dance).components).toEqual([]);
+    // Nothing changes after.
+    await routeDanceInteraction(env, press(danceCustomId("final", id), member(LEADER), { values: ["200", "201"] }), ctx);
+    await settle();
+    expect(rest.originals.at(-1)!.content).toContain("finished");
+    expect(await runFinishTick(env)).toMatchObject({ finished: 0 });
+    expect(rest.deletedRoles).toHaveLength(1);
+  });
+
+  it("dragged to Finished once confirmed: finished, without moving it again", async () => {
+    const { env, id, ctx, settle, dance } = await locked();
+    rest.parents.set("new-test-genie", "7");
+    await runFinishTick(env);
+    // No booking sheet read: the check says to look by hand.
+    expect(threadPosts(dance).at(-1)!.payload.content).toContain("hasn't read the booking sheet");
+    await routeDanceInteraction(env, press(danceCustomId("confirm", id), member(DIRECTOR)), ctx);
+    await settle();
+    rest.parents.set("new-test-genie", "8");
+    rest.moves.length = 0;
+    expect(await runFinishTick(env)).toMatchObject({ finished: 1 });
+    expect(rest.moves).toEqual([]);
+    expect(rest.deletedRoles).toEqual(["role-1"]);
+    expect(castOf(env, id).finished.by).toBe("channel");
+  });
+
+  it("a non-test dance counts its final dancers, as confirmed", async () => {
+    const env = makeEnv();
+    env.store.set("config:features.dance_lineup", "true");
+    env.store.set("config:features.dance_lock", "true");
+    env.store.set("config:features.dance_finish", "true");
+    await setUp(env, false);
+    const id = await startDance(env);
+    env.store.set(`dance-cast:${id}`, JSON.stringify({
+      danceId: id, pool: ["200", "201"], final: ["200"], names: {}, pays: {}, updatedAt: "",
+      locked: { by: LEADER, at: new Date().toISOString() }, finalCheck: { at: "" }, confirmed: { by: LEADER, at: "", final: ["200"] },
+    }));
+    const counts = (await danceCounts(env, "other", new Date()))!;
+    expect(counts.get("200")).toBe(1);
+    expect(counts.get("201")).toBeUndefined();
+  });
+
+  it("drags, presses and checks in any order: the role goes only once a confirmed dance is finished", async () => {
+    for (let seed = 1; seed <= 30; seed++) {
+      let x = seed;
+      const rand = () => ((x = (x * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+      const { env, id, ctx, settle } = await locked();
+      for (let step = 0; step < 16; step++) {
+        const r = Math.floor(rand() * 6);
+        const who = member(rand() < 0.5 ? LEADER : DIRECTOR);
+        if (r === 0) rest.parents.set("new-test-genie", ["5", "6", "7", "8"][Math.floor(rand() * 4)]!);
+        else if (r === 1) await runFinishTick(env);
+        else if (r === 2) await routeDanceInteraction(env, press(danceCustomId("confirm", id), who), ctx);
+        else if (r === 3) await routeDanceInteraction(env, press(danceCustomId("final", id), who, { values: ["200", "201"].filter(() => rand() < 0.7) }), ctx);
+        else if (r === 4) await routeDanceInteraction(env, press(danceCustomId("finishyes", id), who), ctx);
+        else await runFinishTick(env);
+        await settle();
+        const cast = castOf(env, id);
+        if (cast.finished) expect(cast.confirmed, `seed ${seed}`).toBeTruthy();
+        if (cast.confirmed) expect(cast.finalCheck, `seed ${seed}`).toBeTruthy();
+        expect(rest.deletedRoles.length, `seed ${seed}`).toBe(cast.finished ? 1 : 0);
+      }
+      if (process.env.FINISH_STATS) {
+        const c = castOf(env, id);
+        console.log("finish", seed, !!c.finalCheck, !!c.confirmed, !!c.finished);
+      }
+      rest.deletedRoles.length = 0;
+    }
+  });
+});
