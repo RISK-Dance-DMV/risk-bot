@@ -42,7 +42,7 @@ export function parseStartCustomId(customId: string): { action: StartAction; arg
 }
 
 export const START_PIN_TEXT =
-  "**Starting a dance?** Press **Start a dance** and fill in the form. You'll see a preview first: nothing is posted until you press **Post**.";
+  "Starting a dance? Press Start a dance and fill in the form.";
 
 export function startPinComponents(): unknown[] {
   return [row(button("Start a dance", startCustomId("go"), ButtonStyle.PRIMARY))];
@@ -390,8 +390,8 @@ export function depositStepPayload(arg: string, castSize: number, current?: numb
   return {
     content:
       `**Last step: the deposit per dancer.**\n` +
-      `Under each amount is what it covers for your ${castSize} dancer${castSize === 1 ? "" : "s"}. ` +
-      "A studio practice is counted as 2.5 hours at $24 to $58 an hour. Nothing is posted yet: you'll see a preview next.",
+      `Under each amount is what it covers for your ${castSize} dancer${castSize === 1 ? "" : "s"}.\n` +
+      "Nothing is posted yet: you'll see a preview next.",
     components: [
       row({
         type: ComponentType.STRING_SELECT,
