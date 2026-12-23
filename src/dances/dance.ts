@@ -541,9 +541,9 @@ export const WHY_LOG_SHORT = [
  * the panel would otherwise be too long for Discord.
  */
 export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string | null = null, short = false, booking = true): string[] {
-  const sheet = bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet";
+  const sheet = bookingUrl ? `[Google sheet](${bookingUrl})` : "Google sheet";
   const head = `# 🎛️ ${dance.name}: control panel`;
-  if (short) return [head, `-# Come back to this pinned message for every next step. Locking the lineup keeps your dancers active in RISK. Book studios via <#${LEADER_RESOURCES_CHANNEL}>, then log them in the ${sheet}.`];
+  if (short) return [head, `-# Come back to this pinned message for every next step. Logging here keeps deposits and studio costs well-managed and gives members activity credit. Book studios with mirrors via <#${LEADER_RESOURCES_CHANNEL}>, then log them in the ${sheet}.`];
   return [
     head,
     "**This pinned message is your control panel.** Come back here to do every next step in the bot.",
@@ -554,7 +554,7 @@ export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string 
           "",
           "🏠 Figuring out locations? We encourage you to take advantage of free locations, but you can __book studios with mirrors__ here:",
           `1️⃣ How-to in <#${LEADER_RESOURCES_CHANNEL}>`,
-          `2️⃣ Log any bookings in the ${bookingUrl ? `[Google sheet](${bookingUrl})` : "Google sheet"} with Dance = **${dance.name}**, so its cost is counted and split fairly.`,
+          `2️⃣ Log any bookings in the ${sheet} with Dance = **${dance.name}**, so its cost is counted and split fairly.`,
           "-# RISK refunds any extra costs from the deposits.",
           "-# Every rehearsal in the sheet goes on the calendar, so feel free to add them all.",
         ]
@@ -607,7 +607,7 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   const readyLines = ready.map((v) => `• <@${v.signup.userId}> ✅`);
   const l = lineup?.lineup;
   const autoHint = !!lineup?.autoJoin && !l?.channel && !l?.approved && !l?.sentToAdAt;
-  const build = (shown: string[], compact = false, shortIntro = compact) => [
+  const build = (shown: string[], compact = false, shortIntro = compact, doneCount = compact) => [
     ...panelIntro(dance, null, shortIntro),
     ...(shortIntro ? [""] : []),
     "## 📝 Sign-up Info",
@@ -618,7 +618,7 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
     ...(views.length ? [] : ["Nobody yet."]),
     ...shown,
     ...(shown.length < todoLines.length ? [`• …and ${todoLines.length - shown.length} more with something left`] : []),
-    ...(ready.length ? (compact ? [`• ${ready.length} done ✅${lineup ? " (see Pick dancers)" : ""}`] : readyLines) : []),
+    ...(ready.length ? (doneCount ? [`• ${ready.length} done ✅${lineup ? " (see Pick dancers)" : ""}`] : readyLines) : []),
     "",
     ...(lineup?.autoJoin?.interested && dance.dumpUrl ? [...interestedLines(lineup.autoJoin.interested, views.map((v) => v.signup.userId), compact), ""] : []),
     ...(lineup ? [...panelLineupLines(lineup.lineup).slice(0, compact ? 2 : undefined), ""] : []),
@@ -632,9 +632,11 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   let shown = todoLines;
   let content = build(shown);
   if (content.length > PANEL_LIMIT) content = build(shown, false, true);
+  // Then everyone done becomes a count, so the to-dos leaders chase show first.
+  if (content.length > PANEL_LIMIT) content = build(shown, false, true, true);
   while (content.length > PANEL_LIMIT && shown.length > 0) {
     shown = shown.slice(0, -1);
-    content = build(shown, false, true);
+    content = build(shown, false, true, true);
   }
   // Still too long: a big Done list or lineup. Counts instead of names, so the
   // lineup's status line always shows.
@@ -654,7 +656,7 @@ export function totalBudget(dance: Pick<DanceRecord, "deposit" | "castSize" | "n
   if (!dance.deposit) return `**Total budget:** no deposit${w2d}`;
   const n = dance.castSize;
   if (!n) return `**Total budget:** $${dance.deposit} per dancer${w2d}`;
-  return `**Total budget:** $${dance.deposit * n} · ${n} paying dancer${n === 1 ? "" : "s"}${w2d}`;
+  return `**Total budget:** $${dance.deposit * n} · ${n} paying dancer${n === 1 ? "" : `s ($${dance.deposit} each)`}${w2d}`;
 }
 
 /** What a sign-up still has left, for the panel: "when2dance, deposit remaining". */

@@ -115,7 +115,7 @@ describe("only name, dates and deposit are required", () => {
   });
 
   it("the panel header reads cleanly with or without paying dancers", () => {
-    expect(panelPayload(dance(), [], TODAY).content).toContain("## 📝 Sign-up Info\n**Total budget:** $200 · 8 paying dancers\n");
+    expect(panelPayload(dance(), [], TODAY).content).toContain("## 📝 Sign-up Info\n**Total budget:** $200 · 8 paying dancers ($25 each)\n");
     expect(panelPayload(dance({ castSize: 1 }), [], TODAY).content).toContain("**Total budget:** $25 · 1 paying dancer\n");
     expect(panelPayload(dance({ castSize: undefined }), [], TODAY).content).toContain("**Total budget:** $25 per dancer\n");
     // A $0 dance just says there's no deposit.

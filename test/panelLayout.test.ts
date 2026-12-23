@@ -37,4 +37,18 @@ describe("the sign-up control panel (Alina's layout, Dec 23)", () => {
     ].join("\n"));
     expect(out).toContain("-# This panel updates by itself.");
   });
+
+  it("a long list counts the done people before hiding anyone's to-do", () => {
+    const d: DanceRecord = {
+      id: "d", name: "Genie", test: false, leaderId: "1", coLeaderIds: [], trial: false,
+      deadline: "2027-01-09", startsOn: "2027-01-10", endsOn: "2027-02-22", deposit: 25, createdAt: "", stage: "signups",
+    };
+    const id = (i: number) => `${100000000000000000 + i}`;
+    const done = Array.from({ length: 40 }, (_, i) => ({ signup: { danceId: "d", userId: id(i), name: "x", signedUpAt: "", datesAt: "x" }, receipt: { at: "x", by: "1" } }));
+    const todo = Array.from({ length: 10 }, (_, i) => ({ signup: { danceId: "d", userId: id(100 + i), name: "x", signedUpAt: "" } }));
+    const out = panelPayload(d, [...todo, ...done] as never, NOW).content!;
+    expect(out.length).toBeLessThanOrEqual(2000);
+    expect(out).toContain(`• <@${id(109)}>: when2dance, deposit remaining\n• 40 done ✅`);
+    expect(out).not.toContain("more with something left");
+  });
 });
