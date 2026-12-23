@@ -2322,6 +2322,27 @@ describe("the daily sweep", () => {
     expect(sendDirectMessage).toHaveBeenCalledTimes(1);
   });
 
+  it("puts the Submit and Ask buttons on the closing reminder, and names no command", async () => {
+    const { env } = envWith(
+      Object.fromEntries([
+        seed(
+          dancer({
+            rounds: {
+              1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-24T12:00:00.000Z" },
+            },
+          }),
+        ),
+      ]),
+    );
+    await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2026-11-27T00:00:00Z"));
+    const payload = vi.mocked(sendDirectMessage).mock.calls[0]![2] as { content: string; components: unknown };
+    expect(payload.content).toMatch(/Press \*\*Submit my video\*\* below/);
+    expect(payload.content).not.toMatch(/\/diamonds/);
+    const labels = JSON.stringify(payload.components);
+    expect(labels).toContain("Submit my video");
+    expect(labels).toContain("Ask for more time");
+  });
+
   /**
    * The only nudge left that isn't about a clock. Reachable through
    * `/director diamonds add` alone — registering is sending the cover, so a dancer can't

@@ -356,6 +356,16 @@ export function startRow(round: Round): unknown[] {
   return row(BUTTON.start(round));
 }
 
+/** Submit my video, and Ask for more time unless an ask is already open: for the window-closing reminder. */
+export function submitRow(canAsk: boolean): unknown[] {
+  return canAsk ? row(BUTTON.submit(true), BUTTON.ask) : row(BUTTON.submit(true));
+}
+
+/** Submit my cover: for the Round 0 nudge. */
+export function coverRow(): unknown[] {
+  return row(BUTTON.cover(true));
+}
+
 const BUTTON = {
   start: (round: Round) => ({
     type: ComponentType.BUTTON,
@@ -453,7 +463,7 @@ function roundZeroPanel(
       `fine — you don't have to film anything new. It's judged as a yes or a no, ` +
       `not scored: does this belong in the process. Either way you get written ` +
       `feedback.\n` +
-      `The button below, or \`/diamonds submit link:<url>\`.\n\n` +
+      `Press **Submit my cover** below.\n\n` +
       runLine(record, ctx, now),
     // No plan button. Planning when you'll start a round is a real question for
     // Rounds 1 and 2, which have windows; Round 0 is one action with nothing to
@@ -608,8 +618,7 @@ export function roundPanel(
         (entry.section ? `**Learn:** ${entry.section}\n` : "") +
         (round === 2 ? `\n${ROUND2_RUBRIC}\n` : "") +
         `\n` +
-        `Submit before your window closes — the button, or ` +
-        `\`/diamonds submit link:<url>\`.` +
+        `Press **Submit my video** below before your window closes.` +
         targetLine(record, round) +
         askLine(record),
       // Asking sits next to submitting rather than somewhere else, because the
@@ -1738,7 +1747,7 @@ export function resultMessage(
       notes +
       (round === 2
         ? `\n\nThat's the end of the run, and we're glad you did it. When you'd ` +
-          `like to audition for real, \`/diamonds status\` shows when you can.\n\n` +
+          `like to audition for real, press **Where am I in the process?** on the pinned post in #diamonds-bot to see when you can.\n\n` +
           `Any questions, just ask.`
         : round2Next(record, ctx.windowDays) + `\n\nAny questions, just ask.`)
     );
