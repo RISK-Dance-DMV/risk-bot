@@ -131,6 +131,7 @@ export async function handleDirectorRoles(
   const role = String(get("diamonds_director_role") ?? "").trim();
   const switched = get("switched_on");
   const threads = get("leader_threads");
+  const stages = get("stage_posts");
   ctx.waitUntil(
     (async () => {
       let text: string;
@@ -159,8 +160,13 @@ export async function handleDirectorRoles(
           await env.KV.put("config:features.dance_thread_directors", threads ? "true" : "false");
           notes.push(threads ? "✅ Directors will be added to each new dance's leader thread." : "Directors won't be added to new leader threads.");
         }
-        // The value just written, since a read-back can be up to a minute stale.
+        if (stages === true || stages === false) {
+          await env.KV.put("config:features.dance_stage_posts", stages ? "true" : "false");
+          notes.push(stages ? "✅ Each stage change will be posted in the dance's leader thread." : "Stage changes won't be posted in leader threads.");
+        }
+        // The values just written, since a read-back can be up to a minute stale.
         const threadsOn = typeof threads === "boolean" ? threads : await isEnabled(env, "dance_thread_directors");
+        const stagesOn = typeof stages === "boolean" ? stages : await isEnabled(env, "dance_stage_posts");
         text = [
           ...notes,
           ...(notes.length ? [""] : []),
@@ -177,6 +183,9 @@ export async function handleDirectorRoles(
           threadsOn
             ? "**Leader threads:** ✅ every director is added to each new dance's private leader thread, without a ping (not test dances or Diamonds sets)."
             : "**Leader threads:** directors aren't added to new leader threads. Switch on with `leader_threads: True`.",
+          stagesOn
+            ? "**Stage posts:** ✅ when a dance's card moves to another stage, the new stage and next step are posted in its leader thread, without a ping."
+            : "**Stage posts:** off. Switch on with `stage_posts: True` to post each stage change in the leader thread.",
         ].join("\n");
       } catch (err) {
         text = `That didn't go through: ${err instanceof Error ? err.message : String(err)}`;

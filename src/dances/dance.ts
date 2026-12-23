@@ -20,7 +20,7 @@ import { DEFAULT_TIME_ZONE } from "../config/settings";
 import { castFromLineup, castStage, LEADER_RESOURCES_CHANNEL, schedulingPanel, type CastRecord, type LockAction } from "./lock";
 import { tabMenus, TAB_MENUS_MAX, TABS_PER_MENU, type When2danceView } from "./when2dance";
 import { interestedLines, lineupButtonRow, lineupButtons, lineupStage, panelLineupLines, pings, type LineupButton, type LineupRecord } from "./lineup";
-import { mergeSignups, setCardPayload, setPanelPayload, startCast, SET_ACTIONS, type SetAction, type SetSetup, type SetView } from "./diamondSet";
+import { mergeSignups, setCardPayload, setStage, SET_STAGE_EMOJI, setPanelPayload, startCast, SET_ACTIONS, type SetAction, type SetSetup, type SetView } from "./diamondSet";
 
 const TABS_SHOWN = TAB_MENUS_MAX * TABS_PER_MENU;
 
@@ -492,6 +492,27 @@ export function progressLine(current: (typeof STAGES)[number]): string {
 /** The card in #dance-leader-bot: where the dance is, and what's next. */
 export function cardPayload(dance: DanceRecord, signedUp: number, now: Date, lineup?: LineupView): MessagePayload {
   if (dance.diamonds) return setCardPayload(dance, title(dance), signedUp, lineup?.set);
+  const { stage, next } = cardStage(dance, signedUp, now, lineup);
+  return {
+    content: [
+      `## ${title(dance)}${dance.test ? " 🧪 test dance" : ""}`,
+      `${dance.subunit ? `${dance.subunit} · ` : ""}${leadersLine(dance)}`,
+      "",
+      progressLine(stage as (typeof STAGES)[number]),
+      "",
+      // Every stage words its next step as "Next: …"; the label is made bold here, so it reads at a glance.
+      boldNext(next),
+      ...(dance.threadId ? [`**Leader thread:** <#${dance.threadId}>`] : []),
+    ].join("\n"),
+    allowed_mentions: NO_PINGS,
+  };
+}
+
+const boldNext = (next: string) => next.replace(/(^|\. )Next:/, "$1**Next:**");
+
+/** The stage the card shows, and its Next line: a Diamonds set's own stages, or a dance's. */
+export function cardStage(dance: DanceRecord, signedUp: number, now: Date, lineup?: LineupView): { stage: string; next: string } {
+  if (dance.diamonds) return setStage(dance, lineup?.set?.cast ?? null, signedUp, lineup?.set?.bookingUrl ?? null);
   const channel = lineup?.lineup?.channel;
   const fromLineup =
     channel && lineup?.lock
@@ -507,16 +528,22 @@ export function cardPayload(dance: DanceRecord, signedUp: number, now: Date, lin
         ? `Next: <@${dance.leaderId}>, pick your dancers in the thread below.`
         : `Next: the deadline has passed (${signedUp} signed up). Picking the lineup comes in the next bot update; for now, pick by hand.`
       : `Next: waiting for sign-ups until ${dayLabel(dance.deadline)} (${signedUp} signed up so far).${lineup ? " You can pick dancers any time." : ""}`);
+  return { stage, next };
+}
+
+/**
+ * Posted in the leader thread when the card moves to another stage (Alina, Dec 23):
+ * the same Next line as the card, so the two always match. Nobody is pinged.
+ */
+export function stageChangePayload(stage: string, next: string): MessagePayload {
+  const emoji = ({ ...SET_STAGE_EMOJI, ...STAGE_EMOJI } as Record<string, string>)[stage];
+  // The post is in the thread itself, so "in the thread (below)" would point nowhere.
+  const here = boldNext(next.replace(/ in the thread below| in the thread(?= |\.|\))/g, ""));
   return {
     content: [
-      `## ${title(dance)}${dance.test ? " 🧪 test dance" : ""}`,
-      `${dance.subunit ? `${dance.subunit} · ` : ""}${leadersLine(dance)}`,
-      "",
-      progressLine(stage),
-      "",
-      // Every stage words its next step as "Next: …"; the label is made bold here, so it reads at a glance.
-      next.replace(/(^|\. )Next:/, "$1**Next:**"),
-      ...(dance.threadId ? [`**Leader thread:** <#${dance.threadId}>`] : []),
+      `📍 **Now: ${emoji ? `${emoji} ` : ""}${stage}**`,
+      here,
+      ...(stage === "Done" ? [] : ["-# Every step is in the pinned control panel at the top of this thread."]),
     ].join("\n"),
     allowed_mentions: NO_PINGS,
   };

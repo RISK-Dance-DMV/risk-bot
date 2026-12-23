@@ -69,7 +69,7 @@ export const SET_ACTIONS: readonly SetAction[] = ["fcheck", "songadd", "songnew"
 
 export const SET_STAGES = ["Sign-ups", "Roles", "Final check", "Done"] as const;
 export type SetStage = (typeof SET_STAGES)[number];
-const SET_STAGE_EMOJI: Record<SetStage, string> = { "Sign-ups": "📝", Roles: "🎭", "Final check": "✅", Done: "🎬" };
+export const SET_STAGE_EMOJI: Record<SetStage, string> = { "Sign-ups": "📝", Roles: "🎭", "Final check": "✅", Done: "🎬" };
 
 /** The forum the sign-up goes in when the director gives no post. */
 export const PERF_FORUM = "perf-opportunities";
