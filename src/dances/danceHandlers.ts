@@ -78,7 +78,7 @@ import { guessTab } from "./when2dance";
 import { getDiamondsRoleId } from "../diamonds/config";
 import { songChooserPayload, songModal, songPickerPayload, SONG_INPUT_ID, type SetAction, type SetSetup } from "./diamondSet";
 import { addSong, openFinalCheck, removeSong, saveSongDancers, setCast } from "./diamondSetFlow";
-import { checkSignupPost, findPerfForum, getCast, getSignup, getSongs } from "./danceFlow";
+import { checkSignupPost, findPerfForum, getCast, getSignup, getSongs, SIGNUP_LINEUP_SINCE } from "./danceFlow";
 import { editPinnedButton } from "../discord/pinnedPost";
 import { START_PIN_KEY } from "./startForm";
 import { switchStartButton } from "./startFormFlow";
@@ -173,6 +173,20 @@ export async function handleDanceCommand(
             // Dances already posted get (or lose) the new buttons now, not at
             // their next sign-up.
             await redrawOpenDances(env, lineupOn, lockOn);
+          }
+          let joinLine: { ok: boolean; line: string } | null = null;
+          if (o.has("signups_join_lineup")) {
+            const on = o.get("signups_join_lineup") === "true";
+            const wasOn = (await env.KV.get("config:features.dance_signup_lineup")) === "true";
+            // Only sign-ups from now on join, so switching it on never pulls in people who signed up before.
+            if (on && !wasOn) await env.KV.put(SIGNUP_LINEUP_SINCE, new Date().toISOString());
+            await env.KV.put("config:features.dance_signup_lineup", on ? "true" : "false");
+            joinLine = {
+              ok: true,
+              line: on
+                ? "Sign-ups join the lineup: from now on, whoever presses Sign up is ticked in Pick dancers, until a director approves the lineup. The panel lists who reacted on the dump post but hasn't signed up."
+                : "Sign-ups no longer join the lineup by themselves. Anyone already ticked stays ticked.",
+            };
           }
           let calendarLine: { ok: boolean; line: string } | null = null;
           if (o.has("calendar_switched_on")) {
@@ -356,6 +370,7 @@ export async function handleDanceCommand(
             ...(await setupChecklist(env, flagOn)),
             ...(lineupOn || o.has("lineup_switched_on") ? [{ ok: true, line: `Picking the lineup (step 2) is ${lineupOn ? "on" : "off"}.` }] : []),
             ...(lockOn || o.has("lock_switched_on") ? [{ ok: true, line: `Locking the lineup (step 3) is ${lockOn ? "on" : "off"}.` }] : []),
+            ...(joinLine ? [joinLine] : (await isEnabled(env, "dance_signup_lineup")) ? [{ ok: true, line: "Sign-ups join the lineup (until it's approved)." }] : []),
             ...(calendarLine ? [calendarLine] : []),
             ...(w2dLine ? [w2dLine] : []),
             ...pastLines,

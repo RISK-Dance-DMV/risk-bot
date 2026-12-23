@@ -35,6 +35,11 @@ export interface LineupRecord {
   sentToAdAt?: string;
   /** The 24-hour nudge to the AD, once per Talk. */
   nudgedAt?: string;
+  /**
+   * Signed up, but unticked in Pick dancers: never added back by a sign-up.
+   * Ticking them again takes them off this list.
+   */
+  dropped?: string[];
   /** Who approved which lineup. A different lineup needs approving again. */
   approved?: { by: string; at: string; picked: string[] };
   /** Set while Create channel is running, so a double press can't make two. */
@@ -160,7 +165,49 @@ export function applyMenu(
   const picked = [...stay, ...added.filter((id) => !lineup.picked.includes(id))];
   const names = { ...lineup.names };
   for (const c of onMenu) if (ticked.includes(c.id)) names[c.id] = c.name;
-  return { ...lineup, picked, names, updatedAt: now.toISOString(), updatedBy: by };
+  // Unticked now (it was picked, or it was on the menu and left off): a later sign-up mustn't put them back.
+  const unticked = onMenu.filter((c) => !ticked.includes(c.id)).map((c) => c.id);
+  const dropped = [...new Set([...(lineup.dropped ?? []).filter((id) => !added.includes(id)), ...unticked.filter((id) => lineup.picked.includes(id) || (lineup.dropped ?? []).includes(id))])];
+  return { ...lineup, picked, names, ...(dropped.length || lineup.dropped ? { dropped } : {}), updatedAt: now.toISOString(), updatedBy: by };
+}
+
+/**
+ * Sign-ups join the lineup: everyone who signed up since the switch was
+ * turned on, isn't picked yet and wasn't unticked, in the order they signed
+ * up. Never once a director has approved a lineup (a late sign-up would undo
+ * the approval) or the channel is made. Null when nothing changes.
+ */
+export function absorbSignups(
+  lineup: LineupRecord,
+  signups: { userId: string; name: string; signedUpAt: string }[],
+  since: string,
+  now: Date,
+): LineupRecord | null {
+  if (lineup.channel || lineup.approved) return null;
+  const skip = new Set([...lineup.picked, ...(lineup.dropped ?? [])]);
+  const joining = signups
+    .filter((s) => s.signedUpAt >= since && !skip.has(s.userId))
+    .sort((a, b) => a.signedUpAt.localeCompare(b.signedUpAt));
+  if (!joining.length) return null;
+  const names = { ...lineup.names };
+  for (const s of joining) names[s.userId] = s.name;
+  return {
+    ...lineup,
+    picked: [...lineup.picked, ...new Set(joining.map((s) => s.userId))],
+    names,
+    updatedAt: now.toISOString(),
+    updatedBy: "sign-up",
+  };
+}
+
+/** The panel's list of people who reacted on the dump post but haven't pressed Sign up. */
+export function interestedLines(interested: string[], signedUp: string[], compact = false): string[] {
+  const signed = new Set(signedUp);
+  const waiting = interested.filter((id) => !signed.has(id));
+  return [
+    `🔥 **Reacted on the dump post, not signed up yet (${waiting.length})**`,
+    waiting.length ? (compact ? `${waiting.length} people: see Pick dancers.` : waiting.map((id) => `<@${id}>`).join(", ")) : "Nobody.",
+  ];
 }
 
 /** The Pick dancers dropdowns, only for the person who pressed it. */
@@ -263,7 +310,7 @@ export function adName(dance: Pick<DanceRecord, "test">, adIds: string[]): strin
 }
 
 /** The lineup part of the pinned panel. */
-export function panelLineupLines(lineup: LineupRecord | null): string[] {
+export function panelLineupLines(lineup: LineupRecord | null, autoJoin = false): string[] {
   const picked = lineup?.picked ?? [];
   const status = lineup?.channel
     ? `Posted in <#${lineup.channel.id}>.`
@@ -276,7 +323,10 @@ export function panelLineupLines(lineup: LineupRecord | null): string[] {
           : picked.length
             ? "Next: **Talk lineup over with the AD**."
             : "Press **Pick dancers** whenever you're ready. You don't have to wait for the deadline.";
-  return [`## 👯 Lineup (${picked.length})`, status, ...(picked.length ? [mention(picked)] : [])];
+  const auto = autoJoin && !lineup?.channel && !lineup?.approved
+    ? ["-# Everyone who presses Sign up is added here. Untick anyone who isn't in with **Pick dancers**."]
+    : [];
+  return [`## 👯 Lineup (${picked.length})`, status, ...(picked.length ? [mention(picked)] : []), ...auto];
 }
 
 /** The card's stage and Next line once the lineup has started. */

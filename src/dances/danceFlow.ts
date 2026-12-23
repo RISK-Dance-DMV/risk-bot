@@ -69,7 +69,7 @@ import {
   type LineupView,
 } from "./dance";
 import type { BookingSnapshot, Rehearsal } from "./bookings";
-import { emptyLineup, type DanceJobMarks, type LineupRecord } from "./lineup";
+import { absorbSignups, emptyLineup, type DanceJobMarks, type LineupRecord } from "./lineup";
 import { castFromLineup, type CastRecord } from "./lock";
 import { mergeSignups, parseChannelLink, PERF_FORUM, startCast, type SetView, type SongRecord } from "./diamondSet";
 import type { Baseline } from "./when2dance";
@@ -817,6 +817,41 @@ export async function claimForPosting(env: Env, draft: DanceRecord): Promise<voi
   await putDance(env, { ...draft, stage: "posting" });
 }
 
+/** Like dumpReactors, but null if any page couldn't be read. */
+async function dumpReactorsOrNull(env: Env, dumpUrl: string): Promise<string[] | null> {
+  const link = parseMessageLink(dumpUrl);
+  if (!link) return null;
+  const all = new Set<string>();
+  try {
+    for (const emoji of ["🔥", "🤍"]) {
+      let after: string | undefined;
+      for (let page = 0; page < 10; page++) {
+        const got = await reactors(env, link.channelId, link.messageId, emoji, after);
+        got.forEach((id) => all.add(id));
+        if (got.length < 100) break;
+        after = got[got.length - 1]!.replace(/^bot:/, "");
+      }
+    }
+  } catch (err) {
+    console.error("reading the dump post's reactions failed", err);
+    return null;
+  }
+  return [...all].filter((id) => !id.startsWith("bot:"));
+}
+
+/** Where `/dance setup signups_join_lineup` keeps when it was switched on: only sign-ups from then join. */
+export const SIGNUP_LINEUP_SINCE = "config:dances.signup_lineup_since";
+
+/** When sign-ups started joining the lineup, or null while that (or picking the lineup) is off. */
+export async function signupLineupSince(env: Env, lineupOn?: boolean): Promise<string | null> {
+  const [on, lineup, since] = await Promise.all([
+    isEnabled(env, "dance_signup_lineup"),
+    lineupOn ?? isEnabled(env, "dance_lineup"),
+    env.KV.get(SIGNUP_LINEUP_SINCE),
+  ]);
+  return on && lineup && since ? since : null;
+}
+
 /** Everyone who reacted 🔥 (Majors) or 🤍 (trainees) on the dump post, all pages. */
 async function dumpReactors(env: Env, dumpUrl: string | undefined): Promise<string[]> {
   const link = dumpUrl ? parseMessageLink(dumpUrl) : null;
@@ -964,12 +999,28 @@ export async function refreshDance(
   now = new Date(),
 ): Promise<void> {
   try {
-    const [views, lineup] = await Promise.all([
-      listSignups(env, dance.id, fresh),
-      dance.diamonds
-        ? setView(env, dance.id, fresh).then((set): LineupView => ({ lineup: null, adIds: [], set }))
-        : lineupView(env, dance.id, fresh.lineup, fresh.lineupOn, fresh.cast, fresh.lockOn, fresh.bookings),
-    ]);
+    const views = await listSignups(env, dance.id, fresh);
+    let freshLineup = fresh.lineup;
+    // Sign-ups join the lineup (flag dance_signup_lineup). Done on every redraw,
+    // not only at the press, so a sign-up whose add was lost to a write at the
+    // same moment is added at the next one.
+    const since = dance.diamonds ? null : await signupLineupSince(env, fresh.lineupOn);
+    if (since) {
+      const joined = await updateLineup(env, dance.id, (cur) =>
+        absorbSignups(cur, views.map((v) => v.signup), since, now),
+      ).catch((err) => {
+        console.error("sign-ups joining the lineup failed", dance.id, err);
+        return null;
+      });
+      if (joined) freshLineup = joined;
+    }
+    const lineup = dance.diamonds
+      ? await setView(env, dance.id, fresh).then((set): LineupView => ({ lineup: null, adIds: [], set }))
+      : await lineupView(env, dance.id, freshLineup, fresh.lineupOn, fresh.cast, fresh.lockOn, fresh.bookings);
+    if (since && lineup && !lineup.lineup?.channel) {
+      // Who reacted on the dump post, for the panel. Left off if Discord can't be read, rather than showing "Nobody".
+      lineup.autoJoin = { interested: dance.dumpUrl ? await dumpReactorsOrNull(env, dance.dumpUrl) : null };
+    }
     if (dance.card) await editMessage(env, dance.card.channelId, dance.card.messageId, cardPayload(dance, views.length, now, lineup));
     if (dance.panel) {
       await editMessage(env, dance.panel.channelId, dance.panel.messageId, panelPayload(dance, views, now, lineup));

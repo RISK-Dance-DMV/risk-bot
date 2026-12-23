@@ -3026,3 +3026,81 @@ describe("booking sheet switches in /dance setup", () => {
     expect(report).toContain("Filling the Paid column (Covered, Short, Settled) is off");
   });
 });
+
+describe("sign-ups join the lineup (dance_signup_lineup)", () => {
+  async function signUp(env: Env, id: string, who: string) {
+    const { ctx, settle } = makeCtx();
+    await routeDanceInteraction(env, press(danceCustomId("signup", id), member(who)), ctx);
+    await settle();
+  }
+  function switchOn(env: Env & { store: Map<string, string> }, since = "2000-01-01T00:00:00.000Z") {
+    env.store.set("config:features.dance_lineup", "true");
+    env.store.set("config:features.dance_signup_lineup", "true");
+    env.store.set("config:dances.signup_lineup_since", since);
+  }
+  const panelText = async (env: Env, id: string) => {
+    const d = (await getDance(env, id))!;
+    return String((rest.edits.get(`${d.panel!.channelId}/${d.panel!.messageId}`) as { content?: string } | undefined)?.content ?? "");
+  };
+
+  it("a sign-up is ticked; someone unticked isn't put back; the panel lists dump reactions not signed up", async () => {
+    const env = makeEnv();
+    switchOn(env);
+    await setUp(env);
+    const id = await startDance(env);
+    await signUp(env, id, "200");
+    await signUp(env, id, "301");
+    expect((await getLineup(env, id))!.picked).toEqual(["200", "301"]);
+    expect(await panelText(env, id)).toContain("Everyone who presses Sign up is added here.");
+    // 301 signed up, so only the other reactors are listed.
+    expect(await panelText(env, id)).toContain("Reacted on the dump post, not signed up yet (2)**\n<@302>, <@303>");
+
+    // The leader unticks 200 with Pick dancers (the menu holds both).
+    const { ctx, settle } = makeCtx();
+    await routeDanceInteraction(env, press(danceCustomId("pick", id), member(LEADER)), ctx);
+    await settle();
+    const menus = [...rest.originals].reverse().find((o) => JSON.stringify(o.components ?? []).includes("picksel"))!.components as { components: { custom_id: string }[] }[];
+    const sel = { ...press(menus[0]!.components[0]!.custom_id, member(LEADER), { values: ["301"] }), message: { components: menus } } as Interaction;
+    await routeDanceInteraction(env, sel, ctx);
+    await settle();
+    expect((await getLineup(env, id))!.picked).toEqual(["301"]);
+
+    // Pressing Sign up again, or someone else signing up, doesn't bring 200 back.
+    await signUp(env, id, "200");
+    await signUp(env, id, "302");
+    expect((await getLineup(env, id))!.picked).toEqual(["301", "302"]);
+  });
+
+  it("stops once a director has approved, and leaves out sign-ups from before it was switched on", async () => {
+    const env = makeEnv();
+    switchOn(env, "2999-01-01T00:00:00.000Z");
+    await setUp(env);
+    const id = await startDance(env);
+    await signUp(env, id, "200");
+    expect((await getLineup(env, id))?.picked ?? []).toEqual([]);
+
+    env.store.set("config:dances.signup_lineup_since", "2000-01-01T00:00:00.000Z");
+    await signUp(env, id, "301");
+    // With an earlier start, 200 counts too: it joins at the next redraw.
+    expect((await getLineup(env, id))!.picked.sort()).toEqual(["200", "301"]);
+
+    const { ctx, settle } = makeCtx();
+    await routeDanceInteraction(env, press(danceCustomId("talk", id), member(LEADER)), ctx);
+    await settle();
+    await routeDanceInteraction(env, press(danceCustomId("approve", id), member(DIRECTOR)), ctx);
+    await settle();
+    expect((await getLineup(env, id))!.approved).toBeTruthy();
+    await signUp(env, id, "302");
+    expect((await getLineup(env, id))!.picked.sort()).toEqual(["200", "301"]);
+  });
+
+  it("does nothing while switched off", async () => {
+    const env = makeEnv();
+    env.store.set("config:features.dance_lineup", "true");
+    await setUp(env);
+    const id = await startDance(env);
+    await signUp(env, id, "200");
+    expect((await getLineup(env, id))?.picked ?? []).toEqual([]);
+    expect(await panelText(env, id)).not.toContain("Reacted on the dump post");
+  });
+});
