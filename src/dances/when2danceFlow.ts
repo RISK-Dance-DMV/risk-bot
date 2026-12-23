@@ -32,7 +32,7 @@ import {
   refreshDance,
 } from "./danceFlow";
 import { isClosed } from "./lock";
-import { baselineFrom, compare, guessTab, rangeLabels, withNewDates, type When2danceView } from "./when2dance";
+import { anyHighlighted, baselineFrom, compare, guessTab, rangeLabels, withNewDates, type When2danceView } from "./when2dance";
 
 /** Whether step 5 runs for this dance: switched on, a sheet link set, and the dance uses when2dance. */
 export async function checksWhen2dance(env: Env, dance: Pick<DanceRecord, "noWhen2dance">): Promise<string | null> {
@@ -49,7 +49,7 @@ export async function when2danceView(
   choosing = false,
 ): Promise<When2danceView | undefined> {
   if (!(await checksWhen2dance(env, dance))) return undefined;
-  const [saved, list] = await Promise.all([getW2dTab(env, who.id), getW2dTabs(env)]);
+  const [saved, list, anyHighlight] = await Promise.all([getW2dTab(env, who.id), getW2dTabs(env), isEnabled(env, "dance_w2d_any_highlight")]);
   const tabs = list?.tabs ?? [];
   // A saved tab that's gone (renamed or deleted) would never be checked: they pick again.
   const lost = saved && tabs.length && !tabs.includes(saved) ? saved : null;
@@ -60,6 +60,7 @@ export async function when2danceView(
     guess: tab ? null : guessTab(who.name, tabs),
     ...(choosing ? { choosing } : {}),
     ...(lost ? { lost } : {}),
+    ...(anyHighlight ? { anyHighlight } : {}),
   };
 }
 
@@ -159,11 +160,21 @@ export async function runWhen2danceTick(env: Env, now = new Date()): Promise<Tic
   const byTab = new Map(read.tabs.map((t) => [t.tab, t]));
 
   const out = { dances: dances.length, waiting: waiting.length, ticked: 0, baselines: 0, moved: 0, more: read.more };
+  const anyHighlight = await isEnabled(env, "dance_w2d_any_highlight");
   const ticked = new Map<string, { dance: DanceRecord; signups: SignupRecord[] }>();
   const postedNames = new Map<string, string[] | null>();
   for (const w of waiting) {
     const tab = byTab.get(w.tab);
     if (!tab) continue; // not reached this time, or the tab was renamed (their view asks them to pick again)
+    // Anything highlighted in the dance's dates counts, old or new: no baseline needed.
+    if (anyHighlight && anyHighlighted(tab, w.labels)) {
+      await markDatesByBot(env, w.dance.id, w.signup.userId, now);
+      const entry = ticked.get(w.dance.id) ?? { dance: w.dance, signups: [] };
+      entry.signups.push({ ...w.signup, datesAt: now.toISOString() });
+      ticked.set(w.dance.id, entry);
+      out.ticked++;
+      continue;
+    }
     let base = await getW2dBaseline(env, w.dance.id, w.tab);
     if (!base) {
       if (!postedNames.has(w.dance.id)) postedNames.set(w.dance.id, await getW2dPostedNames(env, w.dance.id));

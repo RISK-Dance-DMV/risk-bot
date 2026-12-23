@@ -1493,6 +1493,38 @@ describe("step 5: the automatic when2dance check", () => {
     expect(apps.w2dReads.at(-1)?.tabs).toEqual([]);
   });
 
+  it("with when2dance_any_highlight, an old highlight in the dance's dates ticks it, and the up-to-date button is gone", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    const tab = blankTab();
+    tab["1/15"] = { c: tab["1/15"]!.c, r: "4,5,6" }; // filled in long ago
+    apps.w2d.set("Mimi", tab);
+    apps.w2d.set("Carter", blankTab());
+    await switchOn(env);
+    env.store.set("config:features.dance_w2d_any_highlight", "true");
+    const id = await startDance(env);
+    const saved = await tap(env, danceCustomId("w2dyes", id));
+    expect(JSON.stringify(saved.data?.components)).not.toContain("already up to date");
+    expect(saved.data?.content).toContain("if you've already highlighted them, there's nothing more to do");
+    expect(await runWhen2danceTick(env)).toMatchObject({ waiting: 1, ticked: 1 });
+    expect(await dates(env, id)).toContain('"by":"bot"');
+  });
+
+  it("with when2dance_any_highlight, an empty tab, or highlights only outside the dates, doesn't tick", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    const tab = blankTab();
+    tab["1/2"] = { c: tab["1/2"]!.c, r: "7" };
+    apps.w2d.set("Mimi", tab);
+    await switchOn(env);
+    env.store.set("config:features.dance_w2d_any_highlight", "true");
+    const id = await startDance(env);
+    await tap(env, danceCustomId("w2dyes", id));
+    expect(await runWhen2danceTick(env)).toMatchObject({ ticked: 0 });
+    tab["2/3"] = { c: tab["2/3"]!.c, r: "8" };
+    expect(await runWhen2danceTick(env)).toMatchObject({ ticked: 1 });
+  });
+
   it("starts again without ticking when the sheet rolls over to a new month", async () => {
     const env = makeEnv();
     await setUp(env);
