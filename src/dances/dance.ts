@@ -659,8 +659,9 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
 const DIVIDER = "━━━━━━━━━━━━━━━━━━━━";
 
 /** Under the deposit step of Sign up: what the deposit is for, and that people not picked get it back. */
-export const DEPOSIT_NOTE =
-  "💸 Your deposit covers studio costs, split evenly between dancers. Anything left over comes back to you when the dance is finished. *Not in the lineup? You get your whole deposit back, as a refund or as credit for your next dance.*";
+export function depositNote(diamonds?: boolean): string {
+  return `💸 Your deposit covers studio costs, split evenly between dancers. Anything left over comes back to you when the dance is finished. *Not in the ${diamonds ? "final dancers" : "lineup"}? You get your whole deposit back, as a refund or as credit for your next dance.*`;
+}
 
 /** "Total budget: $35 · 1 paying dancer": the deposit times the paying dancers the leader planned. */
 export function totalBudget(dance: Pick<DanceRecord, "deposit" | "castSize" | "noWhen2dance">): string {
@@ -856,7 +857,7 @@ export function signupViewPayload(
     // Its own line after the Venmo/Zelle list (a list runs on until a blank line); not again when credit paid it all.
     if (credit && view.receipt?.by !== "credit") lines.push(...(!view.receipt && !s.paid ? [""] : []), credit);
     // What the deposit is for (Alina, Dec 23). Its own paragraph, so it doesn't join the Venmo/Zelle list.
-    lines.push("", DEPOSIT_NOTE);
+    lines.push("", depositNote(!!dance.diamonds));
   }
   const buttons = dance.noWhen2dance
     ? []
