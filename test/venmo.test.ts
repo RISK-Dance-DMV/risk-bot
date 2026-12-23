@@ -81,6 +81,18 @@ describe("reading a Venmo email", () => {
     expect(extra).toMatchObject({ cents: 3500, note: "Genie" });
   });
 
+  it("a \".\" (or other mark) on its own line between dollars and cents isn't the note (Dec 22's email)", () => {
+    const subject = "Alina yu paid $35.00 to your Venmo account. Leave it in Venmo or transfer it to your bank account.";
+    const body = "Alina yu paid you\n$\n35\n.\n00\nTest-danger\nSee transaction\nMoney credited to your Venmo account.\nTransaction details\nDate\nDec 22, 2026\n";
+    expect(parseVenmoEmail({ id: "e", date: "", subject, body })).toMatchObject({ payer: "Alina yu", cents: 3500, note: "Test-danger" });
+    // Without the subject's amount, the cents still come from the body.
+    expect(parseVenmoEmail({ id: "f", date: "", subject: "", body: body.replace("00\n", "50\n") })).toMatchObject({ cents: 3550, note: "Test-danger" });
+    // Invisible and punctuation-only lines are skipped too.
+    expect(parseVenmoEmail({ id: "g", date: "", subject, body: "Alina yu paid you\n$\n35\n\u200b\n00\n·\nTest-danger\nSee transaction\n" })).toMatchObject({ cents: 3500, note: "Test-danger" });
+    // A "." further down (after the note) never changes the cents.
+    expect(parseVenmoEmail({ id: "h", date: "", subject: "", body: "Mia paid you\n$\n35\n00\nGenie\n.\n12\n" })).toMatchObject({ cents: 3500, note: "Genie" });
+  });
+
   it("reads a paid request, and keeps an unverified email for a director", () => {
     const p = parseVenmoEmail({ id: "r", date: "", subject: "Mia park paid your $35.00 request", body: "", verified: false });
     expect(p).toMatchObject({ payer: "Mia park", cents: 3500, unverified: true });
