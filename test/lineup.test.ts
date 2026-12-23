@@ -55,7 +55,7 @@ describe("ticking", () => {
 
   it("any number can be picked, more or fewer than the paying dancers", () => {
     const picker = pickerPayload({ id: "d", name: "Genie", castSize: 7 }, menu(["a", "b"]), lineup({ picked: ["a"] }), (p) => `p${p}`);
-    expect(picker.content).toContain("1 picked (you planned 7 paying dancers; any number is fine)");
+    expect(picker.content).toContain("### 👯 Pick dancers for Genie\n**1 picked** · you planned 7 paying dancers, but any number is fine\n\nSelect everyone who you'd like to add to the lineup.\n\n**Please prioritize:**\n1. Scheduling\n2. How often a dancer has danced in the last 6 months\n3. Majors > Clubs");
     const options = (picker.components as { components: { options: { default?: boolean }[]; min_values: number }[] }[])[0]!.components[0]!;
     expect(options.min_values).toBe(0);
     expect(options.options.map((o) => !!o.default)).toEqual([true, false]);
@@ -66,7 +66,7 @@ describe("ticking", () => {
     const picker = pickerPayload({ id: "d", name: "Genie" }, cands, null, (p) => `p${p}`);
     const opts = (picker.components as { components: { options: { description: string }[] }[] }[])[0]!.components[0]!.options;
     expect(opts.map((o) => o.description)).toEqual(["2 dances · ✅ Signed up, all done", "1 dance · ✅ Signed up, all done", "✅ Signed up, all done"]);
-    expect(picker.content).toContain("Sign-ups can still roll in until the lineup is locked");
+    expect(picker.content).toContain("-# Sign ups may keep rolling in, so feel free to keep editing the lineup before you lock it.");
   });
 
   it("more than 25 people spread over several dropdowns, at most 5", () => {

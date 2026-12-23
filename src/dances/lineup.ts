@@ -249,13 +249,25 @@ export function pickerPayload(
   const maxMenus = saveId ? MAX_MENUS - 1 : MAX_MENUS;
   for (let i = 0; i < cands.length && pages.length < maxMenus; i += PER_MENU) pages.push(cands.slice(i, i + PER_MENU));
   const left = cands.length - pages.flat().length;
+  // Alina's wording and layout (Dec 23).
   const lines = [
-    `**Pick dancers for ${dance.name}** · ${picked.size} picked${dance.castSize ? ` (you planned ${dance.castSize} paying dancers; any number is fine)` : ""}`,
-    cands.length
-      ? "Tick everyone who's in. Changes save as you go, and the pinned panel updates. ✅ done · ⚠️ still to do · 🤍 only reacted · the number is their dances in the last 6 months.\nSign-ups can still roll in until the lineup is locked, so check back if you're picking early."
-      : "Nobody has signed up or reacted to the dump post yet.",
+    `### 👯 Pick dancers for ${dance.name}`,
+    `**${picked.size} picked**${dance.castSize ? ` · you planned ${dance.castSize} paying dancer${dance.castSize === 1 ? "" : "s"}, but any number is fine` : ""}`,
+    "",
+    ...(cands.length
+      ? [
+          "Select everyone who you'd like to add to the lineup.",
+          "",
+          "**Please prioritize:**",
+          "1. Scheduling",
+          "2. How often a dancer has danced in the last 6 months",
+          "3. Majors > Clubs",
+          "",
+          "-# Sign ups may keep rolling in, so feel free to keep editing the lineup before you lock it.",
+        ]
+      : ["Nobody has signed up or reacted to the dump post yet."]),
     ...(left > 0 ? [`Only the first ${PER_MENU * maxMenus} fit here; ${left} more aren't shown.`] : []),
-    ...(saveId ? ["Happy with who's ticked? Press **Save this lineup**."] : []),
+    ...(saveId ? ["", "Happy with who's ticked? Press **Save this lineup**."] : []),
   ];
   return {
     content: lines.join("\n"),
