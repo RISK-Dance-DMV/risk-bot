@@ -731,13 +731,14 @@ async function handleLock(
       if (!set) return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: lockConfirmPayload(dance, danceCustomId("lockyes", dance.id)) });
     // falls through
     case "lockyes":
-      // The panel's buttons come off at once, so a second tap (or a second
-      // person) can't start another Lock; the panel is redrawn when it's done.
+      // The pressed message's buttons come off at once (a set's panel, or the
+      // private confirm); a second Lock is refused by lockLineup either way.
       later(async () => {
         const res = await lockLineup(env, dance, who.id);
         await refreshDance(env, dance);
         return res;
-      }, true);
+      }, action === "lock"); // a set's panel redraws itself; the confirm message (lockyes) shows the result
+
       // On a lock nudge (not the panel) the text stays as it was: only the button comes off.
       return json({
         type: InteractionResponseType.UPDATE_MESSAGE,

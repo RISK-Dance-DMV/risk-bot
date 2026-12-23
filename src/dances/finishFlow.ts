@@ -154,7 +154,9 @@ async function finishTick(env: Env, now: Date): Promise<FinishTickResult> {
         const to = cats[ACTIVE_CATEGORY];
         if (!to) throw new Error(`couldn't find the ${ACTIVE_CATEGORY} category`);
         await moveChannel(env, channelId, to);
-        await updateCast(env, dance.id, (cur) => ({ ...cur, activeAt: now.toISOString() }), now);
+        const saved = await updateCast(env, dance.id, (cur) => ({ ...cur, activeAt: now.toISOString() }), now);
+        // The card names the channel's category, so it's redrawn.
+        if (saved) await refreshDance(env, dance, { cast: saved }, now);
         out.activated++;
       } else if (action === "final-check") {
         // Marked first, so a slow post can't be posted twice by the next tick.

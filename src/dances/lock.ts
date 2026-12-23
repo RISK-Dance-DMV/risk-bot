@@ -405,7 +405,7 @@ export function castStage(
   if (cast?.locked) {
     return {
       stage: "Lock",
-      next: `Next: <@${dance.leaderId}>, to ensure that member assignments are fair, discuss your choices with ${adName(dance, adIds)}. Then enjoy your rehearsals and have a great dance! When you start posting the dance, a director usually moves its channel to Promoting Dances, and the bot takes it from there.${inCategory(cast.activeAt ? "Active Dances" : "Confirmed Dances")}`,
+      next: `Next: <@${dance.leaderId}>, enjoy your rehearsals and have a great dance! When you start posting the dance, a director usually moves its channel to Promoting Dances, and the bot takes it from there.${inCategory(cast.activeAt ? "Active Dances" : "Confirmed Dances")}`,
     };
   }
   return {
@@ -487,7 +487,7 @@ export function lockConfirmPayload(dance: Pick<DanceRecord, "name">, customId: s
       `Lock the **${dance.name}** lineup?`,
       "• Everyone in **Final dancers** gets the dance role and is pinged in the dance channel.",
       "• The channel moves to Confirmed Dances.",
-      "• Anyone not picked has their deposit listed in #member-deposits, to be given back or kept as credit.",
+      "• Anyone not picked has their deposit listed in #member-deposits.",
       "You can still change Final dancers afterwards.",
     ].join("\n"),
     components: [row(btn("Yes, lock the lineup", customId, ButtonStyle.SUCCESS))],

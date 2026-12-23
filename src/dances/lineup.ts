@@ -374,7 +374,7 @@ export function panelLineupLines(lineup: LineupRecord | null): string[] {
         : lineup?.sentToAdAt
           ? "With the AD. Waiting for **Approve lineup** (the AD or a director)."
           : picked.length
-            ? "Next: **Talk lineup over with the AD**. To ensure that member assignments are fair, we ask that leaders discuss their choices with the Artistic Director (AD)."
+            ? "Next: **Talk lineup over with the AD** (Artistic Director)."
             : "Press **Pick dancers** whenever you're ready. You don't have to wait for the deadline.";
   // The "Everyone who presses Sign up is added here" hint sits under Signed up on the panel (Alina, Dec 23).
   return [`## 👯 Proposed lineup (${picked.length})`, status, ...(picked.length ? [mention(picked)] : [])];
@@ -385,7 +385,7 @@ export function panelLineupLines(lineup: LineupRecord | null): string[] {
  * card's stage names line up with the channel categories leaders see.
  */
 export function inCategory(category: string): string {
-  return ` The channel is in **${category}**.`;
+  return ` The channel should now be in **${category}**.`;
 }
 
 /** The card's stage and Next line once the lineup has started. */
@@ -405,7 +405,10 @@ export function lineupStage(
   if (lineup.sentToAdAt) {
     return { stage: "Lineup", next: `Next: ${dance.test || adIds.length ? adName(dance, adIds) : "a director"}, approve the lineup.` };
   }
-  return { stage: "Lineup", next: `Next: <@${dance.leaderId}>, pick your dancers in the thread below.` };
+  return {
+    stage: "Lineup",
+    next: `Next: <@${dance.leaderId}>, pick your dancers in the thread below, then press **Talk lineup over with the AD**. To ensure that member assignments are fair, we ask that leaders discuss their choices with the Artistic Director (AD).`,
+  };
 }
 
 /** Talk lineup over with the AD: the lineup in the thread, tagging the AD. */

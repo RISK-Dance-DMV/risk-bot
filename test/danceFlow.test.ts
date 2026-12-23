@@ -1033,8 +1033,8 @@ describe("step 3: scheduling and lock", () => {
     expect(JSON.stringify(panelOf(dance).components)).not.toContain("dance|lock|");
     const card = rest.edits.get(`${dance.card!.channelId}/${dance.card!.messageId}`)!;
     expect(card.content).toContain("**👉 🔒 Lock**");
-    expect(card.content).toContain("a director usually moves its channel to Promoting Dances, and the bot takes it from there. The channel is in **Confirmed Dances**.");
-    expect(card.content).toContain("to ensure that member assignments are fair, discuss your choices with");
+    expect(card.content).toContain("a director usually moves its channel to Promoting Dances, and the bot takes it from there. The channel should now be in **Confirmed Dances**.");
+    expect(card.content).toContain("enjoy your rehearsals and have a great dance!");
 
     // A second Lock is refused; no second role.
     await routeDanceInteraction(env, press(danceCustomId("lockyes", id), member(LEADER)), ctx);
@@ -1065,6 +1065,11 @@ describe("step 3: scheduling and lock", () => {
     await settle();
     expect(rest.roles).toEqual([]);
     expect(rest.posts.filter((p) => p.payload.content?.includes("lineup locked"))).toHaveLength(0);
+    // Yes: the confirm message itself shows the result.
+    await routeDanceInteraction(env, press(danceCustomId("lockyes", id), member(LEADER)), ctx);
+    await settle();
+    expect(rest.roles).toHaveLength(1);
+    expect(rest.originals.at(-1)!.content).toContain("Locked");
   });
 
   it("two Lock presses at the same moment make one role and one post", async () => {
@@ -1970,6 +1975,9 @@ describe("step 7: Active, the final check, and finishing", () => {
     expect(rest.moves).toEqual([]);
     await runFinishTick(env, new Date("2099-01-10T15:00:00Z"));
     expect(rest.moves).toEqual(["new-test-genie>6"]);
+    // The card follows: it names Active Dances now.
+    const dance = JSON.parse(env.store.get(`dance:${id}`)!);
+    expect((rest.edits.get(`${dance.card!.channelId}/${dance.card!.messageId}`) as { content?: string }).content).toContain("should now be in **Active Dances**");
     // Dragged back by hand: the bot leaves it.
     rest.parents.set("new-test-genie", "5");
     await runFinishTick(env, new Date("2099-01-11T15:00:00Z"));
@@ -3194,7 +3202,7 @@ describe("sign-ups join the lineup (dance_signup_lineup)", () => {
     // The leader saves Pick dancers as it opened (everyone ticked), then talks it over.
     await routeDanceInteraction(env, press(danceCustomId("picksave", id), member(LEADER)), ctx);
     await settle();
-    expect(await panelText(env, id)).toContain("## 👯 Proposed lineup (3)\nNext: **Talk lineup over with the AD**.");
+    expect(await panelText(env, id)).toContain("## 👯 Proposed lineup (3)\nNext: **Talk lineup over with the AD** (Artistic Director).");
     await routeDanceInteraction(env, press(danceCustomId("talk", id), member(LEADER)), ctx);
     await settle();
     expect((await getLineup(env, id))!.picked.sort()).toEqual([LEADER, "200", "301"]);
@@ -3219,7 +3227,7 @@ describe("sign-ups join the lineup (dance_signup_lineup)", () => {
     await routeDanceInteraction(env, press(danceCustomId("picksave", id), member(LEADER)), ctx);
     await settle();
     expect((await getLineup(env, id))!.picked.sort()).toEqual([LEADER, "200"]);
-    expect(await panelText(env, id)).toContain("## 👯 Proposed lineup (2)\nNext: **Talk lineup over with the AD**.");
+    expect(await panelText(env, id)).toContain("## 👯 Proposed lineup (2)\nNext: **Talk lineup over with the AD** (Artistic Director).");
 
     // 301 signs up after: listed under Signed up, not in the lineup, and not ticked for the leader.
     await signUp(env, id, "301");
