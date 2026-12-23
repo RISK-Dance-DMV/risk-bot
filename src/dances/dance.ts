@@ -587,7 +587,7 @@ export function panelIntro(
   if (short) return [head, `-# Come back to this pinned message for every next step. Logging here keeps deposits and studio costs well-managed and counts towards members' activity. Book studios with mirrors via <#${LEADER_RESOURCES_CHANNEL}>, then log them in the ${sheet}.`];
   return [
     head,
-    "**This pinned message is your control panel.** Come back here to do every next step in the bot.",
+    "Come back here to do every next step in the bot.",
     "",
     WHY_LOG_SHORT,
     // Always a line under "Why are you asked to log it here?", and one after the booking part when
@@ -598,7 +598,7 @@ export function panelIntro(
       ? [
           "",
           "🏠 **Figuring out locations?** We encourage you to take advantage of free locations, but you can __book studios with mirrors__ here:",
-          `1️⃣ How-to in <#${LEADER_RESOURCES_CHANNEL}>`,
+          `1️⃣ How-tos in <#${LEADER_RESOURCES_CHANNEL}>${picking ? " (when2dance too)" : ""}`,
           `2️⃣ Log any bookings in the ${sheet} with Dance = **${dance.name}** (spelled exactly), so its cost is counted and split fairly.`,
           "-# RISK refunds any extra costs from the deposits.",
           "-# Every rehearsal in the sheet goes on the calendar, so feel free to add them all.",
@@ -609,7 +609,7 @@ export function panelIntro(
     ...(picking
       ? [
           "",
-          `📅 **Picking rehearsal times?** See who's free in ${when2danceUrl ? `[when2dance](${when2danceUrl})` : "when2dance"}. How-to in <#${LEADER_RESOURCES_CHANNEL}>`,
+          `📅 **Picking rehearsal times?** See who's free in ${when2danceUrl ? `[when2dance](${when2danceUrl})` : "when2dance"}.`,
         ]
       : []),
     // The line closing that part, so it sits between two lines.
@@ -768,7 +768,7 @@ function setPanel(dance: DanceRecord, views: SignupView[], now: Date, view: SetV
 export function threadWelcome(dance: DanceRecord, memberIds: string[]): MessagePayload {
   return {
     content: [
-      `Private thread for **${dance.name}** with ${memberIds.map((id) => `<@${id}>`).join(", ")} (directors can see it too). DMs work too.`,
+      `Optional private thread (DMs are fine too) for **${dance.name}** with ${memberIds.map((id) => `<@${id}>`).join(", ")}. Directors can see it too.`,
       "🎛️ Every next step is on the **control panel** pinned at the top of this thread.",
     ].join("\n"),
     allowed_mentions: pings(dance, memberIds),

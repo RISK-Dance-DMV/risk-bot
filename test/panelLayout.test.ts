@@ -15,7 +15,7 @@ describe("the sign-up control panel (Alina's layout, Dec 23)", () => {
     ];
     const out = panelPayload(d, views as never, NOW, { lineup: null, adIds: [], autoJoin: { interested: null } } as never).content!;
     expect(out).toContain([
-      "**This pinned message is your control panel.** Come back here to do every next step in the bot.",
+      "Come back here to do every next step in the bot.",
       "",
       "**Why are you asked to log it here?**",
       "1️⃣ Deposits, payments and studio costs stay well-managed.",
@@ -63,7 +63,10 @@ describe("the sign-up control panel (Alina's layout, Dec 23)", () => {
     };
     const view = { lineup: null, adIds: [], when2danceUrl: "https://w2d" } as never;
     const out = panelPayload(d, [], NOW, view).content!;
-    expect(out).toContain("📅 **Picking rehearsal times?** See who's free in [when2dance](https://w2d). How-to in <#");
+    expect(out).toContain("📅 **Picking rehearsal times?** See who's free in [when2dance](https://w2d).\n");
+    // One how-to line for both (Alina, Dec 23).
+    expect(out).toContain("1️⃣ How-tos in <#1585082124724084776> (when2dance too)");
+    expect(out.match(/How-to/g)).toHaveLength(1);
     expect(panelPayload({ ...d, noWhen2dance: true }, [], NOW, view).content).not.toContain("Picking rehearsal times");
   });
 });

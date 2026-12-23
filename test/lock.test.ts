@@ -126,12 +126,15 @@ describe("the control panel's intro with a big cast (Discord's 2000 limit)", () 
 
   it("small cast: the full intro; while scheduling, the steps replace the intro's booking line", () => {
     const out = draw(big(6, 1));
-    expect(out).toContain("**This pinned message is your control panel.**");
+    expect(out).toContain("Come back here to do every next step in the bot.");
     expect(out).not.toContain("🏠 **Figuring out locations?**");
-    expect(out).toContain("Schedule however works for you. Whatever you do, **log every booked studio in the");
+    expect(out).toContain("Schedule however works for you, but **log every booked studio in the");
     expect(out).toContain("4️⃣ **Post it** in <#ch>");
     // Once locked, the intro's booking line is back.
-    expect(draw(big(6, 1, { locked: { by: "1", at: "x" } }))).toContain("🏠 **Figuring out locations?**");
+    const locked = draw(big(6, 1, { locked: { by: "1", at: "x" } }));
+    expect(locked).toContain("🏠 **Figuring out locations?**");
+    // The full intro, with its why, still fits once locked.
+    expect(locked).toContain("**Why are you asked to log it here?**");
     expect(out).toContain("**Why are you asked to log it here?**\n1️⃣ Deposits, payments and studio costs stay well-managed.");
     expect(out).toContain("👉 **What to do now: scheduling**");
   });
@@ -189,7 +192,7 @@ describe("tagging messages point back to the control panel", () => {
 
 describe("$0 dances don't talk about deposits", () => {
   it("the finished note has no deposit line for a $0 dance", () => {
-    expect(finishedNote({ name: "Genie", deposit: 0 }, "1", [], true).content).toBe("🎬 **Genie** is finished. <@1> finished it: the dance role is deleted.");
+    expect(finishedNote({ name: "Genie", deposit: 0 }, "1", [], true).content).toBe("📍 **Now: 🎬 Done**\n🎬 **Genie** is finished. <@1> finished it: the dance role is deleted.");
     expect(finishedNote({ name: "Genie", deposit: 20 }, "1", [], true).content).toContain("#member-deposits");
   });
 });

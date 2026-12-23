@@ -359,7 +359,7 @@ export async function cancelDance(env: Env, dance: DanceRecord, by: string, now 
     }
   }
   if (dance.threadId) {
-    await postMessage(env, dance.threadId, { content: `**${dance.name}** was cancelled by <@${by}>.`, allowed_mentions: { parse: [] } }).catch(() => {});
+    await postMessage(env, dance.threadId, { content: `📍 **Now: 🎬 Done**\n**${dance.name}** was cancelled by <@${by}>.`, allowed_mentions: { parse: [] } }).catch(() => {});
   }
   problems.push(...(await postOwed(env, dance, "cancelled", [])));
   await refreshDance(env, dance, { cast: cancelled }, now);

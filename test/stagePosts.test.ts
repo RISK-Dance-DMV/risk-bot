@@ -100,11 +100,28 @@ describe("stage posts", () => {
     expect(await noteStageChange(env, dance, "Lock", "x", fresh(10))).toBe(true);
     expect(await noteStageChange(env, dance, "Scheduling", "x", stale(11))).toBe(false);
     expect(await noteStageChange(env, dance, "Lock", "x", stale(20))).toBe(false);
-    // A cancel just after, read late by a sign-up's refresh: still ignored, then posted once the data catches up.
+    // A cancel just after, read late by a sign-up's refresh: still ignored. (Done itself is said by the cancel note.)
     await noteStageChange(env, dance, "Done", "x", fresh(30));
     expect(await noteStageChange(env, dance, "Lock", "x", stale(60))).toBe(false);
     expect(await noteStageChange(env, dance, "Done", "x", stale(200))).toBe(false);
-    expect(firstLines().map((l) => l[1])).toEqual(["📍 **Now: 🔒 Lock**", "📍 **Now: 🎬 Done**"]);
+    expect(firstLines().map((l) => l[1])).toEqual(["📍 **Now: 🔒 Lock**"]);
+  });
+
+  it("posts nothing for a dance's Final check and Done, or when the message just sent says the stage (Alina, Dec 23)", async () => {
+    const env = envWith(true);
+    await noteStageChange(env, dance, "Sign-ups", "x", fresh(0));
+    // The deadline tag opens with "Now: Lineup", so the refresh after it is silent.
+    expect(await noteStageChange(env, dance, "Lineup", "x", { ...fresh(1), silent: true })).toBe(false);
+    expect(await noteStageChange(env, dance, "Lineup", "x", fresh(2))).toBe(false);
+    await noteStageChange(env, dance, "Lock", "x", fresh(3));
+    // The final check message and the Finish or Cancel note open with the stage themselves.
+    expect(await noteStageChange(env, dance, "Final check", "x", fresh(4))).toBe(false);
+    expect(await noteStageChange(env, dance, "Done", "x", fresh(5))).toBe(false);
+    expect(firstLines().map((l) => l[1])).toEqual(["📍 **Now: 🔒 Lock**"]);
+    // A Diamonds set still gets its own Done post.
+    const set = { ...dance, id: "s1", diamonds: { openTo: "anyone" } } as DanceRecord;
+    await noteStageChange(env, set, "Roles", "x", fresh(10));
+    expect(await noteStageChange(env, set, "Done", "x", fresh(11))).toBe(true);
   });
 
   it("does nothing while switched off, or without a leader thread", async () => {

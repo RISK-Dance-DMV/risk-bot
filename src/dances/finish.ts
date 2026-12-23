@@ -116,7 +116,9 @@ export function finalCheckPayload(
     ? `**${dance.name}** was moved to Finished Dances before the final check, so the bot moved it back to Promoting.`
     : `**${dance.name}** moved to Promoting.`;
   const head = [
-    `${mention(leaders)}: ${opening} Please check the final dancers and booked studios. **Your confirmation is what settles the money**: refunds and credits are worked out from exactly this, and nobody is refunded until you confirm.`,
+    // The stage post for Final check is this message (Alina, Dec 23): one post for the moment, not two.
+    "📍 **Now: ✅ Final check**",
+    `${mention(leaders)}: ${opening} Please check the final dancers and booked studios. **Your confirmation settles the money**: nobody is refunded until you confirm.`,
     "",
     `**Final dancers (${cast.final.length})**: ${cast.final.length ? mention(cast.final) : "nobody"}`,
   ];
@@ -144,7 +146,7 @@ export function confirmedNote(cast: CastRecord, by: string, cost: number | null)
   const final = cast.confirmed?.final ?? cast.final;
   return {
     content: [
-      `✅ <@${by}> confirmed the final dancers (${final.length}) and booked studios${cost !== null ? ` (${dollars(cost)})` : ""}. They get this dance's activity credit.`,
+      `✅ <@${by}> confirmed the final dancers (${final.length}) and booked studios${cost !== null ? ` (${dollars(cost)})` : ""}. This dance now counts towards their activity.`,
       cast.set
         ? "Press **Finish dance** on the panel when you're ready: it deletes the set and song roles and works out the money."
         : "When promoting is done, press **Finish dance** on the panel, or drag the channel to Finished Dances.",
@@ -158,6 +160,8 @@ export function finishedNote(dance: Pick<DanceRecord, "name"> & { deposit?: numb
   const who = by === "channel" ? "The channel was moved to Finished Dances, so" : `<@${by}> finished it:`;
   return {
     content: [
+      // A dance's Done stage post is this message (Alina, Dec 23). A Diamonds set keeps its own stage post.
+      ...(dance.diamonds ? [] : ["📍 **Now: 🎬 Done**"]),
       `🎬 **${dance.name}** is finished. ${who} the ${dance.diamonds ? "set and song roles are" : "dance role is"} deleted.`,
       dance.deposit === 0
         ? null

@@ -87,8 +87,8 @@ describe("the note", () => {
     expect(text).toContain(LEADER_GUIDELINES_URL);
     expect(text).toContain("pinned post in #dance-leader-bot: https://discord.com/channels/g/c/m");
     expect(text).not.toContain("supporting leader");
-    // Alina's wording (Dec 23): where studio booking is explained.
-    expect(text).toContain("Information on booking studios can be found here: <#1585082124724084776>");
+    // Alina's wording (Dec 23): where studio booking and other logistics are explained.
+    expect(text).toContain("How to handle logistics: <#1585082124724084776>");
     expect(text).not.toMatch(/\/dance/);
   });
 

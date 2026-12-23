@@ -4,8 +4,11 @@ import { LEADER_RESOURCES_CHANNEL, schedulingSteps } from "../src/dances/lock";
 describe("the scheduling steps on the control panel", () => {
   it("send leaders to #dance-leader-resources for the when2dance guide, booking how-tos and logins (Alina, Dec 23)", () => {
     const out = schedulingSteps({ name: "Genie" }, "ch", null).join("\n");
-    expect(out).toContain(`1️⃣ **Pick times** most dancers can make on when2dance. How-to: <#${LEADER_RESOURCES_CHANNEL}>`);
-    expect(out).toContain(`2️⃣ **Find a space**: the sheet's Spaces tab has spaces (free ones too), prices and where to book each. How to book and logins: <#${LEADER_RESOURCES_CHANNEL}>`);
+    expect(out).toContain("1️⃣ **Pick times** most dancers can make on when2dance.\n");
+    expect(out).toContain("2️⃣ **Find a space** in the sheet's Spaces tab (free ones too, with prices and where to book).");
+    // Said once, under the steps (Alina, Dec 23).
+    expect(out).toContain(`-# How-tos and logins: <#${LEADER_RESOURCES_CHANNEL}>`);
+    expect(out.split(LEADER_RESOURCES_CHANNEL)).toHaveLength(2);
     // No when2dance: no how-to for it.
     expect(schedulingSteps({ name: "Genie", noWhen2dance: true }, "ch", null).join("\n")).toContain("1️⃣ **Pick times** most dancers can make (ask in the channel).");
   });

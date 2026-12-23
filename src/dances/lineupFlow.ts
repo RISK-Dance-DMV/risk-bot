@@ -435,7 +435,7 @@ export async function runDancesDaily(env: Env, now = new Date()): Promise<Record
       if (nextMarks.remindedAt !== marks.remindedAt || nextMarks.deadlineTaggedAt !== marks.deadlineTaggedAt || nextMarks.postClosedAt !== marks.postClosedAt) {
         await putJobMarks(env, dance.id, nextMarks);
       }
-      if (actions.includes("deadline")) await refreshDance(env, dance, {}, now);
+      if (actions.includes("deadline")) await refreshDance(env, dance, { quietStage: true }, now);
       await lockPart(dance);
     } catch (err) {
       failed.push(`${dance.name}: ${err instanceof Error ? err.message : String(err)}`);

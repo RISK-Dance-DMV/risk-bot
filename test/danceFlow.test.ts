@@ -437,7 +437,7 @@ describe("/dance new", () => {
     expect(rest.threadMembers.sort()).toEqual([LEADER, DIRECTOR, "112", AD].sort());
     // The welcome tags the leader and the AD, not the directors.
     const d = (await getDance(env, id))!;
-    const welcome = rest.posts.find((p) => p.channel === d.threadId && p.payload.content?.includes("Private thread for"))!;
+    const welcome = rest.posts.find((p) => p.channel === d.threadId && p.payload.content?.includes("private thread (DMs are fine too) for"))!;
     expect(welcome.payload.content).not.toContain("<@112>");
 
     rest.threadMembers.length = 0;
@@ -1033,7 +1033,7 @@ describe("step 3: scheduling and lock", () => {
     expect(JSON.stringify(panelOf(dance).components)).not.toContain("dance|lock|");
     const card = rest.edits.get(`${dance.card!.channelId}/${dance.card!.messageId}`)!;
     expect(card.content).toContain("**👉 🔒 Lock**");
-    expect(card.content).toContain("a director usually moves its channel to Promoting Dances, and the bot takes it from there. The channel should now be in **Confirmed Dances**.");
+    expect(card.content).toContain("When you have filmed, a director moves the channel to Promoting Dances and the bot takes it from there.\n📁 **Channel category:** Confirmed Dances");
     expect(card.content).toContain("enjoy your rehearsals and have a great dance!");
 
     // A second Lock is refused; no second role.
@@ -1977,7 +1977,7 @@ describe("step 7: Active, the final check, and finishing", () => {
     expect(rest.moves).toEqual(["new-test-genie>6"]);
     // The card follows: it names Active Dances now.
     const dance = JSON.parse(env.store.get(`dance:${id}`)!);
-    expect((rest.edits.get(`${dance.card!.channelId}/${dance.card!.messageId}`) as { content?: string }).content).toContain("should now be in **Active Dances**");
+    expect((rest.edits.get(`${dance.card!.channelId}/${dance.card!.messageId}`) as { content?: string }).content).toContain("📁 **Channel category:** Active Dances");
     // Dragged back by hand: the bot leaves it.
     rest.parents.set("new-test-genie", "5");
     await runFinishTick(env, new Date("2099-01-11T15:00:00Z"));

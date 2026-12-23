@@ -362,6 +362,9 @@ export function adName(dance: Pick<DanceRecord, "test">, adIds: string[]): strin
   return adIds.length ? mention(adIds) : "Directors";
 }
 
+/** Alina's line (Dec 23), said once, on the panel's Proposed lineup. */
+export const AD_FAIRNESS = "To ensure that member assignments are fair, we ask that leaders discuss their choices with the Artistic Director (AD).";
+
 /** The lineup part of the pinned panel. */
 export function panelLineupLines(lineup: LineupRecord | null): string[] {
   const picked = lineup?.picked ?? [];
@@ -374,7 +377,7 @@ export function panelLineupLines(lineup: LineupRecord | null): string[] {
         : lineup?.sentToAdAt
           ? "With the AD. Waiting for **Approve lineup** (the AD or a director)."
           : picked.length
-            ? "Next: **Talk lineup over with the AD** (Artistic Director)."
+            ? `Next: **Talk lineup over with the AD** (Artistic Director). ${AD_FAIRNESS}`
             : "Press **Pick dancers** whenever you're ready. You don't have to wait for the deadline.";
   // The "Everyone who presses Sign up is added here" hint sits under Signed up on the panel (Alina, Dec 23).
   return [`## 👯 Proposed lineup (${picked.length})`, status, ...(picked.length ? [mention(picked)] : [])];
@@ -385,7 +388,7 @@ export function panelLineupLines(lineup: LineupRecord | null): string[] {
  * card's stage names line up with the channel categories leaders see.
  */
 export function inCategory(category: string): string {
-  return ` The channel should now be in **${category}**.`;
+  return `\n📁 **Channel category:** ${category}`;
 }
 
 /** The card's stage and Next line once the lineup has started. */
@@ -397,7 +400,7 @@ export function lineupStage(
   if (lineup?.channel) {
     return {
       stage: "Scheduling",
-      next: `Next: <@${dance.leaderId}>, schedule in <#${lineup.channel.id}> and log booked studios in the booking sheet.${inCategory("Confirming Dances")}`,
+      next: `Next: <@${dance.leaderId}>, post logistics in <#${lineup.channel.id}> and log any booked studios in the booking sheet. Lock the lineup once dancers confirm.${inCategory("Confirming Dances")}`,
     };
   }
   if (!lineup || lineup.picked.length === 0) return null;
@@ -407,7 +410,7 @@ export function lineupStage(
   }
   return {
     stage: "Lineup",
-    next: `Next: <@${dance.leaderId}>, pick your dancers in the thread below, then press **Talk lineup over with the AD**. To ensure that member assignments are fair, we ask that leaders discuss their choices with the Artistic Director (AD).`,
+    next: `Next: <@${dance.leaderId}>, when the lineup looks right, press **Talk lineup over with the AD** in the thread below.`,
   };
 }
 
@@ -588,6 +591,8 @@ export function deadlineTagPayload(
   const leaders = leaderIds(dance);
   return {
     content: [
+      // This is the Lineup stage post at the deadline (Alina, Dec 23): the refresh after it posts none.
+      "📍 **Now: 👯 Lineup**",
       `${mention(leaders)}: the **${dance.name}** sign-up deadline has passed (${signedUp} signed up). Press **Pick dancers** on your control panel, then talk the lineup over with the AD. Sign-ups stay open, so late sign-ups still show up in the list.`,
       ...panelLink(panelUrl),
     ].join("\n"),

@@ -1082,6 +1082,8 @@ export async function refreshDance(
     cast?: CastRecord;
     lockOn?: boolean;
     bookings?: BookingSnapshot | null;
+    /** The message just posted already says the stage (the deadline tag): save it without a stage post. */
+    quietStage?: boolean;
     songs?: SongRecord[];
   } = {},
   now = new Date(),
@@ -1107,7 +1109,7 @@ export async function refreshDance(
     if (dance.card && dance.threadId) {
       const { stage, next } = cardStage(dance, views.length, now, lineup);
       // A refresh carrying the lineup or cast just written knows the stage; any other read may be up to a minute old.
-      await noteStageChange(env, dance, stage, next, { fresh: fresh.lineup !== undefined || fresh.cast !== undefined, now });
+      await noteStageChange(env, dance, stage, next, { fresh: fresh.lineup !== undefined || fresh.cast !== undefined, now, silent: fresh.quietStage });
     }
   } catch (err) {
     console.error("refreshDance failed", dance.id, err);
@@ -1134,7 +1136,8 @@ export async function noteStageChange(
   dance: DanceRecord,
   stage: string,
   next: string,
-  opts: { fresh: boolean; now?: Date },
+  /** silent: the stage is saved but not posted, because the message just sent already says it. */
+  opts: { fresh: boolean; now?: Date; silent?: boolean },
 ): Promise<boolean> {
   if (!dance.threadId || !(await isEnabled(env, "dance_stage_posts"))) return false;
   const now = (opts.now ?? new Date()).getTime();
@@ -1156,6 +1159,9 @@ export async function noteStageChange(
   const order = (s: string) => (dance.diamonds ? (SET_STAGES as readonly string[]) : (STAGES as readonly string[])).indexOf(s);
   if (!opts.fresh && order(stage) < order(was.stage)) return false;
   await save();
+  // A dance's Final check and Done always come with their own message in the thread (the final
+  // check, Finish, Cancel), which opens with the stage, so they get no second post (Alina, Dec 23).
+  if (opts.silent || (!dance.diamonds && (stage === "Final check" || stage === "Done"))) return false;
   await postMessage(env, dance.threadId, stageChangePayload(stage, next));
   return true;
 }
