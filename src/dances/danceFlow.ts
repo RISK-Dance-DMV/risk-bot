@@ -727,14 +727,7 @@ export async function publishDance(
         problems.push(`Couldn't add <@${id}> to the thread (${String(err)}).`);
       }
     }
-    // Every director joins too (Alina, Dec 23; flag dance_thread_directors), quietly: being added to a
-    // thread pings nobody, and the welcome below tags only the leaders and the AD. Not on test dances.
-    if (!dance.test && (await isEnabled(env, "dance_thread_directors"))) {
-      for (const id of (await getDirectorIds(env)).filter((d) => !members.includes(d))) {
-        // A director who isn't in the dance server can't be added; nothing for the leader to do about it.
-        await addThreadMember(env, threadId, id).catch((err) => console.error("director not added to leader thread", dance.id, id, err));
-      }
-    }
+
     try {
       const panel = await postMessage(env, threadId, panelPayload(dance, [], now, lineup));
       dance.panel = { channelId: threadId, messageId: panel.id };
@@ -801,6 +794,17 @@ export async function publishDance(
     problems.push(`Everything was posted, but the bot couldn't save it (${String(err)}), so Sign up won't work. Tell a director.`);
   }
   const leaderSignup = saved && dance.signupPost ? await leadersJoin(env, dance, poster, now, problems) : undefined;
+  // Every director joins the leader thread too (Alina, Dec 23; flag dance_thread_directors), quietly: being
+  // added pings nobody, and the welcome tagged only the leaders and the AD. Last, after the save, so a slow
+  // Discord can't hold up the dance itself. Not test dances; not Diamonds sets, which have no AD either.
+  if (dance.threadId && !dance.test && !dance.diamonds && (await isEnabled(env, "dance_thread_directors"))) {
+    const threadId = dance.threadId;
+    const already = new Set([dance.leaderId, ...dance.coLeaderIds, ...(dance.supportingLeaderId ? [dance.supportingLeaderId] : []), ...settings.adIds]);
+    const ids = [...new Set(await getDirectorIds(env))].filter((d) => !already.has(d));
+    // A director who isn't in the dance server can't be added; nothing for the leader to do about it.
+    const results = await Promise.allSettled(ids.map((id) => addThreadMember(env, threadId, id)));
+    results.forEach((r, i) => r.status === "rejected" && console.error("director not added to leader thread", dance.id, ids[i], r.reason));
+  }
   return { dance, problems, ...(leaderSignup ? { leaderSignup } : {}) };
 }
 

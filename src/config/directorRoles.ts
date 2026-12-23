@@ -157,9 +157,10 @@ export async function handleDirectorRoles(
         }
         if (threads === true || threads === false) {
           await env.KV.put("config:features.dance_thread_directors", threads ? "true" : "false");
-          notes.push(threads ? "✅ Directors will be added to each new dance's leader thread (not test dances)." : "Directors won't be added to new leader threads.");
+          notes.push(threads ? "✅ Directors will be added to each new dance's leader thread." : "Directors won't be added to new leader threads.");
         }
-        const threadsOn = await isEnabled(env, "dance_thread_directors");
+        // The value just written, since a read-back can be up to a minute stale.
+        const threadsOn = typeof threads === "boolean" ? threads : await isEnabled(env, "dance_thread_directors");
         text = [
           ...notes,
           ...(notes.length ? [""] : []),
@@ -174,7 +175,7 @@ export async function handleDirectorRoles(
           }),
           "",
           threadsOn
-            ? "**Leader threads:** ✅ every director is added to each new dance's private leader thread, without a ping (test dances leave them out)."
+            ? "**Leader threads:** ✅ every director is added to each new dance's private leader thread, without a ping (not test dances or Diamonds sets)."
             : "**Leader threads:** directors aren't added to new leader threads. Switch on with `leader_threads: True`.",
         ].join("\n");
       } catch (err) {
