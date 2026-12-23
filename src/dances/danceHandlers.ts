@@ -174,6 +174,17 @@ export async function handleDanceCommand(
             // their next sign-up.
             await redrawOpenDances(env, lineupOn, lockOn);
           }
+          let anyHighlightLine: { ok: boolean; line: string } | null = null;
+          if (o.has("when2dance_any_highlight")) {
+            const on = o.get("when2dance_any_highlight") === "true";
+            await env.KV.put("config:features.dance_w2d_any_highlight", on ? "true" : "false");
+            anyHighlightLine = {
+              ok: true,
+              line: on
+                ? "when2dance ticks as soon as a dancer's tab has anything highlighted in the dance's dates, old or new. Sign up no longer has \"My when2dance is already up to date\". Takes effect within about a minute."
+                : "when2dance ticks only when a dancer changes their tab, and Sign up has \"My when2dance is already up to date\" again.",
+            };
+          }
           let calendarLine: { ok: boolean; line: string } | null = null;
           if (o.has("calendar_switched_on")) {
             const on = o.get("calendar_switched_on") === "true";
@@ -358,6 +369,7 @@ export async function handleDanceCommand(
             ...(lockOn || o.has("lock_switched_on") ? [{ ok: true, line: `Locking the lineup (step 3) is ${lockOn ? "on" : "off"}.` }] : []),
             ...(calendarLine ? [calendarLine] : []),
             ...(w2dLine ? [w2dLine] : []),
+            ...(anyHighlightLine ? [anyHighlightLine] : []),
             ...pastLines,
             ...(venmoLine ? [venmoLine] : []),
             ...(finishLine ? [finishLine] : []),

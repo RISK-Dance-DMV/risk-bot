@@ -763,14 +763,16 @@ export function signupViewPayload(
         `${tick(false)} Fill in ${range} on your ${w2d} tab.`,
         ...(auto.lost ? [`   Your tab **${auto.lost}** isn't on the sheet any more (renamed?).`] : []),
         auto.guess && !auto.choosing
-          ? `   Is **${auto.guess}** your tab? Press the button below, or pick yours from the list. The bot then ticks this by itself once you've made your changes.`
-          : "   Which tab is yours? Pick it from the list below, or press **Make my tab** if you don't have one yet. The bot then ticks this by itself once you've made your changes.",
+          ? `   Is **${auto.guess}** your tab? Press the button below, or pick yours from the list. The bot then ticks this by itself ${auto.anyHighlight ? "once the times you're free are highlighted" : "once you've made your changes"}.`
+          : `   Which tab is yours? Pick it from the list below, or press **Make my tab** if you don't have one yet. The bot then ticks this by itself ${auto.anyHighlight ? "once the times you're free are highlighted" : "once you've made your changes"}.`,
         ...(auto.tabs.length > TABS_SHOWN ? [`   Only the first ${TABS_SHOWN} tabs fit here, A to Z. If yours isn't listed, tell a director.`] : []),
       );
     } else {
       lines.push(
         `${tick(false)} Fill in ${range} on your ${w2d} tab (**${auto.tab}**).`,
-        "   This ticks by itself within about 15 minutes of your change. Already right, or filled in before you picked your tab? Press **My when2dance is already up to date**.",
+        auto.anyHighlight
+          ? "   Highlight the times you're free. This ticks by itself within about 15 minutes, and if you've already highlighted them, there's nothing more to do."
+          : "   This ticks by itself within about 15 minutes of your change. Already right, or filled in before you picked your tab? Press **My when2dance is already up to date**.",
       );
     }
   }
@@ -807,7 +809,7 @@ export function signupViewPayload(
             ...(!choosing ? [button("Not my tab", danceCustomId("w2dchange", dance.id), ButtonStyle.SECONDARY)] : []),
             // Not while the bot has found a tab with their name: that's most likely theirs.
             ...(choosing && (!auto.guess || auto.choosing) ? [button("Make my tab", danceCustomId("w2dmake", dance.id), ButtonStyle.SECONDARY)] : []),
-            button("My when2dance is already up to date", danceCustomId("dates", dance.id), choosing ? ButtonStyle.SECONDARY : ButtonStyle.PRIMARY),
+            ...(auto.anyHighlight ? [] : [button("My when2dance is already up to date", danceCustomId("dates", dance.id), choosing ? ButtonStyle.SECONDARY : ButtonStyle.PRIMARY)]),
           ];
   if (dance.deposit && !view.receipt && opts.credit && opts.credit.balanceCents > 0 && !opts.credit.usedCents) {
     buttons.push(button("Use my credit", danceCustomId("usecredit", dance.id), ButtonStyle.SUCCESS));
@@ -815,7 +817,8 @@ export function signupViewPayload(
   if (dance.deposit && !view.receipt) {
     if (!opts.venmo) buttons.push(button("Paid by Venmo", danceCustomId("venmo", dance.id), ButtonStyle.SECONDARY, s.paid?.method === "venmo"));
     else if (dance.test) buttons.push(button("Simulate Venmo payment", danceCustomId("vmsim", dance.id), ButtonStyle.SECONDARY));
-    buttons.push(button("Paid by Zelle", danceCustomId("zelle", dance.id), ButtonStyle.SECONDARY));
+    // With the Venmo check on there's no Venmo button, so Zelle reads as the other way to pay.
+    buttons.push(button(opts.venmo ? "Paid by Zelle instead" : "Paid by Zelle", danceCustomId("zelle", dance.id), ButtonStyle.SECONDARY));
   }
   return {
     content: lines.join("\n"),

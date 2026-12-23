@@ -98,6 +98,11 @@ export function compare(base: Baseline, read: TabRead, labels: string[]): "same"
   return changed ? "changed" : grew ? "grew" : "same";
 }
 
+/** Anything highlighted on the tab in the dance's dates, however long it's been there. */
+export function anyHighlighted(read: TabRead, labels: string[]): boolean {
+  return labels.some((l) => !!read.days[l]?.r);
+}
+
 /** The baseline with the dates that have just appeared on the tab added, as they are. */
 export function withNewDates(base: Baseline, read: TabRead, labels: string[]): Baseline {
   const days = { ...base.days };
@@ -169,4 +174,6 @@ export interface When2danceView {
   choosing?: boolean;
   /** Their saved tab, when it's no longer on the sheet (renamed or deleted): they pick again. */
   lost?: string;
+  /** Any highlight in the dance's dates ticks it (flag dance_w2d_any_highlight): no "already up to date" button. */
+  anyHighlight?: boolean;
 }
