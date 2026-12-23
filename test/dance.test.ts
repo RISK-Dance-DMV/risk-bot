@@ -240,6 +240,13 @@ describe("messages", () => {
     expect(pay).toContain('⬜ **2. Pay the $25 deposit**\n- Venmo @risky-aliners with the note **"Genie"**\n- or Zelle 571-271-2663');
   });
 
+  it("Sign up explains the deposit under its step, and not on a dance with no deposit", () => {
+    const pay = signupViewPayload(dance(), view(), { now: TODAY, when2danceUrl: "https://w2d" }).content!;
+    expect(pay).toContain("- or Zelle 571-271-2663\n\n💸 Your deposit covers studio costs, split evenly between dancers.");
+    expect(pay).toContain("*Not in the lineup? You get your whole deposit back, as a refund or as credit for your next dance.*");
+    expect(signupViewPayload(dance({ deposit: 0 }), view(), { now: TODAY, when2danceUrl: "https://w2d" }).content).not.toContain("💸");
+  });
+
   it("Sign up without when2dance shows no when2dance line or button", () => {
     const pay = signupViewPayload(dance({ noWhen2dance: true }), view(), { now: TODAY, when2danceUrl: "https://w2d" });
     expect(pay.content).not.toContain("when2dance");
