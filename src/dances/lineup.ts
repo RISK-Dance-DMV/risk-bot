@@ -58,6 +58,15 @@ export interface Candidate {
   interested: boolean;
   /** Dances in the last 6 months (locked lineups), when it could be counted. */
   dances?: number;
+  /** Heart or Spade role = Major (even with Club too), Club role = Club; absent with none or unreadable. */
+  group?: "Major" | "Club";
+}
+
+/** Major beats Club (Heart or Spade, even with Club too); none of them = nothing. */
+export function groupOf(roles: readonly string[], ids: { hearts: string | null; spades: string | null; clubs: string | null }): "Major" | "Club" | undefined {
+  if ((ids.hearts && roles.includes(ids.hearts)) || (ids.spades && roles.includes(ids.spades))) return "Major";
+  if (ids.clubs && roles.includes(ids.clubs)) return "Club";
+  return undefined;
 }
 
 /** How far back Pick dancers counts someone's dances. */
@@ -146,7 +155,7 @@ export const PER_MENU = 25;
 export const MAX_MENUS = 5;
 
 function candidateNote(c: Candidate): string {
-  const count = c.dances === undefined ? "" : `${c.dances} dance${c.dances === 1 ? "" : "s"} · `;
+  const count = (c.group ? `${c.group} · ` : "") + (c.dances === undefined ? "" : `${c.dances} dance${c.dances === 1 ? "" : "s"} · `);
   if (c.signedUp) return count + (c.missing.length ? `⚠️ Signed up, still to do: ${c.missing.join(", ")}` : "✅ Signed up, all done");
   if (c.interested) return `${count}🤍 Reacted, hasn't signed up`;
   return `${count}Picked earlier`;
@@ -249,13 +258,25 @@ export function pickerPayload(
   const maxMenus = saveId ? MAX_MENUS - 1 : MAX_MENUS;
   for (let i = 0; i < cands.length && pages.length < maxMenus; i += PER_MENU) pages.push(cands.slice(i, i + PER_MENU));
   const left = cands.length - pages.flat().length;
+  // Alina's wording and layout (Dec 23).
   const lines = [
-    `**Pick dancers for ${dance.name}** · ${picked.size} picked${dance.castSize ? ` (you planned ${dance.castSize} paying dancers; any number is fine)` : ""}`,
-    cands.length
-      ? "Tick everyone who's in. Changes save as you go, and the pinned panel updates. ✅ done · ⚠️ still to do · 🤍 only reacted · the number is their dances in the last 6 months.\nSign-ups can still roll in until the lineup is locked, so check back if you're picking early."
-      : "Nobody has signed up or reacted to the dump post yet.",
+    `### 👯 Pick dancers for ${dance.name}`,
+    `**${picked.size} picked**${dance.castSize ? ` · you planned ${dance.castSize} paying dancer${dance.castSize === 1 ? "" : "s"}, but any number is fine` : ""}`,
+    "",
+    ...(cands.length
+      ? [
+          "Select everyone who you'd like to add to the lineup.",
+          "",
+          "**Please prioritize:**",
+          "1. Scheduling",
+          "2. How often a dancer has danced in the last 6 months",
+          "3. Majors > Clubs",
+          "",
+          "-# Sign ups may keep rolling in, so feel free to keep editing the lineup before you lock it.",
+        ]
+      : ["Nobody has signed up or reacted to the dump post yet."]),
     ...(left > 0 ? [`Only the first ${PER_MENU * maxMenus} fit here; ${left} more aren't shown.`] : []),
-    ...(saveId ? ["Happy with who's ticked? Press **Save this lineup**."] : []),
+    ...(saveId ? ["", "Happy with who's ticked? Press **Save this lineup**."] : []),
   ];
   return {
     content: lines.join("\n"),

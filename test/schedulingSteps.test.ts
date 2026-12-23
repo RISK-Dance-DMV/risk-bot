@@ -20,7 +20,7 @@ describe("the line under Why are you asked to log it here?", () => {
     const scheduling = withIntro({ name: "Genie" }, null, () => "👉 **What to do now: scheduling**", undefined, false);
     expect(scheduling).toContain(`giving members credit.\n\n${line}\n\n👉 **What to do now: scheduling**`);
     // Locked: the booking part sits between two lines.
-    const locked = withIntro({ name: "Genie" }, null, () => "## 🔒 Locked", undefined, true);
+    const locked = withIntro({ name: "Genie" }, null, () => "## 🔒 Locked", undefined, true, null, false);
     expect(locked).toContain(`giving members credit.\n\n${line}\n\n🏠 **Figuring out locations?**`);
     expect(locked).toContain(`feel free to add them all.\n\n${line}\n\n## 🔒 Locked`);
   });

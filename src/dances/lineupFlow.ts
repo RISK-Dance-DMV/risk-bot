@@ -10,6 +10,7 @@
 import { isEnabled } from "../config/flags";
 import { matchChannel } from "../discord/channelName";
 import { createTextChannel, DiscordError, editMessage, listGuildChannels, listGuildMembers, postMessage, reactionUsers } from "../discord/rest";
+import { getSubunitRoleId } from "../config/directors";
 import { loadPast, monthEnd, PAST_DANCES, type MemberLike, type PastLoaded } from "./pastDances";
 import { splitPayload } from "../discord/split";
 import type { Env } from "../env";
@@ -48,6 +49,7 @@ import {
   talkPayload,
   type Candidate,
   type LineupRecord,
+  groupOf,
 } from "./lineup";
 
 export const CONFIRMING_CATEGORY = "Confirming Dances";
@@ -70,9 +72,38 @@ export async function interestedPeople(env: Env, dance: Pick<DanceRecord, "dumpU
 }
 
 export async function loadCandidates(env: Env, dance: DanceRecord, lineup: LineupRecord | null, now = new Date()): Promise<Candidate[]> {
-  const [views, interested, counts] = await Promise.all([listSignups(env, dance.id), interestedPeople(env, dance), danceCounts(env, dance.id, now)]);
+  const [views, interested, counts, groups] = await Promise.all([
+    listSignups(env, dance.id),
+    interestedPeople(env, dance),
+    danceCounts(env, dance.id, now),
+    memberGroups(env),
+  ]);
   const list = candidates(views, (v) => missing(dance, v), interested, lineup);
-  return counts ? list.map((c) => ({ ...c, dances: counts.get(c.id) ?? 0 })) : list;
+  return list.map((c) => {
+    const group = groups?.get(c.id);
+    return { ...c, ...(counts ? { dances: counts.get(c.id) ?? 0 } : {}), ...(group ? { group } : {}) };
+  });
+}
+
+/**
+ * Major or Club for everyone in the dance server, from the Heart, Spade and Club roles
+ * (Pick dancers' priority 3, Alina's wording Dec 23). Null if the roles or members can't be read.
+ */
+async function memberGroups(env: Env): Promise<Map<string, "Major" | "Club"> | null> {
+  try {
+    const [hearts, spades, clubs] = await Promise.all([getSubunitRoleId(env, "hearts"), getSubunitRoleId(env, "spades"), getSubunitRoleId(env, "clubs")]);
+    if (!hearts && !spades && !clubs) return null;
+    const members = (await listGuildMembers(env, env.GUILD_DANCE_ID)) as { user?: { id: string }; roles?: string[] }[];
+    const out = new Map<string, "Major" | "Club">();
+    for (const m of members) {
+      const g = m.user?.id ? groupOf(m.roles ?? [], { hearts, spades, clubs }) : undefined;
+      if (g) out.set(m.user!.id, g);
+    }
+    return out;
+  } catch (err) {
+    console.error("memberGroups failed", err);
+    return null;
+  }
 }
 
 /**
