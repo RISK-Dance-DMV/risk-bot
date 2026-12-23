@@ -25,11 +25,14 @@ import {
   listDances,
   listSignups,
   putJobMarks,
+  signupLineupSince,
   refreshDance,
   updateLineup,
 } from "./danceFlow";
 import {
+  absorbSignups,
   applyMenu,
+  emptyLineup,
   approvedPayload,
   candidates,
   channelNameFor,
@@ -115,9 +118,21 @@ export async function loadPastDances(env: Env, now = new Date()): Promise<Return
 
 /** The Pick dancers dropdowns, as they stand now. */
 export async function pickerFor(env: Env, dance: DanceRecord, lineup?: LineupRecord | null) {
-  const current = lineup !== undefined ? lineup : await getLineup(env, dance.id);
+  const current = await withSignups(env, dance, lineup !== undefined ? lineup : await getLineup(env, dance.id));
   const cands = await loadCandidates(env, dance, current);
   return pickerPayload(dance, cands, current, (page) => danceCustomId("picksel", dance.id, String(page)));
+}
+
+/**
+ * The lineup with the sign-ups that join it (flag dance_signup_lineup), as
+ * shown. Saved only by a leader's or director's own change: see absorbSignups.
+ */
+export async function withSignups(env: Env, dance: DanceRecord, lineup: LineupRecord | null, now = new Date()): Promise<LineupRecord | null> {
+  if (dance.diamonds) return lineup;
+  const since = await signupLineupSince(env);
+  if (!since) return lineup;
+  const views = await listSignups(env, dance.id);
+  return absorbSignups(lineup ?? emptyLineup(dance.id), views.map((v) => v.signup), since, now) ?? lineup;
 }
 
 /**
@@ -132,9 +147,15 @@ export async function savePicks(
   ticked: string[],
   by: string,
   now = new Date(),
+  /** Who the dropdown showed ticked: only they can be unticked. */
+  shownTicked?: string[],
 ): Promise<LineupRecord | null> {
   const asCands: Candidate[] = onMenu.map((p) => ({ ...p, signedUp: false, missing: [], interested: false }));
-  const next = await updateLineup(env, dance.id, (cur) => (cur.channel ? null : applyMenu(cur, asCands, ticked, by, now)));
+  const since = dance.diamonds ? null : await signupLineupSince(env);
+  const views = since ? await listSignups(env, dance.id) : [];
+  // The sign-ups that joined are saved with this change, as the leader saw them.
+  const join = (cur: LineupRecord) => (since ? (absorbSignups(cur, views.map((v) => v.signup), since, now) ?? cur) : cur);
+  const next = await updateLineup(env, dance.id, (cur) => (cur.channel ? null : applyMenu(join(cur), asCands, ticked, by, now, shownTicked)));
   if (next) await refreshDance(env, dance, { lineup: next }, now);
   return next;
 }
@@ -149,7 +170,8 @@ function panelLinkUrl(env: Env, dance: DanceRecord): string {
 
 /** Talk lineup over with the AD: posts the lineup in the thread, tagging the AD. */
 export async function talkToAd(env: Env, dance: DanceRecord, by: string, now = new Date()): Promise<Outcome> {
-  const lineup = await getLineup(env, dance.id);
+  // With the sign-ups that joined: what's posted here is what the AD approves, and it's saved below.
+  const lineup = await withSignups(env, dance, await getLineup(env, dance.id), now);
   if (!lineup || lineup.picked.length === 0) return { ok: false, reason: "Pick at least one dancer first." };
   if (lineup.channel) return { ok: false, reason: "The lineup has already been posted." };
   if (isApproved(lineup)) return { ok: false, reason: "This lineup is already approved. Press Create channel & post lineup." };
@@ -159,7 +181,9 @@ export async function talkToAd(env: Env, dance: DanceRecord, by: string, now = n
     await postMessage(env, dance.threadId, part);
   }
   const next = await updateLineup(env, dance.id, (cur) => {
-    const out: LineupRecord = { ...cur, sentToAdAt: now.toISOString() };
+    // Everyone posted to the AD is saved as picked, even if the copy read here was a moment old.
+    const picked = [...cur.picked, ...lineup.picked.filter((id) => !cur.picked.includes(id) && !(cur.dropped ?? []).includes(id))];
+    const out: LineupRecord = { ...cur, picked, names: { ...lineup.names, ...cur.names }, sentToAdAt: now.toISOString() };
     delete out.nudgedAt;
     return out;
   });
@@ -172,6 +196,8 @@ export async function approveLineup(env: Env, dance: DanceRecord, by: string, no
   let refusal: string | null = null;
   const next = await updateLineup(env, dance.id, (cur) => {
     if (cur.picked.length === 0) refusal = "There's no lineup to approve yet.";
+    // Talk saves the lineup the AD was shown; a copy without it is from before Talk, so wait for the real one.
+    else if (!cur.sentToAdAt && !cur.approved) refusal = "The lineup was only just sent to the AD. Give it a minute, then press Approve lineup again.";
     else if (cur.channel) refusal = "The lineup has already been posted.";
     else if (isApproved(cur)) refusal = `<@${cur.approved!.by}> already approved this lineup.`;
     if (refusal) return null;
