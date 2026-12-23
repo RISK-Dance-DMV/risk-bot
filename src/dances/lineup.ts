@@ -380,7 +380,8 @@ export function talkPayload(
       "Talk it over here.",
       "- Either of you can change it with **Pick dancers** on the control panel.",
       "- When it's right, the AD or a director presses **Approve lineup** there.",
-      ...panelLink(panelUrl),
+      // A blank line ends the list, so the link isn't read as part of the last bullet.
+      ...(panelUrl ? ["", ...panelLink(panelUrl)] : []),
     ].join("\n"),
     allowed_mentions: pings(dance, adIds),
   };

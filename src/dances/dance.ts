@@ -508,7 +508,7 @@ export function cardPayload(dance: DanceRecord, signedUp: number, now: Date, lin
       progressLine(stage),
       "",
       // Every stage words its next step as "Next: …"; the label is made bold here, so it reads at a glance.
-      next.replace(/^Next:/, "**Next:**"),
+      next.replace(/(^|\. )Next:/, "$1**Next:**"),
       ...(dance.threadId ? [`**Leader thread:** <#${dance.threadId}>`] : []),
     ].join("\n"),
     allowed_mentions: NO_PINGS,
