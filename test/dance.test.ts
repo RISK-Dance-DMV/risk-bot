@@ -242,6 +242,13 @@ describe("messages", () => {
     expect(free.components).toEqual([]);
   });
 
+  it("Zelle says \"instead\" when the Venmo check is on, since Venmo has no button then", () => {
+    expect(JSON.stringify(signupViewPayload(dance(), view(), { now: TODAY, venmo: true }).components)).toContain("Paid by Zelle instead");
+    const off = JSON.stringify(signupViewPayload(dance(), view(), { now: TODAY }).components);
+    expect(off).toContain('"Paid by Zelle"');
+    expect(off).toContain("Paid by Venmo");
+  });
+
   it("the panel counts a no-when2dance, no-deposit sign-up as done", () => {
     const panel = panelPayload(dance({ noWhen2dance: true, deposit: 0 }), [view()], TODAY).content!;
     expect(panel).toContain("**Done (1)**\n<@200>");

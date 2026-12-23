@@ -175,6 +175,17 @@ export async function handleDanceCommand(
             // their next sign-up.
             await redrawOpenDances(env, lineupOn, lockOn);
           }
+          let anyHighlightLine: { ok: boolean; line: string } | null = null;
+          if (o.has("when2dance_any_highlight")) {
+            const on = o.get("when2dance_any_highlight") === "true";
+            await env.KV.put("config:features.dance_w2d_any_highlight", on ? "true" : "false");
+            anyHighlightLine = {
+              ok: true,
+              line: on
+                ? "when2dance ticks as soon as a dancer's tab has anything highlighted in the dance's dates, old or new. Sign up no longer has \"My when2dance is already up to date\". Takes effect within about a minute."
+                : "when2dance ticks only when a dancer changes their tab, and Sign up has \"My when2dance is already up to date\" again.",
+            };
+          }
           let joinLine: { ok: boolean; line: string } | null = null;
           if (o.has("signups_join_lineup")) {
             const on = o.get("signups_join_lineup") === "true";
@@ -385,6 +396,7 @@ export async function handleDanceCommand(
             ...(joinLine ? [joinLine] : (await isEnabled(env, "dance_signup_lineup")) ? [(await env.KV.get(SIGNUP_LINEUP_SINCE)) ? { ok: true, line: "Sign-ups join the lineup (until it goes to the AD)." } : { ok: false, line: "Sign-ups joining the lineup is on but has no start time, so nobody joins. Run `/dance setup signups_join_lineup: False`, then `True`." }] : []),
             ...(calendarLine ? [calendarLine] : []),
             ...(w2dLine ? [w2dLine] : []),
+            ...(anyHighlightLine ? [anyHighlightLine] : []),
             ...pastLines,
             ...(venmoLine ? [venmoLine] : []),
             ...(finishLine ? [finishLine] : []),

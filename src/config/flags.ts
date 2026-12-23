@@ -32,6 +32,7 @@ export type Flag =
   | "dance_money"
   | "dance_diamonds"
   | "dance_start_form"
+  | "dance_w2d_any_highlight"
   | "dance_leader_welcome"
   | "dance_signup_lineup"
   | "booking_sheet_auto"
@@ -222,6 +223,13 @@ const DEFAULTS: Record<Flag, boolean> = {
    * `/dance new`. The command keeps working. Needs `dances`.
    */
   dance_start_form: false,
+  /**
+   * The when2dance check ticks a dancer as soon as their tab has anything
+   * highlighted in the dance's dates, old or new, instead of waiting for a
+   * change; Sign up loses "My when2dance is already up to date". Needs
+   * `dance_when2dance`. `/dance setup when2dance_any_highlight`.
+   */
+  dance_w2d_any_highlight: false,
   /**
    * A DM for anyone newly given Dance Leader or Trial Leader, pointing at the
    * Dance Leader Guidelines and the pinned Start a dance post. Checked every
