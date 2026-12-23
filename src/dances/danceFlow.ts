@@ -57,6 +57,7 @@ import {
   cardPayload,
   cardStage,
   stageChangePayload,
+  STAGES,
   danceIdFor,
   depositCheckPayload,
   depositReceivedPayload,
@@ -76,7 +77,7 @@ import {
 import type { BookingSnapshot, Rehearsal } from "./bookings";
 import { emptyLineup, type DanceJobMarks, type LineupRecord } from "./lineup";
 import { castFromLineup, type CastRecord } from "./lock";
-import { mergeSignups, parseChannelLink, PERF_FORUM, startCast, type SetView, type SongRecord } from "./diamondSet";
+import { mergeSignups, parseChannelLink, PERF_FORUM, SET_STAGES, startCast, type SetView, type SongRecord } from "./diamondSet";
 import type { Baseline } from "./when2dance";
 
 /* -------------------------------------------------------------------------- */
@@ -740,6 +741,8 @@ export async function publishDance(
       }
       await postMessage(env, threadId, threadWelcome(dance, members));
       await editMessage(env, card.channelId, card.id, cardPayload(dance, 0, now, lineup));
+      // The stage it starts at, so the first change is posted (nothing is posted for this one).
+      await noteStageChange(env, { ...dance, threadId }, cardStage(dance, 0, now, lineup).stage, "", { fresh: true, now });
     } catch (err) {
       problems.push(`Couldn't post the panel in the thread (${String(err)}).`);
     }
@@ -1102,26 +1105,56 @@ export async function refreshDance(
     }
     if (dance.card && dance.threadId) {
       const { stage, next } = cardStage(dance, views.length, now, lineup);
-      await noteStageChange(env, dance, stage, next);
+      // A refresh carrying the lineup or cast just written knows the stage; any other read may be up to a minute old.
+      await noteStageChange(env, dance, stage, next, { fresh: fresh.lineup !== undefined || fresh.cast !== undefined, now });
     }
   } catch (err) {
     console.error("refreshDance failed", dance.id, err);
   }
 }
 
+/** How long after a change made by a press a refresh that read older data is ignored. */
+const STAGE_SETTLE_MS = 90_000;
+
 /**
- * When the card moves to another stage, forwards or back, says so in the leader
- * thread (flag dance_stage_posts). The first stage the bot sees for a dance is only
- * remembered, so switching this on, or starting a dance, posts nothing. Saved
- * before posting, so a second refresh right after doesn't post it again.
+ * When the card moves to another stage, says so in the leader thread (flag
+ * dance_stage_posts). The first stage the bot sees for a dance is only remembered,
+ * so switching this on posts nothing. Saved before posting, so a refresh right
+ * after doesn't post it again.
+ *
+ * KV reads can be up to a minute old, so a refresh that didn't carry what was just
+ * written could see the stage before it. So: a stage going back is posted only when
+ * the refresh carried what was just written (Undo, a cancelled lock), and for 90
+ * seconds after such a change, refreshes that read older data are ignored. Switching
+ * a step's flag off then posts nothing in every thread.
  */
-export async function noteStageChange(env: Env, dance: DanceRecord, stage: string, next: string): Promise<boolean> {
+export async function noteStageChange(
+  env: Env,
+  dance: DanceRecord,
+  stage: string,
+  next: string,
+  opts: { fresh: boolean; now?: Date },
+): Promise<boolean> {
   if (!dance.threadId || !(await isEnabled(env, "dance_stage_posts"))) return false;
+  const now = (opts.now ?? new Date()).getTime();
   const key = `dance-stage:${dance.id}`;
-  const was = await env.KV.get(key);
-  if (was === stage) return false;
-  await env.KV.put(key, stage);
-  if (was === null) return false;
+  const raw = await env.KV.get(key);
+  let was: { stage: string; at: number; fresh: boolean } | null = null;
+  try {
+    was = raw ? JSON.parse(raw) : null;
+  } catch {
+    was = null;
+  }
+  const save = () => env.KV.put(key, JSON.stringify({ stage, at: now, fresh: opts.fresh }));
+  if (!was) {
+    await save();
+    return false;
+  }
+  if (was.stage === stage) return false;
+  if (!opts.fresh && was.fresh && now - was.at < STAGE_SETTLE_MS) return false;
+  const order = (s: string) => (dance.diamonds ? (SET_STAGES as readonly string[]) : (STAGES as readonly string[])).indexOf(s);
+  if (!opts.fresh && order(stage) < order(was.stage)) return false;
+  await save();
   await postMessage(env, dance.threadId, stageChangePayload(stage, next));
   return true;
 }

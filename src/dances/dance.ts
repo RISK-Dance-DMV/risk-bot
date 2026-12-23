@@ -537,7 +537,11 @@ export function stageChangePayload(stage: string, next: string): MessagePayload 
   // The post is in the thread itself, so "in the thread (below)" would point nowhere.
   const here = boldNext(next.replace(/ in the thread below| in the thread(?= |\.|\))/g, ""));
   return {
-    content: [`📍 **Now: ${emoji ? `${emoji} ` : ""}${stage}**`, here, "-# Every step is in the pinned control panel at the top of this thread."].join("\n"),
+    content: [
+      `📍 **Now: ${emoji ? `${emoji} ` : ""}${stage}**`,
+      here,
+      ...(stage === "Done" ? [] : ["-# Every step is in the pinned control panel at the top of this thread."]),
+    ].join("\n"),
     allowed_mentions: NO_PINGS,
   };
 }

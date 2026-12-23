@@ -61,27 +61,60 @@ describe("stage posts", () => {
     expect(stageChangePayload("Roles", "Next: log every booked studio.").content).toContain("📍 **Now: 🎭 Roles**");
   });
 
-  it("only remembers the first stage, then posts each change once, back as well as forwards", async () => {
+  it("drops the panel footer once the dance is done", () => {
+    expect(stageChangePayload("Done", "Cancelled by <@1>.").content).toBe("📍 **Now: 🎬 Done**\nCancelled by <@1>.");
+  });
+
+  const at = (s: number) => ({ now: new Date(Date.UTC(2027, 0, 1, 12, 0, s)) });
+  const fresh = (s: number) => ({ fresh: true, ...at(s) });
+  const stale = (s: number) => ({ fresh: false, ...at(s) });
+  const firstLines = () => rest.posts.map((p) => [p.channel, p.content?.split("\n")[0]]);
+
+  it("only remembers the first stage, then posts each change once", async () => {
     const env = envWith(true);
-    expect(await noteStageChange(env, dance, "Sign-ups", "Next: waiting.")).toBe(false);
-    expect(await noteStageChange(env, dance, "Sign-ups", "Next: waiting.")).toBe(false);
-    expect(await noteStageChange(env, dance, "Lineup", "Next: pick.")).toBe(true);
-    expect(await noteStageChange(env, dance, "Lineup", "Next: approve.")).toBe(false);
-    expect(await noteStageChange(env, dance, "Sign-ups", "Next: waiting.")).toBe(true);
-    expect(rest.posts.map((p) => [p.channel, p.content?.split("\n")[0]])).toEqual([
+    expect(await noteStageChange(env, dance, "Sign-ups", "Next: waiting.", stale(0))).toBe(false);
+    expect(await noteStageChange(env, dance, "Sign-ups", "Next: waiting.", stale(1))).toBe(false);
+    expect(await noteStageChange(env, dance, "Lineup", "Next: pick.", stale(2))).toBe(true);
+    expect(await noteStageChange(env, dance, "Lineup", "Next: approve.", stale(3))).toBe(false);
+    expect(await noteStageChange(env, dance, "Scheduling", "Next: schedule.", fresh(4))).toBe(true);
+    expect(firstLines()).toEqual([
       ["thread-1", "📍 **Now: 👯 Lineup**"],
-      ["thread-1", "📍 **Now: 📝 Sign-ups**"],
+      ["thread-1", "📍 **Now: 📅 Scheduling**"],
     ]);
+  });
+
+  it("posts a step back only when the refresh carried what was just written", async () => {
+    const env = envWith(true);
+    await noteStageChange(env, dance, "Lock", "x", fresh(0));
+    // Switching a step's flag off redraws every dance a stage back: nothing posted.
+    expect(await noteStageChange(env, dance, "Scheduling", "x", stale(200))).toBe(false);
+    // Undo, carrying the cast just written.
+    expect(await noteStageChange(env, dance, "Scheduling", "x", fresh(300))).toBe(true);
+    expect(firstLines()).toEqual([["thread-1", "📍 **Now: 📅 Scheduling**"]]);
+  });
+
+  it("ignores refreshes that read older data for 90 seconds after a press changed the stage", async () => {
+    const env = envWith(true);
+    await noteStageChange(env, dance, "Scheduling", "x", fresh(0));
+    // Lock lineup, then the button's own refresh, which read the cast from before the lock.
+    expect(await noteStageChange(env, dance, "Lock", "x", fresh(10))).toBe(true);
+    expect(await noteStageChange(env, dance, "Scheduling", "x", stale(11))).toBe(false);
+    expect(await noteStageChange(env, dance, "Lock", "x", stale(20))).toBe(false);
+    // A cancel just after, read late by a sign-up's refresh: still ignored, then posted once the data catches up.
+    await noteStageChange(env, dance, "Done", "x", fresh(30));
+    expect(await noteStageChange(env, dance, "Lock", "x", stale(60))).toBe(false);
+    expect(await noteStageChange(env, dance, "Done", "x", stale(200))).toBe(false);
+    expect(firstLines().map((l) => l[1])).toEqual(["📍 **Now: 🔒 Lock**", "📍 **Now: 🎬 Done**"]);
   });
 
   it("does nothing while switched off, or without a leader thread", async () => {
     const off = envWith(false);
-    expect(await noteStageChange(off, dance, "Sign-ups", "x")).toBe(false);
-    expect(await noteStageChange(off, dance, "Lineup", "x")).toBe(false);
+    expect(await noteStageChange(off, dance, "Sign-ups", "x", fresh(0))).toBe(false);
+    expect(await noteStageChange(off, dance, "Lineup", "x", fresh(1))).toBe(false);
     const on = envWith(true);
     const noThread = { ...dance, threadId: undefined } as DanceRecord;
-    expect(await noteStageChange(on, noThread, "Sign-ups", "x")).toBe(false);
-    expect(await noteStageChange(on, noThread, "Lineup", "x")).toBe(false);
+    expect(await noteStageChange(on, noThread, "Sign-ups", "x", fresh(0))).toBe(false);
+    expect(await noteStageChange(on, noThread, "Lineup", "x", fresh(1))).toBe(false);
     expect(rest.posts).toEqual([]);
   });
 });
