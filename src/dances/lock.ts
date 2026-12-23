@@ -190,7 +190,7 @@ export function finalMenu(cast: CastRecord, customId: string, placeholder = "Fin
   });
 }
 
-/** #dance-leader-resources in the dance server: how to book a studio, logins. The one place its id is kept (the new channel, Dec 22). */
+/** #dance-leader-resources in the dance server: the when2dance guide, how to book a studio, logins. The one place its id is kept (the new channel, Dec 22). */
 export const LEADER_RESOURCES_CHANNEL = "1585082124724084776";
 
 function bookingLine(dance: Pick<DanceRecord, "name">, bookingUrl: string | null): string {
@@ -207,8 +207,11 @@ export function schedulingSteps(dance: Pick<DanceRecord, "name" | "noWhen2dance"
   const sheet = bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet";
   return [
     `Schedule however works for you. Whatever you do, **log every booked studio in the ${sheet}**: costs and the calendar come from it. For a foolproof way:`,
-    `1️⃣ **Pick times** ${dance.noWhen2dance ? "most dancers can make (ask in the channel)" : "most dancers can make on when2dance"}.`,
-    `2️⃣ **Find a space**: the sheet's Spaces tab has spaces (free ones too), prices and how to book. Logins: <#${LEADER_RESOURCES_CHANNEL}>.`,
+    // The when2dance guide, booking how-tos and logins all live in #dance-leader-resources (Alina, Dec 23).
+    dance.noWhen2dance
+      ? "1️⃣ **Pick times** most dancers can make (ask in the channel)."
+      : `1️⃣ **Pick times** most dancers can make on when2dance. How-to: <#${LEADER_RESOURCES_CHANNEL}>`,
+    `2️⃣ **Find a space**: the sheet's Spaces tab has spaces (free ones too), prices and where to book each. How to book and logins: <#${LEADER_RESOURCES_CHANNEL}>`,
     "3️⃣ **Book it and log it** in the sheet the same day.",
     `4️⃣ **Post it** in <#${channelId}> (date, time, studio) and ask dancers to confirm.`,
     "5️⃣ **Plans change?** Cancel in time and delete its row (or fix the date or time if it moved).",
@@ -586,7 +589,7 @@ export function scheduleReminderPayload(
       `${mention(leaders)}: how's scheduling going for **${dance.name}**?`,
       "",
       "**What to do now:**",
-      `• Book studios and log every one in the ${bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet"}.`,
+      `• Book studios (how-to and logins in <#${LEADER_RESOURCES_CHANNEL}>) and log every one in the ${bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet"}.`,
       `• Post your rehearsal times in <#${channelId}> and ask dancers to confirm.`,
       "• When every dancer has confirmed, press **Lock lineup & create dance role**.",
       ...(panelUrl ? [`🎛️ [Go to your control panel](${panelUrl})`] : []),

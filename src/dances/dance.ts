@@ -553,6 +553,10 @@ export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string 
     "**This pinned message is your control panel.** Come back here to do every next step in the bot.",
     "",
     WHY_LOG_SHORT,
+    // Always a line under "Why are you asked to log it here?", and one after the booking part when
+    // there is one (Alina, Dec 23), so that part sits between two lines.
+    "",
+    DIVIDER,
     ...(booking
       ? [
           "",
@@ -561,6 +565,8 @@ export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string 
           `2️⃣ Log any bookings in the ${sheet} with Dance = **${dance.name}**, so its cost is counted and split fairly.`,
           "-# RISK refunds any extra costs from the deposits.",
           "-# Every rehearsal in the sheet goes on the calendar, so feel free to add them all.",
+          "",
+          DIVIDER,
         ]
       : []),
     "",
@@ -575,9 +581,10 @@ export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string 
 /** `booking` false: the body has the scheduling steps, so the intro's booking line would repeat them. */
 export function withIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string | null, body: (compact: boolean) => string, limit = PANEL_LIMIT, booking = true): string {
   const tries = [
+    // A line between the intro and the stage below it at every stage (Alina, Dec 23); the full intro draws its own.
     [...panelIntro(dance, bookingUrl, false, booking), body(false)],
-    [...panelIntro(dance, bookingUrl, true), "", body(false)],
-    [...panelIntro(dance, bookingUrl, true), "", body(true)],
+    [...panelIntro(dance, bookingUrl, true), "", DIVIDER, body(false)],
+    [...panelIntro(dance, bookingUrl, true), "", DIVIDER, body(true)],
   ].map((l) => l.join("\n"));
   const fit = tries.find((t) => t.length <= limit);
   if (fit) return fit;
@@ -613,8 +620,8 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   const autoHint = !!lineup?.autoJoin && !l?.channel && !l?.approved && !l?.sentToAdAt;
   const build = (shown: string[], compact = false, shortIntro = compact, doneCount = compact) => [
     ...panelIntro(dance, null, shortIntro),
-    ...(shortIntro ? [""] : []),
-    DIVIDER,
+    // The full intro ends with its own line; the short one needs it here.
+    ...(shortIntro ? ["", DIVIDER] : []),
     "## 📝 Sign-up Info",
     totalBudget(dance),
     "",
