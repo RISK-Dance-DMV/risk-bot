@@ -49,6 +49,8 @@ import { addToCast, cancelDance, currentCast, lockLineup, saveFinal, setPays } f
 import { finishConfirmPayload } from "./finish";
 import { confirmFinalCheck, finishDance, finishDiagnosis, finishOn } from "./finishFlow";
 import { afterCreditUsed, creditView, moneyOn, useCredit } from "./moneyFlow";
+import { depositEditPayload, parseDeposit } from "./depositEdit";
+import { changeDeposit, depositEditCheck } from "./depositEditFlow";
 import { localToday } from "./bookings";
 import { readSheet, redrawCosts, updateSnapshots } from "./bookingsFlow";
 import { approveLineup, createDanceChannel, loadPastDances, pickerFor, redrawOpenDances, savePicks, saveShownPicks, talkToAd } from "./lineupFlow";
@@ -539,6 +541,54 @@ export function handleDanceAutocomplete(interaction: Interaction): Response {
     type: InteractionResponseType.APPLICATION_COMMAND_AUTOCOMPLETE_RESULT,
     data: { choices: depositChoices(Number.isInteger(cast) ? cast : undefined, String(focused.value ?? "")) },
   });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Change deposit                                                              */
+/* -------------------------------------------------------------------------- */
+
+async function handleDepositEdit(
+  env: Env,
+  interaction: Interaction,
+  ctx: ExecutionContext,
+  action: "depedit" | "depsave",
+  dance: DanceRecord,
+  who: { id: string; name: string },
+): Promise<Response> {
+  if (!(await isEnabled(env, "dance_deposit_edit"))) return json(ephemeral("Changing the deposit is switched off for now."));
+  if (action === "depedit") {
+    // The dropdown, or why not, only for whoever pressed.
+    ctx.waitUntil(
+      (async () => {
+        try {
+          const { refusal, signedUp } = await depositEditCheck(env, dance, who.id);
+          await editOriginalResponse(
+            env,
+            interaction.application_id,
+            interaction.token,
+            refusal ? { content: refusal, allowed_mentions: { parse: [] } } : asEdit(depositEditPayload(dance, signedUp)),
+          );
+        } catch (err) {
+          await editOriginalResponse(env, interaction.application_id, interaction.token, { content: errorText(err) }).catch(() => {});
+        }
+      })(),
+    );
+    return deferred();
+  }
+  const deposit = parseDeposit((interaction.data?.values ?? [])[0]);
+  if (deposit === null) return json(ephemeral("Couldn't read that amount. Press **Change deposit** again."));
+  ctx.waitUntil(
+    (async () => {
+      let content: string;
+      try {
+        content = await changeDeposit(env, dance, deposit, who.id);
+      } catch (err) {
+        content = `${errorText(err)} Press **Change deposit** again.`;
+      }
+      await editOriginalResponse(env, interaction.application_id, interaction.token, { content, components: [], allowed_mentions: { parse: [] } }).catch(() => {});
+    })(),
+  );
+  return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1061,6 +1111,9 @@ async function handle(
   }
 
   if (dance.stage !== "signups") return json(ephemeral("This dance hasn't been posted yet."));
+
+  // Leaders and directors: Change deposit on the sign-up panel, until anyone pays.
+  if (action === "depedit" || action === "depsave") return handleDepositEdit(env, interaction, ctx, action, dance, who);
 
   if (action === "pick" || action === "picksel" || action === "picksave" || action === "talk" || action === "approve" || action === "channel") {
     return handleLineup(env, interaction, ctx, action, dance, who);

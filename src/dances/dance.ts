@@ -362,6 +362,8 @@ export type DanceAction =
   | "vmsim" // step 6, test dances: opens the Simulate Venmo payment form
   | "vmsimsave" // step 6: that form
   | "usecredit" // step 8, dancer: Use my credit toward the deposit
+  | "depedit" // leaders and directors: Change deposit on the sign-up panel (flag dance_deposit_edit)
+  | "depsave" // the deposit picked in Change deposit's dropdown
   | LockAction // step 3: see lock.ts
   | SetAction; // Diamonds sets: see diamondSet.ts
 
@@ -387,6 +389,8 @@ const ACTIONS: readonly DanceAction[] = [
   "vmsim",
   "vmsimsave",
   "usecredit",
+  "depedit",
+  "depsave",
   "lock",
   "lockyes",
   "final",
@@ -651,7 +655,14 @@ export function withIntro(
  * The pinned panel at the top of the private thread. In step 1 it only lists
  * where everyone is; the lineup buttons come with step 2.
  */
-export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date, lineup?: LineupView): MessagePayload {
+export function panelPayload(
+  dance: DanceRecord,
+  views: SignupView[],
+  now: Date,
+  lineup?: LineupView,
+  /** depositEdit: Change deposit is switched on (flag dance_deposit_edit), shown until the lineup channel. */
+  opts: { depositEdit?: boolean } = {},
+): MessagePayload {
   if (dance.diamonds) return setPanel(dance, views, now, lineup?.set);
   // Step 3: from the channel on, the panel is the scheduling panel.
   const channel = lineup?.lineup?.channel;
@@ -708,10 +719,12 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   // lineup's status line always shows.
   if (content.length > PANEL_LIMIT) content = build([], true);
   const buttons = lineup ? lineupButtons(lineup.lineup) : [];
+  const locked = !!(lineup?.lock?.cast?.locked || lineup?.lock?.cast?.cancelled);
+  const depositRow = opts.depositEdit && !l?.channel && !locked ? [row(button("Change deposit", danceCustomId("depedit", dance.id)))] : [];
   return {
     content: content.slice(0, 2000),
     // Always sent, even empty: an edit without it keeps old buttons forever.
-    components: buttons.length ? [lineupButtonRow(buttons, (b) => lineupCustomId(dance, b))] : [],
+    components: [...(buttons.length ? [lineupButtonRow(buttons, (b) => lineupCustomId(dance, b))] : []), ...depositRow],
     allowed_mentions: NO_PINGS,
   };
 }

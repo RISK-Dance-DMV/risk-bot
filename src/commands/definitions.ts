@@ -951,6 +951,7 @@ export const DIRECTOR_COMMAND = {
         { type: ApplicationCommandOptionType.BOOLEAN, name: "switched_on", description: "Let the roles decide who's a director and who scores Diamonds (off: the typed list)", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "leader_threads", description: "Add every director to each new dance's private leader thread, without a ping", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "stage_posts", description: "Post the new stage and next step in the leader thread whenever a dance's card moves on", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "deposit_edit", description: "Show Change deposit on a posted dance's panel, until anyone has paid", required: false },
       ],
     },
   ],

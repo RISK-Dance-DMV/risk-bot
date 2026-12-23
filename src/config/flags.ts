@@ -37,6 +37,7 @@ export type Flag =
   | "dance_signup_lineup"
   | "dance_thread_directors"
   | "dance_stage_posts"
+  | "dance_deposit_edit"
   | "booking_sheet_auto"
   | "booking_sheet_paid"
   | "dance_loft_checkin"
@@ -249,6 +250,8 @@ const DEFAULTS: Record<Flag, boolean> = {
   dance_thread_directors: false,
   /** A short post in the leader thread whenever the card's stage changes. `/director roles stage_posts`. */
   dance_stage_posts: false,
+  /** Change deposit on a posted dance's sign-up panel, until anyone pays. `/director roles deposit_edit`. */
+  dance_deposit_edit: false,
   /** The activity clock, part 9a: watch only (fills the Member Directory, /activity list, /status). */
   activity_clock: false,
   /**
