@@ -1,7 +1,7 @@
 /** The welcome DM for new dance leaders: who gets it, once, and what it says. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LEADER_GUIDELINES_URL, WELCOME_RUN_MAX, leaderHolders, parseWelcomed, pickNewLeaders, welcomeTagText, welcomeText } from "../src/dances/leaderWelcome";
-import { WELCOMED_KEY, runLeaderWelcomeTick, switchLeaderWelcome } from "../src/dances/leaderWelcomeFlow";
+import { ON_AT_KEY, ROLES_KEY, WELCOMED_KEY, runLeaderWelcomeTick, switchLeaderWelcome } from "../src/dances/leaderWelcomeFlow";
 import type { Env } from "../src/env";
 
 const roles = { leader: "L", trial: "T" };
@@ -148,12 +148,30 @@ describe("switching on and the 15-minute check", () => {
     expect(sent).toEqual([]);
 
     const sent2 = fakeDiscord([...people, { user: { id: "100003" }, roles: ["22222"] }]);
-    expect(await runLeaderWelcomeTick(env)).toEqual({ welcomed: 1, tagged: 0, failed: 0 });
+    const later = Date.now() + 3 * 60_000;
+    expect(await runLeaderWelcomeTick(env, later)).toEqual({ welcomed: 1, tagged: 0, failed: 0 });
     expect(sent2).toHaveLength(1);
     expect(sent2[0]!.path).toContain("/channels/dm-100003/messages");
     expect(sent2[0]!.body.content).toContain("Trial Leader");
     expect(sent2[0]!.body.content).toContain("https://discord.com/channels/G/C/M");
-    expect(await runLeaderWelcomeTick(env)).toEqual({ welcomed: 0, tagged: 0, failed: 0 });
+    expect(await runLeaderWelcomeTick(env, later)).toEqual({ welcomed: 0, tagged: 0, failed: 0 });
+  });
+
+  it("waits two minutes after switching on, so a stale list can't welcome people just noted", async () => {
+    const { env } = fakeEnv({ ...base, "config:features.dance_leader_welcome": "true", [WELCOMED_KEY]: "", [ROLES_KEY]: "11111,22222", [ON_AT_KEY]: "1000000" });
+    const sent = fakeDiscord(people);
+    expect(await runLeaderWelcomeTick(env, 1000000 + 60_000)).toEqual({ welcomed: 0, tagged: 0, failed: 0 });
+    expect(sent).toEqual([]);
+    expect(await runLeaderWelcomeTick(env, 1000000 + 3 * 60_000)).toEqual({ welcomed: 2, tagged: 0, failed: 0 });
+  });
+
+  it("notes, not welcomes, a role's holders when a director points the role somewhere new", async () => {
+    const { env, store } = fakeEnv({ ...base, "config:features.dance_leader_welcome": "true", [WELCOMED_KEY]: "100001", [ROLES_KEY]: "11111,99999" });
+    const sent = fakeDiscord(people);
+    expect((await runLeaderWelcomeTick(env)).baseline).toBe(2);
+    expect(sent).toEqual([]);
+    expect(store.get(WELCOMED_KEY)).toBe("100001,100002");
+    expect(store.get(ROLES_KEY)).toBe("11111,22222");
   });
 
   it("with no record at all, notes everyone and sends nothing", async () => {
@@ -165,7 +183,7 @@ describe("switching on and the 15-minute check", () => {
   });
 
   it("tags someone in #dance-leader-bot when their DMs are closed", async () => {
-    const { env } = fakeEnv({ ...base, "config:features.dance_leader_welcome": "true", [WELCOMED_KEY]: "100001" });
+    const { env } = fakeEnv({ ...base, "config:features.dance_leader_welcome": "true", [WELCOMED_KEY]: "100001", [ROLES_KEY]: "11111,22222" });
     const sent = fakeDiscord(people, false);
     expect(await runLeaderWelcomeTick(env)).toEqual({ welcomed: 0, tagged: 1, failed: 0 });
     expect(sent[0]!.path).toContain("/channels/C/messages");
@@ -173,8 +191,8 @@ describe("switching on and the 15-minute check", () => {
     expect(sent[0]!.body.allowed_mentions).toEqual({ parse: [], users: ["100002"] });
   });
 
-  it("won't switch on without the roles set", async () => {
-    const { env, store } = fakeEnv({ "config:features.dances": "true" });
+  it("won't switch on without both roles set", async () => {
+    const { env, store } = fakeEnv({ "config:features.dances": "true", "config:role.dance_leader": "11111" });
     fakeDiscord(people);
     expect((await switchLeaderWelcome(env, true)).ok).toBe(false);
     expect(store.get("config:features.dance_leader_welcome")).toBeUndefined();
