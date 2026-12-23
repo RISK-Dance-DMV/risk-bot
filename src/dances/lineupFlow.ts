@@ -196,6 +196,8 @@ export async function approveLineup(env: Env, dance: DanceRecord, by: string, no
   let refusal: string | null = null;
   const next = await updateLineup(env, dance.id, (cur) => {
     if (cur.picked.length === 0) refusal = "There's no lineup to approve yet.";
+    // Talk saves the lineup the AD was shown; a copy without it is from before Talk, so wait for the real one.
+    else if (!cur.sentToAdAt && !cur.approved) refusal = "The lineup was only just sent to the AD. Give it a minute, then press Approve lineup again.";
     else if (cur.channel) refusal = "The lineup has already been posted.";
     else if (isApproved(cur)) refusal = `<@${cur.approved!.by}> already approved this lineup.`;
     if (refusal) return null;

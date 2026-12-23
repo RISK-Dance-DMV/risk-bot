@@ -173,7 +173,9 @@ export function applyMenu(
   for (const c of onMenu) if (ticked.includes(c.id)) names[c.id] = c.name;
   // Unticked now (it was picked, or it was on the menu and left off): a later sign-up mustn't put them back.
   const unticked = onMenu.filter((c) => !ticked.includes(c.id) && canUntick(c.id)).map((c) => c.id);
-  const dropped = [...new Set([...(lineup.dropped ?? []).filter((id) => !added.includes(id)), ...unticked.filter((id) => lineup.picked.includes(id) || (lineup.dropped ?? []).includes(id))])];
+  // Shown ticked and now not: dropped even if this copy of the lineup didn't have them (a sign-up not listed yet).
+  const wasPicked = (id: string) => lineup.picked.includes(id) || (lineup.dropped ?? []).includes(id) || !!shownTicked?.includes(id);
+  const dropped = [...new Set([...(lineup.dropped ?? []).filter((id) => !added.includes(id)), ...unticked.filter(wasPicked)])];
   return { ...lineup, picked, names, ...(dropped.length || lineup.dropped ? { dropped } : {}), updatedAt: now.toISOString(), updatedBy: by };
 }
 

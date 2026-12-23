@@ -179,13 +179,14 @@ export async function handleDanceCommand(
             const on = o.get("signups_join_lineup") === "true";
             const wasOn = (await env.KV.get("config:features.dance_signup_lineup")) === "true";
             // Only sign-ups from now on join, so switching it on never pulls in people who signed up before.
-            if (on && !wasOn) await env.KV.put(SIGNUP_LINEUP_SINCE, new Date().toISOString());
+            // Kept when switched off and on again, so nobody who joined in between is lost.
+            if (on && !wasOn && !(await env.KV.get(SIGNUP_LINEUP_SINCE))) await env.KV.put(SIGNUP_LINEUP_SINCE, new Date().toISOString());
             await env.KV.put("config:features.dance_signup_lineup", on ? "true" : "false");
             joinLine = {
               ok: true,
               line: on
                 ? `Sign-ups join the lineup: from now on, whoever presses Sign up is ticked in Pick dancers, until the lineup goes to the AD. The panel lists who reacted on the dump post but hasn't signed up. Each dance's panel shows it at its next update (within a minute or two of a sign-up).${(await isEnabled(env, "dance_lineup")) || o.get("lineup_switched_on") === "true" ? "" : " Picking the lineup (step 2) is off, so nothing joins until it's on."}`
-                : "Sign-ups no longer join the lineup by themselves. Anyone already ticked stays ticked.",
+                : "Sign-ups no longer join the lineup by themselves. Anyone a leader saved (with a Pick dancers change or Talk) stays ticked; people only shown as joined come off the lineup until it's switched on again.",
             };
           }
           let calendarLine: { ok: boolean; line: string } | null = null;
