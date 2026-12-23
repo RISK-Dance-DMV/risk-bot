@@ -770,7 +770,10 @@ export async function publishDance(
     try {
       const threadId = await createThreadOnMessage(env, dance.signupPost.channelId, dance.signupPost.messageId, `${dance.name} sign-ups`);
       dance.signupPost.threadId = threadId;
-      const tag = reactorsPayload(dance, await dumpReactors(env, dance.dumpUrl));
+      const reactors = await dumpReactors(env, dance.dumpUrl);
+      // Kept for the panel's first redraw, so the reactions aren't read from Discord twice in a row.
+      if (dance.dumpUrl) await env.KV.put(`dance-dumpreact:${dance.id}`, JSON.stringify(reactors), { expirationTtl: 600 }).catch(() => {});
+      const tag = reactorsPayload(dance, reactors);
       if (tag) for (const part of splitPayload(tag)) await postMessage(env, threadId, part);
     } catch (err) {
       problems.push(`Couldn't start the sign-up thread or tag the dump reactions (${String(err)}).`);
@@ -804,7 +807,8 @@ async function leadersJoin(
   problems: string[],
 ): Promise<SignupView | undefined> {
   if (dance.diamonds || !(await signupLineupSince(env))) return undefined;
-  const ids = [...new Set([dance.leaderId, ...dance.coLeaderIds])];
+  // A supporting leader joins only by pressing Sign up, even if also listed as a co-leader.
+  const ids = [...new Set([dance.leaderId, ...dance.coLeaderIds])].filter((id) => id !== dance.supportingLeaderId);
   const joined: SignupRecord[] = [];
   let leaderView: SignupView | undefined;
   for (const id of ids) {
@@ -817,7 +821,8 @@ async function leadersJoin(
       problems.push(`Couldn't sign <@${id}> up (${String(err)}). They can press **Sign up** on the post.`);
     }
   }
-  const coLeaders = dance.coLeaderIds.filter((id) => joined.some((s) => s.userId === id));
+  // Tagged in the thread: co-leaders, and the leader too when someone else (a director) pressed Post.
+  const coLeaders = [...(poster?.id !== dance.leaderId ? [dance.leaderId] : []), ...dance.coLeaderIds].filter((id) => joined.some((s) => s.userId === id));
   if (coLeaders.length && dance.threadId) {
     try {
       await postMessage(env, dance.threadId, leadersJoinedPayload(dance, coLeaders));

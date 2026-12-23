@@ -3183,8 +3183,10 @@ describe("sign-ups join the lineup (dance_signup_lineup)", () => {
     expect(JSON.stringify((leaderView as { components?: unknown }).components)).toContain("dance|zelle");
     // The co-leader is tagged in the leader thread, with a button for theirs.
     const d = (await getDance(env, id))!;
-    const tag = rest.posts.find((p) => p.channel === d.threadId && p.payload.content?.includes("you're co-leading"))!;
+    const tag = rest.posts.find((p) => p.channel === d.threadId && p.payload.content?.includes("you're leading **test-Genie**, so you're signed up"))!;
     expect(tag.payload.content).toContain("<@150>");
+    // The leader pressed Post and saw theirs there, so they aren't tagged again.
+    expect(tag.payload.content).not.toContain(`<@${LEADER}>`);
     expect(JSON.stringify(tag.payload.components)).toContain(`dance|signup|${id}`);
     // Both are in the lineup the panel shows.
     expect(await panelText(env, id)).toContain("## 👯 Lineup (2)");
@@ -3193,5 +3195,16 @@ describe("sign-ups join the lineup (dance_signup_lineup)", () => {
     await signUp(env, id, "150");
     expect(signedUp("150")).toBe(before);
     expect(await panelText(env, id)).toContain("## 👯 Lineup (2)");
+
+    // The leader isn't dancing: unticked with Pick dancers, they're left out of the day-before reminder.
+    const menus = await pickerMenus(env, id);
+    const { ctx, settle } = makeCtx();
+    await routeDanceInteraction(env, { ...press(menus[0]!.components[0]!.custom_id, member(LEADER), { values: ["150"] }), message: { components: menus } } as Interaction, ctx);
+    await settle();
+    expect((await getLineup(env, id))!.dropped).toEqual([LEADER]);
+    expect(await runDancesDaily(env, new Date("2099-01-08T13:40:00Z"))).toMatchObject({ reminders: 1 });
+    const reminder = rest.posts.filter((p) => p.channel === "signup-thread").at(-1)!;
+    expect(reminder.payload.content).toContain("<@150>");
+    expect(reminder.payload.content).not.toContain(`<@${LEADER}>`);
   });
 });

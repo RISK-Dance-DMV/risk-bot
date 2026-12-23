@@ -346,7 +346,9 @@ export async function runDancesDaily(env: Env, now = new Date()): Promise<Record
       const nextMarks = { ...marks };
       if (actions.includes("remind")) {
         const views = await listSignups(env, dance.id);
-        const todo = views.filter((v) => !isReady(dance, v)).map((v) => ({ id: v.signup.userId, missing: missing(dance, v) }));
+        // Not anyone a leader dropped from the lineup (a leader not dancing in their own dance, say): they aren't owed a nudge.
+        const dropped = new Set(lineup?.dropped ?? []);
+        const todo = views.filter((v) => !isReady(dance, v) && !dropped.has(v.signup.userId)).map((v) => ({ id: v.signup.userId, missing: missing(dance, v) }));
         const msg = reminderPayload(dance, todo, dayLabel(dance.deadline));
         const where = dance.signupPost?.threadId ?? dance.signupPost?.channelId;
         if (msg && where) {

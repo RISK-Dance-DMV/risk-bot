@@ -723,12 +723,15 @@ export function reactorsPayload(dance: DanceRecord, ids: string[]): MessagePaylo
   };
 }
 
-/** Co-leaders were signed up with the post: tags them in the leader thread with a button for their own sign-up. */
+/**
+ * Leaders were signed up with the post: tags them in the leader thread with a
+ * button for their own sign-up. Co-leaders, and the leader when someone else posted.
+ */
 export function leadersJoinedPayload(dance: DanceRecord, coLeaderIds: string[]): MessagePayload {
   const asks = [...(dance.noWhen2dance ? [] : ["fill out when2dance"]), ...(dance.deposit ? [`pay the $${dance.deposit} deposit`] : [])];
   return {
     content: [
-      `${coLeaderIds.map((id) => `<@${id}>`).join(" ")}: you're co-leading **${dance.name}**, so you're signed up and in the lineup.`,
+      `${coLeaderIds.map((id) => `<@${id}>`).join(" ")}: you're leading **${dance.name}**, so you're signed up and in the lineup.`,
       asks.length ? `Press **Show my sign-up** to ${asks.join(" and ")}.` : "There's nothing else to do.",
       "-# Not dancing in it? Untick yourself with **Pick dancers** on the control panel.",
     ].join("\n"),
