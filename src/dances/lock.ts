@@ -493,10 +493,12 @@ export function cancelConfirmPayload(dance: Pick<DanceRecord, "name" | "diamonds
 export function lockedPostPayload(dance: Pick<DanceRecord, "name" | "test" | "leaderId" | "coLeaderIds" | "supportingLeaderId">, cast: CastRecord, roleId: string): MessagePayload {
   return {
     content: [
-      `${dance.test ? "🧪 Test dance, so nobody is pinged.\n" : ""}🔒 **${dance.name}** lineup locked!`,
+      ...(dance.test ? ["🧪 Test dance, so nobody is pinged."] : []),
+      `## 🔒 ${dance.name} lineup locked!`,
       mention(cast.final),
       "",
-      `You now have the <@&${roleId}> role. Led by ${mention(leaderIds(dance))}.`,
+      `You now have the <@&${roleId}> role.`,
+      `**Led by:** ${mention(leaderIds(dance))}`,
     ].join("\n"),
     allowed_mentions: pings(dance, cast.final),
   };
@@ -581,7 +583,9 @@ export function scheduleReminderPayload(
   const leaders = leaderIds(dance);
   return {
     content: [
-      `${mention(leaders)}: how's scheduling going for **${dance.name}**? What to do now:`,
+      `${mention(leaders)}: how's scheduling going for **${dance.name}**?`,
+      "",
+      "**What to do now:**",
       `• Book studios and log every one in the ${bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet"}.`,
       `• Post your rehearsal times in <#${channelId}> and ask dancers to confirm.`,
       "• When every dancer has confirmed, press **Lock lineup & create dance role**.",
@@ -600,8 +604,11 @@ export function lockNudgePayload(
   const leaders = leaderIds(dance);
   return {
     content: [
-      `${mention(leaders)}${withAd ? ` (and ${adName(dance, adIds)})` : ""}: rehearsals for **${dance.name}** have started, but the lineup isn't locked yet. Until it is, the dance won't get a server role${dance.deposit ? ", and deposit refunds are held back from those not in the lineup" : ""}.`,
-      `When every dancer has confirmed, press **Lock lineup & create dance role** on your control panel.${panelUrl ? ` 🎛️ [Go to your control panel](${panelUrl})` : ""}`,
+      `${mention(leaders)}${withAd ? ` (and ${adName(dance, adIds)})` : ""}: rehearsals for **${dance.name}** have started, but the lineup isn't locked yet.`,
+      `Until it is, the dance won't get a server role${dance.deposit ? ", and deposit refunds are held back from those not in the lineup" : ""}.`,
+      "",
+      "**Next:** when every dancer has confirmed, press **Lock lineup & create dance role** on your control panel.",
+      ...(panelUrl ? [`🎛️ [Go to your control panel](${panelUrl})`] : []),
     ].join("\n"),
     allowed_mentions: pings(dance, [...leaders, ...(withAd ? adIds : [])]),
   };

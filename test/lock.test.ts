@@ -132,7 +132,7 @@ describe("the control panel's intro with a big cast (Discord's 2000 limit)", () 
     expect(out).toContain("4️⃣ **Post it** in <#ch>");
     // Once locked, the intro's booking line is back.
     expect(draw(big(6, 1, { locked: { by: "1", at: "x" } }))).toContain("🏠 **Booking a studio:**");
-    expect(out).toContain("**Why log it here?** 1️⃣ A locked dance keeps your dancers active in RISK.");
+    expect(out).toContain("**Why log it here?**\n1️⃣ A locked dance keeps your dancers active in RISK.");
     expect(out).toContain("👉 **What to do now: scheduling**");
   });
 

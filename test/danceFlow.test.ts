@@ -442,7 +442,7 @@ describe("/dance new", () => {
     expect(rest.threadMembers).toEqual([LEADER]);
     expect(rest.pins).toEqual([dance.panel!.messageId]);
     const signup = rest.posts.find((p) => p.channel === "test-dance-coordination")!;
-    expect(signup.payload.content).toContain("test-Genie** sign-ups are open");
+    expect(signup.payload.content).toContain("## test-Genie 🧪 (test dance)\nSign-ups are open");
     // A test dance lists who reacted without pinging them.
     const tag = rest.posts.find((p) => p.channel === "signup-thread")!;
     expect(tag.payload.content).toContain("<@301> <@302> <@303>");
@@ -1484,7 +1484,7 @@ describe("step 5: the automatic when2dance check", () => {
     expect(await runWhen2danceTick(env)).toMatchObject({ ticked: 1 });
     expect(await dates(env, id)).toContain('"by":"bot"');
     const after = await view(env, id);
-    expect(after.data?.content).toContain("✅ Fill in Jan 10 to Feb 22");
+    expect(after.data?.content).toContain("✅ **1. when2dance**\nFill in Jan 10 to Feb 22");
     expect(JSON.stringify(after.data?.components)).not.toContain("w2dtab");
 
     // Once ticked, the tab isn't read again for this dance.
@@ -2251,7 +2251,7 @@ describe("step 8: settling the money", () => {
     expect(view.data?.content).toContain("You have $30 credit, which covers this deposit");
     const used = await body((await routeDanceInteraction(env, press(danceCustomId("usecredit", id), member("202")), ctx))!);
     await settle();
-    expect(used.data?.content).toContain("paid with your credit ✔");
+    expect(used.data?.content).toContain("Paid with your credit ✔");
     expect((await getCredit(env, "202")).reduce((s, e) => s + e.cents, 0)).toBe(500);
     expect((await getCredit(env, "202")).find((e) => e.id === `use:${id}`)!.test).toBe(true);
     // Twice: refused.
