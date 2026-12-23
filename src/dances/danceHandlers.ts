@@ -82,6 +82,7 @@ import { checkSignupPost, findPerfForum, getCast, getSignup, getSongs } from "./
 import { editPinnedButton } from "../discord/pinnedPost";
 import { START_PIN_KEY } from "./startForm";
 import { switchStartButton } from "./startFormFlow";
+import { switchLeaderWelcome } from "./leaderWelcomeFlow";
 
 const OFF = "The dance tools are switched off.";
 
@@ -276,6 +277,16 @@ export async function handleDanceCommand(
               formLine = { ok: false, line: `The Start a dance button is ${on ? "on" : "off"}, but ${on ? "posting" : "taking down"} the pinned post failed: ${err instanceof Error ? err.message : String(err)}` };
             }
           }
+          // The welcome DM for new Dance Leaders and Trial Leaders.
+          let welcomeLine: { ok: boolean; line: string } | null = null;
+          if (o.has("welcome_switched_on")) {
+            const on = o.get("welcome_switched_on") === "true";
+            try {
+              welcomeLine = await switchLeaderWelcome(env, on);
+            } catch (err) {
+              welcomeLine = { ok: false, line: `Switching the welcome DM ${on ? "on" : "off"} failed: ${err instanceof Error ? err.message : String(err)}` };
+            }
+          }
           // Just given wins: a flag read straight after its write can still be the old one.
           const formOn = o.has("start_button_switched_on") ? o.get("start_button_switched_on") === "true" : await isEnabled(env, "dance_start_form");
           let diamondsLines: { ok: boolean; line: string }[] = [];
@@ -363,6 +374,7 @@ export async function handleDanceCommand(
             ...(finishLine ? [finishLine] : []),
             ...diamondsLines,
             ...(formLine ? [formLine] : []),
+            ...(welcomeLine ? [welcomeLine] : []),
             ...sheetLines,
             ...(lockOn ? [{ ok: !!settings2.bookingUrl, line: settings2.bookingUrl ? `Booking sheet link: ${settings2.bookingUrl}` : "No booking sheet link yet: set booking_sheet_link so the panel can link it." }] : []),
           ];
