@@ -428,6 +428,26 @@ describe("/dance new", () => {
     expect((await body(await handleDanceCommand(env, command("new", NEW), ctx))).data?.content).toContain("switched off");
   });
 
+  it("with leader_threads on, every director is added to a real dance's leader thread, quietly; a test dance leaves them out", async () => {
+    const env = makeEnv();
+    await setUp(env, false);
+    env.store.set("config:director_ids", `${DIRECTOR},112`);
+    env.store.set("config:features.dance_thread_directors", "true");
+    const id = await startDance(env);
+    expect(rest.threadMembers.sort()).toEqual([LEADER, DIRECTOR, "112", AD].sort());
+    // The welcome tags the leader and the AD, not the directors.
+    const d = (await getDance(env, id))!;
+    const welcome = rest.posts.find((p) => p.channel === d.threadId && p.payload.content?.includes("Private thread for"))!;
+    expect(welcome.payload.content).not.toContain("<@112>");
+
+    rest.threadMembers.length = 0;
+    const testEnv = makeEnv();
+    await setUp(testEnv, true);
+    testEnv.store.set("config:features.dance_thread_directors", "true");
+    await startDance(testEnv);
+    expect(rest.threadMembers).toEqual([LEADER]);
+  });
+
   it("posts nothing until Post, then the card, the private thread with a pinned panel, and the sign-ups", async () => {
     const env = makeEnv();
     await setUp(env);

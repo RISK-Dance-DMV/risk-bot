@@ -35,6 +35,7 @@ export type Flag =
   | "dance_w2d_any_highlight"
   | "dance_leader_welcome"
   | "dance_signup_lineup"
+  | "dance_thread_directors"
   | "booking_sheet_auto"
   | "booking_sheet_paid"
   | "dance_loft_checkin"
@@ -244,6 +245,7 @@ const DEFAULTS: Record<Flag, boolean> = {
    * (only sign-ups from then on join).
    */
   dance_signup_lineup: false,
+  dance_thread_directors: false,
   /** The activity clock, part 9a: watch only (fills the Member Directory, /activity list, /status). */
   activity_clock: false,
   /**

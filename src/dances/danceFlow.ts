@@ -727,6 +727,14 @@ export async function publishDance(
         problems.push(`Couldn't add <@${id}> to the thread (${String(err)}).`);
       }
     }
+    // Every director joins too (Alina, Dec 23; flag dance_thread_directors), quietly: being added to a
+    // thread pings nobody, and the welcome below tags only the leaders and the AD. Not on test dances.
+    if (!dance.test && (await isEnabled(env, "dance_thread_directors"))) {
+      for (const id of (await getDirectorIds(env)).filter((d) => !members.includes(d))) {
+        // A director who isn't in the dance server can't be added; nothing for the leader to do about it.
+        await addThreadMember(env, threadId, id).catch((err) => console.error("director not added to leader thread", dance.id, id, err));
+      }
+    }
     try {
       const panel = await postMessage(env, threadId, panelPayload(dance, [], now, lineup));
       dance.panel = { channelId: threadId, messageId: panel.id };

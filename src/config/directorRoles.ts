@@ -130,6 +130,7 @@ export async function handleDirectorRoles(
   const get = (name: string) => options.find((o) => o.name === name)?.value;
   const role = String(get("diamonds_director_role") ?? "").trim();
   const switched = get("switched_on");
+  const threads = get("leader_threads");
   ctx.waitUntil(
     (async () => {
       let text: string;
@@ -154,6 +155,11 @@ export async function handleDirectorRoles(
           on = false;
           notes.push("Switched off: back to the typed list. It can take a minute to reach every button.");
         }
+        if (threads === true || threads === false) {
+          await env.KV.put("config:features.dance_thread_directors", threads ? "true" : "false");
+          notes.push(threads ? "✅ Directors will be added to each new dance's leader thread (not test dances)." : "Directors won't be added to new leader threads.");
+        }
+        const threadsOn = await isEnabled(env, "dance_thread_directors");
         text = [
           ...notes,
           ...(notes.length ? [""] : []),
@@ -166,6 +172,10 @@ export async function handleDirectorRoles(
             judgeRoleId: judgeRole,
             errors,
           }),
+          "",
+          threadsOn
+            ? "**Leader threads:** ✅ every director is added to each new dance's private leader thread, without a ping (test dances leave them out)."
+            : "**Leader threads:** directors aren't added to new leader threads. Switch on with `leader_threads: True`.",
         ].join("\n");
       } catch (err) {
         text = `That didn't go through: ${err instanceof Error ? err.message : String(err)}`;
