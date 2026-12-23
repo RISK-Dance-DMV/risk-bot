@@ -120,7 +120,7 @@ describe("approval", () => {
 
   it("the card's stage and Next line", () => {
     expect(lineupStage(dance, null, ["7"])).toBeNull();
-    expect(lineupStage(dance, lineup({ picked: ["a"] }), ["7"])!.next).toContain("<@1>, pick your dancers");
+    expect(lineupStage(dance, lineup({ picked: ["a"] }), ["7"])!.next).toBe("Next: <@1>, when the lineup looks right, press **Talk lineup over with the AD** in the thread below.");
     expect(lineupStage(dance, lineup({ picked: ["a"], sentToAdAt: "x" }), ["7"])!.next).toContain("<@7>, approve the lineup");
     expect(lineupStage(dance, lineup({ picked: ["a"], channel: { id: "c", name: "genie", at: "" } }), ["7"])!.stage).toBe("Scheduling");
   });

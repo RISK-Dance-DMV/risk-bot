@@ -20,7 +20,7 @@ import { DEFAULT_TIME_ZONE } from "../config/settings";
 import { castFromLineup, castStage, LEADER_RESOURCES_CHANNEL, schedulingPanel, type CastRecord, type LockAction } from "./lock";
 import { tabMenus, TAB_MENUS_MAX, TABS_PER_MENU, type When2danceView } from "./when2dance";
 import { interestedLines, lineupButtonRow, lineupButtons, lineupStage, panelLineupLines, pings, type LineupButton, type LineupRecord } from "./lineup";
-import { mergeSignups, setCardPayload, setPanelPayload, startCast, SET_ACTIONS, type SetAction, type SetSetup, type SetView } from "./diamondSet";
+import { mergeSignups, setCardPayload, setStage, SET_STAGE_EMOJI, setPanelPayload, startCast, SET_ACTIONS, type SetAction, type SetSetup, type SetView } from "./diamondSet";
 
 const TABS_SHOWN = TAB_MENUS_MAX * TABS_PER_MENU;
 
@@ -388,6 +388,7 @@ const ACTIONS: readonly DanceAction[] = [
   "vmsimsave",
   "usecredit",
   "lock",
+  "lockyes",
   "final",
   "add",
   "addsel",
@@ -491,6 +492,27 @@ export function progressLine(current: (typeof STAGES)[number]): string {
 /** The card in #dance-leader-bot: where the dance is, and what's next. */
 export function cardPayload(dance: DanceRecord, signedUp: number, now: Date, lineup?: LineupView): MessagePayload {
   if (dance.diamonds) return setCardPayload(dance, title(dance), signedUp, lineup?.set);
+  const { stage, next } = cardStage(dance, signedUp, now, lineup);
+  return {
+    content: [
+      `## ${title(dance)}${dance.test ? " 🧪 test dance" : ""}`,
+      `${dance.subunit ? `${dance.subunit} · ` : ""}${leadersLine(dance)}`,
+      "",
+      progressLine(stage as (typeof STAGES)[number]),
+      "",
+      // Every stage words its next step as "Next: …"; the label is made bold here, so it reads at a glance.
+      boldNext(next),
+      ...(dance.threadId ? [`**Leader thread:** <#${dance.threadId}>`] : []),
+    ].join("\n"),
+    allowed_mentions: NO_PINGS,
+  };
+}
+
+const boldNext = (next: string) => next.replace(/(^|\. )Next:/, "$1**Next:**");
+
+/** The stage the card shows, and its Next line: a Diamonds set's own stages, or a dance's. */
+export function cardStage(dance: DanceRecord, signedUp: number, now: Date, lineup?: LineupView): { stage: string; next: string } {
+  if (dance.diamonds) return setStage(dance, lineup?.set?.cast ?? null, signedUp, lineup?.set?.bookingUrl ?? null);
   const channel = lineup?.lineup?.channel;
   const fromLineup =
     channel && lineup?.lock
@@ -506,16 +528,22 @@ export function cardPayload(dance: DanceRecord, signedUp: number, now: Date, lin
         ? `Next: <@${dance.leaderId}>, pick your dancers in the thread below.`
         : `Next: the deadline has passed (${signedUp} signed up). Picking the lineup comes in the next bot update; for now, pick by hand.`
       : `Next: waiting for sign-ups until ${dayLabel(dance.deadline)} (${signedUp} signed up so far).${lineup ? " You can pick dancers any time." : ""}`);
+  return { stage, next };
+}
+
+/**
+ * Posted in the leader thread when the card moves to another stage (Alina, Dec 23):
+ * the same Next line as the card, so the two always match. Nobody is pinged.
+ */
+export function stageChangePayload(stage: string, next: string): MessagePayload {
+  const emoji = ({ ...SET_STAGE_EMOJI, ...STAGE_EMOJI } as Record<string, string>)[stage];
+  // The post is in the thread itself, so "in the thread (below)" would point nowhere.
+  const here = boldNext(next.replace(/ in the thread below| in the thread(?= |\.|\))/g, ""));
   return {
     content: [
-      `## ${title(dance)}${dance.test ? " 🧪 test dance" : ""}`,
-      `${dance.subunit ? `${dance.subunit} · ` : ""}${leadersLine(dance)}`,
-      "",
-      progressLine(stage),
-      "",
-      // Every stage words its next step as "Next: …"; the label is made bold here, so it reads at a glance.
-      next.replace(/(^|\. )Next:/, "$1**Next:**"),
-      ...(dance.threadId ? [`**Leader thread:** <#${dance.threadId}>`] : []),
+      `📍 **Now: ${emoji ? `${emoji} ` : ""}${stage}**`,
+      here,
+      ...(stage === "Done" ? [] : ["-# Every step is in the pinned control panel at the top of this thread."]),
     ].join("\n"),
     allowed_mentions: NO_PINGS,
   };
@@ -538,7 +566,7 @@ export const WHY_LOG = [
 export const WHY_LOG_SHORT = [
   "**Why are you asked to log it here?**",
   "1️⃣ Deposits, payments and studio costs stay well-managed.",
-  "2️⃣ Logging dances here helps track activity, giving members credit.",
+  "2️⃣ Logging dances here counts towards members' activity.",
 ].join("\n");
 
 /**
@@ -553,13 +581,13 @@ export function panelIntro(
   booking = true,
   when2danceUrl: string | null = null,
 ): string[] {
-  const sheet = bookingUrl ? `[Google sheet](${bookingUrl})` : "Google sheet";
+  const sheet = bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet";
   const head = `# 🎛️ ${dance.name}: control panel`;
   const picking = booking && !dance.noWhen2dance;
-  if (short) return [head, `-# Come back to this pinned message for every next step. Logging here keeps deposits and studio costs well-managed and gives members activity credit. Book studios with mirrors via <#${LEADER_RESOURCES_CHANNEL}>, then log them in the ${sheet}.`];
+  if (short) return [head, `-# Come back to this pinned message for every next step. Logging here keeps deposits and studio costs well-managed and counts towards members' activity. Book studios with mirrors via <#${LEADER_RESOURCES_CHANNEL}>, then log them in the ${sheet}.`];
   return [
     head,
-    "**This pinned message is your control panel.** Come back here to do every next step in the bot.",
+    "Come back here to do every next step in the bot.",
     "",
     WHY_LOG_SHORT,
     // Always a line under "Why are you asked to log it here?", and one after the booking part when
@@ -570,8 +598,8 @@ export function panelIntro(
       ? [
           "",
           "🏠 **Figuring out locations?** We encourage you to take advantage of free locations, but you can __book studios with mirrors__ here:",
-          `1️⃣ How-to in <#${LEADER_RESOURCES_CHANNEL}>`,
-          `2️⃣ Log any bookings in the ${sheet} with Dance = **${dance.name}**, so its cost is counted and split fairly.`,
+          `1️⃣ How-tos in <#${LEADER_RESOURCES_CHANNEL}>${picking ? " (when2dance too)" : ""}`,
+          `2️⃣ Log any bookings in the ${sheet} with Dance = **${dance.name}** (spelled exactly), so its cost is counted and split fairly.`,
           "-# RISK refunds any extra costs from the deposits.",
           "-# Every rehearsal in the sheet goes on the calendar, so feel free to add them all.",
         ]
@@ -581,7 +609,7 @@ export function panelIntro(
     ...(picking
       ? [
           "",
-          `📅 **Picking rehearsal times?** See who's free in ${when2danceUrl ? `[when2dance](${when2danceUrl})` : "when2dance"}. How-to in <#${LEADER_RESOURCES_CHANNEL}>`,
+          `📅 **Picking rehearsal times?** See who's free in ${when2danceUrl ? `[when2dance](${when2danceUrl})` : "when2dance"}.`,
         ]
       : []),
     // The line closing that part, so it sits between two lines.
@@ -740,7 +768,7 @@ function setPanel(dance: DanceRecord, views: SignupView[], now: Date, view: SetV
 export function threadWelcome(dance: DanceRecord, memberIds: string[]): MessagePayload {
   return {
     content: [
-      `Private thread for **${dance.name}** with ${memberIds.map((id) => `<@${id}>`).join(", ")} (directors can see it too). DMs work too.`,
+      `Optional private thread (DMs are fine too) for **${dance.name}** with ${memberIds.map((id) => `<@${id}>`).join(", ")}. Directors can see it too.`,
       "🎛️ Every next step is on the **control panel** pinned at the top of this thread.",
     ].join("\n"),
     allowed_mentions: pings(dance, memberIds),

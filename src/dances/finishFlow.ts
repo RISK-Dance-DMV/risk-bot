@@ -73,7 +73,7 @@ async function postFinalCheck(env: Env, dance: DanceRecord, cast: CastRecord, ag
   const msg = await postMessage(
     env,
     dance.threadId,
-    finalCheckPayload(dance, cast, bookings?.rehearsals ?? null, settings.bookingUrl, panelUrl(env, dance), again),
+    finalCheckPayload(dance, cast, bookings?.rehearsals ?? null, settings.bookingUrl, panelUrl(env, dance), again, await isEnabled(env, "dance_stage_posts")),
   );
   return msg.id;
 }
@@ -154,7 +154,9 @@ async function finishTick(env: Env, now: Date): Promise<FinishTickResult> {
         const to = cats[ACTIVE_CATEGORY];
         if (!to) throw new Error(`couldn't find the ${ACTIVE_CATEGORY} category`);
         await moveChannel(env, channelId, to);
-        await updateCast(env, dance.id, (cur) => ({ ...cur, activeAt: now.toISOString() }), now);
+        const saved = await updateCast(env, dance.id, (cur) => ({ ...cur, activeAt: now.toISOString() }), now);
+        // The card names the channel's category, so it's redrawn.
+        if (saved) await refreshDance(env, dance, { cast: saved }, now);
         out.activated++;
       } else if (action === "final-check") {
         // Marked first, so a slow post can't be posted twice by the next tick.
@@ -267,7 +269,7 @@ export async function finishDance(
   const money = await settleAtFinish(env, dance, now);
   if (money) problems.push(money);
   const settling = await moneyOn(env);
-  if (dance.threadId) await postMessage(env, dance.threadId, finishedNote(dance, by, problems, settling)).catch(() => {});
+  if (dance.threadId) await postMessage(env, dance.threadId, finishedNote(dance, by, problems, settling, await isEnabled(env, "dance_stage_posts"))).catch(() => {});
   await clearButtons(env, dance.id, ["confirm"]);
   await refreshDance(env, dance, { cast: after }, now);
   return problems.length

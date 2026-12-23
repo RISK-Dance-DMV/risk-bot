@@ -330,8 +330,8 @@ export async function createDanceChannel(env: Env, dance: DanceRecord, now = new
   // Whoever saves the channel posts the lineup. KV can't make this airtight
   // for two presses in the same moment, but it covers the realistic ones.
   if (!done) {
-    const current = await getLineup(env, dance.id);
-    if (current) await refreshDance(env, dance, { lineup: current }, now);
+    // A plain refresh: this read can be up to a minute old, so it mustn't count as just written.
+    await refreshDance(env, dance, {}, now);
     const kept = saved?.id ?? channel.id;
     return {
       ok: false,
@@ -423,7 +423,7 @@ export async function runDancesDaily(env: Env, now = new Date()): Promise<Record
       }
       if (actions.includes("deadline") && dance.threadId) {
         const signedUp = (await listSignups(env, dance.id)).length;
-        await postMessage(env, dance.threadId, deadlineTagPayload(dance, signedUp, panelLinkUrl(env, dance)));
+        await postMessage(env, dance.threadId, deadlineTagPayload(dance, signedUp, panelLinkUrl(env, dance), await isEnabled(env, "dance_stage_posts")));
         nextMarks.deadlineTaggedAt = now.toISOString();
         counts.deadlineTags++;
       }
@@ -435,7 +435,7 @@ export async function runDancesDaily(env: Env, now = new Date()): Promise<Record
       if (nextMarks.remindedAt !== marks.remindedAt || nextMarks.deadlineTaggedAt !== marks.deadlineTaggedAt || nextMarks.postClosedAt !== marks.postClosedAt) {
         await putJobMarks(env, dance.id, nextMarks);
       }
-      if (actions.includes("deadline")) await refreshDance(env, dance, {}, now);
+      if (actions.includes("deadline")) await refreshDance(env, dance, { quietStage: true }, now);
       await lockPart(dance);
     } catch (err) {
       failed.push(`${dance.name}: ${err instanceof Error ? err.message : String(err)}`);
