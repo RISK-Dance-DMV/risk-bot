@@ -1038,7 +1038,7 @@ export function previewPayload(
       ? "in a new post in #perf-opportunities"
       : `in #${dance.test ? "test-dance-coordination" : "dance-coordination"}`;
   const press = !form
-    ? ["**What would you like to do?**", "✅ **Post** if it looks good", "🗑️ **Discard** to change something, then run `/dance new` again"]
+    ? ["**What would you like to do?**", "✅ **Post** if it looks good", "🗑️ **Discard** to change something, then press **Start a dance** on the pinned post in #dance-leader-bot again"]
     : form.blocker
       ? [`⚠️ ${form.blocker}`]
       : ["**What would you like to do?**", "✅ **Post** if it looks good", "✏️ **Edit details** to change something"];
