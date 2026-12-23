@@ -72,7 +72,7 @@ import {
   deadlinePassed,
 } from "./dance";
 import type { BookingSnapshot, Rehearsal } from "./bookings";
-import { absorbSignups, emptyLineup, type DanceJobMarks, type LineupRecord } from "./lineup";
+import { emptyLineup, type DanceJobMarks, type LineupRecord } from "./lineup";
 import { castFromLineup, type CastRecord } from "./lock";
 import { mergeSignups, parseChannelLink, PERF_FORUM, startCast, type SetView, type SongRecord } from "./diamondSet";
 import type { Baseline } from "./when2dance";
@@ -1071,14 +1071,10 @@ export async function refreshDance(
 ): Promise<void> {
   try {
     const views = await listSignups(env, dance.id, fresh);
-    let freshLineup = fresh.lineup;
-    // Sign-ups join the lineup (flag dance_signup_lineup).
-    // Shown, not saved: see absorbSignups.
+    // The card and panel show the lineup as the leader saved it (Alina, Dec 23): sign-ups start out
+    // ticked in Pick dancers (flag dance_signup_lineup), but join only when the leader saves it.
+    const freshLineup = fresh.lineup;
     const since = dance.diamonds ? null : await signupLineupSince(env, fresh.lineupOn);
-    if (since) {
-      const base = fresh.lineup !== undefined ? fresh.lineup : await getLineup(env, dance.id);
-      freshLineup = absorbSignups(base ?? emptyLineup(dance.id), views.map((v) => v.signup), since, now) ?? base ?? undefined;
-    }
     const lineup = dance.diamonds
       ? await setView(env, dance.id, fresh).then((set): LineupView => ({ lineup: null, adIds: [], set }))
       : await lineupView(env, dance.id, freshLineup, fresh.lineupOn, fresh.cast, fresh.lockOn, fresh.bookings);

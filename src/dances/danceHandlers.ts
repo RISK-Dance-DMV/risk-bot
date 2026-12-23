@@ -50,7 +50,7 @@ import { confirmFinalCheck, finishDance, finishDiagnosis, finishOn } from "./fin
 import { afterCreditUsed, creditView, moneyOn, useCredit } from "./moneyFlow";
 import { localToday } from "./bookings";
 import { readSheet, redrawCosts, updateSnapshots } from "./bookingsFlow";
-import { approveLineup, createDanceChannel, loadPastDances, pickerFor, redrawOpenDances, savePicks, talkToAd } from "./lineupFlow";
+import { approveLineup, createDanceChannel, loadPastDances, pickerFor, redrawOpenDances, savePicks, saveShownPicks, talkToAd } from "./lineupFlow";
 import {
   claimForPosting,
   discardDraft,
@@ -197,8 +197,8 @@ export async function handleDanceCommand(
             joinLine = {
               ok: true,
               line: on
-                ? `Sign-ups join the lineup: from now on, whoever presses Sign up is ticked in Pick dancers, until the lineup goes to the AD. A new dance's leader and co-leaders are signed up as its post goes up. The panel lists who reacted on the dump post but hasn't signed up. Each dance's panel shows it at its next update (within a minute or two of a sign-up).${(await isEnabled(env, "dance_lineup")) || o.get("lineup_switched_on") === "true" ? "" : " Picking the lineup (step 2) is off, so nothing joins until it's on."}`
-                : "Sign-ups no longer join the lineup by themselves. Anyone a leader saved (with a Pick dancers change or Talk) stays ticked; people only shown as joined come off the lineup until it's switched on again.",
+                ? `Sign-ups join the lineup: from now on, whoever presses Sign up starts out ticked in Pick dancers, until the leader first saves the lineup there. A new dance's leader and co-leaders are signed up as its post goes up. The panel lists who reacted on the dump post but hasn't signed up.${(await isEnabled(env, "dance_lineup")) || o.get("lineup_switched_on") === "true" ? "" : " Picking the lineup (step 2) is off, so nothing joins until it's on."}`
+                : "Sign-ups no longer start out ticked in Pick dancers. Anyone a leader saved stays in the lineup.",
             };
           }
           let calendarLine: { ok: boolean; line: string } | null = null;
@@ -393,7 +393,7 @@ export async function handleDanceCommand(
             ...(await setupChecklist(env, flagOn)),
             ...(lineupOn || o.has("lineup_switched_on") ? [{ ok: true, line: `Picking the lineup (step 2) is ${lineupOn ? "on" : "off"}.` }] : []),
             ...(lockOn || o.has("lock_switched_on") ? [{ ok: true, line: `Locking the lineup (step 3) is ${lockOn ? "on" : "off"}.` }] : []),
-            ...(joinLine ? [joinLine] : (await isEnabled(env, "dance_signup_lineup")) ? [(await env.KV.get(SIGNUP_LINEUP_SINCE)) ? { ok: true, line: "Sign-ups join the lineup (until it goes to the AD), and leaders and co-leaders are signed up with the post." } : { ok: false, line: "Sign-ups joining the lineup is on but has no start time, so nobody joins. Run `/dance setup signups_join_lineup: False`, then `True`." }] : []),
+            ...(joinLine ? [joinLine] : (await isEnabled(env, "dance_signup_lineup")) ? [(await env.KV.get(SIGNUP_LINEUP_SINCE)) ? { ok: true, line: "Sign-ups start out ticked in Pick dancers (until the leader saves the lineup), and leaders and co-leaders are signed up with the post." } : { ok: false, line: "Sign-ups joining the lineup is on but has no start time, so nobody joins. Run `/dance setup signups_join_lineup: False`, then `True`." }] : []),
             ...(calendarLine ? [calendarLine] : []),
             ...(w2dLine ? [w2dLine] : []),
             ...(anyHighlightLine ? [anyHighlightLine] : []),
@@ -548,7 +548,7 @@ async function handleLineup(
   env: Env,
   interaction: Interaction,
   ctx: ExecutionContext,
-  action: "pick" | "picksel" | "talk" | "approve" | "channel",
+  action: "pick" | "picksel" | "picksave" | "talk" | "approve" | "channel",
   dance: DanceRecord,
   who: { id: string; name: string },
 ): Promise<Response> {
@@ -561,7 +561,7 @@ async function handleLineup(
     leader: leaderIds(dance).includes(who.id),
   };
 
-  if (action === "pick" || action === "picksel") {
+  if (action === "pick" || action === "picksel" || action === "picksave") {
     if (!canPick(role)) return json(ephemeral("Only this dance's leaders, the AD and directors can pick dancers."));
     const posted = (await getLineup(env, dance.id))?.channel;
     if (posted) return json(ephemeral(`The lineup is already posted in <#${posted.id}>. To change it now, ask a director.`));
@@ -588,6 +588,21 @@ async function handleLineup(
       })(),
     );
     return deferred();
+  }
+
+  // Save this lineup: everyone shown ticked, saved as they are.
+  if (action === "picksave") {
+    ctx.waitUntil(
+      (async () => {
+        try {
+          const lineup = await saveShownPicks(env, dance, who.id);
+          await editOriginalResponse(env, interaction.application_id, interaction.token, asEdit(await pickerFor(env, dance, lineup ?? undefined)));
+        } catch (err) {
+          await followUp(env, interaction.application_id, interaction.token, { content: `${errorText(err)} Press Pick dancers again.`, flags: MessageFlags.EPHEMERAL }).catch(() => {});
+        }
+      })(),
+    );
+    return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
   }
 
   // One dropdown changed: save it and redraw the dropdowns.
@@ -1012,7 +1027,7 @@ async function handle(
               });
               await followUp(env, interaction.application_id, interaction.token, {
                 ...view,
-                content: `You're leading **${posted.name}**, so you're signed up and in the lineup too. Not dancing in it? Untick yourself with **Pick dancers**.\n\n${view.content ?? ""}`,
+                content: `You're leading **${posted.name}**, so you're signed up and start out ticked in **Pick dancers** too. Not dancing in it? Untick yourself with **Pick dancers**.\n\n${view.content ?? ""}`,
               });
             };
           }
@@ -1040,7 +1055,7 @@ async function handle(
 
   if (dance.stage !== "signups") return json(ephemeral("This dance hasn't been posted yet."));
 
-  if (action === "pick" || action === "picksel" || action === "talk" || action === "approve" || action === "channel") {
+  if (action === "pick" || action === "picksel" || action === "picksave" || action === "talk" || action === "approve" || action === "channel") {
     return handleLineup(env, interaction, ctx, action, dance, who);
   }
   if (LOCK_ACTIONS.includes(action as LockAction)) {

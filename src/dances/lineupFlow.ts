@@ -39,6 +39,7 @@ import {
   DANCE_COUNT_DAYS,
   deadlineTagPayload,
   isApproved,
+  isSavedByPerson,
   lineupPostPayload,
   morningActions,
   nudgePayload,
@@ -118,9 +119,25 @@ export async function loadPastDances(env: Env, now = new Date()): Promise<Return
 
 /** The Pick dancers dropdowns, as they stand now. */
 export async function pickerFor(env: Env, dance: DanceRecord, lineup?: LineupRecord | null) {
-  const current = await withSignups(env, dance, lineup !== undefined ? lineup : await getLineup(env, dance.id));
+  const saved = lineup !== undefined ? lineup : await getLineup(env, dance.id);
+  const current = await withSignups(env, dance, saved);
   const cands = await loadCandidates(env, dance, current);
-  return pickerPayload(dance, cands, current, (page) => danceCustomId("picksel", dance.id, String(page)));
+  // Ticked for them but never saved: offer a button, since leaving the dropdown as it is sends nothing.
+  const unsaved = !isSavedByPerson(saved) && (current?.picked.length ?? 0) > 0 && !current?.sentToAdAt;
+  return pickerPayload(dance, cands, current, (page) => danceCustomId("picksel", dance.id, String(page)), unsaved ? danceCustomId("picksave", dance.id) : undefined);
+}
+
+/** Save this lineup: saves everyone Pick dancers shows ticked, as the leader saw them. */
+export async function saveShownPicks(env: Env, dance: DanceRecord, by: string, now = new Date()): Promise<LineupRecord | null> {
+  const shown = await withSignups(env, dance, await getLineup(env, dance.id), now);
+  if (!shown || shown.picked.length === 0) return null;
+  const next = await updateLineup(env, dance.id, (cur) => {
+    if (cur.channel || cur.sentToAdAt || isSavedByPerson(cur)) return null;
+    const picked = [...new Set([...cur.picked, ...shown.picked.filter((id) => !(cur.dropped ?? []).includes(id))])];
+    return { ...cur, picked, names: { ...shown.names, ...cur.names }, updatedAt: now.toISOString(), updatedBy: by };
+  });
+  if (next) await refreshDance(env, dance, { lineup: next }, now);
+  return next;
 }
 
 /**
@@ -170,8 +187,8 @@ function panelLinkUrl(env: Env, dance: DanceRecord): string {
 
 /** Talk lineup over with the AD: posts the lineup in the thread, tagging the AD. */
 export async function talkToAd(env: Env, dance: DanceRecord, by: string, now = new Date()): Promise<Outcome> {
-  // With the sign-ups that joined: what's posted here is what the AD approves, and it's saved below.
-  const lineup = await withSignups(env, dance, await getLineup(env, dance.id), now);
+  // Only the lineup the leader saved with Pick dancers (Alina, Dec 23): sign-ups ticked there but never saved aren't sent.
+  const lineup = await getLineup(env, dance.id);
   if (!lineup || lineup.picked.length === 0) return { ok: false, reason: "Pick at least one dancer first." };
   if (lineup.channel) return { ok: false, reason: "The lineup has already been posted." };
   if (isApproved(lineup)) return { ok: false, reason: "This lineup is already approved. Press Create channel & post lineup." };

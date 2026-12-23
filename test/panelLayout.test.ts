@@ -21,15 +21,16 @@ describe("the sign-up control panel (Alina's layout, Dec 23)", () => {
       "1️⃣ Deposits, payments and studio costs stay well-managed.",
       "2️⃣ Logging dances here helps track activity, giving members credit.",
       "",
-      "🏠 Figuring out locations? We encourage you to take advantage of free locations, but you can __book studios with mirrors__ here:",
+      "🏠 **Figuring out locations?** We encourage you to take advantage of free locations, but you can __book studios with mirrors__ here:",
     ].join("\n"));
     expect(out).toContain("-# RISK refunds any extra costs from the deposits.\n-# Every rehearsal in the sheet goes on the calendar");
     expect(out).toContain([
+      "━━━━━━━━━━━━━━━━━━━━",
       "## 📝 Sign-up Info",
       "**Total budget:** $35 · 1 paying dancer",
       "",
       "✋ **Signed up (2)**",
-      "-# Everyone who presses Sign up is added here. Untick anyone who isn't in with **Pick dancers**.",
+      "-# Everyone who presses Sign up is listed here and starts out ticked in **Pick dancers**. Untick anyone who isn't in.",
       "• <@494907866205913109>: when2dance, deposit remaining",
       "• <@300> ✅",
       "",
