@@ -359,7 +359,9 @@ export async function cancelDance(env: Env, dance: DanceRecord, by: string, now 
     }
   }
   if (dance.threadId) {
-    await postMessage(env, dance.threadId, { content: `📍 **Now: 🎬 Done**\n**${dance.name}** was cancelled by <@${by}>.`, allowed_mentions: { parse: [] } }).catch(() => {});
+    await postMessage(env, dance.threadId, {
+      // A dance's Done stage post is this note when stage posts are on (Alina, Dec 23). A set keeps its own stage post.
+      content: `${!set && (await isEnabled(env, "dance_stage_posts")) ? "📍 **Now: 🎬 Done**\n" : ""}**${dance.name}** was cancelled by <@${by}>.`, allowed_mentions: { parse: [] } }).catch(() => {});
   }
   problems.push(...(await postOwed(env, dance, "cancelled", [])));
   await refreshDance(env, dance, { cast: cancelled }, now);

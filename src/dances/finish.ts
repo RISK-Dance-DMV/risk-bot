@@ -110,6 +110,8 @@ export function finalCheckPayload(
   bookingUrl: string | null,
   panelUrl: string,
   again = false,
+  /** Stage posts are on (flag dance_stage_posts): this message is the Final check one, so it opens with the stage. */
+  stageLine = false,
 ): MessagePayload {
   const leaders = leaderIds(dance);
   const opening = again
@@ -117,7 +119,7 @@ export function finalCheckPayload(
     : `**${dance.name}** moved to Promoting.`;
   const head = [
     // The stage post for Final check is this message (Alina, Dec 23): one post for the moment, not two.
-    "📍 **Now: ✅ Final check**",
+    ...(stageLine ? ["📍 **Now: ✅ Final check**"] : []),
     `${mention(leaders)}: ${opening} Please check the final dancers and booked studios. **Your confirmation settles the money**: nobody is refunded until you confirm.`,
     "",
     `**Final dancers (${cast.final.length})**: ${cast.final.length ? mention(cast.final) : "nobody"}`,
@@ -146,7 +148,7 @@ export function confirmedNote(cast: CastRecord, by: string, cost: number | null)
   const final = cast.confirmed?.final ?? cast.final;
   return {
     content: [
-      `✅ <@${by}> confirmed the final dancers (${final.length}) and booked studios${cost !== null ? ` (${dollars(cost)})` : ""}. This dance now counts towards their activity.`,
+      `✅ <@${by}> confirmed the final dancers (${final.length}) and booked studios${cost !== null ? ` (${dollars(cost)})` : ""}. This dance now counts towards the final dancers' activity.`,
       cast.set
         ? "Press **Finish dance** on the panel when you're ready: it deletes the set and song roles and works out the money."
         : "When promoting is done, press **Finish dance** on the panel, or drag the channel to Finished Dances.",
@@ -156,12 +158,12 @@ export function confirmedNote(cast: CastRecord, by: string, cost: number | null)
 }
 
 /** In the thread once finished. No pings. */
-export function finishedNote(dance: Pick<DanceRecord, "name"> & { deposit?: number; diamonds?: unknown }, by: string, problems: string[], settling = false): MessagePayload {
+export function finishedNote(dance: Pick<DanceRecord, "name"> & { deposit?: number; diamonds?: unknown }, by: string, problems: string[], settling = false, stageLine = false): MessagePayload {
   const who = by === "channel" ? "The channel was moved to Finished Dances, so" : `<@${by}> finished it:`;
   return {
     content: [
       // A dance's Done stage post is this message (Alina, Dec 23). A Diamonds set keeps its own stage post.
-      ...(dance.diamonds ? [] : ["📍 **Now: 🎬 Done**"]),
+      ...(stageLine && !dance.diamonds ? ["📍 **Now: 🎬 Done**"] : []),
       `🎬 **${dance.name}** is finished. ${who} the ${dance.diamonds ? "set and song roles are" : "dance role is"} deleted.`,
       dance.deposit === 0
         ? null

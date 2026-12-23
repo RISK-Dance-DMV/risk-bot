@@ -587,12 +587,14 @@ export function deadlineTagPayload(
   dance: Pick<DanceRecord, "name" | "test" | "leaderId" | "coLeaderIds" | "supportingLeaderId">,
   signedUp: number,
   panelUrl: string,
+  /** Stage posts are on (flag dance_stage_posts): this is the Lineup one at the deadline. */
+  stageLine = false,
 ): MessagePayload {
   const leaders = leaderIds(dance);
   return {
     content: [
       // This is the Lineup stage post at the deadline (Alina, Dec 23): the refresh after it posts none.
-      "📍 **Now: 👯 Lineup**",
+      ...(stageLine ? ["📍 **Now: 👯 Lineup**"] : []),
       `${mention(leaders)}: the **${dance.name}** sign-up deadline has passed (${signedUp} signed up). Press **Pick dancers** on your control panel, then talk the lineup over with the AD. Sign-ups stay open, so late sign-ups still show up in the list.`,
       ...panelLink(panelUrl),
     ].join("\n"),

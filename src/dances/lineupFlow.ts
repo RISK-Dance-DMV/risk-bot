@@ -423,7 +423,7 @@ export async function runDancesDaily(env: Env, now = new Date()): Promise<Record
       }
       if (actions.includes("deadline") && dance.threadId) {
         const signedUp = (await listSignups(env, dance.id)).length;
-        await postMessage(env, dance.threadId, deadlineTagPayload(dance, signedUp, panelLinkUrl(env, dance)));
+        await postMessage(env, dance.threadId, deadlineTagPayload(dance, signedUp, panelLinkUrl(env, dance), await isEnabled(env, "dance_stage_posts")));
         nextMarks.deadlineTaggedAt = now.toISOString();
         counts.deadlineTags++;
       }

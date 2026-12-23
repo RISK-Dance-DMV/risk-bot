@@ -192,7 +192,10 @@ describe("tagging messages point back to the control panel", () => {
 
 describe("$0 dances don't talk about deposits", () => {
   it("the finished note has no deposit line for a $0 dance", () => {
-    expect(finishedNote({ name: "Genie", deposit: 0 }, "1", [], true).content).toBe("📍 **Now: 🎬 Done**\n🎬 **Genie** is finished. <@1> finished it: the dance role is deleted.");
+    expect(finishedNote({ name: "Genie", deposit: 0 }, "1", [], true).content).toBe("🎬 **Genie** is finished. <@1> finished it: the dance role is deleted.");
     expect(finishedNote({ name: "Genie", deposit: 20 }, "1", [], true).content).toContain("#member-deposits");
+    // With stage posts on, the note is the Done stage post (a Diamonds set keeps its own).
+    expect(finishedNote({ name: "Genie", deposit: 0 }, "1", [], true, true).content).toBe("📍 **Now: 🎬 Done**\n🎬 **Genie** is finished. <@1> finished it: the dance role is deleted.");
+    expect(finishedNote({ name: "Set", deposit: 0, diamonds: {} }, "1", [], true, true).content).not.toContain("📍");
   });
 });

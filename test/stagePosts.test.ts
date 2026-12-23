@@ -14,6 +14,8 @@ const rest = vi.hoisted(() => ({
 vi.mock("../src/discord/rest", () => rest);
 
 import { stageChangePayload } from "../src/dances/dance";
+import { deadlineTagPayload } from "../src/dances/lineup";
+import { finalCheckPayload } from "../src/dances/finish";
 import { noteStageChange } from "../src/dances/danceFlow";
 import type { DanceRecord } from "../src/dances/dance";
 import type { Env } from "../src/env";
@@ -55,6 +57,15 @@ describe("stage posts", () => {
     expect(stageChangePayload("Final check", "Confirmed by <@1>. Next: <@100>, press **Finish dance** in the thread (or drag the channel).").content).toContain(
       "Confirmed by <@1>. **Next:** <@100>, press **Finish dance** (or drag the channel).",
     );
+  });
+
+  it("the deadline tag and the final check open with the stage only while stage posts are on", () => {
+    const d = { name: "Genie", test: true, leaderId: "1", coLeaderIds: [] };
+    expect(deadlineTagPayload(d, 3, "", true).content!.split("\n")[0]).toBe("📍 **Now: 👯 Lineup**");
+    expect(deadlineTagPayload(d, 3, "").content).not.toContain("📍");
+    const cast = { danceId: "d", pool: ["1"], final: ["1"], names: {}, pays: {}, updatedAt: "" };
+    expect(finalCheckPayload(d, cast, null, null, "", false, true).content!.split("\n")[0]).toBe("📍 **Now: ✅ Final check**");
+    expect(finalCheckPayload(d, cast, null, null, "").content).not.toContain("📍");
   });
 
   it("uses a Diamonds set's own stage emoji", () => {
