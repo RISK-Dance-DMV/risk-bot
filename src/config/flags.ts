@@ -33,6 +33,7 @@ export type Flag =
   | "dance_diamonds"
   | "dance_start_form"
   | "dance_w2d_any_highlight"
+  | "dance_leader_welcome"
   | "dance_signup_lineup"
   | "booking_sheet_auto"
   | "booking_sheet_paid"
@@ -229,6 +230,12 @@ const DEFAULTS: Record<Flag, boolean> = {
    * `dance_when2dance`. `/dance setup when2dance_any_highlight`.
    */
   dance_w2d_any_highlight: false,
+  /**
+   * A DM for anyone newly given Dance Leader or Trial Leader, pointing at the
+   * Dance Leader Guidelines and the pinned Start a dance post. Checked every
+   * 15 minutes; switching on notes current holders so they get nothing. Needs `dances`.
+   */
+  dance_leader_welcome: false,
   /**
    * Sign-ups join the lineup: the first Sign up press ticks the dancer in
    * Pick dancers, until a director has approved the lineup; the panel lists

@@ -93,6 +93,12 @@ export async function ensurePinned(env: Env, spec: PinnedSpec, opts: { repostOnl
   }
 }
 
+/** Where the post is, as the bot last recorded it, or null. */
+export async function pinnedWhere(env: Env, key: string): Promise<{ channelId: string; messageId: string } | null> {
+  const rec = (await env.KV.get(recordKey(key), "json")) as PinnedRecord | null;
+  return rec?.channelId && rec.messageId ? { channelId: rec.channelId, messageId: rec.messageId } : null;
+}
+
 /** Whether a message is the one the bot is keeping up now. */
 export async function isTrackedPin(env: Env, key: string, messageId: string): Promise<boolean> {
   const rec = (await env.KV.get(recordKey(key), "json")) as PinnedRecord | null;
