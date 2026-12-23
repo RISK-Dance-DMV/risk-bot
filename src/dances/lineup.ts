@@ -58,6 +58,15 @@ export interface Candidate {
   interested: boolean;
   /** Dances in the last 6 months (locked lineups), when it could be counted. */
   dances?: number;
+  /** Heart or Spade role = Major (even with Club too), Club role = Club; absent with none or unreadable. */
+  group?: "Major" | "Club";
+}
+
+/** Major beats Club (Heart or Spade, even with Club too); none of them = nothing. */
+export function groupOf(roles: readonly string[], ids: { hearts: string | null; spades: string | null; clubs: string | null }): "Major" | "Club" | undefined {
+  if ((ids.hearts && roles.includes(ids.hearts)) || (ids.spades && roles.includes(ids.spades))) return "Major";
+  if (ids.clubs && roles.includes(ids.clubs)) return "Club";
+  return undefined;
 }
 
 /** How far back Pick dancers counts someone's dances. */
@@ -146,7 +155,7 @@ export const PER_MENU = 25;
 export const MAX_MENUS = 5;
 
 function candidateNote(c: Candidate): string {
-  const count = c.dances === undefined ? "" : `${c.dances} dance${c.dances === 1 ? "" : "s"} · `;
+  const count = (c.group ? `${c.group} · ` : "") + (c.dances === undefined ? "" : `${c.dances} dance${c.dances === 1 ? "" : "s"} · `);
   if (c.signedUp) return count + (c.missing.length ? `⚠️ Signed up, still to do: ${c.missing.join(", ")}` : "✅ Signed up, all done");
   if (c.interested) return `${count}🤍 Reacted, hasn't signed up`;
   return `${count}Picked earlier`;

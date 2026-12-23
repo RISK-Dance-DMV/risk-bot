@@ -52,4 +52,15 @@ describe("the sign-up control panel (Alina's layout, Dec 23)", () => {
     expect(out).toContain(`• <@${id(109)}>: when2dance, deposit remaining\n• 40 done ✅`);
     expect(out).not.toContain("more with something left");
   });
+
+  it("points to when2dance next to the booking lines, unless the dance doesn't use it", () => {
+    const d: DanceRecord = {
+      id: "d", name: "Genie", test: false, leaderId: "1", coLeaderIds: [], trial: false,
+      deadline: "2027-01-09", startsOn: "2027-01-10", endsOn: "2027-02-22", deposit: 25, createdAt: "", stage: "signups",
+    };
+    const view = { lineup: null, adIds: [], when2danceUrl: "https://w2d" } as never;
+    const out = panelPayload(d, [], NOW, view).content!;
+    expect(out).toContain("📅 **Picking rehearsal times?** See who's free in [when2dance](https://w2d). How-to in <#");
+    expect(panelPayload({ ...d, noWhen2dance: true }, [], NOW, view).content).not.toContain("Picking rehearsal times");
+  });
 });
