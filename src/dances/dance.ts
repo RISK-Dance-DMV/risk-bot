@@ -416,6 +416,8 @@ export interface LineupView {
    * and lists who reacted on the dump post but hasn't signed up.
    */
   autoJoin?: { interested: string[] | null };
+  /** The when2dance sheet, for the panel's "Picking rehearsal times?" line. */
+  when2danceUrl?: string | null;
 }
 
 const LINEUP_ACTION: Record<LineupButton, DanceAction> = { pick: "pick", talk: "talk", approve: "approve", channel: "channel" };
@@ -545,15 +547,26 @@ export const WHY_LOG_SHORT = [
  * bot tracks what it tracks, and how to book a studio. `short` is used when
  * the panel would otherwise be too long for Discord.
  */
-export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string | null = null, short = false, booking = true): string[] {
+export function panelIntro(
+  dance: Pick<DanceRecord, "name"> & Partial<Pick<DanceRecord, "noWhen2dance">>,
+  bookingUrl: string | null = null,
+  short = false,
+  booking = true,
+  when2danceUrl: string | null = null,
+): string[] {
   const sheet = bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet";
   const head = `# 🎛️ ${dance.name}: control panel`;
+  const picking = booking && !dance.noWhen2dance;
   if (short) return [head, `-# Come back to this pinned message for every next step. Logging here keeps deposits and studio costs well-managed and counts towards members' activity. Book studios with mirrors via <#${LEADER_RESOURCES_CHANNEL}>, then log them in the ${sheet}.`];
   return [
     head,
     "**This pinned message is your control panel.** Come back here to do every next step in the bot.",
     "",
     WHY_LOG_SHORT,
+    // Always a line under "Why are you asked to log it here?", and one after the booking part when
+    // there is one (Alina, Dec 23), so that part sits between two lines.
+    "",
+    DIVIDER,
     ...(booking
       ? [
           "",
@@ -564,6 +577,16 @@ export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string 
           "-# Every rehearsal in the sheet goes on the calendar, so feel free to add them all.",
         ]
       : []),
+    // Next to the booking lines (Alina, Dec 23): where to compare everyone's times. Not for a dance without
+    // when2dance, and not while scheduling, where the steps below already say it.
+    ...(picking
+      ? [
+          "",
+          `📅 **Picking rehearsal times?** See who's free in ${when2danceUrl ? `[when2dance](${when2danceUrl})` : "when2dance"}. How-to in <#${LEADER_RESOURCES_CHANNEL}>`,
+        ]
+      : []),
+    // The line closing that part, so it sits between two lines.
+    ...(booking || picking ? ["", DIVIDER] : []),
     "",
   ];
 }
@@ -574,11 +597,21 @@ export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string 
  * (counts instead of names), and only then cut, at a whole line.
  */
 /** `booking` false: the body has the scheduling steps, so the intro's booking line would repeat them. */
-export function withIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string | null, body: (compact: boolean) => string, limit = PANEL_LIMIT, booking = true): string {
+export function withIntro(
+  dance: Pick<DanceRecord, "name"> & Partial<Pick<DanceRecord, "noWhen2dance">>,
+  bookingUrl: string | null,
+  body: (compact: boolean) => string,
+  limit = PANEL_LIMIT,
+  booking = true,
+  when2danceUrl: string | null = null,
+  /** The "Picking rehearsal times?" line: until the lineup is locked, once rehearsal times are settled. */
+  picking = true,
+): string {
   const tries = [
-    [...panelIntro(dance, bookingUrl, false, booking), body(false)],
-    [...panelIntro(dance, bookingUrl, true), "", body(false)],
-    [...panelIntro(dance, bookingUrl, true), "", body(true)],
+    // A line between the intro and the stage below it at every stage (Alina, Dec 23); the full intro draws its own.
+    [...panelIntro(picking ? dance : { ...dance, noWhen2dance: true }, bookingUrl, false, booking, when2danceUrl), body(false)],
+    [...panelIntro(dance, bookingUrl, true), "", DIVIDER, "", body(false)],
+    [...panelIntro(dance, bookingUrl, true), "", DIVIDER, "", body(true)],
   ].map((l) => l.join("\n"));
   const fit = tries.find((t) => t.length <= limit);
   if (fit) return fit;
@@ -603,7 +636,7 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
     // Rows the bot couldn't read count as booked, so a real cost is never hidden.
     const free = !dance.deposit && !(b?.cost ?? 0) && !(b?.rehearsals?.length ?? 0) && !(b?.unreadable?.length ?? 0);
     const panel = (compact: boolean) => schedulingPanel(dance, cast, channel.id, lineup.lock!.bookingUrl, (a) => danceCustomId(a, dance.id), cost, compact, free);
-    return { ...panel(false), content: withIntro(dance, lineup.lock.bookingUrl, (c) => panel(c).content ?? "", undefined, !!(cast.locked || cast.cancelled)) };
+    return { ...panel(false), content: withIntro(dance, lineup.lock.bookingUrl, (c) => panel(c).content ?? "", undefined, !!(cast.locked || cast.cancelled), lineup.when2danceUrl ?? null, !(cast.locked || cast.cancelled)) };
   }
   // One list (Alina, Dec 23): anyone with something left says what, then everyone done with a ✅.
   const ready = views.filter((v) => isReady(dance, v));
@@ -613,9 +646,9 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   const l = lineup?.lineup;
   const autoHint = !!lineup?.autoJoin && !l?.channel && !l?.approved && !l?.sentToAdAt;
   const build = (shown: string[], compact = false, shortIntro = compact, doneCount = compact) => [
-    ...panelIntro(dance, null, shortIntro),
-    ...(shortIntro ? [""] : []),
-    DIVIDER,
+    ...panelIntro(dance, null, shortIntro, true, lineup?.when2danceUrl ?? null),
+    // The full intro ends with its own line; the short one needs it here.
+    ...(shortIntro ? ["", DIVIDER, ""] : []),
     "## 📝 Sign-up Info",
     totalBudget(dance),
     "",
@@ -658,6 +691,11 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
 
 /** A line between the intro and Sign-up Info (Alina, Dec 23). Discord markdown has no rule, so it's drawn. */
 const DIVIDER = "━━━━━━━━━━━━━━━━━━━━";
+
+/** Under the deposit step of Sign up: what the deposit is for, and that people not picked get it back. */
+export function depositNote(diamonds?: boolean): string {
+  return `💸 Your deposit covers studio costs, split evenly between dancers. Anything left over comes back to you when the dance is finished. *Not in the ${diamonds ? "final dancers" : "lineup"}? You get your whole deposit back, as a refund or as credit for your next dance.*`;
+}
 
 /** "Total budget: $35 · 1 paying dancer": the deposit times the paying dancers the leader planned. */
 export function totalBudget(dance: Pick<DanceRecord, "deposit" | "castSize" | "noWhen2dance">): string {
@@ -852,6 +890,8 @@ export function signupViewPayload(
     const credit = opts.credit && !(view.receipt && !opts.credit.usedCents) ? creditLine(dance.deposit * 100, opts.credit.balanceCents, opts.credit.usedCents) : null;
     // Its own line after the Venmo/Zelle list (a list runs on until a blank line); not again when credit paid it all.
     if (credit && view.receipt?.by !== "credit") lines.push(...(!view.receipt && !s.paid ? [""] : []), credit);
+    // What the deposit is for (Alina, Dec 23). Its own paragraph, so it doesn't join the Venmo/Zelle list.
+    lines.push("", depositNote(!!dance.diamonds));
   }
   const buttons = dance.noWhen2dance
     ? []

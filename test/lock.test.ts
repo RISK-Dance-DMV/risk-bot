@@ -122,7 +122,7 @@ describe("the control panel's intro with a big cast (Discord's 2000 limit)", () 
   };
   const money = { line: "💸 Studios booked so far (from the booking sheet): **$480** · Deposits cover: **$700** ($35 × 20 paying dancers)", warning: "⚠ couldn't read Winter 2027 rows 7, 9, 12 (date)" };
   // As panelPayload draws it: while scheduling, the steps stand in for the intro's booking line.
-  const draw = (c: CastRecord) => withIntro(dance, url, (compact) => schedulingPanel(dance, c, "ch", url, (a) => a, money, compact).content ?? "", undefined, !!(c.locked || c.cancelled));
+  const draw = (c: CastRecord) => withIntro(dance, url, (compact) => schedulingPanel(dance, c, "ch", url, (a) => a, money, compact).content ?? "", undefined, !!(c.locked || c.cancelled), null, !(c.locked || c.cancelled));
 
   it("small cast: the full intro; while scheduling, the steps replace the intro's booking line", () => {
     const out = draw(big(6, 1));
