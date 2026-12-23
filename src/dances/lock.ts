@@ -541,7 +541,7 @@ export function depositsOwedPayload(
       `${dance.test ? "🧪 Test dance. " : ""}**${dance.name}** ${reason === "locked" ? "lineup was locked. These people weren't picked" : "was cancelled"}, so their deposits become credit for their next dance (a refund only if they ask):`,
       ...owed.map((o) => `• ${o.name} (<@${o.id}>): ${dollars(o.amount)}, ${o.how}`),
       "",
-      "-# Until the bot keeps credit by itself, note these down, and refund by hand anyone who asks.",
+      "-# Until the bot keeps credit by itself, note these down, and refund by hand anyone who asks, within 1-5 days.",
     ].join("\n"),
     allowed_mentions: { parse: [] },
   };
