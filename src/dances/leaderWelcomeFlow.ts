@@ -4,8 +4,9 @@
  * Dance Leader or Trial Leader, and switches on from `/dance setup
  * welcome_switched_on`. The rules are in leaderWelcome.ts.
  *
- * KV `dances:leader_welcome.ids`: everyone already welcomed (or holding a
- * role when it was switched on), comma-separated. Only ever grows.
+ * KV `dances:leader_welcome.ids`: everyone welcomed (or holding a role when it
+ * was switched on) who still holds one, comma-separated. Someone with neither
+ * role at a run is taken off, so they're welcomed again if they get one back.
  * `dances:leader_welcome.roles`: the two role ids that list was taken against.
  * If a director points either role somewhere else, the new role's holders are
  * noted, not welcomed. `dances:leader_welcome.on_at`: when it was last
@@ -62,7 +63,10 @@ export async function switchLeaderWelcome(env: Env, on: boolean): Promise<{ ok: 
 }
 
 /** The 15-minute timer. Does nothing while `dances` or `dance_leader_welcome` is off. */
-export async function runLeaderWelcomeTick(env: Env, now = Date.now()): Promise<{ welcomed: number; tagged: number; failed: number; baseline?: number }> {
+export async function runLeaderWelcomeTick(
+  env: Env,
+  now = Date.now(),
+): Promise<{ welcomed: number; tagged: number; failed: number; baseline?: number; dropped?: number; held?: boolean }> {
   const none = { welcomed: 0, tagged: 0, failed: 0 };
   if (!(await isEnabled(env, "dances")) || !(await isEnabled(env, "dance_leader_welcome"))) return none;
   const onAt = Number(await env.KV.get(ON_AT_KEY));
@@ -78,14 +82,16 @@ export async function runLeaderWelcomeTick(env: Env, now = Date.now()): Promise<
     await env.KV.put(ROLES_KEY, roles);
     return { ...none, baseline: holders.size };
   }
-  const { welcome, keep } = pickNewLeaders(holders, welcomed);
-  if (!welcome.length) return none;
+  const { welcome, keep, dropped, held } = pickNewLeaders(holders, welcomed);
+  if (held) console.error("leader welcome: nobody holds either leader role, so nobody is taken off the list this run", welcomed.length);
+  if (!welcome.length && !dropped.length) return held ? { ...none, held } : none;
   // Noted before sending: a second run can't welcome the same person twice.
   await env.KV.put(WELCOMED_KEY, keep.join(","));
+  if (!welcome.length) return { ...none, dropped: dropped.length, ...(held ? { held } : {}) };
   const pin = await pinnedWhere(env, START_PIN_KEY).catch(() => null);
   const url = pin ? messageUrl(env.GUILD_DANCE_ID, pin.channelId, pin.messageId) : null;
   const channel = env.CH_DANCE_LEADER_BOT;
-  const out = { ...none };
+  const out: { welcomed: number; tagged: number; failed: number; dropped?: number; held?: boolean } = { ...none, ...(dropped.length ? { dropped: dropped.length } : {}), ...(held ? { held } : {}) };
   const missed: string[] = [];
   for (const w of welcome) {
     const dm = await sendDirectMessage(env, w.id, { content: welcomeText(w.kind, url, channel), allowed_mentions: { parse: [] } });
