@@ -10,10 +10,21 @@ import { getCast, getLineup, listSignups, refreshDance, saveDeposit } from "./da
 import { depositChangedDirectorsPayload, depositChangedReply, depositChangedThreadPayload, depositEditRefusal } from "./depositEdit";
 import { leaderIds } from "./lineup";
 import { creditUsed } from "./moneyFlow";
+import { waitingPaymentsFor } from "./venmoFlow";
+
+/** When a dance's deposit was last changed, so a second change waits for reads to catch up. */
+const changedKey = (danceId: string) => `dance-depositchanged:${danceId}`;
 
 /** Why this person can't change this dance's deposit now, or null if they can; with how many signed up. */
-export async function depositEditCheck(env: Env, dance: DanceRecord, userId: string): Promise<{ refusal: string | null; signedUp: number }> {
-  const [directorIds, lineup, cast, views] = await Promise.all([getDirectorIds(env), getLineup(env, dance.id), getCast(env, dance.id), listSignups(env, dance.id)]);
+export async function depositEditCheck(env: Env, dance: DanceRecord, userId: string, now = new Date()): Promise<{ refusal: string | null; signedUp: number }> {
+  const [directorIds, lineup, cast, views, waiting, changed] = await Promise.all([
+    getDirectorIds(env),
+    getLineup(env, dance.id),
+    getCast(env, dance.id),
+    listSignups(env, dance.id),
+    waitingPaymentsFor(env, dance.id),
+    env.KV.get(changedKey(dance.id), "json") as Promise<{ at: string } | null>,
+  ]);
   const used: Record<string, number> = {};
   for (const v of views) {
     const c = await creditUsed(env, dance.id, v.signup.userId);
@@ -22,7 +33,16 @@ export async function depositEditCheck(env: Env, dance: DanceRecord, userId: str
   const refusal = depositEditRefusal(
     dance,
     { leader: leaderIds(dance).includes(userId), director: isDirector(directorIds, userId) },
-    { channel: !!lineup?.channel, locked: !!cast?.locked, cancelled: !!cast?.cancelled, views, creditUsed: used },
+    {
+      channel: !!lineup?.channel,
+      locked: !!cast?.locked,
+      cancelled: !!cast?.cancelled,
+      views,
+      creditUsed: used,
+      waitingVenmo: waiting.length,
+      ...(changed ? { changedAt: changed.at } : {}),
+      now,
+    },
   );
   return { refusal, signedUp: views.length };
 }
@@ -33,10 +53,12 @@ export async function depositEditCheck(env: Env, dance: DanceRecord, userId: str
  * the panel and card redrawn. Returns what to show whoever picked it.
  */
 export async function changeDeposit(env: Env, dance: DanceRecord, deposit: number, by: string, now = new Date()): Promise<string> {
-  const { refusal } = await depositEditCheck(env, dance, by);
+  const { refusal } = await depositEditCheck(env, dance, by, now);
   if (refusal) return refusal;
   const from = dance.deposit;
   if (from === deposit) return depositChangedReply(dance, from, deposit);
+  // Marked first, so a second press in the next 90 seconds waits even if this one fails halfway.
+  await env.KV.put(changedKey(dance.id), JSON.stringify({ at: now.toISOString(), from, to: deposit }), { expirationTtl: 24 * 3600 });
   const next = await saveDeposit(env, dance, deposit);
   const problems: string[] = [];
   if (dance.threadId) {
