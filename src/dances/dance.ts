@@ -555,12 +555,17 @@ export function panelIntro(
 ): string[] {
   const sheet = bookingUrl ? `[Google sheet](${bookingUrl})` : "Google sheet";
   const head = `# 🎛️ ${dance.name}: control panel`;
+  const picking = booking && !dance.noWhen2dance;
   if (short) return [head, `-# Come back to this pinned message for every next step. Logging here keeps deposits and studio costs well-managed and gives members activity credit. Book studios with mirrors via <#${LEADER_RESOURCES_CHANNEL}>, then log them in the ${sheet}.`];
   return [
     head,
     "**This pinned message is your control panel.** Come back here to do every next step in the bot.",
     "",
     WHY_LOG_SHORT,
+    // Always a line under "Why are you asked to log it here?", and one after the booking part when
+    // there is one (Alina, Dec 23), so that part sits between two lines.
+    "",
+    DIVIDER,
     ...(booking
       ? [
           "",
@@ -571,13 +576,16 @@ export function panelIntro(
           "-# Every rehearsal in the sheet goes on the calendar, so feel free to add them all.",
         ]
       : []),
-    // Next to the booking lines (Alina, Dec 23): where to compare everyone's times. Not for a dance without when2dance.
-    ...(dance.noWhen2dance
-      ? []
-      : [
+    // Next to the booking lines (Alina, Dec 23): where to compare everyone's times. Not for a dance without
+    // when2dance, and not while scheduling, where the steps below already say it.
+    ...(picking
+      ? [
           "",
           `📅 **Picking rehearsal times?** See who's free in ${when2danceUrl ? `[when2dance](${when2danceUrl})` : "when2dance"}. How-to in <#${LEADER_RESOURCES_CHANNEL}>`,
-        ]),
+        ]
+      : []),
+    // The line closing that part, so it sits between two lines.
+    ...(booking || picking ? ["", DIVIDER] : []),
     "",
   ];
 }
@@ -599,9 +607,10 @@ export function withIntro(
   picking = true,
 ): string {
   const tries = [
+    // A line between the intro and the stage below it at every stage (Alina, Dec 23); the full intro draws its own.
     [...panelIntro(picking ? dance : { ...dance, noWhen2dance: true }, bookingUrl, false, booking, when2danceUrl), body(false)],
-    [...panelIntro(dance, bookingUrl, true), "", body(false)],
-    [...panelIntro(dance, bookingUrl, true), "", body(true)],
+    [...panelIntro(dance, bookingUrl, true), "", DIVIDER, "", body(false)],
+    [...panelIntro(dance, bookingUrl, true), "", DIVIDER, "", body(true)],
   ].map((l) => l.join("\n"));
   const fit = tries.find((t) => t.length <= limit);
   if (fit) return fit;
@@ -637,8 +646,8 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   const autoHint = !!lineup?.autoJoin && !l?.channel && !l?.approved && !l?.sentToAdAt;
   const build = (shown: string[], compact = false, shortIntro = compact, doneCount = compact) => [
     ...panelIntro(dance, null, shortIntro, true, lineup?.when2danceUrl ?? null),
-    ...(shortIntro ? [""] : []),
-    DIVIDER,
+    // The full intro ends with its own line; the short one needs it here.
+    ...(shortIntro ? ["", DIVIDER, ""] : []),
     "## 📝 Sign-up Info",
     totalBudget(dance),
     "",
