@@ -19,7 +19,7 @@ import { localToday, panelCost, type BookingSnapshot } from "./bookings";
 import { DEFAULT_TIME_ZONE } from "../config/settings";
 import { castFromLineup, castStage, LEADER_RESOURCES_CHANNEL, schedulingPanel, type CastRecord, type LockAction } from "./lock";
 import { tabMenus, TAB_MENUS_MAX, TABS_PER_MENU, type When2danceView } from "./when2dance";
-import { lineupButtonRow, lineupButtons, lineupStage, panelLineupLines, pings, type LineupButton, type LineupRecord } from "./lineup";
+import { interestedLines, lineupButtonRow, lineupButtons, lineupStage, panelLineupLines, pings, type LineupButton, type LineupRecord } from "./lineup";
 import { mergeSignups, setCardPayload, setPanelPayload, startCast, SET_ACTIONS, type SetAction, type SetSetup, type SetView } from "./diamondSet";
 
 const TABS_SHOWN = TAB_MENUS_MAX * TABS_PER_MENU;
@@ -406,6 +406,11 @@ export interface LineupView {
   lock?: { cast: CastRecord | null; bookingUrl: string | null; bookings?: BookingSnapshot | null };
   /** A Diamonds set's own view: its card and panel are drawn from this alone. */
   set?: SetView;
+  /**
+   * Sign-ups join the lineup (flag dance_signup_lineup): the panel says so,
+   * and lists who reacted on the dump post but hasn't signed up.
+   */
+  autoJoin?: { interested: string[] | null };
 }
 
 const LINEUP_ACTION: Record<LineupButton, DanceAction> = { pick: "pick", talk: "talk", approve: "approve", channel: "channel" };
@@ -601,7 +606,8 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
     ...(todo.length ? shown : ["Nobody."]),
     ...(shown.length < todoLines.length ? [`…and ${todoLines.length - shown.length} more`] : []),
     "",
-    ...(lineup ? [...panelLineupLines(lineup.lineup).slice(0, compact ? 2 : undefined), ""] : []),
+    ...(lineup?.autoJoin?.interested && dance.dumpUrl ? [...interestedLines(lineup.autoJoin.interested, views.map((v) => v.signup.userId), compact), ""] : []),
+    ...(lineup ? [...panelLineupLines(lineup.lineup, !!lineup.autoJoin).slice(0, compact ? 2 : undefined), ""] : []),
     lineup
       ? "-# This panel updates by itself."
       : "-# This list updates by itself. Picking the lineup with the AD comes in the next bot update.",
