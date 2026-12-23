@@ -665,47 +665,27 @@ export function threadWelcome(dance: DanceRecord, memberIds: string[]): MessageP
 }
 
 /**
- * The sign-up message in #dance-coordination. Step 1 wording: until the bot
- * checks when2dance and Venmo itself, dancers tick those off with Sign up.
- * A dance with no when2dance and no deposit needs only the Sign up press.
+ * The sign-up message in #dance-coordination: the deadline, who leads it, the
+ * dates, and the Sign up button. Alina's wording (2026-12-23): what a dancer
+ * still has to do (when2dance, the deposit and its Venmo note, Zelle) is shown
+ * by Sign up, so the post itself stays short.
  */
 export function signupPostPayload(
   dance: DanceRecord,
-  when2danceUrl?: string | null,
-  /** venmo: step 6 ticks Venmo payments by itself. */
+  _when2danceUrl?: string | null,
+  /** closed: the deadline has passed. venmo is no longer worded here (Sign up words it). */
   opts: { closed?: boolean; venmo?: boolean } = {},
 ): MessagePayload {
   const range = `${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`;
-  const steps: string[] = [];
-  if (!dance.noWhen2dance) {
-    const w2d = when2danceUrl ? `[when2dance](${when2danceUrl})` : "when2dance";
-    steps.push(`Fill out ${w2d} for ${range}.`);
-  }
-  if (dance.deposit) {
-    steps.push(
-      opts.venmo
-        ? `Pay the $${dance.deposit} deposit: Venmo ${VENMO_HANDLE}, or Zelle ${ZELLE_HANDLE}.\n   **Use the note "${dance.name}" on Venmo**: the bot ticks it off for you within about 15 minutes.`
-        : `Pay the $${dance.deposit} deposit: Venmo ${VENMO_HANDLE}, or Zelle ${ZELLE_HANDLE}.\n   **Use the note "${dance.name}" on Venmo**, then press Sign up → Paid by Venmo.`,
-    );
-  }
-  const how: string[] =
-    steps.length === 0
-      ? ["Press **Sign up** to join. That's all it takes."]
-      : [
-          steps.length === 2 ? "To sign up, do both of these:" : "To sign up:",
-          ...steps.map((t, i) => `${i + 1}. ${t}`),
-          "",
-          `Then press **Sign up**: it shows what you still have left.${dance.deposit ? " Paying by Zelle? Pay first, then press Sign up → Paid by Zelle and upload a screenshot." : ""}`,
-        ];
   const lines = [
     // Sign-ups never close: after the deadline (the morning job edits the post) it says so, and Sign up still works.
     opts.closed
       ? `**${title(dance)}** has passed the deadline, but you can still sign up here and talk to the leader.${dance.test ? " 🧪 (test dance)" : ""}`
       : `**${title(dance)}** sign-ups are open until **${dayLabel(dance.deadline)}**!${dance.test ? " 🧪 (test dance)" : ""}`,
-    `Projected dance timeline: ${range}. ${leadersLine(dance)}`,
+    `${ledBy(dance)}.`,
     ...(dance.diamonds ? [dance.diamonds.openTo === "anyone" ? "💎 A Diamonds set, open to anyone in the server." : "💎 A Diamonds set, open to Diamonds."] : []),
     "",
-    ...how,
+    `Projected dance timeline: ${range}. Press the **Sign up** button to show interest.`,
   ];
   return {
     content: lines.join("\n"),
@@ -713,6 +693,13 @@ export function signupPostPayload(
     flags: MessageFlags.SUPPRESS_EMBEDS,
     allowed_mentions: pings(dance, [dance.leaderId, ...dance.coLeaderIds, ...(dance.supportingLeaderId ? [dance.supportingLeaderId] : [])]),
   };
+}
+
+/** "Led by @Mia and @Jo, with supporting leader @Sam", for the sign-up post. */
+export function ledBy(dance: Pick<DanceRecord, "leaderId" | "coLeaderIds" | "supportingLeaderId">): string {
+  const leads = [dance.leaderId, ...dance.coLeaderIds].map((id) => `<@${id}>`);
+  const names = leads.length > 1 ? `${leads.slice(0, -1).join(", ")} and ${leads[leads.length - 1]}` : leads[0];
+  return `Led by ${names}${dance.supportingLeaderId ? `, with supporting leader <@${dance.supportingLeaderId}>` : ""}`;
 }
 
 /**
@@ -896,33 +883,27 @@ export function previewPayload(
   const post = signupPostPayload(dance, when2danceUrl).content ?? "";
   const set = dance.diamonds;
   const where = set?.postChannelId
-    ? `a reply in <#${set.postChannelId}>`
-    : dance.test
-      ? "the test channel (no post was given)"
-      : "a new post in #perf-opportunities";
+    ? `as a reply in <#${set.postChannelId}>`
+    : set && !dance.test
+      ? "in a new post in #perf-opportunities"
+      : `in #${dance.test ? "test-dance-coordination" : "dance-coordination"}`;
+  const press = !form
+    ? ["Press:", "- **Post** - if this post looks good!", "- **Discard** - to change something, then run `/dance new` again"]
+    : form.blocker
+      ? [`⚠️ ${form.blocker}`]
+      : ["Press:", "- **Post** - if this post looks good!", "- **Add optional details** - if you'd like to add more details", "- **Edit** - changes the post wording"];
   return {
     content: [
-      `Here's **${title(dance)}**${set ? " (a 💎 Diamonds set)" : ""} before anything is posted.${dance.test ? " 🧪 Test mode is on, so this is a test dance." : ""}`,
-      "",
       ...(set
         ? [
-            "**Why log it here?** 1️⃣ Everyone with the set role stays active in RISK. 2️⃣ Deposits, payments and studio costs stay clear.",
+            `**${title(dance)}** is a 💎 Diamonds set. **Who can sign up:** ${set.openTo === "anyone" ? "anyone in the dance server" : "Diamonds only"}. **Deposit:** ${dance.deposit ? `$${dance.deposit} per dancer` : "none (free studios only)"}.`,
             "",
-            `**Who can sign up:** ${set.openTo === "anyone" ? "anyone in the dance server" : "Diamonds only"}`,
-            `**Where sign-ups go:** ${where}`,
-            `**Deposit:** ${dance.deposit ? `$${dance.deposit} per dancer. Studio costs are split evenly across everyone in the set.` : "No deposit (free studios only)."}`,
           ]
-        : [...WHY_LOG, "", `**Deposit:** ${depositLine(dance)}`]),
-      `**when2dance:** ${dance.noWhen2dance ? "not used for this dance" : "dancers fill it in"}`,
-      "",
-      `**The sign-up message${dance.test && !set ? " (goes to the test channel)" : ""}:**`,
+        : []),
+      `Here is a preview of what will be posted ${where}:`,
       ...post.split("\n").map((l) => `> ${l}`),
       "",
-      form
-        ? form.blocker
-          ? `⚠️ ${form.blocker}`
-          : `Press **Post** to post the card and your private thread, and open sign-ups. **Add optional details** for ${set ? "who can sign up, co-leaders and the rest" : "co-leaders, the artist and the rest"}; **Edit** changes the answers above.`
-        : "Press **Post** to post the card and your private thread, and open sign-ups. Or **Discard** and run `/dance new` again to change something.",
+      ...press,
     ].join("\n"),
     components: [
       form
