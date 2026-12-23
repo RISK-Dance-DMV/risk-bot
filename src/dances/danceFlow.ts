@@ -699,7 +699,7 @@ export async function publishDance(
   const lineup: LineupView | undefined = dance.diamonds
     ? { lineup: null, adIds: [], set: { cast: null, songs: [], bookingUrl: settings.bookingUrl } }
     : (await isEnabled(env, "dance_lineup"))
-      ? { lineup: null, adIds: settings.adIds }
+      ? { lineup: null, adIds: settings.adIds, when2danceUrl: settings.when2danceUrl ?? null }
       : undefined;
   const card = await postToChannelByName(env, env.GUILD_DANCE_ID, env.CH_DANCE_LEADER_BOT, cardPayload(dance, 0, now, lineup));
   dance.card = { channelId: card.channelId, messageId: card.id };
@@ -1090,6 +1090,7 @@ export async function refreshDance(
     const lineup = dance.diamonds
       ? await setView(env, dance.id, fresh).then((set): LineupView => ({ lineup: null, adIds: [], set }))
       : await lineupView(env, dance.id, freshLineup, fresh.lineupOn, fresh.cast, fresh.lockOn, fresh.bookings);
+    if (lineup && !dance.diamonds) lineup.when2danceUrl = (await getDanceSettings(env)).when2danceUrl ?? null;
     if (since && lineup && !lineup.lineup?.channel) {
       // Who reacted on the dump post, for the panel. Left off if Discord can't be read, rather than showing "Nobody".
       lineup.autoJoin = { interested: dance.dumpUrl ? await cachedDumpReactors(env, dance.id, dance.dumpUrl) : null };

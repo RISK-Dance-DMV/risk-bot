@@ -3240,6 +3240,19 @@ describe("sign-ups join the lineup (dance_signup_lineup)", () => {
     expect(desc.find((o) => o.value === LEADER)!.description).not.toMatch(/Major|Club/);
   });
 
+  it("Pick dancers still opens, without Major or Club, when the members can't be read", async () => {
+    const env = makeEnv();
+    switchOn(env);
+    env.store.set("config:role.hearts", "7001");
+    await setUp(env);
+    const id = await startDance(env);
+    await signUp(env, id, "200");
+    rest.listGuildMembers.mockRejectedValueOnce(new Error("Discord 500"));
+    const menus = await pickerMenus(env, id);
+    const desc = (menus[0] as unknown as { components: { options: { value: string; description: string }[] }[] }).components[0]!.options;
+    expect(desc.find((o) => o.value === "200")!.description).not.toMatch(/Major|Club/);
+  });
+
   it("does nothing while switched off", async () => {
     const env = makeEnv();
     env.store.set("config:features.dance_lineup", "true");
