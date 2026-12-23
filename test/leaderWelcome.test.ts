@@ -31,15 +31,29 @@ describe("who holds a leader role", () => {
 });
 
 describe("who to welcome", () => {
-  it("welcomes only people not welcomed before, and keeps everyone welcomed", () => {
+  it("welcomes only people not on the list, and drops whoever lost both roles", () => {
     const holders = new Map([["1", "leader" as const], ["2", "trial" as const]]);
-    const { welcome, keep } = pickNewLeaders(holders, ["1", "9"]);
+    const { welcome, keep, dropped, held } = pickNewLeaders(holders, ["1", "9"]);
     expect(welcome).toEqual([{ id: "2", kind: "trial" }]);
-    expect(keep).toEqual(["1", "2", "9"]);
+    expect(dropped).toEqual(["9"]);
+    expect(held).toBe(false);
+    expect(keep).toEqual(["1", "2"]);
   });
 
-  it("doesn't welcome a Trial Leader again when they become a Dance Leader", () => {
-    expect(pickNewLeaders(new Map([["2", "leader" as const]]), ["2"]).welcome).toEqual([]);
+  it("welcomes someone again once they've lost the role and got it back", () => {
+    const off = pickNewLeaders(new Map([["6", "leader" as const]]), ["5", "6"]);
+    expect(off.keep).toEqual(["6"]);
+    expect(pickNewLeaders(new Map([["5", "leader" as const]]), off.keep).welcome).toEqual([{ id: "5", kind: "leader" }]);
+  });
+
+  it("forgets nobody when nobody at all holds a role (a bad read, not removals)", () => {
+    const list = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
+    const r = pickNewLeaders(new Map(), list);
+    expect(r.held).toBe(true);
+    expect(r.dropped).toEqual([]);
+    expect(r.keep).toEqual([...list].sort());
+    // Many real removals at once still count.
+    expect(pickNewLeaders(new Map([["10", "leader" as const]]), list).dropped).toHaveLength(9);
   });
 
   it("sends at most a few per run; the rest wait", () => {
@@ -172,6 +186,16 @@ describe("switching on and the 15-minute check", () => {
     expect(sent).toEqual([]);
     expect(store.get(WELCOMED_KEY)).toBe("100001,100002");
     expect(store.get(ROLES_KEY)).toBe("11111,22222");
+  });
+
+  it("a leader whose role is off during a run gets the DM again when it's back", async () => {
+    const { env, store } = fakeEnv({ ...base, "config:features.dance_leader_welcome": "true", [WELCOMED_KEY]: "100001,100002", [ROLES_KEY]: "11111,22222" });
+    fakeDiscord([people[1]]);
+    expect((await runLeaderWelcomeTick(env)).dropped).toBe(1);
+    expect(store.get(WELCOMED_KEY)).toBe("100002");
+    const sent = fakeDiscord(people);
+    expect(await runLeaderWelcomeTick(env)).toMatchObject({ welcomed: 1 });
+    expect(sent[0]!.path).toContain("/channels/dm-100001/messages");
   });
 
   it("with no record at all, notes everyone and sends nothing", async () => {

@@ -996,7 +996,7 @@ export default {
     ctx.waitUntil(
       runLeaderWelcomeTick(env).then(
         (result) => {
-          if (result.welcomed || result.tagged || result.failed || result.baseline !== undefined) console.log("leader welcome tick", result);
+          if (result.welcomed || result.tagged || result.failed || result.dropped || result.held || result.baseline !== undefined) console.log("leader welcome tick", result);
         },
         (err) => console.error("leader welcome tick failed", err),
       ),
