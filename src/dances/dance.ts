@@ -892,6 +892,21 @@ export function previewPayload(
     : form.blocker
       ? [`⚠️ ${form.blocker}`]
       : ["Press:", "- **Post** - if this post looks good!", "- **Add optional details** - if you'd like to add more details", "- **Edit** - changes the post wording"];
+  // What Sign up will ask for, with this dance's own dates and deposit, so a mistake shows before posting.
+  const asks = [
+    ...(dance.noWhen2dance ? [] : [`fill out when2dance for ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`]),
+    ...(dance.deposit ? [`pay the $${dance.deposit} deposit`] : []),
+  ];
+  const signupNote = [
+    asks.length === 0
+      ? "Once dancers press **Sign up**, they're signed up. Nothing else is asked."
+      : asks.length === 1
+        ? `Once dancers press **Sign up**, they'll be asked to ${asks[0]}.`
+        : `Once dancers press **Sign up**, they'll be asked to 1. ${asks[0]} and 2. ${asks[1]}.`,
+    ...(form && !form.blocker
+      ? [[!dance.noWhen2dance ? "Not using when2dance? Press **Add optional details**." : "", dance.deposit ? "No deposit? Press **Edit** and pick $0." : ""].filter((x) => x).join(" ")].filter((x) => x)
+      : []),
+  ];
   return {
     content: [
       ...(set
@@ -904,6 +919,8 @@ export function previewPayload(
       ...post.split("\n").map((l) => `> ${l}`),
       "",
       ...press,
+      "",
+      ...signupNote,
     ].join("\n"),
     components: [
       form
