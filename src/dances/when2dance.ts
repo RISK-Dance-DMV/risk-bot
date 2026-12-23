@@ -9,6 +9,9 @@
  * tab looks like for the dance's dates (the "baseline"). A dancer's box ticks
  * by itself once something in those dates changes on their tab. Someone whose
  * tab is already right presses "My when2dance is already up to date".
+ * With flag dance_w2d_any_highlight on, any highlight in the dance's dates
+ * ticks it instead, old or new (colours carried over by a month roll-over
+ * too), and that button isn't shown.
  *
  * Each dancer tells the bot which tab is theirs once (the bot guesses from
  * their name, and they confirm or pick another); it's kept for every dance.
