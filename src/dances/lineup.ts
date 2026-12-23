@@ -324,7 +324,7 @@ export function adName(dance: Pick<DanceRecord, "test">, adIds: string[]): strin
 }
 
 /** The lineup part of the pinned panel. */
-export function panelLineupLines(lineup: LineupRecord | null, autoJoin = false): string[] {
+export function panelLineupLines(lineup: LineupRecord | null): string[] {
   const picked = lineup?.picked ?? [];
   const status = lineup?.channel
     ? `Posted in <#${lineup.channel.id}>.`
@@ -337,10 +337,8 @@ export function panelLineupLines(lineup: LineupRecord | null, autoJoin = false):
           : picked.length
             ? "Next: **Talk lineup over with the AD**."
             : "Press **Pick dancers** whenever you're ready. You don't have to wait for the deadline.";
-  const auto = autoJoin && !lineup?.channel && !lineup?.approved && !lineup?.sentToAdAt
-    ? ["-# Everyone who presses Sign up is added here. Untick anyone who isn't in with **Pick dancers**."]
-    : [];
-  return [`## 👯 Lineup (${picked.length})`, status, ...(picked.length ? [mention(picked)] : []), ...auto];
+  // The "Everyone who presses Sign up is added here" hint sits under Signed up on the panel (Alina, Dec 23).
+  return [`## 👯 Proposed lineup (${picked.length})`, status, ...(picked.length ? [mention(picked)] : [])];
 }
 
 /** The card's stage and Next line once the lineup has started. */

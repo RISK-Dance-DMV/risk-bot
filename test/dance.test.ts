@@ -115,10 +115,11 @@ describe("only name, dates and deposit are required", () => {
   });
 
   it("the panel header reads cleanly with or without paying dancers", () => {
-    expect(panelPayload(dance(), [], TODAY).content).toContain("**Deadline:** Sat Jan 9\n**Deposit:** $25 · 8 paying dancers\n");
-    expect(panelPayload(dance({ castSize: undefined }), [], TODAY).content).toContain("**Deadline:** Sat Jan 9\n**Deposit:** $25\n");
+    expect(panelPayload(dance(), [], TODAY).content).toContain("## 📝 Sign-up Info\n**Total budget:** $200 · 8 paying dancers ($25 each)\n");
+    expect(panelPayload(dance({ castSize: 1 }), [], TODAY).content).toContain("**Total budget:** $25 · 1 paying dancer\n");
+    expect(panelPayload(dance({ castSize: undefined }), [], TODAY).content).toContain("**Total budget:** $25 per dancer\n");
     // A $0 dance just says there's no deposit.
-    expect(panelPayload(dance({ deposit: 0 }), [], TODAY).content).toContain("**Deadline:** Sat Jan 9\n**Deposit:** none\n");
+    expect(panelPayload(dance({ deposit: 0 }), [], TODAY).content).toContain("**Total budget:** no deposit\n");
     expect(panelPayload(dance({ deposit: 0 }), [], TODAY).content).not.toContain("paying dancers");
   });
 
@@ -252,7 +253,7 @@ describe("messages", () => {
 
   it("the panel counts a no-when2dance, no-deposit sign-up as done", () => {
     const panel = panelPayload(dance({ noWhen2dance: true, deposit: 0 }), [view()], TODAY).content!;
-    expect(panel).toContain("**Done (1)**\n<@200>");
+    expect(panel).toContain("✋ **Signed up (1)**\n• <@200> ✅");
   });
 
   it("the preview shows the post and what each button does", () => {
@@ -288,8 +289,7 @@ describe("messages", () => {
       [view({ datesAt: "x" }, true), { ...view(), signup: { ...view().signup, userId: "201" } }],
       TODAY,
     );
-    expect(panel.content).toContain("**Done (1)**\n<@200>");
-    expect(panel.content).toContain("• <@201>: when2dance, deposit");
+    expect(panel.content).toContain("✋ **Signed up (2)**\n• <@201>: when2dance, deposit remaining\n• <@200> ✅");
     expect(panel.allowed_mentions).toEqual({ parse: [] });
   });
 

@@ -127,12 +127,12 @@ describe("the control panel's intro with a big cast (Discord's 2000 limit)", () 
   it("small cast: the full intro; while scheduling, the steps replace the intro's booking line", () => {
     const out = draw(big(6, 1));
     expect(out).toContain("**This pinned message is your control panel.**");
-    expect(out).not.toContain("🏠 **Booking a studio:**");
+    expect(out).not.toContain("🏠 Figuring out locations?");
     expect(out).toContain("Schedule however works for you. Whatever you do, **log every booked studio in the");
     expect(out).toContain("4️⃣ **Post it** in <#ch>");
     // Once locked, the intro's booking line is back.
-    expect(draw(big(6, 1, { locked: { by: "1", at: "x" } }))).toContain("🏠 **Booking a studio:**");
-    expect(out).toContain("**Why log it here?**\n1️⃣ A locked dance keeps your dancers active in RISK.");
+    expect(draw(big(6, 1, { locked: { by: "1", at: "x" } }))).toContain("🏠 Figuring out locations?");
+    expect(out).toContain("**Why are you asked to log it here?**\n1️⃣ Deposits, payments and studio costs stay well-managed.");
     expect(out).toContain("👉 **What to do now: scheduling**");
   });
 
