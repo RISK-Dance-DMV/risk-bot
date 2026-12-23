@@ -530,9 +530,9 @@ export const WHY_LOG = [
 
 /** The same two reasons in one paragraph, for the panel, which must fit Discord's limit. */
 export const WHY_LOG_SHORT = [
-  "**Why log it here?**",
-  "1️⃣ A locked dance keeps your dancers active in RISK.",
-  "2️⃣ Deposits, payments and studio costs stay clear.",
+  "**Why are you asked to log it here?**",
+  "1️⃣ Deposits, payments and studio costs stay well-managed.",
+  "2️⃣ Logging dances here helps track activity, giving members credit.",
 ].join("\n");
 
 /**
@@ -552,9 +552,10 @@ export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string 
     ...(booking
       ? [
           "",
-          "🏠 **Booking a studio:**",
+          "🏠 Figuring out locations? We encourage you to take advantage of free locations, but you can __book studios with mirrors__ here:",
           `1️⃣ How-to in <#${LEADER_RESOURCES_CHANNEL}>`,
-          `2️⃣ Log it in the ${sheet} with Dance = **${dance.name}**, so its cost is counted and split fairly.`,
+          `2️⃣ Log any bookings in the ${bookingUrl ? `[Google sheet](${bookingUrl})` : "Google sheet"} with Dance = **${dance.name}**, so its cost is counted and split fairly.`,
+          "-# RISK refunds any extra costs from the deposits.",
           "-# Every rehearsal in the sheet goes on the calendar, so feel free to add them all.",
         ]
       : []),
@@ -599,26 +600,28 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
     const panel = (compact: boolean) => schedulingPanel(dance, cast, channel.id, lineup.lock!.bookingUrl, (a) => danceCustomId(a, dance.id), cost, compact, free);
     return { ...panel(false), content: withIntro(dance, lineup.lock.bookingUrl, (c) => panel(c).content ?? "", undefined, !!(cast.locked || cast.cancelled)) };
   }
+  // One list (Alina, Dec 23): anyone with something left says what, then everyone done with a ✅.
   const ready = views.filter((v) => isReady(dance, v));
   const todo = views.filter((v) => !isReady(dance, v));
-  const todoLines = todo.map((v) => `• <@${v.signup.userId}>: ${missing(dance, v).join(", ")}`);
+  const todoLines = todo.map((v) => `• <@${v.signup.userId}>: ${panelMissing(dance, v)}`);
+  const readyLines = ready.map((v) => `• <@${v.signup.userId}> ✅`);
+  const l = lineup?.lineup;
+  const autoHint = !!lineup?.autoJoin && !l?.channel && !l?.approved && !l?.sentToAdAt;
   const build = (shown: string[], compact = false, shortIntro = compact) => [
     ...panelIntro(dance, null, shortIntro),
     ...(shortIntro ? [""] : []),
-    "## 📝 Sign-ups",
-    `**Deadline:** ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""}`,
-    `**Deposit:** ${dance.deposit ? `$${dance.deposit}${dance.castSize ? ` · ${dance.castSize} paying dancers` : ""}` : "none"}${dance.noWhen2dance ? " · no when2dance" : ""}`,
-    `**Projected dance timeline:** ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`,
+    "## 📝 Sign-up Info",
+    totalBudget(dance),
     "",
-    `✅ **Done (${ready.length})**`,
-    ready.length ? (compact ? `${ready.length} people: too many to list here.${lineup ? " See Pick dancers." : ""}` : ready.map((v) => `<@${v.signup.userId}>`).join(", ")) : "Nobody yet.",
-    "",
-    `⏳ **Signed up, still to do (${todo.length})**`,
-    ...(todo.length ? shown : ["Nobody."]),
-    ...(shown.length < todoLines.length ? [`…and ${todoLines.length - shown.length} more`] : []),
+    `✋ **Signed up (${views.length})**`,
+    ...(autoHint ? ["-# Everyone who presses Sign up is added here. Untick anyone who isn't in with **Pick dancers**."] : []),
+    ...(views.length ? [] : ["Nobody yet."]),
+    ...shown,
+    ...(shown.length < todoLines.length ? [`• …and ${todoLines.length - shown.length} more with something left`] : []),
+    ...(ready.length ? (compact ? [`• ${ready.length} done ✅${lineup ? " (see Pick dancers)" : ""}`] : readyLines) : []),
     "",
     ...(lineup?.autoJoin?.interested && dance.dumpUrl ? [...interestedLines(lineup.autoJoin.interested, views.map((v) => v.signup.userId), compact), ""] : []),
-    ...(lineup ? [...panelLineupLines(lineup.lineup, !!lineup.autoJoin).slice(0, compact ? 2 : undefined), ""] : []),
+    ...(lineup ? [...panelLineupLines(lineup.lineup).slice(0, compact ? 2 : undefined), ""] : []),
     lineup
       ? "-# This panel updates by itself."
       : "-# This list updates by itself. Picking the lineup with the AD comes in the next bot update.",
@@ -643,6 +646,21 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
     components: buttons.length ? [lineupButtonRow(buttons, (b) => lineupCustomId(dance, b))] : [],
     allowed_mentions: NO_PINGS,
   };
+}
+
+/** "Total budget: $35 · 1 paying dancer": the deposit times the paying dancers the leader planned. */
+export function totalBudget(dance: Pick<DanceRecord, "deposit" | "castSize" | "noWhen2dance">): string {
+  const w2d = dance.noWhen2dance ? " · no when2dance" : "";
+  if (!dance.deposit) return `**Total budget:** no deposit${w2d}`;
+  const n = dance.castSize;
+  if (!n) return `**Total budget:** $${dance.deposit} per dancer${w2d}`;
+  return `**Total budget:** $${dance.deposit * n} · ${n} paying dancer${n === 1 ? "" : "s"}${w2d}`;
+}
+
+/** What a sign-up still has left, for the panel: "when2dance, deposit remaining". */
+function panelMissing(dance: Pick<DanceRecord, "deposit" | "noWhen2dance">, v: SignupView): string {
+  const left = missing(dance, v);
+  return left.at(-1) === "deposit" ? `${left.join(", ")} remaining` : left.join(", ");
 }
 
 /** A Diamonds set's pinned panel: the cast as stored, with everyone who signed up since laid on. */
