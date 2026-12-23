@@ -793,7 +793,8 @@ export function signupViewPayload(
     lines.push(head(!!view.receipt, `Pay the $${dance.deposit} deposit`), ...depositState);
     // Step 8: credit from earlier dances.
     const credit = opts.credit && !(view.receipt && !opts.credit.usedCents) ? creditLine(dance.deposit * 100, opts.credit.balanceCents, opts.credit.usedCents) : null;
-    if (credit) lines.push(credit);
+    // Its own line after the Venmo/Zelle list (a list runs on until a blank line); not again when credit paid it all.
+    if (credit && view.receipt?.by !== "credit") lines.push(...(!view.receipt && !s.paid ? [""] : []), credit);
   }
   const buttons = dance.noWhen2dance
     ? []
