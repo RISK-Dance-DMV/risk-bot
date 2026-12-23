@@ -1,7 +1,7 @@
 /** The welcome DM for new dance leaders: who gets it, once, and what it says. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LEADER_GUIDELINES_URL, WELCOME_RUN_MAX, leaderHolders, parseWelcomed, pickNewLeaders, welcomeTagText, welcomeText } from "../src/dances/leaderWelcome";
-import { ON_AT_KEY, ROLES_KEY, WELCOMED_KEY, runLeaderWelcomeTick, switchLeaderWelcome } from "../src/dances/leaderWelcomeFlow";
+import { LEADER_GUIDELINES_URL, WELCOME_RUN_MAX, welcomeStatus, leaderHolders, parseWelcomed, pickNewLeaders, welcomeTagText, welcomeText } from "../src/dances/leaderWelcome";
+import { LAST_KEY, ON_AT_KEY, ROLES_KEY, WELCOMED_KEY, leaderWelcomeStatus, runLeaderWelcomeTickRecorded, runLeaderWelcomeTick, switchLeaderWelcome } from "../src/dances/leaderWelcomeFlow";
 import type { Env } from "../src/env";
 
 const roles = { leader: "L", trial: "T" };
@@ -112,6 +112,8 @@ function fakeEnv(kv: Record<string, string>): { env: Env; store: Map<string, str
   const env = {
     GUILD_DANCE_ID: "G",
     CH_DANCE_LEADER_BOT: "dance-leader-bot",
+    GUILD_COMMUNITY_ID: "community",
+    CH_DIRECTORS_CONFIRMATION: "directors",
     DISCORD_BOT_TOKEN: "x",
     KV: {
       get: async (k: string, opts?: unknown) => {
@@ -160,7 +162,7 @@ describe("switching on and the 15-minute check", () => {
   it("does nothing while switched off", async () => {
     const { env, store } = fakeEnv(base);
     const sent = fakeDiscord(people);
-    expect(await runLeaderWelcomeTick(env)).toEqual({ welcomed: 0, tagged: 0, failed: 0 });
+    expect(await runLeaderWelcomeTick(env)).toMatchObject({ welcomed: 0, tagged: 0, failed: 0 });
     expect(sent).toEqual([]);
     expect(store.has(WELCOMED_KEY)).toBe(false);
   });
@@ -171,25 +173,25 @@ describe("switching on and the 15-minute check", () => {
     const r = await switchLeaderWelcome(env, true);
     expect(r.ok).toBe(true);
     expect(store.get(WELCOMED_KEY)).toBe("100001,100002");
-    expect(await runLeaderWelcomeTick(env)).toEqual({ welcomed: 0, tagged: 0, failed: 0 });
+    expect(await runLeaderWelcomeTick(env)).toMatchObject({ welcomed: 0, tagged: 0, failed: 0 });
     expect(sent).toEqual([]);
 
     const sent2 = fakeDiscord([...people, { user: { id: "100003" }, roles: ["22222"] }]);
     const later = Date.now() + 3 * 60_000;
-    expect(await runLeaderWelcomeTick(env, later)).toEqual({ welcomed: 1, tagged: 0, failed: 0 });
+    expect(await runLeaderWelcomeTick(env, later)).toMatchObject({ welcomed: 1, tagged: 0, failed: 0 });
     expect(sent2).toHaveLength(1);
     expect(sent2[0]!.path).toContain("/channels/dm-100003/messages");
     expect(sent2[0]!.body.content).toContain("Trial Leader");
     expect(sent2[0]!.body.content).toContain("https://discord.com/channels/G/C/M");
-    expect(await runLeaderWelcomeTick(env, later)).toEqual({ welcomed: 0, tagged: 0, failed: 0 });
+    expect(await runLeaderWelcomeTick(env, later)).toMatchObject({ welcomed: 0, tagged: 0, failed: 0 });
   });
 
   it("waits two minutes after switching on, so a stale list can't welcome people just noted", async () => {
     const { env } = fakeEnv({ ...base, "config:features.dance_leader_welcome": "true", [WELCOMED_KEY]: "", [ROLES_KEY]: "11111,22222", [ON_AT_KEY]: "1000000" });
     const sent = fakeDiscord(people);
-    expect(await runLeaderWelcomeTick(env, 1000000 + 60_000)).toEqual({ welcomed: 0, tagged: 0, failed: 0 });
+    expect(await runLeaderWelcomeTick(env, 1000000 + 60_000)).toMatchObject({ welcomed: 0, tagged: 0, failed: 0 });
     expect(sent).toEqual([]);
-    expect(await runLeaderWelcomeTick(env, 1000000 + 3 * 60_000)).toEqual({ welcomed: 2, tagged: 0, failed: 0 });
+    expect(await runLeaderWelcomeTick(env, 1000000 + 3 * 60_000)).toMatchObject({ welcomed: 2, tagged: 0, failed: 0 });
   });
 
   it("notes, not welcomes, a role's holders when a director points the role somewhere new", async () => {
@@ -214,7 +216,7 @@ describe("switching on and the 15-minute check", () => {
   it("sends nothing when a Trial Leader is made a Dance Leader", async () => {
     const { env } = fakeEnv({ ...base, "config:features.dance_leader_welcome": "true", [WELCOMED_KEY]: "100001,100002", [ROLES_KEY]: "11111,22222" });
     const sent = fakeDiscord([people[0], { user: { id: "100002" }, roles: ["11111"] }]);
-    expect(await runLeaderWelcomeTick(env)).toEqual({ welcomed: 0, tagged: 0, failed: 0 });
+    expect(await runLeaderWelcomeTick(env)).toMatchObject({ welcomed: 0, tagged: 0, failed: 0 });
     expect(sent).toEqual([]);
   });
 
@@ -229,7 +231,7 @@ describe("switching on and the 15-minute check", () => {
   it("tags someone in #dance-leader-bot when their DMs are closed", async () => {
     const { env } = fakeEnv({ ...base, "config:features.dance_leader_welcome": "true", [WELCOMED_KEY]: "100001", [ROLES_KEY]: "11111,22222" });
     const sent = fakeDiscord(people, false);
-    expect(await runLeaderWelcomeTick(env)).toEqual({ welcomed: 0, tagged: 1, failed: 0 });
+    expect(await runLeaderWelcomeTick(env)).toMatchObject({ welcomed: 0, tagged: 1, failed: 0 });
     expect(sent[0]!.path).toContain("/channels/C/messages");
     expect(sent[0]!.body.content).toMatch(/^<@100002> /);
     expect(sent[0]!.body.allowed_mentions).toEqual({ parse: [], users: ["100002"] });
@@ -240,5 +242,73 @@ describe("switching on and the 15-minute check", () => {
     fakeDiscord(people);
     expect((await switchLeaderWelcome(env, true)).ok).toBe(false);
     expect(store.get("config:features.dance_leader_welcome")).toBeUndefined();
+  });
+});
+
+describe("seeing that it works", () => {
+  const people = [
+    { user: { id: "100001" }, roles: ["11111"] },
+    { user: { id: "100002" }, roles: ["22222"] },
+  ];
+
+  it("switching on sends the director a preview copy", async () => {
+    const { env } = fakeEnv(base);
+    const sent = fakeDiscord(people);
+    const r = await switchLeaderWelcome(env, true, "100009");
+    expect(r.line).toContain("preview copy is in your DMs");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.path).toContain("/channels/dm-100009/messages");
+    expect(sent[0]!.body.content).toMatch(/^\*Preview/);
+    expect(sent[0]!.body.content).toContain(LEADER_GUIDELINES_URL);
+  });
+
+  it("keeps what the last check did, and /dance setup shows it", async () => {
+    const { env, store } = fakeEnv({ ...base, "config:features.dance_leader_welcome": "true", [WELCOMED_KEY]: "100001", [ROLES_KEY]: "11111,22222" });
+    fakeDiscord(people);
+    const now = Date.now();
+    await runLeaderWelcomeTickRecorded(env, now);
+    expect(JSON.parse(store.get(LAST_KEY)!)).toEqual({ at: now, welcomed: ["100002"] });
+    const status = (await leaderWelcomeStatus(env, "100001", now + 5 * 60_000))!;
+    expect(status.ok).toBe(true);
+    expect(status.line).toContain("Last check: 5 min ago, welcomed <@100002>.");
+    expect(status.line).toContain("2 people already welcomed.");
+    expect(status.line).toContain("You're one of them");
+  });
+
+  it("shows nothing in /dance setup while it's off", async () => {
+    const { env } = fakeEnv(base);
+    expect(await leaderWelcomeStatus(env, null)).toBeNull();
+  });
+
+  it("a failing check is kept, and posted to directors once, not every run", async () => {
+    const { env, store } = fakeEnv({ ...base, "config:features.dance_leader_welcome": "true", [WELCOMED_KEY]: "100001", [ROLES_KEY]: "11111,22222", "chan:community:directors": "D" });
+    const posts: string[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/members?")) return new Response("Missing Access", { status: 403 });
+      if (url.endsWith("/messages")) posts.push(JSON.parse(String(init!.body)).content);
+      if (url.includes("/channels")) return new Response(JSON.stringify([{ id: "D", name: "directors", type: 0 }]));
+      return new Response(JSON.stringify({ id: "m" }));
+    });
+    const r = await runLeaderWelcomeTickRecorded(env);
+    expect(r.error).toMatch(/403/);
+    expect(JSON.parse(store.get(LAST_KEY)!).error).toMatch(/403/);
+    const alerts = posts.length;
+    expect(alerts).toBe(1);
+    await runLeaderWelcomeTickRecorded(env);
+    expect(posts.length).toBe(alerts);
+    expect((await leaderWelcomeStatus(env, null))!.line).toMatch(/failed: .*403/);
+  });
+
+  it("an uneventful check is written at most hourly", async () => {
+    const { env, store } = fakeEnv({ ...base, "config:features.dance_leader_welcome": "true", [WELCOMED_KEY]: "100001,100002", [ROLES_KEY]: "11111,22222" });
+    fakeDiscord(people);
+    const t = 10_000_000;
+    await runLeaderWelcomeTickRecorded(env, t);
+    await runLeaderWelcomeTickRecorded(env, t + 15 * 60_000);
+    expect(JSON.parse(store.get(LAST_KEY)!).at).toBe(t);
+    await runLeaderWelcomeTickRecorded(env, t + 61 * 60_000);
+    expect(JSON.parse(store.get(LAST_KEY)!).at).toBe(t + 61 * 60_000);
+    expect(welcomeStatus({ on: true, last: { at: t }, listed: 2, callerListed: false, now: t + 61 * 60_000 })).toContain("61 min ago, nobody new");
   });
 });

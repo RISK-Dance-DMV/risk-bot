@@ -82,7 +82,7 @@ import { checkSignupPost, findPerfForum, getCast, getSignup, getSongs, SIGNUP_LI
 import { editPinnedButton } from "../discord/pinnedPost";
 import { START_PIN_KEY } from "./startForm";
 import { switchStartButton } from "./startFormFlow";
-import { switchLeaderWelcome } from "./leaderWelcomeFlow";
+import { leaderWelcomeStatus, switchLeaderWelcome } from "./leaderWelcomeFlow";
 
 const OFF = "The dance tools are switched off.";
 
@@ -308,10 +308,17 @@ export async function handleDanceCommand(
           if (o.has("welcome_switched_on")) {
             const on = o.get("welcome_switched_on") === "true";
             try {
-              welcomeLine = await switchLeaderWelcome(env, on);
+              welcomeLine = await switchLeaderWelcome(env, on, (interaction.member?.user ?? interaction.user)?.id);
             } catch (err) {
               welcomeLine = { ok: false, line: `Switching the welcome DM ${on ? "on" : "off"} failed: ${err instanceof Error ? err.message : String(err)}` };
             }
+          }
+          // Not switched now: what the last check did, so a director can see it's working.
+          if (!welcomeLine) {
+            welcomeLine = await leaderWelcomeStatus(env, (interaction.member?.user ?? interaction.user)?.id ?? null).catch((err) => ({
+              ok: false,
+              line: `Couldn't read the welcome DM's last check: ${err instanceof Error ? err.message : String(err)}`,
+            }));
           }
           // Just given wins: a flag read straight after its write can still be the old one.
           const formOn = o.has("start_button_switched_on") ? o.get("start_button_switched_on") === "true" : await isEnabled(env, "dance_start_form");

@@ -82,7 +82,7 @@ import { routeVenmoInteraction, runVenmoTick } from "./dances/venmoFlow";
 import { runFinishTick } from "./dances/finishFlow";
 import { routeStartInteraction } from "./dances/startFormFlow";
 import { keepPinnedPosts, routePinnedInteraction } from "./pinnedPosts";
-import { runLeaderWelcomeTick } from "./dances/leaderWelcomeFlow";
+import { runLeaderWelcomeTickRecorded } from "./dances/leaderWelcomeFlow";
 import { handleDirectorRoles, syncDirectorRoles } from "./config/directorRoles";
 import { routeClubsForm } from "./trainees/clubsForms";
 import { routeRegisterInteraction } from "./diamonds/registerPostFlow";
@@ -994,9 +994,9 @@ export default {
     ctx.waitUntil(keepPinnedPosts(env).catch((err) => console.error("pinned posts failed", err)));
     // New Dance Leaders and Trial Leaders: one welcome DM each. Off while dance_leader_welcome is off.
     ctx.waitUntil(
-      runLeaderWelcomeTick(env).then(
+      runLeaderWelcomeTickRecorded(env).then(
         (result) => {
-          if (result.welcomed || result.tagged || result.failed || result.dropped || result.held || result.baseline !== undefined) console.log("leader welcome tick", result);
+          if (result.welcomed || result.tagged || result.failed || result.dropped || result.held || result.error || result.baseline !== undefined) console.log("leader welcome tick", result);
         },
         (err) => console.error("leader welcome tick failed", err),
       ),

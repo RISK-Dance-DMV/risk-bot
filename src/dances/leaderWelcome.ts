@@ -113,3 +113,54 @@ export function welcomeTagText(userId: string, kind: LeaderKind, startPostUrl: s
 export function messageUrl(guildId: string, channelId: string, messageId: string): string {
   return `https://discord.com/channels/${guildId}/${channelId}/${messageId}`;
 }
+
+/** What the last 15-minute check did, as kept for `/dance setup`. */
+export interface WelcomeLast {
+  /** When the check ran (ms). */
+  at: number;
+  /** Who it welcomed, by DM or by tag. */
+  welcomed?: string[];
+  /** Who it couldn't reach at all. */
+  missed?: string[];
+  dropped?: number;
+  baseline?: number;
+  held?: boolean;
+  /** Why it couldn't run. */
+  skipped?: "roles";
+  error?: string;
+}
+
+function ago(ms: number): string {
+  const min = Math.max(0, Math.round(ms / 60_000));
+  if (min < 1) return "just now";
+  if (min < 90) return `${min} min ago`;
+  const h = Math.round(min / 60);
+  return h < 36 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
+}
+
+/** The readout line under `/dance setup`. Pure. */
+export function welcomeStatus(input: { on: boolean; last: WelcomeLast | null; listed: number | null; callerListed: boolean; now: number }): string {
+  if (!input.on) return "Welcome DM for new leaders: off. Switch it on with `welcome_switched_on`.";
+  const parts = ["Welcome DM for new leaders: on."];
+  const l = input.last;
+  if (!l) parts.push("No 15-minute check has finished since this readout was added.");
+  else if (l.error) parts.push(`Last check (${ago(input.now - l.at)}) failed: ${l.error}`);
+  else if (l.skipped === "roles") parts.push(`Last check (${ago(input.now - l.at)}) did nothing: set both the Dance Leader and Trial Leader roles here.`);
+  else {
+    const bits: string[] = [];
+    if (l.welcomed?.length) bits.push(`welcomed ${l.welcomed.map((id) => `<@${id}>`).join(", ")}`);
+    if (l.missed?.length) bits.push(`couldn't reach ${l.missed.map((id) => `<@${id}>`).join(", ")}`);
+    if (l.dropped) bits.push(`took ${l.dropped} who lost their role off the list`);
+    if (l.baseline !== undefined) bits.push(`noted ${l.baseline} current leaders without messaging them`);
+    if (l.held) bits.push("saw nobody with either role, so kept the list as it was");
+    parts.push(`Last check: ${ago(input.now - l.at)}${bits.length ? `, ${bits.join("; ")}` : ", nobody new"}.`);
+  }
+  if (input.listed !== null) parts.push(`${input.listed} people already welcomed.`);
+  if (input.callerListed) parts.push("You're one of them: you'd get it again only after a check runs while you have neither leader role.");
+  return parts.join(" ");
+}
+
+/** The copy a director gets when switching on. Pure. */
+export function previewText(kind: LeaderKind, startPostUrl: string | null, channelName: string): string {
+  return `*Preview: this is what new leaders get. You switched the welcome DM on.*\n\n${welcomeText(kind, startPostUrl, channelName)}`;
+}
