@@ -83,7 +83,7 @@ export async function runLeaderWelcomeTick(
     return { ...none, baseline: holders.size };
   }
   const { welcome, keep, dropped, held } = pickNewLeaders(holders, welcomed);
-  if (held) console.error("leader welcome: too many leaders gone at once, keeping them all", welcomed.length - holders.size);
+  if (held) console.error("leader welcome: nobody holds either leader role, so nobody is taken off the list this run", welcomed.length);
   if (!welcome.length && !dropped.length) return held ? { ...none, held } : none;
   // Noted before sending: a second run can't welcome the same person twice.
   await env.KV.put(WELCOMED_KEY, keep.join(","));

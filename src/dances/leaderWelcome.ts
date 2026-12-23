@@ -46,20 +46,23 @@ export function leaderHolders(
 }
 
 /**
- * Nobody at all holding either role looks like a bad read (or a role emptied
- * by mistake), not real removals: nobody is forgotten that run, so nobody is
- * welcomed twice when it comes back. Real removals, even many at once, drop.
+ * Nobody at all holding either role, when more than a few did, looks like a
+ * bad read (or a role emptied by mistake), not real removals: nobody is
+ * forgotten that run, so nobody is welcomed twice when it comes back. With
+ * only a few on the list (a director testing on themselves), it counts.
+ * Real removals, even many at once, drop.
  */
+export const EMPTY_READ_MIN = 4;
 export function looksWrong(holders: number, listed: number): boolean {
-  return holders === 0 && listed > 0;
+  return holders === 0 && listed >= EMPTY_READ_MIN;
 }
 
 /**
  * Who to welcome this run, and the list to keep. People not on the list are
  * welcomed, at most WELCOME_RUN_MAX (the rest wait for the next run). People
  * on the list who no longer hold either role are dropped, so they're new
- * again if they get one back, unless nobody at all holds a role, which looks
- * like a bad read (`held`: they're kept). Pure.
+ * again if they get one back, unless nobody at all holds a role where several
+ * did, which looks like a bad read (`held`: they're kept). Pure.
  */
 export function pickNewLeaders(
   holders: ReadonlyMap<string, LeaderKind>,

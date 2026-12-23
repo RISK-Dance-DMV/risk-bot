@@ -46,6 +46,16 @@ describe("who to welcome", () => {
     expect(pickNewLeaders(new Map([["5", "leader" as const]]), off.keep).welcome).toEqual([{ id: "5", kind: "leader" }]);
   });
 
+  it("doesn't welcome a Trial Leader again when they become a Dance Leader", () => {
+    const r = pickNewLeaders(new Map([["2", "leader" as const]]), ["2"]);
+    expect(r.welcome).toEqual([]);
+    expect(r.keep).toEqual(["2"]);
+  });
+
+  it("a director testing alone (the only leader) is dropped and welcomed again", () => {
+    expect(pickNewLeaders(new Map(), ["7"]).keep).toEqual([]);
+  });
+
   it("forgets nobody when nobody at all holds a role (a bad read, not removals)", () => {
     const list = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
     const r = pickNewLeaders(new Map(), list);
@@ -196,6 +206,13 @@ describe("switching on and the 15-minute check", () => {
     const sent = fakeDiscord(people);
     expect(await runLeaderWelcomeTick(env)).toMatchObject({ welcomed: 1 });
     expect(sent[0]!.path).toContain("/channels/dm-100001/messages");
+  });
+
+  it("sends nothing when a Trial Leader is made a Dance Leader", async () => {
+    const { env } = fakeEnv({ ...base, "config:features.dance_leader_welcome": "true", [WELCOMED_KEY]: "100001,100002", [ROLES_KEY]: "11111,22222" });
+    const sent = fakeDiscord([people[0], { user: { id: "100002" }, roles: ["11111"] }]);
+    expect(await runLeaderWelcomeTick(env)).toEqual({ welcomed: 0, tagged: 0, failed: 0 });
+    expect(sent).toEqual([]);
   });
 
   it("with no record at all, notes everyone and sends nothing", async () => {
