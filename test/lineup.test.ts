@@ -1,6 +1,7 @@
 /** Dance leader tools, step 2: the lineup's rules and words. */
 import { describe, expect, it } from "vitest";
 import {
+  groupOf,
   absorbSignups,
   interestedLines,
   applyMenu,
@@ -67,6 +68,18 @@ describe("ticking", () => {
     const opts = (picker.components as { components: { options: { description: string }[] }[] }[])[0]!.components[0]!.options;
     expect(opts.map((o) => o.description)).toEqual(["2 dances · ✅ Signed up, all done", "1 dance · ✅ Signed up, all done", "✅ Signed up, all done"]);
     expect(picker.content).toContain("Sign-ups can still roll in until the lineup is locked");
+  });
+
+  it("shows Major or Club next to each name: Heart or Spade is Major even with Club, none shows nothing", () => {
+    const ids = { hearts: "H", spades: "S", clubs: "C" };
+    expect(groupOf(["H"], ids)).toBe("Major");
+    expect(groupOf(["C", "S"], ids)).toBe("Major");
+    expect(groupOf(["C"], ids)).toBe("Club");
+    expect(groupOf(["X"], ids)).toBeUndefined();
+    expect(groupOf(["C"], { hearts: "H", spades: null, clubs: null })).toBeUndefined();
+    const cands = [{ ...menu(["a"])[0]!, dances: 2, group: "Major" as const }, { ...menu(["b"])[0]!, group: "Club" as const }, menu(["c"])[0]!];
+    const opts = (pickerPayload({ id: "d", name: "Genie" }, cands, null, (p) => `p${p}`).components as { components: { options: { description: string }[] }[] }[])[0]!.components[0]!.options;
+    expect(opts.map((o) => o.description)).toEqual(["Major · 2 dances · ✅ Signed up, all done", "Club · ✅ Signed up, all done", "✅ Signed up, all done"]);
   });
 
   it("more than 25 people spread over several dropdowns, at most 5", () => {

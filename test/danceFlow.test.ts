@@ -3220,6 +3220,26 @@ describe("sign-ups join the lineup (dance_signup_lineup)", () => {
     expect((await getLineup(env, id))!.picked.sort()).toEqual([LEADER, "200"]);
   });
 
+  it("Pick dancers shows Major or Club from the Heart, Spade and Club roles", async () => {
+    const env = makeEnv();
+    switchOn(env);
+    env.store.set("config:role.hearts", "7001");
+    env.store.set("config:role.clubs", "7003");
+    await setUp(env);
+    const id = await startDance(env);
+    await signUp(env, id, "200");
+    await signUp(env, id, "201");
+    rest.listGuildMembers.mockResolvedValueOnce([
+      { user: { id: "200", username: "mimi.x" }, nick: "M", roles: ["7003", "7001"] } as never,
+      { user: { id: "201", username: "aneesa" }, nick: "A", roles: ["7003"] } as never,
+    ]);
+    const menus = await pickerMenus(env, id);
+    const desc = (menus[0] as unknown as { components: { options: { value: string; description: string }[] }[] }).components[0]!.options;
+    expect(desc.find((o) => o.value === "200")!.description).toMatch(/^Major · /);
+    expect(desc.find((o) => o.value === "201")!.description).toMatch(/^Club · /);
+    expect(desc.find((o) => o.value === LEADER)!.description).not.toMatch(/Major|Club/);
+  });
+
   it("does nothing while switched off", async () => {
     const env = makeEnv();
     env.store.set("config:features.dance_lineup", "true");
