@@ -32,6 +32,7 @@ import {
   refreshDance,
 } from "./danceFlow";
 import { isClosed } from "./lock";
+import { directoryTab, getDirCells } from "../activity/directoryCells";
 import { anyHighlighted, baselineFrom, compare, guessTab, rangeLabels, withNewDates, type When2danceView } from "./when2dance";
 
 /** Whether step 5 runs for this dance: switched on, a sheet link set, and the dance uses when2dance. */
@@ -49,8 +50,11 @@ export async function when2danceView(
   choosing = false,
 ): Promise<When2danceView | undefined> {
   if (!(await checksWhen2dance(env, dance))) return undefined;
-  const [saved, list, anyHighlight] = await Promise.all([getW2dTab(env, who.id), getW2dTabs(env), isEnabled(env, "dance_w2d_any_highlight")]);
+  const [own, list, anyHighlight] = await Promise.all([getW2dTab(env, who.id), getW2dTabs(env), isEnabled(env, "dance_w2d_any_highlight")]);
   const tabs = list?.tabs ?? [];
+  // None saved by the bot: a tab in the Member Directory's when2dance column counts, if it's on the sheet.
+  const fromDirectory = own ? null : await directoryTab(env, who.id);
+  const saved = own ?? (fromDirectory && tabs.includes(fromDirectory) ? fromDirectory : null);
   // A saved tab that's gone (renamed or deleted) would never be checked: they pick again.
   const lost = saved && tabs.length && !tabs.includes(saved) ? saved : null;
   const tab = lost ? null : saved;
@@ -142,11 +146,17 @@ export async function runWhen2danceTick(env: Env, now = new Date()): Promise<Tic
 
   // Who's waiting, and on which tab.
   const waiting: { dance: DanceRecord; signup: SignupRecord; tab: string; labels: string[] }[] = [];
+  // A tab typed into the Member Directory counts when the bot has none saved, if it's a tab on the sheet.
+  const [cells, known] = await Promise.all([getDirCells(env), getW2dTabs(env)]);
+  const dirTab = (userId: string) => {
+    const t = cells?.users[userId]?.w2d;
+    return t && known?.tabs.includes(t) ? t : null;
+  };
   for (const dance of dances) {
     const labels = rangeLabels(dance.startsOn, dance.endsOn);
     for (const v of await listSignups(env, dance.id)) {
       if (v.signup.datesAt) continue;
-      const tab = await getW2dTab(env, v.signup.userId);
+      const tab = (await getW2dTab(env, v.signup.userId)) ?? dirTab(v.signup.userId);
       if (tab) waiting.push({ dance, signup: v.signup, tab, labels });
     }
   }

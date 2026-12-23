@@ -17,7 +17,7 @@ import {
 } from "../src/activity/clock";
 
 const sheet = vi.hoisted(() => ({
-  rows: [] as { row: number; name: string; subunit: string; status: string; lastDancer: string; lastMM: string; discord: string }[],
+  rows: [] as { row: number; name: string; subunit: string; status: string; lastDancer: string; lastMM: string; discord: string; when2dance?: string }[],
   writes: [] as { row: number; column: string; value: string }[],
   videos: [] as { id: string; title: string; publishedAt: string; description: string }[],
 }));
@@ -37,7 +37,7 @@ vi.mock("../src/appsScript", () => ({
     let skipped = 0;
     for (const w of writes) {
       const r = sheet.rows.find((x) => x.row === w.row)!;
-      const key = w.column === "Discord" ? "discord" : w.column === "Last Active as Dancer" ? "lastDancer" : w.column === "Current Activity Status" ? "status" : w.column === "What subunit have you been admitted into?" ? "subunit" : "lastMM";
+      const key = w.column === "when2dance" ? "when2dance" : w.column === "Discord" ? "discord" : w.column === "Last Active as Dancer" ? "lastDancer" : w.column === "Current Activity Status" ? "status" : w.column === "What subunit have you been admitted into?" ? "subunit" : "lastMM";
       if (r[key] !== w.expect || r.name !== w.name) {
         skipped++;
         continue;
@@ -324,6 +324,30 @@ describe("the morning run", () => {
     expect(snap.notLinked).toEqual([]);
     // The test dance gave Tay nothing: Oct is from Cliche.
     expect(snap.lines.find((l) => l.userId === "2")!.why).toBe("Cliche");
+  });
+
+  it("with the Directory's when2dance column on: keeps who's on which row, and fills empty cells with tabs already picked", async () => {
+    const env = makeEnv();
+    env.store.set("config:features.directory_cells", "true");
+    sheet.rows = sheet.rows.map((r) => ({ ...r, when2dance: r.row === 3 ? "Tay Typed" : "" }));
+    env.store.set("w2d-tab:1", JSON.stringify({ tab: "Alina Y" }));
+    env.store.set("w2d-tab:2", JSON.stringify({ tab: "Tay" }));
+    await runClockMorning(env, new Date("2026-12-22T13:40:00Z"));
+    const cells = JSON.parse(env.store.get("activity:dircells")!);
+    expect(cells.has.w2d).toBe(true);
+    expect(cells.users["1"]).toEqual({ row: 2, name: "Alina", w2d: "" });
+    // Alina's empty cell gets her tab; Tay's typed one is left alone.
+    expect(sheet.rows.find((r) => r.row === 2)!.when2dance).toBe("Alina Y");
+    expect(sheet.rows.find((r) => r.row === 3)!.when2dance).toBe("Tay Typed");
+  });
+
+  it("with the column off, the when2dance cells aren't kept or written", async () => {
+    const env = makeEnv();
+    sheet.rows = sheet.rows.map((r) => ({ ...r, when2dance: "" }));
+    env.store.set("w2d-tab:1", JSON.stringify({ tab: "Alina Y" }));
+    await runClockMorning(env, new Date("2026-12-22T13:40:00Z"));
+    expect(env.store.has("activity:dircells")).toBe(false);
+    expect(sheet.writes.filter((w) => w.column === "when2dance")).toEqual([]);
   });
 
   it("a finished dance counts in the crew's month, not UTC's", async () => {

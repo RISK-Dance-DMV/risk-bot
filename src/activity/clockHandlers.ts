@@ -6,6 +6,7 @@
  *   /activity setup   directors: the switch, the Directory link, the Diamond role, run now
  *   /status         anyone: their own line
  */
+import { DIRCELLS_KEY, type DirCells } from "./directoryCells";
 import { readDirectory } from "../appsScript";
 import { subcommandOf } from "../commands/options";
 import { getDirectorIds, isDirector } from "../config/directors";
@@ -109,6 +110,7 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
           if (link) await env.KV.put(DIRECTORY_URL_KEY, link);
           if (o.has("switched_on")) await env.KV.put("config:features.activity_clock", o.get("switched_on") === "true" ? "true" : "false");
           if (o.has("youtube_switched_on")) await env.KV.put("config:features.activity_youtube", o.get("youtube_switched_on") === "true" ? "true" : "false");
+          if (o.has("w2d_column_switched_on")) await env.KV.put("config:features.directory_cells", o.get("w2d_column_switched_on") === "true" ? "true" : "false");
           if (o.has("removal_switched_on")) await env.KV.put("config:features.activity_removal", o.get("removal_switched_on") === "true" ? "true" : "false");
           if (o.has("subunits_switched_on")) await env.KV.put("config:features.subunit_sync", o.get("subunits_switched_on") === "true" ? "true" : "false");
           if (o.has("steps_switched_on")) await env.KV.put("config:features.activity_steps", o.get("steps_switched_on") === "true" ? "true" : "false");
@@ -150,6 +152,15 @@ export async function handleMajorsCommand(env: Env, interaction: Interaction, ct
               : removalOn
               ? "✅ Removal is on: a 3-day list with Stop in #directors-bot-confirmation, then a kick from the dance server on the date. Clubs at 3 unexcused misses get the Inactive role and a ping first. The bot needs Kick Members, with its role above members' roles."
               : "Removal is off. Turn it on with `removal_switched_on:true` (needs the inactive steps on too).",
+          );
+          const cellsOn = o.has("w2d_column_switched_on") ? o.get("w2d_column_switched_on") === "true" : await isEnabled(env, "directory_cells");
+          const cells = cellsOn ? ((await env.KV.get(DIRCELLS_KEY, "json")) as DirCells | null) : null;
+          lines.push(
+            !cellsOn
+              ? "The Directory's when2dance column is off: the bot keeps tabs to itself. Turn on with `w2d_column_switched_on:true` (paste the new Code.gs first)."
+              : !cells
+                ? "✅ The Directory's when2dance column is on. It's read from the next morning's run."
+                : `✅ The Directory's when2dance column is on (${Object.keys(cells.users).length} linked rows, read ${cells.at.slice(0, 10)}).${cells.has.w2d ? "" : ' ⚠️ No "when2dance" column found (or Code.gs is older: paste the new one).'}`,
           );
           const subOn = o.has("subunits_switched_on") ? o.get("subunits_switched_on") === "true" : await isEnabled(env, "subunit_sync");
           lines.push(

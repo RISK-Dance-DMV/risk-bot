@@ -95,6 +95,8 @@ export interface DirectoryRow {
   lastDancer: string;
   lastMM: string;
   discord: string;
+  /** The dance tools' when2dance column (directoryCells.ts); absent when the sheet doesn't have it. */
+  when2dance?: string;
 }
 
 /** The columns the bot writes. Nothing else in the sheet is ever touched. */

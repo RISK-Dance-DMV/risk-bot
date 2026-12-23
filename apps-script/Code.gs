@@ -1240,10 +1240,14 @@ var DIRECTORY_COLUMNS = {
   lastDancer: function (h) { return h === "last active as dancer"; },
   lastMM: function (h) { return h === "last active as m&m"; },
   discord: function (h) { return h === "discord"; },
+  // Kept by the dance tools (flag directory_cells): left out of a row when the sheet has no such column.
+  when2dance: function (h) { return h === "when2dance"; },
 };
+/** Columns that may not exist yet: absent from the rows, so the Worker can tell "no column" from "empty". */
+var DIRECTORY_OPTIONAL = ["when2dance"];
 /** The only columns writeDirectory may change. */
 // Current Activity Status: the bot only ever writes "Active" into a blank cell (a new form row).
-var DIRECTORY_WRITABLE = ["discord", "last active as dancer", "last active as m&m", "current activity status", "what subunit have you been admitted into?"];
+var DIRECTORY_WRITABLE = ["discord", "last active as dancer", "last active as m&m", "current activity status", "what subunit have you been admitted into?", "when2dance"];
 var MAX_DIRECTORY_ROWS = 2000;
 
 function directorySheet_(spreadsheet) {
@@ -1279,7 +1283,10 @@ function readDirectory_(params) {
     var values = sheet.getRange(2, 1, lastRow - 1, found.headers.length).getDisplayValues();
     for (var r = 0; r < values.length; r++) {
       var out = { row: r + 2 };
-      for (var k in cols) out[k] = cols[k] === -1 ? "" : String(values[r][cols[k]]);
+      for (var k in cols) {
+        if (cols[k] === -1 && DIRECTORY_OPTIONAL.indexOf(k) !== -1) continue;
+        out[k] = cols[k] === -1 ? "" : String(values[r][cols[k]]);
+      }
       if (out.name.trim() || out.discord.trim()) rows.push(out);
     }
   }

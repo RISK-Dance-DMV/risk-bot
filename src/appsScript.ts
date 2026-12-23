@@ -317,7 +317,8 @@ export function createWhen2danceTab(
 /** The Member Directory's columns the activity clock uses (step 9), and nothing else from the sheet. */
 export interface DirectoryData {
   tab: string;
-  rows: { row: number; name: string; subunit: string; status: string; lastDancer: string; lastMM: string; discord: string }[];
+  /** when2dance is absent when the sheet has no such column (or Code.gs is older). */
+  rows: { row: number; name: string; subunit: string; status: string; lastDancer: string; lastMM: string; discord: string; when2dance?: string }[];
 }
 
 /** RISK's YouTube uploads from the last `days` days: title, date, description (for the M&M crew lines). */

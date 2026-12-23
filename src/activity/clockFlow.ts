@@ -8,6 +8,7 @@
  * or removes anyone.
  */
 import { readDirectory, readYouTube, writeDirectory } from "../appsScript";
+import { backfillTabs, dirCellsFrom, directoryCellsOn, saveDirCells } from "./directoryCells";
 import { getCoachRoleId, getDirectorIds, getSubunitRoleId } from "../config/directors";
 import { isEnabled } from "../config/flags";
 import { getTimeZone } from "../config/settings";
@@ -324,6 +325,13 @@ export async function runClockMorning(env: Env, now = new Date()): Promise<Clock
   ]);
   const rows: DirectoryRow[] = directory.rows;
   const links = linkRows(rows, members);
+  // The Directory's when2dance cells, kept for button presses (directoryCells.ts).
+  if (await directoryCellsOn(env)) {
+    const cells = dirCellsFrom(rows, links, now);
+    await saveDirCells(env, cells).catch((err) => console.error("dircells save failed", err));
+    // Tabs dancers picked before the column was kept go into its empty cells, once.
+    await backfillTabs(env, cells).catch((err) => console.error("when2dance backfill failed", err));
+  }
   const ytOn = await isEnabled(env, "activity_youtube");
   const yt = ytOn ? await youtubeCredits(env, links, rows, tz) : null;
   // "Primarily M&M" rows are on the clock without a dance role, while the YouTube part is on.

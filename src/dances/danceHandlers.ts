@@ -68,9 +68,11 @@ import {
   setupChecklist,
   signUp,
   putW2dTab,
+  getW2dTab,
   putW2dTabs,
 } from "./danceFlow";
 import { baselineDance, when2danceView } from "./when2danceFlow";
+import { W2D_COLUMN, writeDirCell } from "../activity/directoryCells";
 import { createWhen2danceTab, readVenmo, readWhen2dance } from "../appsScript";
 import { SIM_AMOUNT, SIM_NOTE, SIM_PAYER, simulatedPayment, simulateModal, VENMO_DAYS } from "./venmo";
 import { checksVenmo, redrawSignupPosts, simulatePayment } from "./venmoFlow";
@@ -1114,7 +1116,9 @@ async function handle(
               });
               return;
             }
+            const before = await getW2dTab(env, who.id);
             await putW2dTab(env, who.id, made.tab);
+            await writeDirCell(env, who.id, W2D_COLUMN, made.tab, before);
           } catch (err) {
             await followUp(env, interaction.application_id, interaction.token, {
               content: `Couldn't make your tab: ${err instanceof Error ? err.message : String(err)}`,
@@ -1151,7 +1155,10 @@ async function handle(
     // "Yes" carries the tab its button named, so a list that changed since can't save another one.
     const tab = action === "w2dyes" ? (targetUserId ?? guessTab(who.name, w2d.tabs)) : (interaction.data?.values ?? [])[0];
     if (!tab || !w2d.tabs.includes(tab)) return json(ephemeral("Couldn't find that tab. Press Sign up again and pick it from the list."));
+    const before = await getW2dTab(env, who.id);
     await putW2dTab(env, who.id, tab);
+    // Into the Member Directory too: an empty cell, or the tab the bot had for them (never one a person typed).
+    ctx.waitUntil(writeDirCell(env, who.id, W2D_COLUMN, tab, before));
     const { lost: _lost, ...rest } = w2d;
     return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: asEdit(signupViewPayload(dance, view, { ...baseOpts, w2d: { ...rest, tab, guess: null } })) });
   }

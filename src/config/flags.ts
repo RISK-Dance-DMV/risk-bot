@@ -40,6 +40,7 @@ export type Flag =
   | "dance_loft_checkin"
   | "activity_clock"
   | "activity_youtube"
+  | "directory_cells"
   | "activity_steps"
   | "subunit_sync"
   | "activity_removal"
@@ -251,6 +252,13 @@ const DEFAULTS: Record<Flag, boolean> = {
    * Media), and "Primarily M&M" rows on the clock. Needs `activity_clock`.
    */
   activity_youtube: false,
+  /**
+   * The Member Directory's "when2dance" column, kept by the dance tools
+   * (src/activity/directoryCells.ts): read to tell which tab is whose, written
+   * into empty cells. Needs the new Code.gs and the activity clock (its
+   * morning read says who is on which row).
+   */
+  directory_cells: false,
   /**
    * The activity clock, part 9b: the directors' monthly heads-up (with Pause),
    * the Inactive role and pings in #inactive-members at 6 and 8 months, and

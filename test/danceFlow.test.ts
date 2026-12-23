@@ -167,6 +167,12 @@ const apps = vi.hoisted(() => ({
   /** Step 6: the Venmo emails Gmail hands over. */
   venmo: [] as { id: string; date: string; subject: string; body: string }[],
   readVenmo: vi.fn(async () => ({ emails: apps.venmo })),
+  /** The Member Directory's when2dance cells (directoryCells.ts). */
+  dirWrites: [] as { row: number; column: string; value: string; expect: string; name: string }[],
+  writeDirectory: vi.fn(async (_e: unknown, _u: string, writes: { row: number; column: string; value: string; expect: string; name: string }[]) => {
+    apps.dirWrites.push(...writes);
+    return { wrote: writes.length, skipped: 0 };
+  }),
   readWhen2dance: vi.fn(async (_e: unknown, params: { dates: string[]; tabs?: string[] }) => {
     apps.w2dReads.push(params);
     const names = [...apps.w2d.keys()];
@@ -1492,6 +1498,51 @@ describe("step 5: the automatic when2dance check", () => {
     apps.w2dReads.length = 0;
     expect(await runWhen2danceTick(env)).toMatchObject({ waiting: 0 });
     expect(apps.w2dReads.at(-1)?.tabs).toEqual([]);
+  });
+
+  it("with the Directory column on: a tab typed in the Directory is theirs; a picked tab fills an empty cell, never a typed one", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    const tab = blankTab();
+    apps.w2d.set("Mimi", blankTab());
+    apps.w2d.set("Mimi G", tab);
+    apps.w2d.set("Carter", blankTab());
+    await switchOn(env);
+    env.store.set("config:features.directory_cells", "true");
+    env.store.set("config:activity.directory_url", "https://dir");
+    const cells = (w2d: Record<string, string>) =>
+      env.store.set(
+        "activity:dircells",
+        JSON.stringify({
+          at: "x",
+          has: { w2d: true },
+          users: Object.fromEntries(Object.entries(w2d).map(([u, t]) => [u, { row: Number(u), name: `Row ${u}`, w2d: t }])),
+        }),
+      );
+    // Mimi's row says "Mimi G": that's their tab, no guessing or picking.
+    cells({ [MIMI]: "Mimi G", "200": "" });
+    const id = await startDance(env);
+    const first = await view(env, id);
+    expect(first.data?.content).toContain("tab (**Mimi G**)");
+    expect(JSON.stringify(first.data?.components)).not.toContain("w2dtab");
+    // The 15-minute check reads that tab for them.
+    tab["2/3"] = { c: tab["2/3"]!.c, r: "8" };
+    expect(await runWhen2danceTick(env)).toMatchObject({ waiting: 1, ticked: 1 });
+
+    // Someone with an empty cell picks their tab: it's written there.
+    apps.dirWrites.length = 0;
+    const carter = () => ({ ...member("200"), nick: "Carter" });
+    await tap(env, danceCustomId("w2dyes", id), carter());
+    expect(apps.dirWrites).toEqual([{ row: 200, column: "when2dance", value: "Carter", expect: "", name: "Row 200" }]);
+
+    // A typed cell that names no tab on the sheet isn't used, and isn't overwritten when they pick one.
+    cells({ [MIMI]: "Mimi Typo" });
+    apps.dirWrites.length = 0;
+    const id2 = await startDance(env, [...NEW.filter((o) => o.name !== "name"), { name: "name", type: 3, value: "Other" }]);
+    const second = await view(env, id2);
+    expect(second.data?.content).toContain("Is **Mimi** your tab?");
+    await tap(env, danceCustomId("w2dyes", id2));
+    expect(apps.dirWrites).toEqual([]);
   });
 
   it("with when2dance_any_highlight, an old highlight in the dance's dates ticks it, and the up-to-date button is gone", async () => {
