@@ -3157,9 +3157,7 @@ describe("sign-ups join the lineup (dance_signup_lineup)", () => {
     expect(await getLineup(env, id)).toBeNull();
 
     // The leader saves Pick dancers as it opened (everyone ticked), then talks it over.
-    const menus = await pickerMenus(env, id);
-    const ticked = menus[0]!.components[0]!.options.filter((o) => o.default).map((o) => o.value);
-    await routeDanceInteraction(env, { ...press(menus[0]!.components[0]!.custom_id, member(LEADER), { values: ticked }), message: { components: menus } } as Interaction, ctx);
+    await routeDanceInteraction(env, press(danceCustomId("picksave", id), member(LEADER)), ctx);
     await settle();
     expect(await panelText(env, id)).toContain("## 👯 Proposed lineup (3)\nNext: **Talk lineup over with the AD**.");
     await routeDanceInteraction(env, press(danceCustomId("talk", id), member(LEADER)), ctx);
@@ -3170,6 +3168,36 @@ describe("sign-ups join the lineup (dance_signup_lineup)", () => {
     await routeDanceInteraction(env, press(danceCustomId("approve", id), member(DIRECTOR)), ctx);
     await settle();
     expect((await getLineup(env, id))!.approved!.picked.sort()).toEqual([LEADER, "200", "301"]);
+  });
+
+  it("Save this lineup saves who's ticked; a later sign-up is listed but left for the leader to tick", async () => {
+    const env = makeEnv();
+    switchOn(env);
+    await setUp(env);
+    const id = await startDance(env);
+    await signUp(env, id, "200");
+    // Nothing saved yet: the dropdowns come with a Save this lineup button.
+    let menus = await pickerMenus(env, id);
+    const saveBtn = JSON.stringify(menus).includes(`dance|picksave|${id}`);
+    expect(saveBtn).toBe(true);
+    const { ctx, settle } = makeCtx();
+    await routeDanceInteraction(env, press(danceCustomId("picksave", id), member(LEADER)), ctx);
+    await settle();
+    expect((await getLineup(env, id))!.picked.sort()).toEqual([LEADER, "200"]);
+    expect(await panelText(env, id)).toContain("## 👯 Proposed lineup (2)\nNext: **Talk lineup over with the AD**.");
+
+    // 301 signs up after: listed under Signed up, not in the lineup, and not ticked for the leader.
+    await signUp(env, id, "301");
+    expect(await panelText(env, id)).toContain("✋ **Signed up (3)**");
+    expect(await panelText(env, id)).toContain("## 👯 Proposed lineup (2)");
+    menus = await pickerMenus(env, id);
+    expect(JSON.stringify(menus)).not.toContain("dance|picksave|");
+    const opts = (menus[0] as { components: { options: { value: string; default?: boolean }[] }[] }).components[0]!.options;
+    expect(opts.find((o) => o.value === "301")!.default).toBeFalsy();
+    // Talk sends only the saved two.
+    await routeDanceInteraction(env, press(danceCustomId("talk", id), member(LEADER)), ctx);
+    await settle();
+    expect((await getLineup(env, id))!.picked.sort()).toEqual([LEADER, "200"]);
   });
 
   it("does nothing while switched off", async () => {

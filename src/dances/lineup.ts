@@ -67,6 +67,11 @@ export function emptyLineup(danceId: string): LineupRecord {
   return { danceId, picked: [], names: {}, updatedAt: "", updatedBy: "" };
 }
 
+/** A lineup a leader, the AD or a director saved, rather than one shown with sign-ups ticked. */
+export function isSavedByPerson(lineup: LineupRecord | null | undefined): boolean {
+  return !!lineup?.updatedBy && lineup.updatedBy !== "sign-up";
+}
+
 /** Whether the lineup as it stands now is the one a director approved. */
 export function isApproved(lineup: LineupRecord | null | undefined): boolean {
   if (!lineup?.approved || lineup.picked.length === 0) return false;
@@ -182,9 +187,9 @@ export function applyMenu(
 /**
  * Sign-ups join the lineup: everyone who signed up since the switch was
  * turned on, isn't picked yet and wasn't unticked, in the order they signed
- * up. Only until the lineup goes to the AD (Talk lineup over with the AD), so
- * the AD approves exactly what was posted, and never once approved or the
- * channel is made. Null when nothing changes.
+ * up. Only for Pick dancers and its saves, and only until a person first saves
+ * the lineup: the panel, the card and Talk use the saved lineup alone (Alina,
+ * Dec 23). Null when nothing changes.
  *
  * Nothing writes this on a sign-up: the panel and Pick dancers show it, and
  * it's saved by the leader's next Pick dancers change or Talk, so a sign-up
@@ -197,6 +202,9 @@ export function absorbSignups(
   now: Date,
 ): LineupRecord | null {
   if (lineup.channel || lineup.approved || lineup.sentToAdAt) return null;
+  // Once a person has saved the lineup, it's theirs (Alina, Dec 23): later sign-ups are listed under
+  // Signed up and left for the leader to tick, not ticked for them.
+  if (isSavedByPerson(lineup)) return null;
   const skip = new Set([...lineup.picked, ...(lineup.dropped ?? [])]);
   const joining = signups
     .filter((s) => s.signedUpAt >= since && !skip.has(s.userId))
@@ -230,21 +238,28 @@ export function pickerPayload(
   cands: Candidate[],
   lineup: LineupRecord | null,
   customId: (page: number) => string,
+  /**
+   * Sign-ups shown ticked but not saved yet: a button saves them as they are, since a
+   * dropdown closed without a change sends nothing to the bot. Takes one of the five rows.
+   */
+  saveId?: string,
 ): MessagePayload {
   const picked = new Set(lineup?.picked ?? []);
   const pages: Candidate[][] = [];
-  for (let i = 0; i < cands.length && pages.length < MAX_MENUS; i += PER_MENU) pages.push(cands.slice(i, i + PER_MENU));
+  const maxMenus = saveId ? MAX_MENUS - 1 : MAX_MENUS;
+  for (let i = 0; i < cands.length && pages.length < maxMenus; i += PER_MENU) pages.push(cands.slice(i, i + PER_MENU));
   const left = cands.length - pages.flat().length;
   const lines = [
     `**Pick dancers for ${dance.name}** · ${picked.size} picked${dance.castSize ? ` (you planned ${dance.castSize} paying dancers; any number is fine)` : ""}`,
     cands.length
       ? "Tick everyone who's in. Changes save as you go, and the pinned panel updates. ✅ done · ⚠️ still to do · 🤍 only reacted · the number is their dances in the last 6 months.\nSign-ups can still roll in until the lineup is locked, so check back if you're picking early."
       : "Nobody has signed up or reacted to the dump post yet.",
-    ...(left > 0 ? [`Only the first ${PER_MENU * MAX_MENUS} fit here; ${left} more aren't shown.`] : []),
+    ...(left > 0 ? [`Only the first ${PER_MENU * maxMenus} fit here; ${left} more aren't shown.`] : []),
+    ...(saveId ? ["Happy with who's ticked? Press **Save this lineup**."] : []),
   ];
   return {
     content: lines.join("\n"),
-    components: pages.map((page, i) => ({
+    components: [...pages.map((page, i) => ({
       type: ComponentType.ACTION_ROW,
       components: [
         {
@@ -262,6 +277,9 @@ export function pickerPayload(
         },
       ],
     })),
+    ...(saveId
+      ? [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: ButtonStyle.SUCCESS, label: "Save this lineup", custom_id: saveId }] }]
+      : [])],
     flags: MessageFlags.EPHEMERAL,
     allowed_mentions: { parse: [] },
   };

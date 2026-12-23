@@ -351,6 +351,7 @@ export type DanceAction =
   | "recv" // director: the money arrived
   | "pick" // step 2: open the Pick dancers dropdowns
   | "picksel" // step 2: one dropdown's ticks (the user slot holds the dropdown's number)
+  | "picksave" // step 2: Save this lineup, as Pick dancers shows it
   | "talk" // step 2: Talk lineup over with the AD
   | "approve" // step 2: Approve lineup (directors)
   | "channel" // step 2: Create channel & post lineup
@@ -375,6 +376,7 @@ const ACTIONS: readonly DanceAction[] = [
   "recv",
   "pick",
   "picksel",
+  "picksave",
   "talk",
   "approve",
   "channel",
