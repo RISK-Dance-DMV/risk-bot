@@ -817,6 +817,19 @@ export async function claimForPosting(env: Env, draft: DanceRecord): Promise<voi
   await putDance(env, { ...draft, stage: "posting" });
 }
 
+/**
+ * The dump post's reactors for the panel, kept 10 minutes: the panel is
+ * redrawn on every sign-up, and Discord limits reading reactions.
+ */
+async function cachedDumpReactors(env: Env, danceId: string, dumpUrl: string): Promise<string[] | null> {
+  const key = `dance-dumpreact:${danceId}`;
+  const kept = (await env.KV.get(key, "json")) as string[] | null;
+  if (kept) return kept;
+  const got = await dumpReactorsOrNull(env, dumpUrl);
+  if (got) await env.KV.put(key, JSON.stringify(got), { expirationTtl: 600 }).catch(() => {});
+  return got;
+}
+
 /** Like dumpReactors, but null if any page couldn't be read. */
 async function dumpReactorsOrNull(env: Env, dumpUrl: string): Promise<string[] | null> {
   const link = parseMessageLink(dumpUrl);
@@ -1001,25 +1014,19 @@ export async function refreshDance(
   try {
     const views = await listSignups(env, dance.id, fresh);
     let freshLineup = fresh.lineup;
-    // Sign-ups join the lineup (flag dance_signup_lineup). Done on every redraw,
-    // not only at the press, so a sign-up whose add was lost to a write at the
-    // same moment is added at the next one.
+    // Sign-ups join the lineup (flag dance_signup_lineup).
+    // Shown, not saved: see absorbSignups.
     const since = dance.diamonds ? null : await signupLineupSince(env, fresh.lineupOn);
     if (since) {
-      const joined = await updateLineup(env, dance.id, (cur) =>
-        absorbSignups(cur, views.map((v) => v.signup), since, now),
-      ).catch((err) => {
-        console.error("sign-ups joining the lineup failed", dance.id, err);
-        return null;
-      });
-      if (joined) freshLineup = joined;
+      const base = fresh.lineup !== undefined ? fresh.lineup : await getLineup(env, dance.id);
+      freshLineup = absorbSignups(base ?? emptyLineup(dance.id), views.map((v) => v.signup), since, now) ?? base ?? undefined;
     }
     const lineup = dance.diamonds
       ? await setView(env, dance.id, fresh).then((set): LineupView => ({ lineup: null, adIds: [], set }))
       : await lineupView(env, dance.id, freshLineup, fresh.lineupOn, fresh.cast, fresh.lockOn, fresh.bookings);
     if (since && lineup && !lineup.lineup?.channel) {
       // Who reacted on the dump post, for the panel. Left off if Discord can't be read, rather than showing "Nobody".
-      lineup.autoJoin = { interested: dance.dumpUrl ? await dumpReactorsOrNull(env, dance.dumpUrl) : null };
+      lineup.autoJoin = { interested: dance.dumpUrl ? await cachedDumpReactors(env, dance.id, dance.dumpUrl) : null };
     }
     if (dance.card) await editMessage(env, dance.card.channelId, dance.card.messageId, cardPayload(dance, views.length, now, lineup));
     if (dance.panel) {

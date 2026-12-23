@@ -157,16 +157,22 @@ export function applyMenu(
   ticked: string[],
   by: string,
   now: Date,
+  /**
+   * Who that dropdown showed ticked. Given, only they can be unticked: someone
+   * who joined by signing up after the dropdown was drawn stays in.
+   */
+  shownTicked?: string[],
 ): LineupRecord {
   const menuIds = new Set(onMenu.map((c) => c.id));
   const added = onMenu.filter((c) => ticked.includes(c.id)).map((c) => c.id);
+  const canUntick = (id: string) => menuIds.has(id) && (!shownTicked || shownTicked.includes(id));
   // People who stay keep their place; new picks go at the end.
-  const stay = lineup.picked.filter((id) => !menuIds.has(id) || added.includes(id));
+  const stay = lineup.picked.filter((id) => !canUntick(id) || added.includes(id));
   const picked = [...stay, ...added.filter((id) => !lineup.picked.includes(id))];
   const names = { ...lineup.names };
   for (const c of onMenu) if (ticked.includes(c.id)) names[c.id] = c.name;
   // Unticked now (it was picked, or it was on the menu and left off): a later sign-up mustn't put them back.
-  const unticked = onMenu.filter((c) => !ticked.includes(c.id)).map((c) => c.id);
+  const unticked = onMenu.filter((c) => !ticked.includes(c.id) && canUntick(c.id)).map((c) => c.id);
   const dropped = [...new Set([...(lineup.dropped ?? []).filter((id) => !added.includes(id)), ...unticked.filter((id) => lineup.picked.includes(id) || (lineup.dropped ?? []).includes(id))])];
   return { ...lineup, picked, names, ...(dropped.length || lineup.dropped ? { dropped } : {}), updatedAt: now.toISOString(), updatedBy: by };
 }
@@ -174,8 +180,13 @@ export function applyMenu(
 /**
  * Sign-ups join the lineup: everyone who signed up since the switch was
  * turned on, isn't picked yet and wasn't unticked, in the order they signed
- * up. Never once a director has approved a lineup (a late sign-up would undo
- * the approval) or the channel is made. Null when nothing changes.
+ * up. Only until the lineup goes to the AD (Talk lineup over with the AD), so
+ * the AD approves exactly what was posted, and never once approved or the
+ * channel is made. Null when nothing changes.
+ *
+ * Nothing writes this on a sign-up: the panel and Pick dancers show it, and
+ * it's saved by the leader's next Pick dancers change or Talk, so a sign-up
+ * never rewrites the lineup a leader or director is changing.
  */
 export function absorbSignups(
   lineup: LineupRecord,
@@ -183,7 +194,7 @@ export function absorbSignups(
   since: string,
   now: Date,
 ): LineupRecord | null {
-  if (lineup.channel || lineup.approved) return null;
+  if (lineup.channel || lineup.approved || lineup.sentToAdAt) return null;
   const skip = new Set([...lineup.picked, ...(lineup.dropped ?? [])]);
   const joining = signups
     .filter((s) => s.signedUpAt >= since && !skip.has(s.userId))
@@ -206,7 +217,8 @@ export function interestedLines(interested: string[], signedUp: string[], compac
   const waiting = interested.filter((id) => !signed.has(id));
   return [
     `🔥 **Reacted on the dump post, not signed up yet (${waiting.length})**`,
-    waiting.length ? (compact ? `${waiting.length} people: see Pick dancers.` : waiting.map((id) => `<@${id}>`).join(", ")) : "Nobody.",
+    // A long list gives way to the to-do lines, which leaders act on.
+    waiting.length ? (compact || waiting.length > 15 ? `${waiting.length} people: see Pick dancers.` : waiting.map((id) => `<@${id}>`).join(", ")) : "Nobody.",
   ];
 }
 
@@ -323,7 +335,7 @@ export function panelLineupLines(lineup: LineupRecord | null, autoJoin = false):
           : picked.length
             ? "Next: **Talk lineup over with the AD**."
             : "Press **Pick dancers** whenever you're ready. You don't have to wait for the deadline.";
-  const auto = autoJoin && !lineup?.channel && !lineup?.approved
+  const auto = autoJoin && !lineup?.channel && !lineup?.approved && !lineup?.sentToAdAt
     ? ["-# Everyone who presses Sign up is added here. Untick anyone who isn't in with **Pick dancers**."]
     : [];
   return [`## 👯 Lineup (${picked.length})`, status, ...(picked.length ? [mention(picked)] : []), ...auto];

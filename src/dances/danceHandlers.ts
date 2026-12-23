@@ -184,7 +184,7 @@ export async function handleDanceCommand(
             joinLine = {
               ok: true,
               line: on
-                ? "Sign-ups join the lineup: from now on, whoever presses Sign up is ticked in Pick dancers, until a director approves the lineup. The panel lists who reacted on the dump post but hasn't signed up."
+                ? `Sign-ups join the lineup: from now on, whoever presses Sign up is ticked in Pick dancers, until the lineup goes to the AD. The panel lists who reacted on the dump post but hasn't signed up. Each dance's panel shows it at its next update (within a minute or two of a sign-up).${(await isEnabled(env, "dance_lineup")) || o.get("lineup_switched_on") === "true" ? "" : " Picking the lineup (step 2) is off, so nothing joins until it's on."}`
                 : "Sign-ups no longer join the lineup by themselves. Anyone already ticked stays ticked.",
             };
           }
@@ -370,7 +370,7 @@ export async function handleDanceCommand(
             ...(await setupChecklist(env, flagOn)),
             ...(lineupOn || o.has("lineup_switched_on") ? [{ ok: true, line: `Picking the lineup (step 2) is ${lineupOn ? "on" : "off"}.` }] : []),
             ...(lockOn || o.has("lock_switched_on") ? [{ ok: true, line: `Locking the lineup (step 3) is ${lockOn ? "on" : "off"}.` }] : []),
-            ...(joinLine ? [joinLine] : (await isEnabled(env, "dance_signup_lineup")) ? [{ ok: true, line: "Sign-ups join the lineup (until it's approved)." }] : []),
+            ...(joinLine ? [joinLine] : (await isEnabled(env, "dance_signup_lineup")) ? [(await env.KV.get(SIGNUP_LINEUP_SINCE)) ? { ok: true, line: "Sign-ups join the lineup (until it goes to the AD)." } : { ok: false, line: "Sign-ups joining the lineup is on but has no start time, so nobody joins. Run `/dance setup signups_join_lineup: False`, then `True`." }] : []),
             ...(calendarLine ? [calendarLine] : []),
             ...(w2dLine ? [w2dLine] : []),
             ...pastLines,
@@ -571,12 +571,13 @@ async function handleLineup(
       .flatMap((r) => r.components ?? [])
       .find((c) => c.custom_id === interaction.data?.custom_id);
     const onMenu = (menu?.options ?? []).map((o) => ({ id: o.value, name: o.label }));
+    const shownTicked = (menu?.options ?? []).filter((o) => (o as { default?: boolean }).default).map((o) => o.value);
     if (onMenu.length === 0) return json(ephemeral("Couldn't read that list. Press Pick dancers again."));
     const ticked = interaction.data?.values ?? [];
     ctx.waitUntil(
       (async () => {
         try {
-          const lineup = await savePicks(env, dance, onMenu, ticked, who.id);
+          const lineup = await savePicks(env, dance, onMenu, ticked, who.id, new Date(), shownTicked);
           await editOriginalResponse(env, interaction.application_id, interaction.token, asEdit(await pickerFor(env, dance, lineup ?? undefined)));
         } catch (err) {
           await followUp(env, interaction.application_id, interaction.token, {

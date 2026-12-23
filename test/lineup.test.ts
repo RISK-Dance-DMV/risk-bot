@@ -229,6 +229,7 @@ describe("sign-ups joining the lineup", () => {
     const s = [su("3", "2026-12-22T01:00")];
     expect(absorbSignups({ ...emptyLineup("d"), approved: { by: "9", at: "", picked: [] } }, s, "2026-12-21", at)).toBeNull();
     expect(absorbSignups({ ...emptyLineup("d"), channel: { id: "c", name: "c", at: "" } }, s, "2026-12-21", at)).toBeNull();
+    expect(absorbSignups({ ...emptyLineup("d"), sentToAdAt: "x" }, s, "2026-12-21", at)).toBeNull();
   });
 
   it("Pick dancers remembers who was unticked, and ticking them again forgets it", () => {
@@ -241,6 +242,10 @@ describe("sign-ups joining the lineup", () => {
     const back = applyMenu(off, menu, ["1", "2"], "L", at);
     expect(back.dropped).toEqual([]);
     expect(back.picked).toEqual(["1", "2"]);
+    // Only who the dropdown showed ticked can be unticked: 2 joined after it was drawn.
+    const kept = applyMenu({ ...emptyLineup("d"), picked: ["1", "2"] }, menu, [], "L", at, ["1"]);
+    expect(kept.picked).toEqual(["2"]);
+    expect(kept.dropped).toEqual(["1"]);
     // Never picked and left off the menu isn't "unticked": a sign-up can still add them.
     expect(applyMenu(emptyLineup("d"), menu, ["1"], "L", at).dropped).toBeUndefined();
   });
