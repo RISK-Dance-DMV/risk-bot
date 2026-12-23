@@ -82,6 +82,12 @@ export function parseVenmoEmail(email: VenmoEmail): VenmoPayment | null {
     for (let i = at + 1; i < lines.length; i++) {
       const l = lines[i]!;
       if (STOP.test(l)) break;
+      // A line with no letter or digit isn't a note: some emails draw "$35.00" with
+      // the "." on a line of its own (Dec 22: "$", "35", ".", "00", "Test-danger").
+      if (!/[\p{L}\p{N}]/u.test(l)) {
+        if (dollars !== null && /^\.$/.test(l) && /^\d{2}$/.test(lines[i + 1] ?? "")) centsPart = lines[++i]!;
+        continue;
+      }
       if (l === "$" || /^[+-]?\s*\$?\s*[\d,]+(?:\.\d{2})?$/.test(l)) {
         if (dollars === null) {
           const one = /([\d,]+)(?:\.(\d{2}))?$/.exec(l);
