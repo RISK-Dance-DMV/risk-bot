@@ -911,24 +911,24 @@ export function previewPayload(
       ? "in a new post in #perf-opportunities"
       : `in #${dance.test ? "test-dance-coordination" : "dance-coordination"}`;
   const press = !form
-    ? ["**Press:**", "- **Post** - if this post looks good!", "- **Discard** - to change something, then run `/dance new` again"]
+    ? ["**What would you like to do?**", "✅ **Post** if it looks good", "🗑️ **Discard** to change something, then run `/dance new` again"]
     : form.blocker
       ? [`⚠️ ${form.blocker}`]
-      : ["**Press:**", "- **Post** - if this post looks good!", "- **Edit details** - to change the dance basics or the extras"];
+      : ["**What would you like to do?**", "✅ **Post** if it looks good", "✏️ **Edit details** to change something"];
   // What Sign up will ask for, with this dance's own dates and deposit, so a mistake shows before posting.
   const asks = [
-    ...(dance.noWhen2dance ? [] : [`fill out when2dance for ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`]),
-    ...(dance.deposit ? [`pay the $${dance.deposit} deposit`] : []),
+    ...(dance.noWhen2dance ? [] : [`Fill out when2dance for **${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}**`]),
+    ...(dance.deposit ? [`Pay the **$${dance.deposit}** deposit`] : []),
   ];
   const signupNote = [
-    ...(asks.length === 0
-      ? ["Once dancers press **Sign up**, they're signed up. Nothing else is asked."]
-      : ["**Once dancers press Sign up, they'll be asked to:**", ...asks.map((a, i) => `${i + 1}. ${a[0]!.toUpperCase()}${a.slice(1)}`)]),
-    ...(form && !form.blocker
+    "**What dancers do after they sign up**",
+    ...(asks.length === 0 ? ["Nothing else: pressing **Sign up** is all."] : asks.map((a, i) => `${i + 1}. ${a}`)),
+    ...(form && !form.blocker && (!dance.noWhen2dance || dance.deposit)
       ? [
-          ...(!dance.noWhen2dance || dance.deposit ? [""] : []),
-          ...(!dance.noWhen2dance ? ["Not using when2dance? Press **Edit details**, then **Extras**."] : []),
-          ...(dance.deposit ? ["No deposit? Press **Edit details**, then **Dance basics**, and pick $0."] : []),
+          "",
+          "**Need to change that?**",
+          ...(!dance.noWhen2dance ? ["• No when2dance: **Edit details** > **Extras**"] : []),
+          ...(dance.deposit ? ["• No deposit: **Edit details** > **Dance basics** > **$0**"] : []),
         ]
       : []),
   ];
