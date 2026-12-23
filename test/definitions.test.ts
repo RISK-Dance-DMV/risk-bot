@@ -108,8 +108,9 @@ describe("registered commands match their handlers", () => {
 describe("commands fit Discord's limits", () => {
   type Opt = { name: string; description?: string; options?: Opt[]; choices?: { name: string }[] };
   const problems = (o: Opt, path: string): string[] => [
-    ...(o.name.length < 1 || o.name.length > 32 ? [`${path}: name is ${o.name.length} characters`] : []),
-    ...(o.description !== undefined && (o.description.length < 1 || o.description.length > 100) ? [`${path}: description is ${o.description.length} characters`] : []),
+    ...(/^[a-z0-9_-]{1,32}$/.test(o.name) ? [] : [`${path}: name must be 1-32 lowercase letters, digits, - or _`]),
+    ...((o.description ?? "").length < 1 || (o.description ?? "").length > 100 ? [`${path}: description is ${(o.description ?? "").length} characters`] : []),
+    ...((o.choices?.length ?? 0) > 25 ? [`${path}: ${o.choices!.length} choices`] : []),
     ...((o.options?.length ?? 0) > 25 ? [`${path}: ${o.options!.length} options`] : []),
     ...(o.choices ?? []).filter((c) => c.name.length > 100).map((c) => `${path}: choice ${c.name} too long`),
     ...(o.options ?? []).flatMap((c) => problems(c, `${path} ${c.name}`)),
