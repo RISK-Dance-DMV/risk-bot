@@ -583,8 +583,8 @@ export function withIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string |
   const tries = [
     // A line between the intro and the stage below it at every stage (Alina, Dec 23); the full intro draws its own.
     [...panelIntro(dance, bookingUrl, false, booking), body(false)],
-    [...panelIntro(dance, bookingUrl, true), "", DIVIDER, body(false)],
-    [...panelIntro(dance, bookingUrl, true), "", DIVIDER, body(true)],
+    [...panelIntro(dance, bookingUrl, true), "", DIVIDER, "", body(false)],
+    [...panelIntro(dance, bookingUrl, true), "", DIVIDER, "", body(true)],
   ].map((l) => l.join("\n"));
   const fit = tries.find((t) => t.length <= limit);
   if (fit) return fit;
@@ -621,7 +621,7 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   const build = (shown: string[], compact = false, shortIntro = compact, doneCount = compact) => [
     ...panelIntro(dance, null, shortIntro),
     // The full intro ends with its own line; the short one needs it here.
-    ...(shortIntro ? ["", DIVIDER] : []),
+    ...(shortIntro ? ["", DIVIDER, ""] : []),
     "## 📝 Sign-up Info",
     totalBudget(dance),
     "",
