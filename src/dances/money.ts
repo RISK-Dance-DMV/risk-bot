@@ -335,7 +335,7 @@ function tableText(s: Settlement, compact: boolean): string {
 }
 
 function dmText(s: Settlement, r: SettleRow): string {
-  const choose = `Would you like it back, or kept as credit for your next dance? If you don't choose within ${CHOICE_DAYS} days, it's kept as credit.`;
+  const choose = `Would you like it back, or kept as credit for your next dance? If you don't choose within ${CHOICE_DAYS} days, it's kept as credit. ${REFUND_PROMISE}`;
   // Someone who paid more than the deposit: their money, not "your deposit".
   const paid = r.paidCents > s.depositCents ? `the ${money(r.paidCents)} you paid` : `your ${money(r.paidCents)} deposit`;
   if (s.kind === "final" && s.cancelled) {
@@ -366,16 +366,30 @@ export function leftoverDm(s: Settlement, r: SettleRow): MessagePayload {
 export function choiceDonePayload(s: Settlement, r: SettleRow, c: Choice): MessagePayload {
   const what =
     c.choice === "refund"
-      ? `You asked for your ${money(r.leftCents)} back. A director will send it, and you'll get a message when it's on its way.`
+      ? `You asked for your ${money(r.leftCents)} back. ${REFUND_PROMISE} You'll get a message when it's on its way.`
       : `${money(r.leftCents)} is kept as credit${c.by === "timeout" ? ` (no answer in ${CHOICE_DAYS} days)` : ""}. It's offered when you next sign up for a dance.`;
   return { content: `${dmText(s, r).split("\n")[0]}\n${what}`, components: [], allowed_mentions: { parse: [] } };
 }
 
-/** A "Refund to send" line in #member-deposits. */
-export function refundToSendPayload(s: Settlement, r: SettleRow, sent?: Choice["sent"]): MessagePayload {
+/** Alina's promise (Dec 23): a refund goes out within 1-5 days of the dancer asking. */
+export const REFUND_DAYS = 5;
+export const REFUND_PROMISE = "Refunds are sent within 1-5 days.";
+
+/** "Mon Dec 28": the last day to send a refund asked for at `askedAt`, in RISK's time zone. */
+export function sendByLabel(askedAt: string): string {
+  return new Date(Date.parse(askedAt) + REFUND_DAYS * 86_400_000).toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    timeZone: "America/New_York",
+  }).replace(",", "");
+}
+
+/** A "Refund to send" line in #member-deposits. `askedAt`: when they pressed Refund me. */
+export function refundToSendPayload(s: Settlement, r: SettleRow, sent?: Choice["sent"], askedAt?: string): MessagePayload {
   return {
     content: `${s.test ? "🧪 Test dance. " : ""}💸 **Refund to send:** ${r.name} (<@${r.userId}>) ${money(r.leftCents)} from ${s.danceName}. They paid by ${r.how}.${
-      sent ? `\n✅ Sent by <@${sent.by}>. They've been told.` : ""
+      sent ? `\n✅ Sent by <@${sent.by}>. They've been told.` : askedAt && !Number.isNaN(Date.parse(askedAt)) ? ` **Send by ${sendByLabel(askedAt)}.**` : ""
     }`,
     components: sent ? [] : [row(btn("Sent", moneyCustomId("sent", s.danceId, s.kind, r.userId), ButtonStyle.SUCCESS))],
     allowed_mentions: { parse: [] },

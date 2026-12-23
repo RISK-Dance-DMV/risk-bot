@@ -299,7 +299,7 @@ export async function choose(
     await addCredit(env, userId, { id: `${kind}:${danceId}`, danceId, danceName: s.danceName, cents: r.leftCents, at: now.toISOString(), ...(s.test ? { test: true } : {}) });
   } else {
     const channelId = await depositsChannel(env);
-    const msg = await postMessage(env, channelId, refundToSendPayload(s, r));
+    const msg = await postMessage(env, channelId, refundToSendPayload(s, r, undefined, c.at));
     await put(env, choiceKey(danceId, kind, userId), JSON.stringify({ ...c, refundPost: { channelId, messageId: msg.id } }));
   }
   return { ok: true, payload: choiceDonePayload(s, r, c) };
@@ -311,7 +311,7 @@ export async function refundSent(env: Env, danceId: string, kind: SettleKind, us
   const r = s?.rows.find((x) => x.userId === userId);
   const c = await getChoice(env, danceId, kind, userId);
   if (!s || !r || c?.choice !== "refund") return { ok: false, reason: "Couldn't find that refund." };
-  if (c.sent) return { ok: true, message: `Already marked sent by <@${c.sent.by}>.`, payload: refundToSendPayload(s, r, c.sent) };
+  if (c.sent) return { ok: true, message: `Already marked sent by <@${c.sent.by}>.`, payload: refundToSendPayload(s, r, c.sent, c.at) };
   // Two quick taps (or a tap as the 7 days ran out) can leave credit too: then it isn't also refunded.
   if (await hasCredit(env, userId, `${kind}:${danceId}`)) {
     return { ok: false, reason: `<@${userId}> already has this as credit, so don't send a refund. If you already did, tell the Fund Manager to take the credit off.` };
@@ -319,7 +319,7 @@ export async function refundSent(env: Env, danceId: string, kind: SettleKind, us
   const sent = { by, at: now.toISOString() };
   await put(env, choiceKey(danceId, kind, userId), JSON.stringify({ ...c, sent }));
   const told = await sendDirectMessage(env, userId, refundOnItsWayDm(s, r));
-  return { ok: true, message: told ? "Marked sent, and they've been told." : "Marked sent, but couldn't DM them.", payload: refundToSendPayload(s, r, sent) };
+  return { ok: true, message: told ? "Marked sent, and they've been told." : "Marked sent, but couldn't DM them.", payload: refundToSendPayload(s, r, sent, c.at) };
 }
 
 /** `money|…` buttons, or null if it isn't one. */

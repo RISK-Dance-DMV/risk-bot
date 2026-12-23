@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SignupView } from "../src/dances/dance";
 import type { CastRecord } from "../src/dances/lock";
-import { creditLine, digest, money, parseMoneyCustomId, moneyCustomId, settleFinal, settleWhole, tablePayload } from "../src/dances/money";
+import { creditLine, digest, money, parseMoneyCustomId, moneyCustomId, settleFinal, settleWhole, tablePayload, leftoverDm, choiceDonePayload, refundToSendPayload, sendByLabel } from "../src/dances/money";
 
 const dance = { id: "d1", name: "Genie", deposit: 25 };
 const paid = (userId: string, name: string, receipt = true): SignupView => ({
@@ -137,5 +137,26 @@ describe("overpayments", () => {
     expect(table).toContain("the $35 you paid is yours");
     const plain = settleWhole(dance, "unpicked", [paid("4", "Di")], [], now);
     expect(tablePayload(plain).content ?? "").toContain("your $25 deposit is yours");
+  });
+});
+
+describe("refunds are sent within 1-5 days (Alina, Dec 23)", () => {
+  const s = settleWhole(dance, "unpicked", [paid("1", "Ann"), paid("4", "Di")], ["1"], now);
+  const r = s.rows[0]!;
+
+  it("says so when the dancer is offered a refund, and after they ask", () => {
+    expect(leftoverDm(s, r).content).toContain("it's kept as credit. Refunds are sent within 1-5 days.");
+    expect(choiceDonePayload(s, r, { choice: "refund", at: now.toISOString(), by: "4" }).content).toContain(
+      "You asked for your $25 back. Refunds are sent within 1-5 days. You'll get a message when it's on its way.",
+    );
+  });
+
+  it("shows directors the day to send it by, 5 days after they asked, until it's sent", () => {
+    const asked = "2027-01-04T03:00:00Z"; // Jan 3, 10 PM in New York
+    expect(sendByLabel(asked)).toBe("Fri Jan 8");
+    expect(refundToSendPayload(s, r, undefined, asked).content).toMatch(/They paid by .*\. \*\*Send by Fri Jan 8\.\*\*$/);
+    expect(refundToSendPayload(s, r, { by: "9", at: asked }, asked).content).not.toContain("Send by");
+    // A refund asked for before this change has no date to count from.
+    expect(refundToSendPayload(s, r, undefined, undefined).content).not.toContain("Send by");
   });
 });
