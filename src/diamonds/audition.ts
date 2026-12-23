@@ -745,8 +745,7 @@ export function activeRound(record: DiamondsRecord, now: Date): ActiveRound {
       reason:
         second.outcome === "passed"
           ? "You're a Diamond — this audition is finished, and you can go again " +
-            "whenever you like. Press **Where am I in the process?** on the pinned post in #diamonds-bot " +
-            "to see the date your membership runs to."
+            "whenever you like."
           : "Your audition finished at Round 2 — your result has been sent.",
     };
   }

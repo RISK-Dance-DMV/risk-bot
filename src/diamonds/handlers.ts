@@ -384,8 +384,8 @@ export async function handleDiamondsCommand(
     const text =
       round === 0
         ? record!.cohort === "new"
-          ? "We've reset your Round 0, so we can look at a new cover. Whenever you're " +
-            "ready, press **Where am I in the process?** on the pinned post in #diamonds-bot, then **Submit my cover**."
+          ? "We've reset your Round 0, so we can look at a new cover. Press " +
+            "**Submit my cover** below whenever you're ready."
           : "We've reset your Round 0 so we can look at it again — nothing for you to do."
         : `We've reset your Round ${round} so you can do it again` +
           (piece ? ", with a new piece" : "") +

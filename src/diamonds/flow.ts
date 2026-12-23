@@ -3172,8 +3172,12 @@ export async function resetRound(
   const told = await dmDancer(env, saved, discordId, {
     content: message.trim(),
     // Round 1 and 2 are started by them; Round 0 for a newcomer is a new
-    // cover, which has no button, and a returning Diamond has nothing to do.
-    ...(round > 0 ? { components: startRow(round) } : {}),
+    // cover, sent with its own button; a returning Diamond has nothing to do.
+    ...(round > 0
+      ? { components: startRow(round) }
+      : saved.cohort === "new"
+        ? { components: coverRow() }
+        : {}),
   });
   if (saved.reviewThreadId) {
     try {
