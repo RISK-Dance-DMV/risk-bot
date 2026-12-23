@@ -98,6 +98,8 @@ describe("/dance new checks", () => {
     const out = previewPayload(dance({ deadline: "2027-01-01" }), null, undefined, TODAY).content!;
     expect(out).toContain("has passed the deadline, but you can still sign up here");
     expect(out).not.toContain("Sign-ups are open until");
+    // A dance that has already ended is still refused.
+    expect(checkNewDance(input({ deadline: "2026-12-20", starts: "2026-12-21", ends: "2026-12-30" }), opts, TODAY).ok).toBe(false);
   });
 
   it("refuses an end before the start", () => {

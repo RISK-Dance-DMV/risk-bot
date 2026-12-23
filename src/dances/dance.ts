@@ -205,6 +205,8 @@ export function checkNewDance(
   if (!endsOn) return { ok: false, reason: `Couldn't read the end date "${input.ends}".` };
   if (endsOn < startsOn) return { ok: false, reason: "The end date is before the start date." };
   // A deadline that has already passed is fine (Alina, Dec 23): the post just says so, and Sign up still works.
+  // A dance that has already ended is a typo (often a year read wrong: "Jun 30" typed in December).
+  if (endsOn < isoToday(today)) return { ok: false, reason: "The end date has already passed." };
   return { ok: true, name: opts.test ? `test-${bare}` : bare, deadline, startsOn, endsOn };
 }
 
@@ -933,7 +935,8 @@ export function previewPayload(
   now = new Date(),
 ): MessagePayload {
   // A deadline already passed shows as it will be posted: "has passed the deadline, but you can still sign up".
-  const post = signupPostPayload(dance, when2danceUrl, { closed: deadlinePassed(dance, now) }).content ?? "";
+  // A Diamonds set's sign-ups simply stay open, so its post never says the deadline passed.
+  const post = signupPostPayload(dance, when2danceUrl, { closed: !dance.diamonds && deadlinePassed(dance, now) }).content ?? "";
   const set = dance.diamonds;
   const where = set?.postChannelId
     ? `as a reply in <#${set.postChannelId}>`
