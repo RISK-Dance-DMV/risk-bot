@@ -19,7 +19,7 @@ describe("the sign-up control panel (Alina's layout, Dec 23)", () => {
       "",
       "**Why are you asked to log it here?**",
       "1️⃣ Deposits, payments and studio costs stay well-managed.",
-      "2️⃣ Logging dances here helps track activity, giving members credit.",
+      "2️⃣ Logging dances here counts towards members' activity.",
       "",
       "🏠 **Figuring out locations?** We encourage you to take advantage of free locations, but you can __book studios with mirrors__ here:",
     ].join("\n"));

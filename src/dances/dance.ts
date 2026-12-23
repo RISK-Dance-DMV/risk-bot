@@ -388,6 +388,7 @@ const ACTIONS: readonly DanceAction[] = [
   "vmsimsave",
   "usecredit",
   "lock",
+  "lockyes",
   "final",
   "add",
   "addsel",
@@ -536,7 +537,7 @@ export const WHY_LOG = [
 export const WHY_LOG_SHORT = [
   "**Why are you asked to log it here?**",
   "1️⃣ Deposits, payments and studio costs stay well-managed.",
-  "2️⃣ Logging dances here helps track activity, giving members credit.",
+  "2️⃣ Logging dances here counts towards members' activity.",
 ].join("\n");
 
 /**
@@ -545,9 +546,9 @@ export const WHY_LOG_SHORT = [
  * the panel would otherwise be too long for Discord.
  */
 export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string | null = null, short = false, booking = true): string[] {
-  const sheet = bookingUrl ? `[Google sheet](${bookingUrl})` : "Google sheet";
+  const sheet = bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet";
   const head = `# 🎛️ ${dance.name}: control panel`;
-  if (short) return [head, `-# Come back to this pinned message for every next step. Logging here keeps deposits and studio costs well-managed and gives members activity credit. Book studios with mirrors via <#${LEADER_RESOURCES_CHANNEL}>, then log them in the ${sheet}.`];
+  if (short) return [head, `-# Come back to this pinned message for every next step. Logging here keeps deposits and studio costs well-managed and counts towards members' activity. Book studios with mirrors via <#${LEADER_RESOURCES_CHANNEL}>, then log them in the ${sheet}.`];
   return [
     head,
     "**This pinned message is your control panel.** Come back here to do every next step in the bot.",
@@ -558,7 +559,7 @@ export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string 
           "",
           "🏠 **Figuring out locations?** We encourage you to take advantage of free locations, but you can __book studios with mirrors__ here:",
           `1️⃣ How-to in <#${LEADER_RESOURCES_CHANNEL}>`,
-          `2️⃣ Log any bookings in the ${sheet} with Dance = **${dance.name}**, so its cost is counted and split fairly.`,
+          `2️⃣ Log any bookings in the ${sheet} with Dance = **${dance.name}** (spelled exactly), so its cost is counted and split fairly.`,
           "-# RISK refunds any extra costs from the deposits.",
           "-# Every rehearsal in the sheet goes on the calendar, so feel free to add them all.",
         ]

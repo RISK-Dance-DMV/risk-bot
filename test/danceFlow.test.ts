@@ -987,7 +987,7 @@ describe("step 3: scheduling and lock", () => {
 
   it("only leaders and directors can use it", async () => {
     const { env, id, ctx } = await scheduled();
-    const res = await body((await routeDanceInteraction(env, press(danceCustomId("lock", id), member("200")), ctx))!);
+    const res = await body((await routeDanceInteraction(env, press(danceCustomId("lockyes", id), member("200")), ctx))!);
     expect(res.data?.content).toContain("Only this dance's leaders and directors");
   });
 
@@ -1018,7 +1018,7 @@ describe("step 3: scheduling and lock", () => {
     // No role changes before the lock.
     expect(rest.roleOps).toEqual([]);
 
-    await routeDanceInteraction(env, press(danceCustomId("lock", id), member(LEADER)), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("lockyes", id), member(LEADER)), ctx);
     await settle();
     expect(rest.roles).toEqual(["test-Genie"]);
     expect(rest.roleOps.sort()).toEqual(["+200", "+300"]);
@@ -1033,10 +1033,11 @@ describe("step 3: scheduling and lock", () => {
     expect(JSON.stringify(panelOf(dance).components)).not.toContain("dance|lock|");
     const card = rest.edits.get(`${dance.card!.channelId}/${dance.card!.messageId}`)!;
     expect(card.content).toContain("**👉 🔒 Lock**");
-    expect(card.content).toContain("Then enjoy your rehearsals and have a great dance! Nothing to do in the bot until the dance moves to Promoting.");
+    expect(card.content).toContain("a director usually moves its channel to Promoting Dances, and the bot takes it from there. The channel is in **Confirmed Dances**.");
+    expect(card.content).toContain("to ensure that member assignments are fair, discuss your choices with");
 
     // A second Lock is refused; no second role.
-    await routeDanceInteraction(env, press(danceCustomId("lock", id), member(LEADER)), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("lockyes", id), member(LEADER)), ctx);
     await settle();
     expect(rest.originals.at(-1)!.content).toContain("already locked");
     expect(rest.roles).toHaveLength(1);
@@ -1053,13 +1054,27 @@ describe("step 3: scheduling and lock", () => {
     expect(rest.originals.at(-1)!.content).toContain("can't be cancelled");
   });
 
+  it("Lock asks first: nothing happens until Yes, lock the lineup", async () => {
+    const { env, id, ctx, settle } = await scheduled();
+    const ask = await body((await routeDanceInteraction(env, press(danceCustomId("lock", id), member(LEADER)), ctx))!);
+    expect(ask.type).toBe(4);
+    expect((ask.data as { flags?: number }).flags).toBe(64);
+    expect(ask.data?.content).toContain("Lock the **test-Genie** lineup?");
+    expect(ask.data?.content).toContain("#member-deposits");
+    expect(JSON.stringify(ask.data?.components)).toContain(danceCustomId("lockyes", id));
+    await settle();
+    expect(rest.roles).toEqual([]);
+    expect(rest.posts.filter((p) => p.payload.content?.includes("lineup locked"))).toHaveLength(0);
+  });
+
   it("two Lock presses at the same moment make one role and one post", async () => {
     const { env, id, ctx, settle } = await scheduled();
-    const first = await body((await routeDanceInteraction(env, press(danceCustomId("lock", id), member(LEADER)), ctx))!);
-    // The panel's buttons come off at once.
+    const first = await body((await routeDanceInteraction(env, press(danceCustomId("lockyes", id), member(LEADER)), ctx))!);
+    // The confirm's button comes off at once and says it's locking.
     expect(first.type).toBe(7);
     expect(first.data?.components).toEqual([]);
-    await routeDanceInteraction(env, press(danceCustomId("lock", id), member(DIRECTOR)), ctx);
+    expect(first.data?.content).toBe("🔒 Locking…");
+    await routeDanceInteraction(env, press(danceCustomId("lockyes", id), member(DIRECTOR)), ctx);
     await settle();
     expect(rest.roles).toHaveLength(1);
     expect(rest.posts.filter((p) => p.payload.content?.includes("lineup locked"))).toHaveLength(1);
@@ -1114,7 +1129,7 @@ describe("step 3: scheduling and lock", () => {
             ctx,
           );
         } else if (r === 3) {
-          await routeDanceInteraction(env, press(danceCustomId("lock", id), who), ctx);
+          await routeDanceInteraction(env, press(danceCustomId("lockyes", id), who), ctx);
         } else if (rand() < 0.2) {
           await routeDanceInteraction(env, press(danceCustomId("cancelyes", id), who), ctx);
         }
@@ -1162,7 +1177,7 @@ describe("step 3: scheduling and lock", () => {
     expect(nudge.payload.content).toContain("deposit refunds are held back from those not in the lineup");
     expect(nudge.payload.content).toContain("Go to your control panel");
     const { ctx, settle } = makeCtx();
-    await routeDanceInteraction(env, press(danceCustomId("lock", dance.id), member(LEADER)), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("lockyes", dance.id), member(LEADER)), ctx);
     await settle();
     expect((await getCast(env, dance.id))?.locked).toBeTruthy();
     // Locked just now (real time), so counted from now and gone 7 months on.
@@ -1344,7 +1359,7 @@ describe("step 3: scheduling and lock", () => {
       expect(await runDancesDaily(env, new Date("2099-01-08T13:40:00Z"))).toMatchObject({ lockNudges: 1 });
       expect(thread().at(-1)).toContain("lineup isn't locked yet");
 
-      await routeDanceInteraction(env, press(danceCustomId("lock", id), member(LEADER)), ctx);
+      await routeDanceInteraction(env, press(danceCustomId("lockyes", id), member(LEADER)), ctx);
       await settle();
       expect(panelOf(dance).content).toContain("## 🔒 Locked by");
       expect(panelOf(dance).content).toContain("Studios booked so far (from the booking sheet): **$20** · Deposits cover: **$50**");
@@ -1905,7 +1920,7 @@ describe("step 7: Active, the final check, and finishing", () => {
     );
     await routeDanceInteraction(env, press(danceCustomId("channel", id), member(LEADER)), ctx);
     await settle();
-    await routeDanceInteraction(env, press(danceCustomId("lock", id), member(LEADER)), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("lockyes", id), member(LEADER)), ctx);
     await settle();
     rest.parents.set("new-test-genie", "5");
     rest.moves.length = 0;
@@ -2148,7 +2163,7 @@ describe("step 8: settling the money", () => {
     );
     await routeDanceInteraction(env, press(danceCustomId("channel", id), member(LEADER)), ctx);
     await settle();
-    await routeDanceInteraction(env, press(danceCustomId("lock", id), member(LEADER)), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("lockyes", id), member(LEADER)), ctx);
     await settle();
     rest.parents.set("new-test-genie", "5");
     return { env, id, ctx, settle, dance: (await getDance(env, id))! };
@@ -2185,7 +2200,7 @@ describe("step 8: settling the money", () => {
     env.store.set(`dance-lineup:${id}`, JSON.stringify({ danceId: id, picked: ["200"], names: {}, updatedAt: "", updatedBy: LEADER, approved: { by: DIRECTOR, at: "", picked: ["200"] } }));
     await routeDanceInteraction(env, press(danceCustomId("channel", id), member(LEADER)), ctx);
     await settle();
-    await routeDanceInteraction(env, press(danceCustomId("lock", id), member(LEADER)), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("lockyes", id), member(LEADER)), ctx);
     await settle();
     expect(deposits().at(-1)!.payload.content).toContain("note these down");
   });

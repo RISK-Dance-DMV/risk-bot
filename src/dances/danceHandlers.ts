@@ -40,6 +40,7 @@ import {
   adjustModal,
   adjustPickerPayload,
   cancelConfirmPayload,
+  lockConfirmPayload,
   parseDollars,
   PAY_INPUT_ID,
   type LockAction,
@@ -658,7 +659,7 @@ async function handleLineup(
 /* Step 3: scheduling, lock and the dance role                                 */
 /* -------------------------------------------------------------------------- */
 
-const LOCK_ACTIONS: readonly LockAction[] = ["lock", "final", "add", "addsel", "adjust", "adjsel", "adjsave", "cancel", "cancelyes", "confirm", "finish", "finishyes"];
+const LOCK_ACTIONS: readonly LockAction[] = ["lock", "lockyes", "final", "add", "addsel", "adjust", "adjsel", "adjsave", "cancel", "cancelyes", "confirm", "finish", "finishyes"];
 /** Step 7's buttons: also need `dance_finish`. */
 const FINISH_ACTIONS: readonly LockAction[] = ["confirm", "finish", "finishyes"];
 
@@ -726,6 +727,10 @@ async function handleLock(
 
   switch (action) {
     case "lock":
+      // A Majors dance asks first (a Diamonds set's Create dance role makes the role straight away).
+      if (!set) return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: lockConfirmPayload(dance, danceCustomId("lockyes", dance.id)) });
+    // falls through
+    case "lockyes":
       // The panel's buttons come off at once, so a second tap (or a second
       // person) can't start another Lock; the panel is redrawn when it's done.
       later(async () => {
@@ -737,8 +742,9 @@ async function handleLock(
       return json({
         type: InteractionResponseType.UPDATE_MESSAGE,
         data: {
-          content:
-            interaction.message?.id && interaction.message.id !== dance.panel?.messageId
+          content: action === "lockyes"
+            ? "🔒 Locking…"
+            : interaction.message?.id && interaction.message.id !== dance.panel?.messageId
               ? (interaction.message?.content ?? "")
               : `${interaction.message?.content ?? ""}\n\n${set ? "🎭 Making the role…" : "🔒 Locking…"}`.slice(0, 2000),
           components: [],

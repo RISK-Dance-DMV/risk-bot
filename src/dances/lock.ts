@@ -21,7 +21,7 @@
 import { addDays } from "../days";
 import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
 import type { DanceRecord } from "./dance";
-import { adName, leaderIds, pings, type DanceJobMarks, type LineupRecord } from "./lineup";
+import { adName, inCategory, leaderIds, pings, type DanceJobMarks, type LineupRecord } from "./lineup";
 
 /** Who's in the dance from the channel on, under its own key. */
 export interface CastRecord {
@@ -140,7 +140,8 @@ export function isLocking(cast: CastRecord | null | undefined, now: Date): boole
 /* -------------------------------------------------------------------------- */
 
 export type LockAction =
-  | "lock" // the green button
+  | "lock" // Lock lineup & create dance role: asks to confirm (a Diamonds set's Create dance role doesn't)
+  | "lockyes" // confirmed
   | "final" // the Final dancers dropdown on the panel
   | "add" // opens the server-wide person picker
   | "addsel" // the person picker
@@ -212,7 +213,7 @@ export function schedulingSteps(dance: Pick<DanceRecord, "name" | "noWhen2dance"
     "3️⃣ **Book it and log it** in the sheet the same day.",
     `4️⃣ **Post it** in <#${channelId}> (date, time, studio) and ask dancers to confirm.`,
     "5️⃣ **Plans change?** Cancel in time and delete its row (or fix the date or time if it moved).",
-    "• **When every dancer has confirmed**, press the green button.",
+    "• **When every dancer has confirmed**, press **Lock lineup & create dance role**.",
   ];
 }
 
@@ -337,7 +338,7 @@ export function schedulingPanel(
         "",
         "👉 **What to do now**",
         `• ${bookingLine(dance, bookingUrl)}`,
-        "• Talk member assignments over with the AD here.",
+        "• Talk your choices over with the Artistic Director (AD) here.",
         "",
         "🛠️ **Only if the lineup needs to change** (the role follows right away):",
         ...changeList,
@@ -382,31 +383,31 @@ export function castStage(
   adIds: string[],
   bookingUrl: string | null = null,
 ): { stage: "Scheduling" | "Lock" | "Final check" | "Done"; next: string } {
-  if (cast?.cancelled) return { stage: "Done", next: `Cancelled by <@${cast.cancelled.by}>.` };
+  if (cast?.cancelled) return { stage: "Done", next: `Cancelled by <@${cast.cancelled.by}>.${inCategory("Finished Dances")}` };
   if (cast?.finished) {
-    return { stage: "Done", next: `Finished${cast.finished.by === "channel" ? "" : ` by <@${cast.finished.by}>`} on ${dayLabel(cast.finished.at)}. Great work! 🎉` };
+    return { stage: "Done", next: `Finished${cast.finished.by === "channel" ? "" : ` by <@${cast.finished.by}>`} on ${dayLabel(cast.finished.at)}. Great work! 🎉${inCategory("Finished Dances")}` };
   }
   if (cast?.locked && cast.finalCheck) {
     return cast.confirmed
       ? {
           stage: "Final check",
-          next: `Confirmed by <@${cast.confirmed.by}>. Next: <@${dance.leaderId}>, when promoting is done, press **Finish dance** in the thread (or drag the channel to Finished Dances).`,
+          next: `Confirmed by <@${cast.confirmed.by}>. Next: <@${dance.leaderId}>, when promoting is done, press **Finish dance** in the thread (or drag the channel to Finished Dances).${inCategory("Promoting Dances")}`,
         }
       : {
           stage: "Final check",
-          next: `Next: <@${dance.leaderId}>, check the final dancers and booked studios in the thread below, then press **I confirm**.`,
+          next: `Next: <@${dance.leaderId}>, check the final dancers and booked studios in the thread below, then press **I confirm**.${inCategory("Promoting Dances")}`,
         };
   }
   // Locked: the card sits on Lock until step 7's final check (when the dance moves to Promoting).
   if (cast?.locked) {
     return {
       stage: "Lock",
-      next: `Next: <@${dance.leaderId}>, talk member assignments over with ${adName(dance, adIds)}. Then enjoy your rehearsals and have a great dance! Nothing to do in the bot until the dance moves to Promoting.`,
+      next: `Next: <@${dance.leaderId}>, to ensure that member assignments are fair, discuss your choices with ${adName(dance, adIds)}. Then enjoy your rehearsals and have a great dance! When you start posting the dance, a director usually moves its channel to Promoting Dances, and the bot takes it from there.${inCategory(cast.activeAt ? "Active Dances" : "Confirmed Dances")}`,
     };
   }
   return {
     stage: "Scheduling",
-    next: `Next: <@${dance.leaderId}>, schedule in <#${channelId}> and log booked studios in the ${bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet"}. Lock the lineup once dancers confirm.`,
+    next: `Next: <@${dance.leaderId}>, schedule in <#${channelId}> and log booked studios in the ${bookingUrl ? `[booking sheet](${bookingUrl})` : "booking sheet"}. Lock the lineup once dancers confirm.${inCategory("Confirming Dances")}`,
   };
 }
 
@@ -473,6 +474,22 @@ export function adjustModal(dance: Pick<DanceRecord, "name">, name: string, cust
         },
       ],
     },
+  };
+}
+
+/** Lock lineup & create dance role asks first, as Cancel and Finish do: one press pings everyone and moves money. */
+export function lockConfirmPayload(dance: Pick<DanceRecord, "name">, customId: string): MessagePayload {
+  return {
+    content: [
+      `Lock the **${dance.name}** lineup?`,
+      "• Everyone in **Final dancers** gets the dance role and is pinged in the dance channel.",
+      "• The channel moves to Confirmed Dances.",
+      "• Anyone not picked has their deposit listed in #member-deposits, to be given back or kept as credit.",
+      "You can still change Final dancers afterwards.",
+    ].join("\n"),
+    components: [row(btn("Yes, lock the lineup", customId, ButtonStyle.SUCCESS))],
+    flags: MessageFlags.EPHEMERAL,
+    allowed_mentions: { parse: [] },
   };
 }
 

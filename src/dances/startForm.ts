@@ -266,7 +266,7 @@ export function page1Modal(kind: StartKind, customId: string, today: Date, prefi
         text(FIELD.name, diamonds ? "Set name" : "Dance name", { placeholder: diamonds ? "INFINITE" : "Genie", value: prefill?.name, max: 60 }),
         select(FIELD.deadline, "Sign-up deadline", deadlineOptions(today, prefill?.deadline || undefined)),
         text(FIELD.dates, "Rehearsal dates, first to last", {
-          description: "A rough range is fine. Use the same dates you're asking everyone to fill in on when2dance.",
+          description: "A rough range is fine. Dancers will mark when they're free across these dates.",
           placeholder: "Jan 10 to Feb 22",
           value: prefill?.dates,
           max: 60,
@@ -330,7 +330,7 @@ export function page2Modal(kind: StartKind, draftId: string, prefill: Page2): un
             ),
             w2d,
             text(FIELD.dump, "Dance dump post", {
-              description: "A link to the dump post: everyone who reacted gets tagged.",
+              description: "Optional. Your dance dump post's link, if you made one: everyone who reacted gets tagged.",
               value: prefill.dump,
               required: false,
               max: 200,

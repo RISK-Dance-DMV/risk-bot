@@ -353,10 +353,18 @@ export function panelLineupLines(lineup: LineupRecord | null): string[] {
         : lineup?.sentToAdAt
           ? "With the AD. Waiting for **Approve lineup** (the AD or a director)."
           : picked.length
-            ? "Next: **Talk lineup over with the AD**."
+            ? "Next: **Talk lineup over with the AD**. To ensure that member assignments are fair, we ask that leaders discuss their choices with the Artistic Director (AD)."
             : "Press **Pick dancers** whenever you're ready. You don't have to wait for the deadline.";
   // The "Everyone who presses Sign up is added here" hint sits under Signed up on the panel (Alina, Dec 23).
   return [`## 👯 Proposed lineup (${picked.length})`, status, ...(picked.length ? [mention(picked)] : [])];
+}
+
+/**
+ * Where the dance channel should be by now, after the card's Next line, so the
+ * card's stage names line up with the channel categories leaders see.
+ */
+export function inCategory(category: string): string {
+  return ` The channel is in **${category}**.`;
 }
 
 /** The card's stage and Next line once the lineup has started. */
@@ -368,7 +376,7 @@ export function lineupStage(
   if (lineup?.channel) {
     return {
       stage: "Scheduling",
-      next: `Next: <@${dance.leaderId}>, schedule in <#${lineup.channel.id}> and log booked studios in the booking sheet.`,
+      next: `Next: <@${dance.leaderId}>, schedule in <#${lineup.channel.id}> and log booked studios in the booking sheet.${inCategory("Confirming Dances")}`,
     };
   }
   if (!lineup || lineup.picked.length === 0) return null;

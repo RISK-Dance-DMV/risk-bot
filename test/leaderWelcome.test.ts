@@ -96,7 +96,7 @@ describe("the note", () => {
     const text = welcomeText("trial", null, "dance-leader-bot");
     expect(text).toContain("you're now a Trial Leader");
     expect(text).toContain("supporting leader");
-    expect(text).toContain("Make sure to add them in the form when starting a dance.");
+    expect(text).toContain("add them under **Edit details → Extras** before you post.");
     expect(text).toContain("pinned post in #dance-leader-bot.");
   });
 
