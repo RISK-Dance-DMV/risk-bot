@@ -691,6 +691,11 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
 /** A line between the intro and Sign-up Info (Alina, Dec 23). Discord markdown has no rule, so it's drawn. */
 const DIVIDER = "━━━━━━━━━━━━━━━━━━━━";
 
+/** Under the deposit step of Sign up: what the deposit is for, and that people not picked get it back. */
+export function depositNote(diamonds?: boolean): string {
+  return `💸 Your deposit covers studio costs, split evenly between dancers. Anything left over comes back to you when the dance is finished. *Not in the ${diamonds ? "final dancers" : "lineup"}? You get your whole deposit back, as a refund or as credit for your next dance.*`;
+}
+
 /** "Total budget: $35 · 1 paying dancer": the deposit times the paying dancers the leader planned. */
 export function totalBudget(dance: Pick<DanceRecord, "deposit" | "castSize" | "noWhen2dance">): string {
   const w2d = dance.noWhen2dance ? " · no when2dance" : "";
@@ -884,6 +889,8 @@ export function signupViewPayload(
     const credit = opts.credit && !(view.receipt && !opts.credit.usedCents) ? creditLine(dance.deposit * 100, opts.credit.balanceCents, opts.credit.usedCents) : null;
     // Its own line after the Venmo/Zelle list (a list runs on until a blank line); not again when credit paid it all.
     if (credit && view.receipt?.by !== "credit") lines.push(...(!view.receipt && !s.paid ? [""] : []), credit);
+    // What the deposit is for (Alina, Dec 23). Its own paragraph, so it doesn't join the Venmo/Zelle list.
+    lines.push("", depositNote(!!dance.diamonds));
   }
   const buttons = dance.noWhen2dance
     ? []
