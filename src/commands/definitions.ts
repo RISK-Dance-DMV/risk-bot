@@ -1053,6 +1053,7 @@ export const DANCE_COMMAND = {
         { type: ApplicationCommandOptionType.BOOLEAN, name: "diamonds_switched_on", description: "Turn Diamonds sets on or off (/dance diamonds, directors only)", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "season_tabs_switched_on", description: "Booking sheet: make each new season tab a week ahead, and hide old paid-up ones", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "paid_column_switched_on", description: "Booking sheet: fill Paid with Covered, Short or Settled for the bot's dances", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "welcome_switched_on", description: "DM a welcome (Dance Leader Guidelines, the Start a dance post) to anyone newly given a leader role", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "dance_loft_checkin_switched_on", description: "DM leaders the Dance Loft check-in message 3 days before their first Dance Loft rehearsal", required: false },
       ],
     },

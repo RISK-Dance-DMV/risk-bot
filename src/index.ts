@@ -82,6 +82,7 @@ import { routeVenmoInteraction, runVenmoTick } from "./dances/venmoFlow";
 import { runFinishTick } from "./dances/finishFlow";
 import { routeStartInteraction } from "./dances/startFormFlow";
 import { keepPinnedPosts, routePinnedInteraction } from "./pinnedPosts";
+import { runLeaderWelcomeTick } from "./dances/leaderWelcomeFlow";
 import { handleDirectorRoles, syncDirectorRoles } from "./config/directorRoles";
 import { routeClubsForm } from "./trainees/clubsForms";
 import { routeRegisterInteraction } from "./diamonds/registerPostFlow";
@@ -991,6 +992,15 @@ export default {
     );
     // Pinned button posts (Start a dance): put back if someone deleted one. Off while each one's switch is off.
     ctx.waitUntil(keepPinnedPosts(env).catch((err) => console.error("pinned posts failed", err)));
+    // New Dance Leaders and Trial Leaders: one welcome DM each. Off while dance_leader_welcome is off.
+    ctx.waitUntil(
+      runLeaderWelcomeTick(env).then(
+        (result) => {
+          if (result.welcomed || result.tagged || result.failed || result.baseline !== undefined) console.log("leader welcome tick", result);
+        },
+        (err) => console.error("leader welcome tick failed", err),
+      ),
+    );
     // Dance tools step 7: categories after Lock, the final check, finishing. Off while dance_finish is off.
     ctx.waitUntil(
       runFinishTick(env).then(

@@ -37,7 +37,7 @@ the process works.
   removal) 13:43 UTC. A failure is posted to directors. The GitHub workflows
   for them are by-hand only. Another Cloudflare timer runs every 15 minutes (`[triggers]` in
   `wrangler.toml`, `scheduled` in `src/index.ts`): the attendance checklist,
-  which must follow a session's end closely, the dance when2dance check, the dance Venmo check, the dance category check (step 7), putting back any pinned button post someone deleted (`src/pinnedPosts.ts`), and copying the Director and Diamonds Director roles' holders (`src/config/directorRoles.ts`, flag `director_roles`). The dance booking
+  which must follow a session's end closely, the dance when2dance check, the dance Venmo check, the dance category check (step 7), putting back any pinned button post someone deleted (`src/pinnedPosts.ts`), the welcome DM for new Dance Leaders and Trial Leaders (`src/dances/leaderWelcomeFlow.ts`, flag `dance_leader_welcome`), and copying the Director and Diamonds Director roles' holders (`src/config/directorRoles.ts`, flag `director_roles`). The dance booking
   sheet has its own 15-minute timer in Apps Script, which calls
   `/hooks/dance-bookings`.
 - **Slash commands are GUILD commands, never global.** After changing a
