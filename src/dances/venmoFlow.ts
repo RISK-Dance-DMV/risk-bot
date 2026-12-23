@@ -16,7 +16,7 @@ import { editMessage, editOriginalResponse, followUp, postToChannelByName } from
 import { InteractionResponseType, MessageFlags, type Interaction } from "../discord/types";
 import type { Env } from "../env";
 import { creditUsed, moneyOn } from "./moneyFlow";
-import { signupPostPayload, type DanceRecord, type SignupView } from "./dance";
+import { deadlinePassed, signupPostPayload, type DanceRecord, type SignupView } from "./dance";
 import { getCast, getDanceSettings, getJobMarks, listDances, listSignups, refreshDance, saveVenmoReceipt, signUp } from "./danceFlow";
 import {
   askPayload,
@@ -133,7 +133,7 @@ export async function redrawSignupPosts(env: Env, venmo: boolean): Promise<numbe
     if (!dance.signupPost || !dance.deposit) continue;
     try {
       const marks = await getJobMarks(env, dance.id);
-      await editMessage(env, dance.signupPost.channelId, dance.signupPost.messageId, signupPostPayload(dance, settings.when2danceUrl, { venmo, closed: !!marks.postClosedAt }));
+      await editMessage(env, dance.signupPost.channelId, dance.signupPost.messageId, signupPostPayload(dance, settings.when2danceUrl, { venmo, closed: !!marks.postClosedAt || deadlinePassed(dance, new Date()) }));
       n++;
     } catch (err) {
       console.error("venmo redraw post failed", dance.id, err);

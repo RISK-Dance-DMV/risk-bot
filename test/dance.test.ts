@@ -91,9 +91,13 @@ describe("/dance new checks", () => {
     expect(checkNewDance(input({ deposit: 35 }), opts, TODAY).ok).toBe(true);
   });
 
-  it("refuses a dump link that isn't a message link, and a passed deadline", () => {
+  it("refuses a dump link that isn't a message link, but takes a deadline that has passed", () => {
     expect(checkNewDance(input({ dumpUrl: "https://example.com" }), opts, TODAY).ok).toBe(false);
-    expect(checkNewDance(input({ deadline: "2027-01-01" }), opts, TODAY).ok).toBe(false);
+    expect(checkNewDance(input({ deadline: "2027-01-01" }), opts, TODAY)).toMatchObject({ ok: true, deadline: "2027-01-01" });
+    // The preview shows the post as it will go up: past the deadline, Sign up still works.
+    const out = previewPayload(dance({ deadline: "2027-01-01" }), null, undefined, TODAY).content!;
+    expect(out).toContain("has passed the deadline, but you can still sign up here");
+    expect(out).not.toContain("Sign-ups are open until");
   });
 
   it("refuses an end before the start", () => {

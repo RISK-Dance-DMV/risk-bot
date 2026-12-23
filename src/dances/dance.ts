@@ -204,12 +204,8 @@ export function checkNewDance(
   const endsOn = readDate(input.ends, today, startsOn);
   if (!endsOn) return { ok: false, reason: `Couldn't read the end date "${input.ends}".` };
   if (endsOn < startsOn) return { ok: false, reason: "The end date is before the start date." };
-  if (deadline < isoToday(today)) return { ok: false, reason: "The sign-up deadline has already passed." };
+  // A deadline that has already passed is fine (Alina, Dec 23): the post just says so, and Sign up still works.
   return { ok: true, name: opts.test ? `test-${bare}` : bare, deadline, startsOn, endsOn };
-}
-
-function isoToday(today: Date): string {
-  return today.toISOString().slice(0, 10);
 }
 
 /** A short, readable id: "genie-k3f9". */
@@ -302,6 +298,10 @@ export function dayLabel(iso: string): string {
 function shortDate(iso: string): string {
   const d = new Date(`${iso}T12:00:00Z`);
   return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+}
+
+function isoToday(today: Date): string {
+  return today.toISOString().slice(0, 10);
 }
 
 /** Past the deadline by the group's day (New York), not UTC's: at 9 PM on the deadline day it hasn't passed yet. */
@@ -930,8 +930,10 @@ export function previewPayload(
    * blocker (a trial leader with no supporting leader) holds Post back.
    */
   form?: { detailsId: string; blocker?: string | null },
+  now = new Date(),
 ): MessagePayload {
-  const post = signupPostPayload(dance, when2danceUrl).content ?? "";
+  // A deadline already passed shows as it will be posted: "has passed the deadline, but you can still sign up".
+  const post = signupPostPayload(dance, when2danceUrl, { closed: deadlinePassed(dance, now) }).content ?? "";
   const set = dance.diamonds;
   const where = set?.postChannelId
     ? `as a reply in <#${set.postChannelId}>`
