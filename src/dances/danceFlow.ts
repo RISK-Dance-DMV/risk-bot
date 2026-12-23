@@ -55,6 +55,8 @@ import type { MessagePayload } from "../discord/types";
 import type { Env } from "../env";
 import {
   cardPayload,
+  cardStage,
+  stageChangePayload,
   danceIdFor,
   depositCheckPayload,
   depositReceivedPayload,
@@ -1098,9 +1100,30 @@ export async function refreshDance(
     if (dance.panel) {
       await editMessage(env, dance.panel.channelId, dance.panel.messageId, panelPayload(dance, views, now, lineup));
     }
+    if (dance.card && dance.threadId) {
+      const { stage, next } = cardStage(dance, views.length, now, lineup);
+      await noteStageChange(env, dance, stage, next);
+    }
   } catch (err) {
     console.error("refreshDance failed", dance.id, err);
   }
+}
+
+/**
+ * When the card moves to another stage, forwards or back, says so in the leader
+ * thread (flag dance_stage_posts). The first stage the bot sees for a dance is only
+ * remembered, so switching this on, or starting a dance, posts nothing. Saved
+ * before posting, so a second refresh right after doesn't post it again.
+ */
+export async function noteStageChange(env: Env, dance: DanceRecord, stage: string, next: string): Promise<boolean> {
+  if (!dance.threadId || !(await isEnabled(env, "dance_stage_posts"))) return false;
+  const key = `dance-stage:${dance.id}`;
+  const was = await env.KV.get(key);
+  if (was === stage) return false;
+  await env.KV.put(key, stage);
+  if (was === null) return false;
+  await postMessage(env, dance.threadId, stageChangePayload(stage, next));
+  return true;
 }
 
 /**

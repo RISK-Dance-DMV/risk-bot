@@ -20,7 +20,7 @@ import { getCast, getLineup, listDances } from "./danceFlow";
 import type { SongRecord } from "./diamondSet";
 
 const PREFIXES = ["dance-signup", "dance-dates", "dance-paid", "dance-receipt", "dance-song", "dance-w2d-base", "dance-settle", "dance-choice", "dance-creditused"];
-const SINGLES = ["dance-lineup", "dance-jobs", "dance-cast", "dance-buttons", "dance-bookings", "dance-told", "dance-overbudget", "dance-w2d-names", "dance-dumpreact"];
+const SINGLES = ["dance-lineup", "dance-jobs", "dance-cast", "dance-buttons", "dance-bookings", "dance-told", "dance-overbudget", "dance-w2d-names", "dance-dumpreact", "dance-stage"];
 
 async function listKeys(env: Env, prefix: string): Promise<string[]> {
   const names: string[] = [];
