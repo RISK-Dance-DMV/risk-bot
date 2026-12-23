@@ -661,7 +661,7 @@ export async function saveDraft(
   return dance;
 }
 
-/** Saves changes to a draft (the form's Edit and Add optional details). Only a draft. */
+/** Saves changes to a draft (the form's Edit details pages). Only a draft. */
 export async function updateDraft(env: Env, dance: DanceRecord): Promise<DanceRecord | null> {
   // Read again just before writing: a draft someone has started posting is never written back as a draft.
   const now = await getDance(env, dance.id);

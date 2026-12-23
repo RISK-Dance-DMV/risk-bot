@@ -931,7 +931,7 @@ async function handle(
     }
     // The form lets a trial leader get as far as a preview without one (it's on page 2).
     if (action === "post" && dance.trial && !dance.supportingLeaderId) {
-      return json(ephemeral("Trial leaders need a supporting leader. Press **Add optional details** and pick one."));
+      return json(ephemeral("Trial leaders need a supporting leader. Press **Edit details**, then **Extras**, and pick one."));
     }
     // A form preview's Post carries the draft's revision: an older read means the last change hasn't landed yet.
     const wantRev = targetUserId?.startsWith("r") ? Number(targetUserId.slice(1)) : 0;

@@ -298,7 +298,7 @@ async function setUp(env: Env, test = true) {
 async function startDance(env: Env, options: { name: string; type: number; value: unknown }[] = NEW): Promise<string> {
   const { ctx, settle } = makeCtx();
   const preview = await body(await handleDanceCommand(env, command("new", options), ctx));
-  expect(preview.data?.content).toContain("before anything is posted");
+  expect(preview.data?.content).toContain("Here is a preview of what will be posted");
   const postId = JSON.stringify(preview.data?.components).match(/dance\|post\|([a-z0-9-]+)/)![1]!;
   const res = await body((await routeDanceInteraction(env, press(danceCustomId("post", postId), member(LEADER, [ROLE_LEADER])), ctx))!);
   expect(res.data?.content).toBe("Posting…");
@@ -411,7 +411,7 @@ describe("/dance new", () => {
     try {
       const opts = NEW.map((o) => (o.name === "deadline" ? { ...o, value: "2027-01-09" } : o.name === "starts" ? { ...o, value: "2027-01-10" } : o.name === "ends" ? { ...o, value: "2027-02-22" } : o));
       const res = await body(await handleDanceCommand(env, command("new", opts), ctx));
-      expect(res.data?.content).toContain("before anything is posted");
+      expect(res.data?.content).toContain("Here is a preview of what will be posted");
     } finally {
       vi.useRealTimers();
     }
@@ -450,19 +450,19 @@ describe("/dance new", () => {
     expect(rest.originals.at(-1)!.content).toContain("Posted **test-Genie**");
   });
 
-  it("uses_when2dance: no is saved on the dance and leaves when2dance out of the post; left out, it's used", async () => {
+  it("uses_when2dance: no is saved on the dance; the post leaves when2dance and the deposit to Sign up either way", async () => {
     const env = makeEnv();
     await setUp(env);
     const off = (await getDance(env, await startDance(env, [...NEW, { name: "uses_when2dance", type: 5, value: false }])))!;
     expect(off.noWhen2dance).toBe(true);
     const offPost = rest.posts.find((p) => p.channel === "test-dance-coordination")!;
     expect(offPost.payload.content).not.toContain("when2dance");
-    expect(offPost.payload.content).toContain("1. Pay the $25 deposit");
+    expect(offPost.payload.content).toContain("Press the **Sign up** button to show interest.");
 
     rest.posts.length = 0;
     const on = (await getDance(env, await startDance(env)))!;
     expect(on.noWhen2dance).toBeUndefined();
-    expect(rest.posts.find((p) => p.channel === "test-dance-coordination")!.payload.content).toContain("1. Fill out");
+    expect(rest.posts.find((p) => p.channel === "test-dance-coordination")!.payload.content).not.toContain("Venmo");
   });
 
   it("a second Post press doesn't post twice", async () => {
@@ -2805,9 +2805,16 @@ describe("Start a dance form", () => {
     await setUp(env);
     await switchForm(env, true);
     const { res, id } = await startByForm(env);
-    expect(res.data?.content).toContain("before anything is posted");
-    expect(JSON.stringify(res.data?.components)).toContain("Add optional details");
+    expect(res.data?.content).toContain("Here is a preview of what will be posted");
+    expect(JSON.stringify(res.data?.components)).toContain(startCustomId("details", id!));
     const draft = (await getDance(env, id!))!;
+
+    // Edit details asks which page, in place of the preview, with a way back.
+    const chooser = await body((await routeStartInteraction(env, press(startCustomId("details", id!), member(LEADER, [ROLE_LEADER]))))!);
+    expect(chooser.type).toBe(7);
+    expect(chooser.data?.content).toContain("**Extras:** when2dance, co-leaders, supporting leader, dance dump post and artist.");
+    const ids = JSON.stringify(chooser.data?.components);
+    for (const a of ["edit", "more", "back"]) expect(ids).toContain(startCustomId(a as never, id!));
     expect(draft).toMatchObject({ name: "test-Genie", deadline: "2099-01-09", startsOn: "2099-01-10", endsOn: "2099-02-22", deposit: 25, castSize: 8, coLeaderIds: [] });
 
     // Page 2 opens with what's there, and saves what's given.
@@ -2974,7 +2981,7 @@ describe("Start a dance form", () => {
     expect((await getDance(env, b!))?.name).toBe("test-Bravo");
     // A second pick on the same step finds nothing, and changes nothing.
     const again = await body((await routeStartInteraction(env, pickDeposit(depositStep(stepA), lead, "35")))!);
-    expect(again.data?.content).toContain("Press **Edit** on the preview again");
+    expect(again.data?.content).toContain("Press **Edit details** on the preview again, then **Dance basics**");
     expect((await getDance(env, a!))?.deposit).toBe(10);
     // Back leaves B as it was.
     const back = await body((await routeStartInteraction(env, press(startCustomId("back", b!), lead)))!);
