@@ -15,6 +15,8 @@
  * either role, so nobody gets it for a role they've had for months.
  */
 
+import { LEADER_RESOURCES_CHANNEL } from "./lock";
+
 /** The "Dance Leader Guidelines" Google Doc (Alina's, Dec 2026). The one place its link is kept. */
 export const LEADER_GUIDELINES_URL = "https://docs.google.com/document/d/1jF-HkGJcNMPSDodj_tBoU-9-aV04RdgDdxmQRNH_5ZA/edit";
 
@@ -95,8 +97,9 @@ export function welcomeText(kind: LeaderKind, startPostUrl: string | null, chann
   return [
     `**Welcome, you're now a ${role} in RISK!** 🎉`,
     `Everything about leading a dance (lineups, studios, money, filming) is in the **Dance Leader Guidelines**: ${LEADER_GUIDELINES_URL}`,
+    `Information on booking studios can be found here: <#${LEADER_RESOURCES_CHANNEL}>`,
     `When you're ready to start one, press **Start a dance** ${where}`,
-    ...(kind === "trial" ? ["As a Trial Leader, you lead with a supporting leader. You'll pick them in the form."] : []),
+    ...(kind === "trial" ? ["As a Trial Leader, you lead with a supporting leader. Make sure to add them in the form when starting a dance."] : []),
     "Questions? Ask the Artistic Director, or any director.",
   ].join("\n");
 }

@@ -91,6 +91,9 @@ describe("Start a dance form: deposit estimates", () => {
   it("the deposit step says what each amount covers for their dancers, and keeps the draft's amount picked", () => {
     const step = depositStepPayload("new", 8);
     expect(step.content).toContain("your 8 dancers");
+    // Alina's wording (Dec 23): no studio-rate sentence, the preview note on its own line.
+    expect(step.content).not.toContain("2.5 hours");
+    expect(step.content).toContain("your 8 dancers.\nNothing is posted yet");
     const select = (step.components[0] as { components: { custom_id: string; options: { label: string; description?: string; default?: boolean }[] }[] }).components[0]!;
     expect(select.custom_id).toBe("dstart|dep|new");
     expect(select.options.find((o) => o.label === "$25")!.description).toBe("8 dancers: $200 total, about 1 to 3 studio practices");
