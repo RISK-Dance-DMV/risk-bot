@@ -2806,8 +2806,15 @@ describe("Start a dance form", () => {
     await switchForm(env, true);
     const { res, id } = await startByForm(env);
     expect(res.data?.content).toContain("Here is a preview of what will be posted");
-    expect(JSON.stringify(res.data?.components)).toContain("Add optional details");
+    expect(JSON.stringify(res.data?.components)).toContain(startCustomId("details", id!));
     const draft = (await getDance(env, id!))!;
+
+    // Edit details asks which page, in place of the preview, with a way back.
+    const chooser = await body((await routeStartInteraction(env, press(startCustomId("details", id!), member(LEADER, [ROLE_LEADER]))))!);
+    expect(chooser.type).toBe(7);
+    expect(chooser.data?.content).toContain("**Extras:** when2dance, co-leaders, supporting leader, dance dump post and artist.");
+    const ids = JSON.stringify(chooser.data?.components);
+    for (const a of ["edit", "more", "back"]) expect(ids).toContain(startCustomId(a as never, id!));
     expect(draft).toMatchObject({ name: "test-Genie", deadline: "2099-01-09", startsOn: "2099-01-10", endsOn: "2099-02-22", deposit: 25, castSize: 8, coLeaderIds: [] });
 
     // Page 2 opens with what's there, and saves what's given.

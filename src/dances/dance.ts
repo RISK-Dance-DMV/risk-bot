@@ -878,7 +878,7 @@ export function previewPayload(
    * Started from the form (startForm.ts): its own last line and buttons. A
    * blocker (a trial leader with no supporting leader) holds Post back.
    */
-  form?: { optionalId: string; editId: string; blocker?: string | null },
+  form?: { detailsId: string; blocker?: string | null },
 ): MessagePayload {
   const post = signupPostPayload(dance, when2danceUrl).content ?? "";
   const set = dance.diamonds;
@@ -891,7 +891,7 @@ export function previewPayload(
     ? ["Press:", "- **Post** - if this post looks good!", "- **Discard** - to change something, then run `/dance new` again"]
     : form.blocker
       ? [`⚠️ ${form.blocker}`]
-      : ["Press:", "- **Post** - if this post looks good!", "- **Add optional details** - if you'd like to add more details", "- **Edit** - changes the post wording"];
+      : ["Press:", "- **Post** - if this post looks good!", "- **Edit details** - to change the dance basics or the extras"];
   // What Sign up will ask for, with this dance's own dates and deposit, so a mistake shows before posting.
   const asks = [
     ...(dance.noWhen2dance ? [] : [`fill out when2dance for ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`]),
@@ -904,7 +904,7 @@ export function previewPayload(
         ? `Once dancers press **Sign up**, they'll be asked to ${asks[0]}.`
         : `Once dancers press **Sign up**, they'll be asked to 1. ${asks[0]} and 2. ${asks[1]}.`,
     ...(form && !form.blocker
-      ? [[!dance.noWhen2dance ? "Not using when2dance? Press **Add optional details**." : "", dance.deposit ? "No deposit? Press **Edit** and pick $0." : ""].filter((x) => x).join(" ")].filter((x) => x)
+      ? [[!dance.noWhen2dance ? "Not using when2dance? Press **Edit details**, then **Extras**." : "", dance.deposit ? "No deposit? Press **Edit details**, then **Dance basics**, and pick $0." : ""].filter((x) => x).join(" ")].filter((x) => x)
       : []),
   ];
   return {
@@ -926,8 +926,7 @@ export function previewPayload(
       form
         ? row(
             ...(form.blocker ? [] : [button("Post", danceCustomId("post", dance.id, `r${dance.rev ?? 0}`), ButtonStyle.SUCCESS)]),
-            button("Add optional details", form.optionalId, form.blocker ? ButtonStyle.PRIMARY : ButtonStyle.SECONDARY),
-            button("Edit", form.editId, ButtonStyle.SECONDARY),
+            button("Edit details", form.detailsId, form.blocker ? ButtonStyle.PRIMARY : ButtonStyle.SECONDARY),
             button("Discard", danceCustomId("discard", dance.id), ButtonStyle.DANGER),
           )
         : row(

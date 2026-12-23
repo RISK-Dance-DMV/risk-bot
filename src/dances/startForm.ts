@@ -19,13 +19,14 @@ export type StartAction =
   | "p1n" // page 1 submitted for a new dance (arg: kind)
   | "edit" // Edit on the preview: page 1 again (arg: draft id)
   | "p1e" // page 1 submitted for a draft (arg: draft id)
-  | "more" // Add optional details: page 2 (arg: draft id)
+  | "more" // Extras: page 2 (arg: draft id)
+  | "details" // Edit details: asks Dance basics (page 1) or Extras (page 2) (arg: draft id)
   | "p2" // page 2 submitted (arg: draft id)
   | "dep" // the deposit picked, after page 1 of a Majors dance (arg: "new" or the draft id, then ~ and the step's id)
   | "back" // back to the preview from Edit's deposit step, changing nothing (arg: draft id)
   | "fix"; // Fix it after a refusal: the form again with what they typed
 
-const ACTIONS: readonly StartAction[] = ["go", "new", "p1n", "edit", "p1e", "more", "p2", "dep", "back", "fix"];
+const ACTIONS: readonly StartAction[] = ["go", "new", "p1n", "edit", "p1e", "more", "p2", "dep", "back", "fix", "details"];
 
 /** The pinned post's key (see discord/pinnedPost.ts). */
 export const START_PIN_KEY = "dance-start";
@@ -376,7 +377,7 @@ export function kindOf(dance: Pick<DanceRecord, "diamonds">): StartKind {
 /** Whether Post can be offered yet: a trial leader needs a supporting leader first. */
 export function postBlocker(dance: Pick<DanceRecord, "trial" | "supportingLeaderId">): string | null {
   return dance.trial && !dance.supportingLeaderId
-    ? "Trial leaders need a supporting leader. Press **Add optional details** and pick one."
+    ? "Trial leaders need a supporting leader. Press **Edit details**, then **Extras**, and pick one."
     : null;
 }
 
@@ -403,6 +404,28 @@ export function depositStepPayload(arg: string, castSize: number, current?: numb
       ...(backId ? [row(button("Back to the preview", backId))] : []),
     ],
     flags: 64, // EPHEMERAL
+  };
+}
+
+/** Edit details: which of the two pages to change. Back returns to the preview unchanged. */
+export function detailsChooserPayload(diamonds: boolean, draftId: string): { content: string; components: unknown[] } {
+  return {
+    content: [
+      "**What would you like to change?**",
+      diamonds
+        ? "**Dance basics:** the set's name, sign-up deadline, dates, deposit and #perf-opportunities post."
+        : "**Dance basics:** the dance's name, sign-up deadline, dates, number of paying dancers and deposit.",
+      diamonds
+        ? "**Extras:** who can sign up, co-leaders and when2dance."
+        : "**Extras:** when2dance, co-leaders, supporting leader, dance dump post and artist.",
+    ].join("\n"),
+    components: [
+      row(
+        button("Dance basics", startCustomId("edit", draftId), ButtonStyle.PRIMARY),
+        button("Extras", startCustomId("more", draftId), ButtonStyle.PRIMARY),
+        button("Back to the preview", startCustomId("back", draftId)),
+      ),
+    ],
   };
 }
 

@@ -7,7 +7,7 @@
  * Who may do what (the same as `/dance new` and `/dance diamonds`):
  *   Start a dance                 directors, Dance Leaders, Trial Leaders
  *   Diamonds set                  directors, while Diamonds sets are on
- *   Edit / Add optional details   the leader who started it, or a director
+ *   Edit details (Dance basics / Extras)   the leader who started it, or a director
  */
 import { getDirectorIds, isDirector } from "../config/directors";
 import { isEnabled } from "../config/flags";
@@ -28,6 +28,7 @@ import {
   kindOf,
   page1From,
   depositStepPayload,
+  detailsChooserPayload,
   page1Modal,
   page2From,
   page2Modal,
@@ -213,6 +214,7 @@ async function handleStart(env: Env, interaction: Interaction, action: string, a
 
   if (action === "edit") return json(page1Modal(kind, startCustomId("p1e", dance.id), today, page1From(dance, env.GUILD_DANCE_ID)));
   if (action === "more") return json(page2Modal(kind, dance.id, page2From(dance, env.GUILD_DANCE_ID)));
+  if (action === "details") return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: detailsChooserPayload(kind === "diamonds", dance.id) });
 
   if (action === "p1e") {
     const page1 = readPage1(interaction, kind);
@@ -313,11 +315,10 @@ async function preview(env: Env, dance: DanceRecord) {
   const blocker =
     postBlocker(dance) ??
     (noRole
-      ? "The Diamond role isn't set, so the bot can't tell who's a Diamond. Set it with `/director diamonds config diamond_role` in #diamonds-bot, or press **Add optional details** and pick Anyone in the dance server."
+      ? "The Diamond role isn't set, so the bot can't tell who's a Diamond. Set it with `/director diamonds config diamond_role` in #diamonds-bot, or press **Edit details**, then **Extras**, and pick Anyone in the dance server."
       : null);
   const payload = previewPayload(dance, settings.when2danceUrl, {
-    optionalId: startCustomId("more", dance.id),
-    editId: startCustomId("edit", dance.id),
+    detailsId: startCustomId("details", dance.id),
     blocker,
   });
   return { ...payload, flags: (payload.flags ?? 0) | MessageFlags.EPHEMERAL };

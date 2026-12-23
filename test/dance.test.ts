@@ -248,14 +248,14 @@ describe("messages", () => {
   });
 
   it("the preview shows the post and what each button does", () => {
-    const out = previewPayload(dance(), null, { optionalId: "o", editId: "e" }).content!;
+    const out = previewPayload(dance(), null, { detailsId: "d" }).content!;
     expect(out).toContain("Here is a preview of what will be posted in #dance-coordination:\n> **Genie (SNSD)** sign-ups are open");
-    expect(out).toContain("Press:\n- **Post** - if this post looks good!\n- **Add optional details** - if you'd like to add more details\n- **Edit** - changes the post wording");
+    expect(out).toContain("Press:\n- **Post** - if this post looks good!\n- **Edit details** - to change the dance basics or the extras");
     expect(previewPayload(dance({ test: true })).content).toContain("posted in #test-dance-coordination:");
-    expect(out).toContain("Once dancers press **Sign up**, they'll be asked to 1. fill out when2dance for Jan 10 to Feb 22 and 2. pay the $25 deposit.\nNot using when2dance? Press **Add optional details**. No deposit? Press **Edit** and pick $0.");
-    expect(previewPayload(dance({ noWhen2dance: true, deposit: 0 }), null, { optionalId: "o", editId: "e" }).content).toContain("they're signed up. Nothing else is asked.");
-    expect(previewPayload(dance({ noWhen2dance: true }), null, { optionalId: "o", editId: "e" }).content).toContain("asked to pay the $25 deposit.\nNo deposit? Press **Edit** and pick $0.");
-    const blocked = previewPayload(dance(), null, { optionalId: "o", editId: "e", blocker: "A trial leader needs a supporting leader." }).content!;
+    expect(out).toContain("Once dancers press **Sign up**, they'll be asked to 1. fill out when2dance for Jan 10 to Feb 22 and 2. pay the $25 deposit.\nNot using when2dance? Press **Edit details**, then **Extras**. No deposit? Press **Edit details**, then **Dance basics**, and pick $0.");
+    expect(previewPayload(dance({ noWhen2dance: true, deposit: 0 }), null, { detailsId: "d" }).content).toContain("they're signed up. Nothing else is asked.");
+    expect(previewPayload(dance({ noWhen2dance: true }), null, { detailsId: "d" }).content).toContain("asked to pay the $25 deposit.\nNo deposit? Press **Edit details**, then **Dance basics**, and pick $0.");
+    const blocked = previewPayload(dance(), null, { detailsId: "d", blocker: "A trial leader needs a supporting leader." }).content!;
     expect(blocked).toContain("⚠️ A trial leader needs a supporting leader.");
     expect(blocked).not.toContain("**Post** - ");
   });
