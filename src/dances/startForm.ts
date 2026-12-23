@@ -2,7 +2,7 @@
  * Start a dance as a form (flag `dance_start_form`): the rules, no I/O.
  *
  * A pinned button in #dance-leader-bot opens page 1, the required answers.
- * Submitting it shows the usual preview with Post, Add optional details
+ * Submitting it shows the usual preview with Post, Edit details
  * (page 2), Edit and Discard. Directors first choose a Majors dance or a
  * Diamonds set; the form is the same, with the questions that differ swapped.
  * Discord allows five questions a form and can't open a form straight from

@@ -244,7 +244,7 @@ async function handleStart(env: Env, interaction: Interaction, action: string, a
     // Edit's answers, kept while the deposit was picked. Never guessed if they're gone.
     const pending = await takeForDeposit(env, who.id, step);
     if (!pending?.page1 || pending.draftId !== dance.id) {
-      return json(ephemeral("The bot couldn't find your changes (it keeps them for an hour). Press **Edit** on the preview again."));
+      return json(ephemeral("The bot couldn't find your changes (it keeps them for an hour). Press **Edit details** on the preview again, then **Dance basics**."));
     }
     const page1 = { ...pending.page1, deposit: pickedValue(interaction) };
     const built = buildDraft(kind, page1, page2From(dance, env.GUILD_DANCE_ID), { test: dance.test, leaderId: dance.leaderId }, dance.diamonds?.postChannelId, checkDay(today, dance, page1));

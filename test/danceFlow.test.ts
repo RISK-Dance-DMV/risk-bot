@@ -2981,7 +2981,7 @@ describe("Start a dance form", () => {
     expect((await getDance(env, b!))?.name).toBe("test-Bravo");
     // A second pick on the same step finds nothing, and changes nothing.
     const again = await body((await routeStartInteraction(env, pickDeposit(depositStep(stepA), lead, "35")))!);
-    expect(again.data?.content).toContain("Press **Edit** on the preview again");
+    expect(again.data?.content).toContain("Press **Edit details** on the preview again, then **Dance basics**");
     expect((await getDance(env, a!))?.deposit).toBe(10);
     // Back leaves B as it was.
     const back = await body((await routeStartInteraction(env, press(startCustomId("back", b!), lead)))!);

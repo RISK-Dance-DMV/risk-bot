@@ -83,7 +83,7 @@ export interface DanceRecord {
   panel?: { channelId: string; messageId: string };
   signupPost?: { channelId: string; messageId: string; threadId?: string };
   /**
-   * A form draft's revision, bumped by each Edit and Add optional details. The
+   * A form draft's revision, bumped by each Edit details change. The
    * preview's Post carries it, so Post never publishes a copy older than the
    * one on screen (KV reads can lag). Absent: 0.
    */
