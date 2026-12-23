@@ -683,15 +683,19 @@ export function signupPostPayload(
   opts: { closed?: boolean; venmo?: boolean } = {},
 ): MessagePayload {
   const range = `${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`;
+  // Laid out to read at a glance (Alina, Dec 23): the name as a heading, one fact per line, the ask last.
   const lines = [
+    `## ${title(dance)}${dance.test ? " 🧪 (test dance)" : ""}`,
     // Sign-ups never close: after the deadline (the morning job edits the post) it says so, and Sign up still works.
     opts.closed
-      ? `**${title(dance)}** has passed the deadline, but you can still sign up here and talk to the leader.${dance.test ? " 🧪 (test dance)" : ""}`
-      : `**${title(dance)}** sign-ups are open until **${dayLabel(dance.deadline)}**!${dance.test ? " 🧪 (test dance)" : ""}`,
+      ? "This dance has passed the deadline, but you can still sign up here and talk to the leader."
+      : `Sign-ups are open until **${dayLabel(dance.deadline)}**!`,
     `${ledBy(dance)}.`,
     ...(dance.diamonds ? [dance.diamonds.openTo === "anyone" ? "💎 A Diamonds set, open to anyone in the server." : "💎 A Diamonds set, open to Diamonds."] : []),
     "",
-    `Projected dance timeline: ${range}. Press the **Sign up** button to show interest.`,
+    `📅 **Projected dance timeline:** ${range}`,
+    "",
+    "Press the **Sign up** button to show interest.",
   ];
   return {
     content: lines.join("\n"),
@@ -737,50 +741,59 @@ export function signupViewPayload(
     lines.push(`${dance.name} has passed the deadline, but you can still sign up here and talk to the leader.`, "");
   }
   const nothingToDo = !!dance.noWhen2dance && !dance.deposit;
+  // One step per block, its how-to on the lines under it (Alina, Dec 23: easier to read).
   lines.push(
-    `**${title(dance)}**: you're signed up.${nothingToDo ? " That's all!" : isReady(dance, view) ? " You've done everything! 🎉" : " Here's what's left:"}`,
+    `### ${title(dance)}: you're signed up!`,
+    nothingToDo ? "That's all!" : isReady(dance, view) ? "You've done everything! 🎉" : "Here's what's left:",
   );
   if (!nothingToDo) lines.push("");
+  let step = 0;
+  const head = (done: boolean, what: string) => `${tick(done)} **${++step}. ${what}**`;
   // Step 5: the bot checks their tab itself, once it knows which tab is theirs.
   const auto = !dance.noWhen2dance && opts.w2d && opts.w2d.tabs.length ? opts.w2d : null;
   const choosing = !!auto && !s.datesAt && (!auto.tab || !!auto.choosing);
   if (!dance.noWhen2dance) {
     const w2d = opts.when2danceUrl ? `[when2dance](${opts.when2danceUrl})` : "when2dance";
     const range = `${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`;
+    const fill = `Fill in ${range} on your ${w2d} tab`;
     if (!auto) {
-      lines.push(`${tick(!!s.datesAt)} Fill in ${range} on your ${w2d} tab.`);
+      lines.push(head(!!s.datesAt, "when2dance"), `${fill}.`);
     } else if (s.datesAt) {
-      lines.push(`${tick(true)} Fill in ${range} on your ${w2d} tab${auto.tab ? ` (**${auto.tab}**)` : ""}.`);
+      lines.push(head(true, "when2dance"), `${fill}${auto.tab ? ` (**${auto.tab}**)` : ""}.`);
     } else if (choosing) {
       lines.push(
-        `${tick(false)} Fill in ${range} on your ${w2d} tab.`,
-        ...(auto.lost ? [`   Your tab **${auto.lost}** isn't on the sheet any more (renamed?).`] : []),
+        head(false, "when2dance"),
+        `${fill}.`,
+        ...(auto.lost ? [`Your tab **${auto.lost}** isn't on the sheet any more (renamed?).`] : []),
         auto.guess && !auto.choosing
-          ? `   Is **${auto.guess}** your tab? Press the button below, or pick yours from the list. The bot then ticks this by itself ${auto.anyHighlight ? "once the times you're free are highlighted" : "once you've made your changes"}.`
-          : `   Which tab is yours? Pick it from the list below, or press **Make my tab** if you don't have one yet. The bot then ticks this by itself ${auto.anyHighlight ? "once the times you're free are highlighted" : "once you've made your changes"}.`,
-        ...(auto.tabs.length > TABS_SHOWN ? [`   Only the first ${TABS_SHOWN} tabs fit here, A to Z. If yours isn't listed, tell a director.`] : []),
+          ? `Is **${auto.guess}** your tab? Press the button below, or pick yours from the list. The bot then ticks this by itself ${auto.anyHighlight ? "once the times you're free are highlighted" : "once you've made your changes"}.`
+          : `Which tab is yours? Pick it from the list below, or press **Make my tab** if you don't have one yet. The bot then ticks this by itself ${auto.anyHighlight ? "once the times you're free are highlighted" : "once you've made your changes"}.`,
+        ...(auto.tabs.length > TABS_SHOWN ? [`Only the first ${TABS_SHOWN} tabs fit here, A to Z. If yours isn't listed, tell a director.`] : []),
       );
     } else {
       lines.push(
-        `${tick(false)} Fill in ${range} on your ${w2d} tab (**${auto.tab}**).`,
+        head(false, "when2dance"),
+        `${fill} (**${auto.tab}**).`,
         auto.anyHighlight
-          ? "   Highlight the times you're free. This ticks by itself within about 15 minutes, and if you've already highlighted them, there's nothing more to do."
-          : "   This ticks by itself within about 15 minutes of your change. Already right, or filled in before you picked your tab? Press **My when2dance is already up to date**.",
+          ? "Highlight the times you're free. This ticks by itself within about 15 minutes, and if you've already highlighted them, there's nothing more to do."
+          : "This ticks by itself within about 15 minutes of your change. Already right, or filled in before you picked your tab? Press **My when2dance is already up to date**.",
       );
     }
   }
   if (dance.deposit) {
     const depositState = view.receipt
-      ? "received ✔"
+      ? [view.receipt.by === "credit" ? "Paid with your credit ✔" : "Received ✔"]
       : s.paid
-        ? `you said you paid by ${s.paid.method === "zelle" ? "Zelle" : "Venmo"}; a director will confirm it soon`
-        : opts.venmo
-          ? `Venmo ${VENMO_HANDLE} (note **"${dance.name}"**, ticks by itself within about 15 minutes) or Zelle ${ZELLE_HANDLE}`
-          : `Venmo ${VENMO_HANDLE} (note **"${dance.name}"**) or Zelle ${ZELLE_HANDLE}`;
-    lines.push(`${tick(!!view.receipt)} Pay the $${dance.deposit} deposit: ${view.receipt?.by === "credit" ? "paid with your credit ✔" : depositState}.`);
+        ? [`You said you paid by ${s.paid.method === "zelle" ? "Zelle" : "Venmo"}; a director will confirm it soon.`]
+        : [
+            `- Venmo ${VENMO_HANDLE} with the note **"${dance.name}"**${opts.venmo ? " (ticks by itself within about 15 minutes)" : ""}`,
+            `- or Zelle ${ZELLE_HANDLE}`,
+          ];
+    if (step) lines.push("");
+    lines.push(head(!!view.receipt, `Pay the $${dance.deposit} deposit`), ...depositState);
     // Step 8: credit from earlier dances.
     const credit = opts.credit && !(view.receipt && !opts.credit.usedCents) ? creditLine(dance.deposit * 100, opts.credit.balanceCents, opts.credit.usedCents) : null;
-    if (credit) lines.push(`   ${credit}`);
+    if (credit) lines.push(credit);
   }
   const buttons = dance.noWhen2dance
     ? []
@@ -897,23 +910,25 @@ export function previewPayload(
       ? "in a new post in #perf-opportunities"
       : `in #${dance.test ? "test-dance-coordination" : "dance-coordination"}`;
   const press = !form
-    ? ["Press:", "- **Post** - if this post looks good!", "- **Discard** - to change something, then run `/dance new` again"]
+    ? ["**Press:**", "- **Post** - if this post looks good!", "- **Discard** - to change something, then run `/dance new` again"]
     : form.blocker
       ? [`⚠️ ${form.blocker}`]
-      : ["Press:", "- **Post** - if this post looks good!", "- **Edit details** - to change the dance basics or the extras"];
+      : ["**Press:**", "- **Post** - if this post looks good!", "- **Edit details** - to change the dance basics or the extras"];
   // What Sign up will ask for, with this dance's own dates and deposit, so a mistake shows before posting.
   const asks = [
     ...(dance.noWhen2dance ? [] : [`fill out when2dance for ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`]),
     ...(dance.deposit ? [`pay the $${dance.deposit} deposit`] : []),
   ];
   const signupNote = [
-    asks.length === 0
-      ? "Once dancers press **Sign up**, they're signed up. Nothing else is asked."
-      : asks.length === 1
-        ? `Once dancers press **Sign up**, they'll be asked to ${asks[0]}.`
-        : `Once dancers press **Sign up**, they'll be asked to 1. ${asks[0]} and 2. ${asks[1]}.`,
+    ...(asks.length === 0
+      ? ["Once dancers press **Sign up**, they're signed up. Nothing else is asked."]
+      : ["**Once dancers press Sign up, they'll be asked to:**", ...asks.map((a, i) => `${i + 1}. ${a[0]!.toUpperCase()}${a.slice(1)}`)]),
     ...(form && !form.blocker
-      ? [[!dance.noWhen2dance ? "Not using when2dance? Press **Edit details**, then **Extras**." : "", dance.deposit ? "No deposit? Press **Edit details**, then **Dance basics**, and pick $0." : ""].filter((x) => x).join(" ")].filter((x) => x)
+      ? [
+          ...(!dance.noWhen2dance || dance.deposit ? [""] : []),
+          ...(!dance.noWhen2dance ? ["Not using when2dance? Press **Edit details**, then **Extras**."] : []),
+          ...(dance.deposit ? ["No deposit? Press **Edit details**, then **Dance basics**, and pick $0."] : []),
+        ]
       : []),
   ];
   return {
@@ -924,7 +939,7 @@ export function previewPayload(
             "",
           ]
         : []),
-      `Here is a preview of what will be posted ${where}:`,
+      `### 👀 Here is a preview of what will be posted ${where}:`,
       ...post.split("\n").map((l) => `> ${l}`),
       "",
       ...press,
