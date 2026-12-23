@@ -884,6 +884,16 @@ describe("step 2: the lineup", () => {
     }
   });
 
+  it("a dance started with its deadline already passed posts the passed wording, marked so a redraw keeps it", async () => {
+    const env = makeEnv();
+    await setUp(env);
+    const id = await startDance(env, NEW.map((o) => (o.name === "deadline" ? { ...o, value: "2020-01-09" } : o)));
+    const post = rest.posts.find((p) => p.payload.content?.includes("sign up here"));
+    expect(post?.payload.content).toContain("has passed the deadline, but you can still sign up here");
+    expect(post?.payload.content).not.toContain("Sign-ups are open until");
+    expect(JSON.parse(env.store.get(`dance-jobs:${id}`) ?? "{}").postClosedAt).toBeTruthy();
+  });
+
   it("with step 2 off, the morning job only changes the sign-up post after the deadline", async () => {
     const env = makeEnv();
     env.store.delete("config:features.dance_lineup");

@@ -69,6 +69,7 @@ import {
   type SignupView,
   type LineupView,
   leadersJoinedPayload,
+  deadlinePassed,
 } from "./dance";
 import type { BookingSnapshot, Rehearsal } from "./bookings";
 import { absorbSignups, emptyLineup, type DanceJobMarks, type LineupRecord } from "./lineup";
@@ -761,8 +762,12 @@ export async function publishDance(
   const channel = signupChannel(env, { test: dance.test });
   try {
     const venmo = (await isEnabled(env, "dance_venmo")) && (await isEnabled(env, "dances"));
-    const post = await postToChannelByName(env, env.GUILD_DANCE_ID, channel, signupPostPayload(dance, settings.when2danceUrl, { venmo }));
+    // Started with a deadline already passed: posted as the morning job would leave it.
+    const closed = deadlinePassed(dance, now);
+    const post = await postToChannelByName(env, env.GUILD_DANCE_ID, channel, signupPostPayload(dance, settings.when2danceUrl, { venmo, closed }));
     dance.signupPost = { channelId: post.channelId, messageId: post.id };
+    // Marked as the morning job would, so a later redraw (the Venmo switch) keeps the passed wording.
+    if (closed) await putJobMarks(env, dance.id, { ...(await getJobMarks(env, dance.id)), postClosedAt: now.toISOString() }).catch(() => undefined);
   } catch (err) {
     problems.push(`Couldn't post the sign-up message in #${channel} (${String(err)}).`);
   }
