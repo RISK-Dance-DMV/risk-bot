@@ -377,12 +377,11 @@ export const REFUND_PROMISE = "Refunds are sent within 1-5 days.";
 
 /** "Mon Dec 28": the last day to send a refund asked for at `askedAt`, in RISK's time zone. */
 export function sendByLabel(askedAt: string): string {
-  return new Date(Date.parse(askedAt) + REFUND_DAYS * 86_400_000).toLocaleDateString("en-US", {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    timeZone: "America/New_York",
-  }).replace(",", "");
+  // Calendar days in New York, so a clock change can't move it by a day.
+  const [y, m, d] = new Date(askedAt).toLocaleDateString("en-CA", { timeZone: "America/New_York" }).split("-").map(Number);
+  return new Date(Date.UTC(y!, m! - 1, d! + REFUND_DAYS, 12))
+    .toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" })
+    .replace(",", "");
 }
 
 /** A "Refund to send" line in #member-deposits. `askedAt`: when they pressed Refund me. */

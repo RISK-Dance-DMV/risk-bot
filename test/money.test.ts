@@ -154,6 +154,9 @@ describe("refunds are sent within 1-5 days (Alina, Dec 23)", () => {
   it("shows directors the day to send it by, 5 days after they asked, until it's sent", () => {
     const asked = "2027-01-04T03:00:00Z"; // Jan 3, 10 PM in New York
     expect(sendByLabel(asked)).toBe("Fri Jan 8");
+    // Across the clock changes: still 5 calendar days.
+    expect(sendByLabel("2027-03-10T04:30:00Z")).toBe("Sun Mar 14"); // Mar 9, 11:30 PM EST
+    expect(sendByLabel("2027-11-03T04:30:00Z")).toBe("Mon Nov 8"); // Nov 3, 12:30 AM EDT
     expect(refundToSendPayload(s, r, undefined, asked).content).toMatch(/They paid by .*\. \*\*Send by Fri Jan 8\.\*\*$/);
     expect(refundToSendPayload(s, r, { by: "9", at: asked }, asked).content).not.toContain("Send by");
     // A refund asked for before this change has no date to count from.
