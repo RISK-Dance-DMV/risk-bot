@@ -87,6 +87,7 @@ const rest = vi.hoisted(() => {
     followUp: vi.fn(async (_e: unknown, _a: string, _t: string, payload: { content?: string }) => {
       rest.originals.push(payload);
     }),
+    memberName: vi.fn(async (_e: unknown, _g: string, id: string) => `Member ${id}`),
     reactionUsers: vi.fn(async (_e: unknown, _c: string, _m: string, emoji: string) =>
       emoji === "🔥"
         ? [{ id: "301", name: "Reacted One", bot: false }, { id: "999", name: "Some Bot", bot: true }]
@@ -3099,15 +3100,16 @@ describe("sign-ups join the lineup (dance_signup_lineup)", () => {
     await signUp(env, id, "200");
     await signUp(env, id, "301");
     // Shown on the panel and ticked in Pick dancers, but nothing written to the lineup by a sign-up.
+    // The leader was signed up with the post, so they're in it too.
     expect(await getLineup(env, id)).toBeNull();
-    expect(await panelText(env, id)).toContain("## 👯 Lineup (2)");
+    expect(await panelText(env, id)).toContain("## 👯 Lineup (3)");
     expect(await panelText(env, id)).toContain("Everyone who presses Sign up is added here.");
     // 301 signed up, so only the other reactors are listed.
     expect(await panelText(env, id)).toContain("Reacted on the dump post, not signed up yet (2)**\n<@302>, <@303>");
     let menus = await pickerMenus(env, id);
-    expect(menus[0]!.components[0]!.options.filter((o) => o.default).map((o) => o.value).sort()).toEqual(["200", "301"]);
+    expect(menus[0]!.components[0]!.options.filter((o) => o.default).map((o) => o.value).sort()).toEqual([LEADER, "200", "301"]);
 
-    // 302 signs up while the leader's dropdown is open; the leader unticks 200.
+    // 302 signs up while the leader's dropdown is open; the leader unticks 200 and themselves (not dancing).
     await signUp(env, id, "302");
     const { ctx, settle } = makeCtx();
     const sel = { ...press(menus[0]!.components[0]!.custom_id, member(LEADER), { values: ["301"] }), message: { components: menus } } as Interaction;
@@ -3115,7 +3117,7 @@ describe("sign-ups join the lineup (dance_signup_lineup)", () => {
     await settle();
     // 302 wasn't shown ticked, so leaving them unticked doesn't drop them.
     expect((await getLineup(env, id))!.picked.sort()).toEqual(["301", "302"]);
-    expect((await getLineup(env, id))!.dropped).toEqual(["200"]);
+    expect((await getLineup(env, id))!.dropped!.sort()).toEqual([LEADER, "200"]);
 
     // Pressing Sign up again doesn't bring 200 back.
     await signUp(env, id, "200");
@@ -3134,19 +3136,19 @@ describe("sign-ups join the lineup (dance_signup_lineup)", () => {
 
     env.store.set("config:dances.signup_lineup_since", "2000-01-01T00:00:00.000Z");
     await signUp(env, id, "301");
-    // With an earlier start, 200 counts too.
-    expect(await panelText(env, id)).toContain("## 👯 Lineup (2)");
+    // With an earlier start, 200 counts too (and the leader, signed up with the post).
+    expect(await panelText(env, id)).toContain("## 👯 Lineup (3)");
 
     const { ctx, settle } = makeCtx();
     await routeDanceInteraction(env, press(danceCustomId("talk", id), member(LEADER)), ctx);
     await settle();
     // Talk saves who joined, and what was posted to the AD is what gets approved.
-    expect((await getLineup(env, id))!.picked.sort()).toEqual(["200", "301"]);
+    expect((await getLineup(env, id))!.picked.sort()).toEqual([LEADER, "200", "301"]);
     await signUp(env, id, "302");
-    expect(await panelText(env, id)).toContain("## 👯 Lineup (2)");
+    expect(await panelText(env, id)).toContain("## 👯 Lineup (3)");
     await routeDanceInteraction(env, press(danceCustomId("approve", id), member(DIRECTOR)), ctx);
     await settle();
-    expect((await getLineup(env, id))!.approved!.picked.sort()).toEqual(["200", "301"]);
+    expect((await getLineup(env, id))!.approved!.picked.sort()).toEqual([LEADER, "200", "301"]);
   });
 
   it("does nothing while switched off", async () => {
@@ -3157,5 +3159,39 @@ describe("sign-ups join the lineup (dance_signup_lineup)", () => {
     await signUp(env, id, "200");
     expect((await getLineup(env, id))?.picked ?? []).toEqual([]);
     expect(await panelText(env, id)).not.toContain("Reacted on the dump post");
+    // Leaders aren't signed up for them either.
+    expect(env.store.has(`dance-signup:${id}:${LEADER}`)).toBe(false);
+    expect(JSON.stringify(rest.originals)).not.toContain("so you're signed up");
+  });
+
+  it("signs up the leader and co-leaders with the post (not the supporting leader), and shows each their sign-up", async () => {
+    const env = makeEnv();
+    switchOn(env);
+    await setUp(env);
+    const id = await startDance(env, [
+      ...NEW,
+      { name: "co_leader", type: 6, value: "150" },
+      { name: "supporting_leader", type: 6, value: "160" },
+    ]);
+    const signedUp = (u: string) => env.store.get(`dance-signup:${id}:${u}`);
+    expect(JSON.parse(signedUp(LEADER)!)).toMatchObject({ userId: LEADER });
+    expect(JSON.parse(signedUp("150")!)).toMatchObject({ userId: "150", name: "Member 150" });
+    expect(signedUp("160")).toBeUndefined();
+    // The leader sees their own sign-up right after Post.
+    const leaderView = rest.originals.find((o) => o.content?.includes("You're leading **test-Genie**"))!;
+    expect(leaderView.content).toContain("Here's what's left:");
+    expect(JSON.stringify((leaderView as { components?: unknown }).components)).toContain("dance|zelle");
+    // The co-leader is tagged in the leader thread, with a button for theirs.
+    const d = (await getDance(env, id))!;
+    const tag = rest.posts.find((p) => p.channel === d.threadId && p.payload.content?.includes("you're co-leading"))!;
+    expect(tag.payload.content).toContain("<@150>");
+    expect(JSON.stringify(tag.payload.components)).toContain(`dance|signup|${id}`);
+    // Both are in the lineup the panel shows.
+    expect(await panelText(env, id)).toContain("## 👯 Lineup (2)");
+    // The co-leader's button opens their sign-up; pressing it again changes nothing.
+    const before = signedUp("150");
+    await signUp(env, id, "150");
+    expect(signedUp("150")).toBe(before);
+    expect(await panelText(env, id)).toContain("## 👯 Lineup (2)");
   });
 });

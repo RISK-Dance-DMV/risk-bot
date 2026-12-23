@@ -34,6 +34,7 @@ import { isEnabled } from "../config/flags";
 import { matchChannel } from "../discord/channelName";
 import {
   addThreadMember,
+  memberName,
   createForumPost,
   createPrivateThread,
   createThreadOnMessage,
@@ -67,6 +68,7 @@ import {
   type SignupRecord,
   type SignupView,
   type LineupView,
+  leadersJoinedPayload,
 } from "./dance";
 import type { BookingSnapshot, Rehearsal } from "./bookings";
 import { absorbSignups, emptyLineup, type DanceJobMarks, type LineupRecord } from "./lineup";
@@ -685,7 +687,9 @@ export async function publishDance(
   env: Env,
   draft: DanceRecord,
   now = new Date(),
-): Promise<{ dance: DanceRecord; problems: string[] }> {
+  /** Who pressed Post, so the leader's own sign-up carries their name. */
+  poster?: { id: string; name: string },
+): Promise<{ dance: DanceRecord; problems: string[]; leaderSignup?: SignupView }> {
   const problems: string[] = [];
   const settings = await getDanceSettings(env);
   // Everything is written once, at the end: KV refuses rapid writes to one key.
@@ -773,12 +777,56 @@ export async function publishDance(
     }
   }
 
+  let saved = false;
   try {
     await putDance(env, dance);
+    saved = true;
   } catch (err) {
     problems.push(`Everything was posted, but the bot couldn't save it (${String(err)}), so Sign up won't work. Tell a director.`);
   }
-  return { dance, problems };
+  const leaderSignup = saved && dance.signupPost ? await leadersJoin(env, dance, poster, now, problems) : undefined;
+  return { dance, problems, ...(leaderSignup ? { leaderSignup } : {}) };
+}
+
+/**
+ * With sign-ups joining the lineup (Alina, Dec 23): the leader and co-leaders
+ * dance too, so they're signed up as the post goes up and asked for
+ * when2dance and the deposit like everyone. The leader sees it right after
+ * Post; co-leaders are tagged in the leader thread with a button for theirs.
+ * A supporting leader only joins by pressing Sign up. A leader who isn't
+ * dancing is unticked with Pick dancers, or set to $0 at lock.
+ */
+async function leadersJoin(
+  env: Env,
+  dance: DanceRecord,
+  poster: { id: string; name: string } | undefined,
+  now: Date,
+  problems: string[],
+): Promise<SignupView | undefined> {
+  if (dance.diamonds || !(await signupLineupSince(env))) return undefined;
+  const ids = [...new Set([dance.leaderId, ...dance.coLeaderIds])];
+  const joined: SignupRecord[] = [];
+  let leaderView: SignupView | undefined;
+  for (const id of ids) {
+    try {
+      const name = id === poster?.id ? poster.name : ((await memberName(env, env.GUILD_DANCE_ID, id)) ?? id);
+      const { view } = await signUp(env, dance, { id, name }, now);
+      joined.push(view.signup);
+      if (id === dance.leaderId) leaderView = view;
+    } catch (err) {
+      problems.push(`Couldn't sign <@${id}> up (${String(err)}). They can press **Sign up** on the post.`);
+    }
+  }
+  const coLeaders = dance.coLeaderIds.filter((id) => joined.some((s) => s.userId === id));
+  if (coLeaders.length && dance.threadId) {
+    try {
+      await postMessage(env, dance.threadId, leadersJoinedPayload(dance, coLeaders));
+    } catch (err) {
+      problems.push(`Couldn't tag the co-leaders in the thread (${String(err)}). They can press **Sign up** on the post.`);
+    }
+  }
+  if (joined.length) await refreshDance(env, dance, { signups: joined }, now);
+  return leaderView;
 }
 
 /** The #perf-opportunities forum in the dance server, or null if it can't be found. */

@@ -197,7 +197,7 @@ export async function handleDanceCommand(
             joinLine = {
               ok: true,
               line: on
-                ? `Sign-ups join the lineup: from now on, whoever presses Sign up is ticked in Pick dancers, until the lineup goes to the AD. The panel lists who reacted on the dump post but hasn't signed up. Each dance's panel shows it at its next update (within a minute or two of a sign-up).${(await isEnabled(env, "dance_lineup")) || o.get("lineup_switched_on") === "true" ? "" : " Picking the lineup (step 2) is off, so nothing joins until it's on."}`
+                ? `Sign-ups join the lineup: from now on, whoever presses Sign up is ticked in Pick dancers, until the lineup goes to the AD. A new dance's leader and co-leaders are signed up as its post goes up. The panel lists who reacted on the dump post but hasn't signed up. Each dance's panel shows it at its next update (within a minute or two of a sign-up).${(await isEnabled(env, "dance_lineup")) || o.get("lineup_switched_on") === "true" ? "" : " Picking the lineup (step 2) is off, so nothing joins until it's on."}`
                 : "Sign-ups no longer join the lineup by themselves. Anyone a leader saved (with a Pick dancers change or Talk) stays ticked; people only shown as joined come off the lineup until it's switched on again.",
             };
           }
@@ -393,7 +393,7 @@ export async function handleDanceCommand(
             ...(await setupChecklist(env, flagOn)),
             ...(lineupOn || o.has("lineup_switched_on") ? [{ ok: true, line: `Picking the lineup (step 2) is ${lineupOn ? "on" : "off"}.` }] : []),
             ...(lockOn || o.has("lock_switched_on") ? [{ ok: true, line: `Locking the lineup (step 3) is ${lockOn ? "on" : "off"}.` }] : []),
-            ...(joinLine ? [joinLine] : (await isEnabled(env, "dance_signup_lineup")) ? [(await env.KV.get(SIGNUP_LINEUP_SINCE)) ? { ok: true, line: "Sign-ups join the lineup (until it goes to the AD)." } : { ok: false, line: "Sign-ups joining the lineup is on but has no start time, so nobody joins. Run `/dance setup signups_join_lineup: False`, then `True`." }] : []),
+            ...(joinLine ? [joinLine] : (await isEnabled(env, "dance_signup_lineup")) ? [(await env.KV.get(SIGNUP_LINEUP_SINCE)) ? { ok: true, line: "Sign-ups join the lineup (until it goes to the AD), and leaders and co-leaders are signed up with the post." } : { ok: false, line: "Sign-ups joining the lineup is on but has no start time, so nobody joins. Run `/dance setup signups_join_lineup: False`, then `True`." }] : []),
             ...(calendarLine ? [calendarLine] : []),
             ...(w2dLine ? [w2dLine] : []),
             ...(anyHighlightLine ? [anyHighlightLine] : []),
@@ -995,8 +995,27 @@ async function handle(
         // whole press inside the time Cloudflare allows.
         const baseline = baselineDance(env, { ...dance, stage: "signups" });
         let content: string;
+        let leaderView: (() => Promise<void>) | null = null;
         try {
-          const { dance: posted, problems } = await publishDance(env, dance);
+          const { dance: posted, problems, leaderSignup } = await publishDance(env, dance, undefined, who);
+          // The leader was signed up with the post: what Sign up would show them, right away, only for them.
+          if (leaderSignup && who.id === posted.leaderId) {
+            leaderView = async () => {
+              const settings = await getDanceSettings(env);
+              const [w2d, credit, venmo] = await Promise.all([when2danceView(env, posted, who), creditView(env, posted, who.id), checksVenmo(env)]);
+              const view = signupViewPayload(posted, leaderSignup, {
+                now: new Date(),
+                venmo,
+                ...(settings.when2danceUrl ? { when2danceUrl: settings.when2danceUrl } : {}),
+                ...(w2d ? { w2d } : {}),
+                ...(credit ? { credit } : {}),
+              });
+              await followUp(env, interaction.application_id, interaction.token, {
+                ...view,
+                content: `You're leading **${posted.name}**, so you're signed up and in the lineup too. Not dancing in it? Untick yourself with **Pick dancers**.\n\n${view.content ?? ""}`,
+              });
+            };
+          }
           content = [
             `Posted **${posted.name}**!${posted.threadId ? ` Your private thread is <#${posted.threadId}>.` : ""}${
               posted.signupPost ? ` Sign-ups are open in <#${posted.signupPost.channelId}>.` : ""
@@ -1012,6 +1031,8 @@ async function handle(
           allowed_mentions: { parse: [] },
         });
         await baseline;
+        // After the baseline, so their tab's old highlights read the same way as everyone's.
+        if (leaderView) await leaderView().catch((err) => console.error("leader sign-up view failed", dance.id, err));
       })(),
     );
     return json({ type: InteractionResponseType.UPDATE_MESSAGE, data: { content: "Posting…", components: [] } });

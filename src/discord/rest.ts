@@ -340,6 +340,18 @@ export async function memberRoles(
   }
 }
 
+/** A member's server name (nickname, then display name, then username), or null when it can't be read. */
+export async function memberName(env: Env, guildId: string, userId: string): Promise<string | null> {
+  try {
+    const res = await discordFetch(env, `/guilds/${guildId}/members/${userId}`);
+    if (!res.ok) return null;
+    const m = (await res.json()) as { nick?: string | null; user?: { username?: string; global_name?: string | null } };
+    return m.nick || m.user?.global_name || m.user?.username || null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Every member of a guild, 1000 at a time.
  *
