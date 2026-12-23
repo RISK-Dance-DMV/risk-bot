@@ -1,6 +1,8 @@
 /** Dance leader tools, step 2: the lineup's rules and words. */
 import { describe, expect, it } from "vitest";
 import {
+  absorbSignups,
+  interestedLines,
   applyMenu,
   canApprove,
   dayBefore,
@@ -208,5 +210,48 @@ describe("the panel with a big lineup", () => {
     expect(out.content).not.toContain("more");
     expect(out.content).not.toContain("🏠 **Booking a studio:**");
     expect(out.content).toContain("Come back to this pinned message");
+  });
+});
+
+describe("sign-ups joining the lineup", () => {
+  const at = new Date("2026-12-23T00:00:00Z");
+  const su = (userId: string, signedUpAt: string) => ({ userId, name: `N${userId}`, signedUpAt });
+
+  it("adds sign-ups since the switch, in sign-up order, skipping the picked and the unticked", () => {
+    const base = { ...emptyLineup("d"), picked: ["1"], dropped: ["2"] };
+    const out = absorbSignups(base, [su("4", "2026-12-22T02:00"), su("1", "2026-12-22T00:00"), su("2", "2026-12-22T00:00"), su("3", "2026-12-22T01:00"), su("0", "2026-12-20T00:00")], "2026-12-21", at)!;
+    expect(out.picked).toEqual(["1", "3", "4"]);
+    expect(out.names["3"]).toBe("N3");
+    expect(absorbSignups(out, [su("3", "2026-12-22T01:00")], "2026-12-21", at)).toBeNull();
+  });
+
+  it("never once approved or the channel is made", () => {
+    const s = [su("3", "2026-12-22T01:00")];
+    expect(absorbSignups({ ...emptyLineup("d"), approved: { by: "9", at: "", picked: [] } }, s, "2026-12-21", at)).toBeNull();
+    expect(absorbSignups({ ...emptyLineup("d"), channel: { id: "c", name: "c", at: "" } }, s, "2026-12-21", at)).toBeNull();
+    expect(absorbSignups({ ...emptyLineup("d"), sentToAdAt: "x" }, s, "2026-12-21", at)).toBeNull();
+  });
+
+  it("Pick dancers remembers who was unticked, and ticking them again forgets it", () => {
+    const menu = [
+      { id: "1", name: "A", signedUp: true, missing: [], interested: false },
+      { id: "2", name: "B", signedUp: true, missing: [], interested: false },
+    ];
+    const off = applyMenu({ ...emptyLineup("d"), picked: ["1", "2"] }, menu, ["1"], "L", at);
+    expect(off.dropped).toEqual(["2"]);
+    const back = applyMenu(off, menu, ["1", "2"], "L", at);
+    expect(back.dropped).toEqual([]);
+    expect(back.picked).toEqual(["1", "2"]);
+    // Only who the dropdown showed ticked can be unticked: 2 joined after it was drawn.
+    const kept = applyMenu({ ...emptyLineup("d"), picked: ["1", "2"] }, menu, [], "L", at, ["1"]);
+    expect(kept.picked).toEqual(["2"]);
+    expect(kept.dropped).toEqual(["1"]);
+    // Never picked and left off the menu isn't "unticked": a sign-up can still add them.
+    expect(applyMenu(emptyLineup("d"), menu, ["1"], "L", at).dropped).toBeUndefined();
+  });
+
+  it("the panel lists reactors who haven't signed up", () => {
+    expect(interestedLines(["5", "6"], ["6"])).toEqual(["🔥 **Reacted on the dump post, not signed up yet (1)**", "<@5>"]);
+    expect(interestedLines([], [])[1]).toBe("Nobody.");
   });
 });

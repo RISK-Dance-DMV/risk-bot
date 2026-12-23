@@ -35,6 +35,11 @@ export interface LineupRecord {
   sentToAdAt?: string;
   /** The 24-hour nudge to the AD, once per Talk. */
   nudgedAt?: string;
+  /**
+   * Signed up, but unticked in Pick dancers: never added back by a sign-up.
+   * Ticking them again takes them off this list.
+   */
+  dropped?: string[];
   /** Who approved which lineup. A different lineup needs approving again. */
   approved?: { by: string; at: string; picked: string[] };
   /** Set while Create channel is running, so a double press can't make two. */
@@ -152,15 +157,71 @@ export function applyMenu(
   ticked: string[],
   by: string,
   now: Date,
+  /**
+   * Who that dropdown showed ticked. Given, only they can be unticked: someone
+   * who joined by signing up after the dropdown was drawn stays in.
+   */
+  shownTicked?: string[],
 ): LineupRecord {
   const menuIds = new Set(onMenu.map((c) => c.id));
   const added = onMenu.filter((c) => ticked.includes(c.id)).map((c) => c.id);
+  const canUntick = (id: string) => menuIds.has(id) && (!shownTicked || shownTicked.includes(id));
   // People who stay keep their place; new picks go at the end.
-  const stay = lineup.picked.filter((id) => !menuIds.has(id) || added.includes(id));
+  const stay = lineup.picked.filter((id) => !canUntick(id) || added.includes(id));
   const picked = [...stay, ...added.filter((id) => !lineup.picked.includes(id))];
   const names = { ...lineup.names };
   for (const c of onMenu) if (ticked.includes(c.id)) names[c.id] = c.name;
-  return { ...lineup, picked, names, updatedAt: now.toISOString(), updatedBy: by };
+  // Unticked now (it was picked, or it was on the menu and left off): a later sign-up mustn't put them back.
+  const unticked = onMenu.filter((c) => !ticked.includes(c.id) && canUntick(c.id)).map((c) => c.id);
+  // Shown ticked and now not: dropped even if this copy of the lineup didn't have them (a sign-up not listed yet).
+  const wasPicked = (id: string) => lineup.picked.includes(id) || (lineup.dropped ?? []).includes(id) || !!shownTicked?.includes(id);
+  const dropped = [...new Set([...(lineup.dropped ?? []).filter((id) => !added.includes(id)), ...unticked.filter(wasPicked)])];
+  return { ...lineup, picked, names, ...(dropped.length || lineup.dropped ? { dropped } : {}), updatedAt: now.toISOString(), updatedBy: by };
+}
+
+/**
+ * Sign-ups join the lineup: everyone who signed up since the switch was
+ * turned on, isn't picked yet and wasn't unticked, in the order they signed
+ * up. Only until the lineup goes to the AD (Talk lineup over with the AD), so
+ * the AD approves exactly what was posted, and never once approved or the
+ * channel is made. Null when nothing changes.
+ *
+ * Nothing writes this on a sign-up: the panel and Pick dancers show it, and
+ * it's saved by the leader's next Pick dancers change or Talk, so a sign-up
+ * never rewrites the lineup a leader or director is changing.
+ */
+export function absorbSignups(
+  lineup: LineupRecord,
+  signups: { userId: string; name: string; signedUpAt: string }[],
+  since: string,
+  now: Date,
+): LineupRecord | null {
+  if (lineup.channel || lineup.approved || lineup.sentToAdAt) return null;
+  const skip = new Set([...lineup.picked, ...(lineup.dropped ?? [])]);
+  const joining = signups
+    .filter((s) => s.signedUpAt >= since && !skip.has(s.userId))
+    .sort((a, b) => a.signedUpAt.localeCompare(b.signedUpAt));
+  if (!joining.length) return null;
+  const names = { ...lineup.names };
+  for (const s of joining) names[s.userId] = s.name;
+  return {
+    ...lineup,
+    picked: [...lineup.picked, ...new Set(joining.map((s) => s.userId))],
+    names,
+    updatedAt: now.toISOString(),
+    updatedBy: "sign-up",
+  };
+}
+
+/** The panel's list of people who reacted on the dump post but haven't pressed Sign up. */
+export function interestedLines(interested: string[], signedUp: string[], compact = false): string[] {
+  const signed = new Set(signedUp);
+  const waiting = interested.filter((id) => !signed.has(id));
+  return [
+    `🔥 **Reacted on the dump post, not signed up yet (${waiting.length})**`,
+    // A long list gives way to the to-do lines, which leaders act on.
+    waiting.length ? (compact || waiting.length > 15 ? `${waiting.length} people: see Pick dancers.` : waiting.map((id) => `<@${id}>`).join(", ")) : "Nobody.",
+  ];
 }
 
 /** The Pick dancers dropdowns, only for the person who pressed it. */
@@ -263,7 +324,7 @@ export function adName(dance: Pick<DanceRecord, "test">, adIds: string[]): strin
 }
 
 /** The lineup part of the pinned panel. */
-export function panelLineupLines(lineup: LineupRecord | null): string[] {
+export function panelLineupLines(lineup: LineupRecord | null, autoJoin = false): string[] {
   const picked = lineup?.picked ?? [];
   const status = lineup?.channel
     ? `Posted in <#${lineup.channel.id}>.`
@@ -276,7 +337,10 @@ export function panelLineupLines(lineup: LineupRecord | null): string[] {
           : picked.length
             ? "Next: **Talk lineup over with the AD**."
             : "Press **Pick dancers** whenever you're ready. You don't have to wait for the deadline.";
-  return [`## 👯 Lineup (${picked.length})`, status, ...(picked.length ? [mention(picked)] : [])];
+  const auto = autoJoin && !lineup?.channel && !lineup?.approved && !lineup?.sentToAdAt
+    ? ["-# Everyone who presses Sign up is added here. Untick anyone who isn't in with **Pick dancers**."]
+    : [];
+  return [`## 👯 Lineup (${picked.length})`, status, ...(picked.length ? [mention(picked)] : []), ...auto];
 }
 
 /** The card's stage and Next line once the lineup has started. */

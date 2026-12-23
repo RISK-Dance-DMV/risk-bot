@@ -33,6 +33,7 @@ export type Flag =
   | "dance_diamonds"
   | "dance_start_form"
   | "dance_w2d_any_highlight"
+  | "dance_signup_lineup"
   | "booking_sheet_auto"
   | "booking_sheet_paid"
   | "dance_loft_checkin"
@@ -228,6 +229,14 @@ const DEFAULTS: Record<Flag, boolean> = {
    * `dance_when2dance`. `/dance setup when2dance_any_highlight`.
    */
   dance_w2d_any_highlight: false,
+  /**
+   * Sign-ups join the lineup: the first Sign up press ticks the dancer in
+   * Pick dancers, until a director has approved the lineup; the panel lists
+   * who reacted on the dump post but hasn't signed up. Needs `dance_lineup`.
+   * Switched on with `/dance setup signups_join_lineup`, which also saves when
+   * (only sign-ups from then on join).
+   */
+  dance_signup_lineup: false,
   /** The activity clock, part 9a: watch only (fills the Member Directory, /activity list, /status). */
   activity_clock: false,
   /**
