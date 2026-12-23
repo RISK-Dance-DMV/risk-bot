@@ -88,7 +88,9 @@ describe("reading a Venmo email", () => {
     // Without the subject's amount, the cents still come from the body.
     expect(parseVenmoEmail({ id: "f", date: "", subject: "", body: body.replace("00\n", "50\n") })).toMatchObject({ cents: 3550, note: "Test-danger" });
     // Invisible and punctuation-only lines are skipped too.
-    expect(parseVenmoEmail({ id: "g", date: "", subject, body: "Alina yu paid you\n$\n35\n\u200b\n00\n·\nTest-danger\nSee transaction\n" })).toMatchObject({ note: "Test-danger" });
+    expect(parseVenmoEmail({ id: "g", date: "", subject, body: "Alina yu paid you\n$\n35\n\u200b\n00\n·\nTest-danger\nSee transaction\n" })).toMatchObject({ cents: 3500, note: "Test-danger" });
+    // A "." further down (after the note) never changes the cents.
+    expect(parseVenmoEmail({ id: "h", date: "", subject: "", body: "Mia paid you\n$\n35\n00\nGenie\n.\n12\n" })).toMatchObject({ cents: 3500, note: "Genie" });
   });
 
   it("reads a paid request, and keeps an unverified email for a director", () => {

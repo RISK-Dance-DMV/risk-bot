@@ -73,6 +73,8 @@ export function parseVenmoEmail(email: VenmoEmail): VenmoPayment | null {
   let centsPart = "00";
   const noteParts: string[] = [];
   const before: string[] = [];
+  /** The line the dollars were on, so a lone "." right after it can give the cents. */
+  let dollarsAt = -1;
   if (at >= 0) {
     const inline = /\$\s*([\d,]+)(?:\.(\d{2}))?/.exec(lines[at]!);
     if (inline) {
@@ -85,7 +87,7 @@ export function parseVenmoEmail(email: VenmoEmail): VenmoPayment | null {
       // A line with no letter or digit isn't a note: some emails draw "$35.00" with
       // the "." on a line of its own (Dec 22: "$", "35", ".", "00", "Test-danger").
       if (!/[\p{L}\p{N}]/u.test(l)) {
-        if (dollars !== null && /^\.$/.test(l) && /^\d{2}$/.test(lines[i + 1] ?? "")) centsPart = lines[++i]!;
+        if (dollarsAt === i - 1 && /^\.$/.test(l) && /^\d{2}$/.test(lines[i + 1] ?? "")) centsPart = lines[++i]!;
         continue;
       }
       if (l === "$" || /^[+-]?\s*\$?\s*[\d,]+(?:\.\d{2})?$/.test(l)) {
@@ -93,6 +95,7 @@ export function parseVenmoEmail(email: VenmoEmail): VenmoPayment | null {
           const one = /([\d,]+)(?:\.(\d{2}))?$/.exec(l);
           if (one && l !== "$") {
             dollars = one[1]!;
+            dollarsAt = i;
             if (one[2]) centsPart = one[2];
             else if (/^\d{2}$/.test(lines[i + 1] ?? "")) centsPart = lines[++i]!;
           }
