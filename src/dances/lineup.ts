@@ -373,10 +373,13 @@ export function talkPayload(
 ): MessagePayload {
   return {
     content: [
-      `${adName(dance, adIds)}: <@${by}> would like to talk over the **${dance.name}** lineup (${lineup.picked.length}):`,
-      mention(lineup.picked),
+      `${adName(dance, adIds)}: <@${by}> would like to talk over the **${dance.name}** lineup.`,
       "",
-      "Talk it over here. Either of you can change it with **Pick dancers** on the control panel. When it's right, the AD or a director presses **Approve lineup** there.",
+      `👯 **Lineup (${lineup.picked.length}):** ${mention(lineup.picked)}`,
+      "",
+      "Talk it over here.",
+      "- Either of you can change it with **Pick dancers** on the control panel.",
+      "- When it's right, the AD or a director presses **Approve lineup** there.",
       ...panelLink(panelUrl),
     ].join("\n"),
     allowed_mentions: pings(dance, adIds),
@@ -393,7 +396,8 @@ export function approvedPayload(
   const leaders = leaderIds(dance);
   return {
     content: [
-      `${mention(leaders)}: your **${dance.name}** lineup (${lineup.picked.length}) was approved by <@${by}>! Press **Create channel & post lineup** on your control panel.`,
+      `✅ ${mention(leaders)}: your **${dance.name}** lineup (${lineup.picked.length}) was approved by <@${by}>!`,
+      "**Next:** press **Create channel & post lineup** on your control panel.",
       ...panelLink(panelUrl),
     ].join("\n"),
     allowed_mentions: pings(dance, leaders),
@@ -410,10 +414,12 @@ export function lineupPostPayload(
 ): MessagePayload {
   return {
     content: [
-      `${dance.test ? "🧪 Test dance, so nobody is pinged.\n" : ""}**${dance.name}** lineup! 🎉`,
+      ...(dance.test ? ["🧪 Test dance, so nobody is pinged."] : []),
+      `## 🎉 ${dance.name} lineup!`,
       mention(picked),
       "",
-      `Led by ${mention(leaderIds(dance))}. Rehearsal times will be sorted out here.`,
+      `**Led by:** ${mention(leaderIds(dance))}`,
+      "Rehearsal times will be sorted out here.",
     ].join("\n"),
     allowed_mentions: pings(dance, picked),
   };

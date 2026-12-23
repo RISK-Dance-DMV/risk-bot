@@ -115,15 +115,15 @@ describe("only name, dates and deposit are required", () => {
   });
 
   it("the panel header reads cleanly with or without paying dancers", () => {
-    expect(panelPayload(dance(), [], TODAY).content).toContain("deadline Sat Jan 9 · 8 paying dancers · $25 deposit");
-    expect(panelPayload(dance({ castSize: undefined }), [], TODAY).content).toContain("deadline Sat Jan 9 · $25 deposit");
+    expect(panelPayload(dance(), [], TODAY).content).toContain("**Deadline:** Sat Jan 9\n**Deposit:** $25 · 8 paying dancers\n");
+    expect(panelPayload(dance({ castSize: undefined }), [], TODAY).content).toContain("**Deadline:** Sat Jan 9\n**Deposit:** $25\n");
     // A $0 dance just says there's no deposit.
-    expect(panelPayload(dance({ deposit: 0 }), [], TODAY).content).toContain("deadline Sat Jan 9 · no deposit");
+    expect(panelPayload(dance({ deposit: 0 }), [], TODAY).content).toContain("**Deadline:** Sat Jan 9\n**Deposit:** none\n");
     expect(panelPayload(dance({ deposit: 0 }), [], TODAY).content).not.toContain("paying dancers");
   });
 
   it("a dance started before subunit was dropped still shows it; a new one doesn't", () => {
-    expect(cardPayload(dance({ subunit: "Hearts" }), 0, TODAY).content).toContain("· Hearts ·");
+    expect(cardPayload(dance({ subunit: "Hearts" }), 0, TODAY).content).toContain("\nHearts · **Leader:**");
     expect(cardPayload(dance(), 0, TODAY).content).not.toContain("Hearts");
   });
 });

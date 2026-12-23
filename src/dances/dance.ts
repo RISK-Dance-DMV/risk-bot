@@ -448,9 +448,9 @@ function row(...components: unknown[]) {
 }
 
 function leadersLine(dance: DanceRecord): string {
-  const parts = [`Leader <@${dance.leaderId}>`];
-  if (dance.coLeaderIds.length) parts.push(`co-leading ${dance.coLeaderIds.map((id) => `<@${id}>`).join(", ")}`);
-  if (dance.supportingLeaderId) parts.push(`supporting leader <@${dance.supportingLeaderId}>`);
+  const parts = [`**Leader:** <@${dance.leaderId}>`];
+  if (dance.coLeaderIds.length) parts.push(`**Co-leading:** ${dance.coLeaderIds.map((id) => `<@${id}>`).join(", ")}`);
+  if (dance.supportingLeaderId) parts.push(`**Supporting leader:** <@${dance.supportingLeaderId}>`);
   return parts.join(" · ");
 }
 
@@ -502,12 +502,14 @@ export function cardPayload(dance: DanceRecord, signedUp: number, now: Date, lin
       : `Next: waiting for sign-ups until ${dayLabel(dance.deadline)} (${signedUp} signed up so far).${lineup ? " You can pick dancers any time." : ""}`);
   return {
     content: [
-      `**${title(dance)}**${dance.subunit ? ` · ${dance.subunit}` : ""} · ${leadersLine(dance)}${dance.test ? " · 🧪 test dance" : ""}`,
+      `## ${title(dance)}${dance.test ? " 🧪 test dance" : ""}`,
+      `${dance.subunit ? `${dance.subunit} · ` : ""}${leadersLine(dance)}`,
       "",
       progressLine(stage),
       "",
-      next,
-      ...(dance.threadId ? ["", `Leader thread: <#${dance.threadId}>`] : []),
+      // Every stage words its next step as "Next: …"; the label is made bold here, so it reads at a glance.
+      next.replace(/^Next:/, "**Next:**"),
+      ...(dance.threadId ? [`**Leader thread:** <#${dance.threadId}>`] : []),
     ].join("\n"),
     allowed_mentions: NO_PINGS,
   };
@@ -527,8 +529,11 @@ export const WHY_LOG = [
 ];
 
 /** The same two reasons in one paragraph, for the panel, which must fit Discord's limit. */
-export const WHY_LOG_SHORT =
-  "**Why log it here?** 1️⃣ A locked dance keeps your dancers active in RISK. 2️⃣ Deposits, payments and studio costs stay clear.";
+export const WHY_LOG_SHORT = [
+  "**Why log it here?**",
+  "1️⃣ A locked dance keeps your dancers active in RISK.",
+  "2️⃣ Deposits, payments and studio costs stay clear.",
+].join("\n");
 
 /**
  * The top of the control panel (Alina's wording, Dec 22): what it is, why the
@@ -546,7 +551,11 @@ export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string 
     WHY_LOG_SHORT,
     ...(booking
       ? [
-          `🏠 **Booking a studio:** 1️⃣ how-to in <#${LEADER_RESOURCES_CHANNEL}> 2️⃣ log it in the ${sheet} with Dance = ${dance.name}, so its cost is counted and split fairly. *Every rehearsal in the sheet goes on the calendar*, so feel free to add them all.`,
+          "",
+          "🏠 **Booking a studio:**",
+          `1️⃣ How-to in <#${LEADER_RESOURCES_CHANNEL}>`,
+          `2️⃣ Log it in the ${sheet} with Dance = **${dance.name}**, so its cost is counted and split fairly.`,
+          "-# Every rehearsal in the sheet goes on the calendar, so feel free to add them all.",
         ]
       : []),
     "",
@@ -596,8 +605,10 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   const build = (shown: string[], compact = false, shortIntro = compact) => [
     ...panelIntro(dance, null, shortIntro),
     ...(shortIntro ? [""] : []),
-    `## 📝 Sign-ups · deadline ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""}${dance.deposit ? `${dance.castSize ? ` · ${dance.castSize} paying dancers` : ""} · $${dance.deposit} deposit` : " · no deposit"}${dance.noWhen2dance ? " · no when2dance" : ""}`,
-    `Projected dance timeline: ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`,
+    "## 📝 Sign-ups",
+    `**Deadline:** ${dayLabel(dance.deadline)}${deadlinePassed(dance, now) ? " (passed)" : ""}`,
+    `**Deposit:** ${dance.deposit ? `$${dance.deposit}${dance.castSize ? ` · ${dance.castSize} paying dancers` : ""}` : "none"}${dance.noWhen2dance ? " · no when2dance" : ""}`,
+    `**Projected dance timeline:** ${shortDate(dance.startsOn)} to ${shortDate(dance.endsOn)}`,
     "",
     `✅ **Done (${ready.length})**`,
     ready.length ? (compact ? `${ready.length} people: too many to list here.${lineup ? " See Pick dancers." : ""}` : ready.map((v) => `<@${v.signup.userId}>`).join(", ")) : "Nobody yet.",
