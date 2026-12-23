@@ -449,7 +449,7 @@ export async function handleDanceCommand(
     const leader = !!settings.danceLeaderRoleId && roles.includes(settings.danceLeaderRoleId);
     const trialLeader = !!settings.trialLeaderRoleId && roles.includes(settings.trialLeaderRoleId);
     if (!director && !leader && !trialLeader) {
-      return json(ephemeral("`/dance new` is for Dance Leaders, Trial Leaders and directors."));
+      return json(ephemeral("Starting a dance is for Dance Leaders, Trial Leaders and directors."));
     }
     let allowed: string;
     try {

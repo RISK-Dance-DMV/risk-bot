@@ -29,7 +29,7 @@ import {
 import type { Env } from "../env";
 import { answer, cohortOf, displayNameOf } from "./interaction";
 import { editPinnedButton } from "../discord/pinnedPost";
-import { REGISTER_PIN_KEY } from "./registerPost";
+import { NOT_REGISTERED, REGISTER_PIN_KEY } from "./registerPost";
 import { switchRegisterPost } from "./registerPostFlow";
 import {
   DIMENSIONS,
@@ -384,8 +384,8 @@ export async function handleDiamondsCommand(
     const text =
       round === 0
         ? record!.cohort === "new"
-          ? "We've reset your Round 0, so we can look at a new cover. Send it with " +
-            "`/diamonds submit link:<url>` whenever you're ready."
+          ? "We've reset your Round 0, so we can look at a new cover. Press " +
+            "**Submit my cover** below whenever you're ready."
           : "We've reset your Round 0 so we can look at it again — nothing for you to do."
         : `We've reset your Round ${round} so you can do it again` +
           (piece ? ", with a new piece" : "") +
@@ -606,7 +606,7 @@ async function liveRound(
   if (!record) {
     return {
       ok: false,
-      reason: "You're not registered yet — run `/diamonds register` first.",
+      reason: NOT_REGISTERED,
     };
   }
   return activeRound(record, now);

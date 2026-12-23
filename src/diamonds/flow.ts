@@ -124,6 +124,8 @@ import {
   type PanelContext,
   type ReviewOptions,
   startRow,
+  submitRow,
+  coverRow,
 } from "./card";
 import {
   getDiamondDirectorRoleId,
@@ -374,8 +376,8 @@ export async function register(
     return {
       ok: false,
       reason:
-        "Registering **is** sending your Round 0 cover, so it needs a link: " +
-        "`/diamonds register cover:<url>`.\n" +
+        "Registering **is** sending your Round 0 cover, so it needs a link. " +
+        "Press **Register** on the pinned post in #diamonds-bot and paste it in.\n" +
         "Your own choice of piece, and an existing one from the last six months " +
         "is fine — you don't have to film anything new. It's judged as a yes or " +
         "a no rather than scored, and you get written feedback either way.",
@@ -508,7 +510,7 @@ export async function withdraw(
       reason: record.withdrawnAt
         ? "You've already withdrawn — there's nothing more to do."
         : "This audition has already finished, so there's nothing to withdraw " +
-          "from. `/diamonds status` has how it ended.",
+          "from. Press **Where am I in the process?** on the pinned post in #diamonds-bot to see how it ended.",
     };
   }
   const updated = { ...record, withdrawnAt: now.toISOString() };
@@ -2094,7 +2096,7 @@ function closedFor(
   if (auditionResulted(record)) {
     return {
       ok: false,
-      reason: "This audition has finished. `/diamonds status` has how it ended.",
+      reason: "This audition has finished. Press **Where am I in the process?** on the pinned post in #diamonds-bot to see how it ended.",
     };
   }
   return runOut(record, policy, now);
@@ -2120,7 +2122,7 @@ function runOutMessage(
     reason:
       `Your ${policy.runDays} days ran out on <t:${unix}:D>, so this audition ` +
       `is closed. You're welcome to audition again once the ` +
-      `${policy.retryMonths}-month wait is up — \`/diamonds status\` has the ` +
+      `${policy.retryMonths}-month wait is up. Press **Where am I in the process?** on the pinned post in #diamonds-bot to see the ` +
       `date.`,
   };
 }
@@ -2474,10 +2476,12 @@ export async function runDiamondsSweep(
         const unix = Math.floor(new Date(closes).getTime() / 1000);
         await dmDancer(env, current, current.discordId, {
           content:
-            `⏰ **Round ${round} closes <t:${unix}:R>.** Submit with ` +
-            `\`/diamonds submit link:<url>\` before then.\n` +
-            `If something's gone wrong, there's an **Ask for more time** button ` +
-            `on your panel.`,
+            `⏰ **Round ${round} closes <t:${unix}:R>.** Press **Submit my video** ` +
+            `below before then.` +
+            (requestPending(current)
+              ? ""
+              : `\nIf something's gone wrong, press **Ask for more time**.`),
+          components: submitRow(!requestPending(current)),
         });
         current = withRound(current, round, { remindedAt: now.toISOString() });
         current = await putPatched(env, saved, current);
@@ -2499,9 +2503,9 @@ export async function runDiamondsSweep(
           content:
             `**Round ${round} — your piece is waiting.** You've had it ` +
             `${policy.headsUpDays} days and haven't started yet. Your ` +
-            `${policy.windowDays}-day window opens when you press **Start time now** on your ` +
-            `panel, or run \`/diamonds start\`.` +
+            `${policy.windowDays}-day window opens when you press **Start time now** below.` +
             (endsUnix ? `\nYour audition's ${policy.runDays} days run to <t:${endsUnix}:D>.` : ""),
+          components: startRow(round),
         });
         current = withRound(current, round, { startHeadsUpAt: now.toISOString() });
         current = await putPatched(env, saved, current);
@@ -2550,8 +2554,9 @@ export async function runDiamondsSweep(
           `yourself, so this may well be the first you've heard of it. Round 0 ` +
           `is a video of your own choosing, and an existing one from the last six ` +
           `months is absolutely fine — nothing to film.\n\n` +
-          `Send it over with \`/diamonds submit link:<url>\` whenever suits. If ` +
+          `Press **Submit my cover** below whenever suits. If ` +
           `you're not sure what this is, ask a director and they'll fill you in.`,
+        components: coverRow(),
       });
       current = withRound(current, 0, { startNudgedAt: now.toISOString() });
       current = await putPatched(env, saved, current);
@@ -2590,8 +2595,8 @@ export async function runDiamondsSweep(
             `${policy.windowDays} days and we turn feedback round within ` +
             `${policy.reviewMinDays}–${policy.reviewMaxDays}, so there's still ` +
             `room to do this comfortably.\n\n` +
-            `If you're not sure where you are, \`/diamonds status\` will tell ` +
-            `you, and a director can help if something's unclear.`,
+            `If you're not sure where you are, press **Where am I in the process?** on the pinned post in #diamonds-bot, ` +
+            `and a director can help if something's unclear.`,
         });
         current = { ...current, runWarnedAt: now.toISOString() };
         current = await putPatched(env, saved, current);
@@ -2807,8 +2812,8 @@ function renewalNotice(
         `renewal.\n\n` +
         `A re-audition takes about ${needed} days end to end — three rounds, ` +
         `two windows and our turnaround — so this is a good point to start ` +
-        `thinking about which week suits. \`/diamonds status\` has where you ` +
-        `stand.\n\n` +
+        `thinking about which week suits. Press **Where am I in the process?** on the pinned post in #diamonds-bot ` +
+        `to see where you stand.\n\n` +
         `Any questions, ask a director.`,
     };
   }
@@ -3167,8 +3172,12 @@ export async function resetRound(
   const told = await dmDancer(env, saved, discordId, {
     content: message.trim(),
     // Round 1 and 2 are started by them; Round 0 for a newcomer is a new
-    // cover, which has no button, and a returning Diamond has nothing to do.
-    ...(round > 0 ? { components: startRow(round) } : {}),
+    // cover, sent with its own button; a returning Diamond has nothing to do.
+    ...(round > 0
+      ? { components: startRow(round) }
+      : saved.cohort === "new"
+        ? { components: coverRow() }
+        : {}),
   });
   if (saved.reviewThreadId) {
     try {

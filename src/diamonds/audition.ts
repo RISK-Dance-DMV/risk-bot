@@ -745,8 +745,7 @@ export function activeRound(record: DiamondsRecord, now: Date): ActiveRound {
       reason:
         second.outcome === "passed"
           ? "You're a Diamond — this audition is finished, and you can go again " +
-            "whenever you like. `/diamonds status` has the date your membership " +
-            "runs to."
+            "whenever you like."
           : "Your audition finished at Round 2 — your result has been sent.",
     };
   }
@@ -1455,7 +1454,7 @@ export function reAudition(record: DiamondsRecord, at: string): Restart {
       ok: false,
       reason:
         "Your current audition hasn't finished yet, so there's nothing to start " +
-        "again. `/diamonds status` has where it stands.",
+        "again. Press **Where am I in the process?** on the pinned post in #diamonds-bot to see where it stands.",
     };
   }
 

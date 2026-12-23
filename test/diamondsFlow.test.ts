@@ -2322,6 +2322,47 @@ describe("the daily sweep", () => {
     expect(sendDirectMessage).toHaveBeenCalledTimes(1);
   });
 
+  it("puts the Submit and Ask buttons on the closing reminder, and names no command", async () => {
+    const { env } = envWith(
+      Object.fromEntries([
+        seed(
+          dancer({
+            rounds: {
+              1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-24T12:00:00.000Z" },
+            },
+          }),
+        ),
+      ]),
+    );
+    await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2026-11-27T00:00:00Z"));
+    const payload = vi.mocked(sendDirectMessage).mock.calls[0]![2] as { content: string; components: unknown };
+    expect(payload.content).toMatch(/Press \*\*Submit my video\*\* below/);
+    expect(payload.content).not.toMatch(/\/diamonds/);
+    const labels = JSON.stringify(payload.components);
+    expect(labels).toContain("Submit my video");
+    expect(labels).toContain("Ask for more time");
+  });
+
+  it("leaves Ask for more time off the closing reminder while an ask is waiting", async () => {
+    const { env } = envWith(
+      Object.fromEntries([
+        seed(
+          dancer({
+            rounds: {
+              1: { assignedPiece: "https://p", windowOpenedAt: "2026-11-24T12:00:00.000Z" },
+            },
+            request: { days: 2, reason: "ill", at: "2026-11-26T00:00:00.000Z", round: 1 },
+          }),
+        ),
+      ]),
+    );
+    await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2026-11-27T00:00:00Z"));
+    const payload = vi.mocked(sendDirectMessage).mock.calls[0]![2] as { content: string; components: unknown };
+    expect(JSON.stringify(payload.components)).toContain("Submit my video");
+    expect(JSON.stringify(payload.components)).not.toContain("Ask for more time");
+    expect(payload.content).not.toMatch(/Ask for more time/);
+  });
+
   /**
    * The only nudge left that isn't about a clock. Reachable through
    * `/director diamonds add` alone — registering is sending the cover, so a dancer can't
@@ -2346,6 +2387,8 @@ describe("the daily sweep", () => {
     expect(said).toMatch(/A director put you on/);
     // And ends the way every dancer-facing message does now.
     expect(said).toMatch(/a director/i);
+    expect(said).not.toMatch(/\/diamonds/);
+    expect(JSON.stringify(sendDirectMessage.mock.calls[0]![2].components)).toContain("Submit my cover");
     expect(await runDiamondsSweep(env, TIMELINE, POLICY, due)).toEqual(quiet);
   });
 
@@ -5938,7 +5981,11 @@ describe("resetting a round", () => {
     const zero = roundOf((await getRecord(env, "100"))!, 0);
     expect(zero.submittedAt).toBeUndefined();
     expect(zero.ballots).toBeUndefined();
-    expect(JSON.stringify(sendDirectMessage.mock.calls.at(-1)![2].components ?? [])).not.toContain("dia|start");
+    const sent = JSON.stringify(sendDirectMessage.mock.calls.at(-1)![2].components ?? []);
+    expect(sent).not.toContain("dia|start");
+    // The new cover goes in from the DM itself, not from a pinned post.
+    expect(sent).toContain("dia|submit|me");
+    expect(sent).toContain("Submit my cover");
   });
 
   it("counts a reset Round 0 as handed back today, so no reminder fires the next morning", async () => {
