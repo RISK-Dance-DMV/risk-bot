@@ -170,8 +170,8 @@ function panelLinkUrl(env: Env, dance: DanceRecord): string {
 
 /** Talk lineup over with the AD: posts the lineup in the thread, tagging the AD. */
 export async function talkToAd(env: Env, dance: DanceRecord, by: string, now = new Date()): Promise<Outcome> {
-  // With the sign-ups that joined: what's posted here is what the AD approves, and it's saved below.
-  const lineup = await withSignups(env, dance, await getLineup(env, dance.id), now);
+  // Only the lineup the leader saved with Pick dancers (Alina, Dec 23): sign-ups ticked there but never saved aren't sent.
+  const lineup = await getLineup(env, dance.id);
   if (!lineup || lineup.picked.length === 0) return { ok: false, reason: "Pick at least one dancer first." };
   if (lineup.channel) return { ok: false, reason: "The lineup has already been posted." };
   if (isApproved(lineup)) return { ok: false, reason: "This lineup is already approved. Press Create channel & post lineup." };

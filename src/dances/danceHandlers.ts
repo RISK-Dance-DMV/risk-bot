@@ -1012,7 +1012,7 @@ async function handle(
               });
               await followUp(env, interaction.application_id, interaction.token, {
                 ...view,
-                content: `You're leading **${posted.name}**, so you're signed up and in the lineup too. Not dancing in it? Untick yourself with **Pick dancers**.\n\n${view.content ?? ""}`,
+                content: `You're leading **${posted.name}**, so you're signed up and start out ticked in **Pick dancers** too. Not dancing in it? Untick yourself with **Pick dancers**.\n\n${view.content ?? ""}`,
               });
             };
           }

@@ -554,7 +554,7 @@ export function panelIntro(dance: Pick<DanceRecord, "name">, bookingUrl: string 
     ...(booking
       ? [
           "",
-          "🏠 Figuring out locations? We encourage you to take advantage of free locations, but you can __book studios with mirrors__ here:",
+          "🏠 **Figuring out locations?** We encourage you to take advantage of free locations, but you can __book studios with mirrors__ here:",
           `1️⃣ How-to in <#${LEADER_RESOURCES_CHANNEL}>`,
           `2️⃣ Log any bookings in the ${sheet} with Dance = **${dance.name}**, so its cost is counted and split fairly.`,
           "-# RISK refunds any extra costs from the deposits.",
@@ -612,11 +612,12 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
   const build = (shown: string[], compact = false, shortIntro = compact, doneCount = compact) => [
     ...panelIntro(dance, null, shortIntro),
     ...(shortIntro ? [""] : []),
+    DIVIDER,
     "## 📝 Sign-up Info",
     totalBudget(dance),
     "",
     `✋ **Signed up (${views.length})**`,
-    ...(autoHint ? ["-# Everyone who presses Sign up is added here. Untick anyone who isn't in with **Pick dancers**."] : []),
+    ...(autoHint ? ["-# Everyone who presses Sign up is listed here and starts out ticked in **Pick dancers**. Untick anyone who isn't in."] : []),
     ...(views.length ? [] : ["Nobody yet."]),
     ...shown,
     ...(shown.length < todoLines.length ? [`• …and ${todoLines.length - shown.length} more with something left`] : []),
@@ -651,6 +652,9 @@ export function panelPayload(dance: DanceRecord, views: SignupView[], now: Date,
     allowed_mentions: NO_PINGS,
   };
 }
+
+/** A line between the intro and Sign-up Info (Alina, Dec 23). Discord markdown has no rule, so it's drawn. */
+const DIVIDER = "━━━━━━━━━━━━━━━━━━━━";
 
 /** "Total budget: $35 · 1 paying dancer": the deposit times the paying dancers the leader planned. */
 export function totalBudget(dance: Pick<DanceRecord, "deposit" | "castSize" | "noWhen2dance">): string {
@@ -768,7 +772,7 @@ export function leadersJoinedPayload(dance: DanceRecord, coLeaderIds: string[]):
   const asks = [...(dance.noWhen2dance ? [] : ["fill out when2dance"]), ...(dance.deposit ? [`pay the $${dance.deposit} deposit`] : [])];
   return {
     content: [
-      `${coLeaderIds.map((id) => `<@${id}>`).join(" ")}: you're leading **${dance.name}**, so you're signed up and in the lineup.`,
+      `${coLeaderIds.map((id) => `<@${id}>`).join(" ")}: you're leading **${dance.name}**, so you're signed up and start out ticked in **Pick dancers**.`,
       asks.length ? `Press **Show my sign-up** to ${asks.join(" and ")}.` : "There's nothing else to do.",
       "-# Not dancing in it? Untick yourself with **Pick dancers** on the control panel.",
     ].join("\n"),
