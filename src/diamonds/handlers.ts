@@ -113,6 +113,7 @@ import {
   roundZeroDigest,
   roundZeroMessage,
   resendFeedback,
+  sentFeedback,
   sendResult,
   startWindow,
   submit,
@@ -692,6 +693,23 @@ async function runSubcommand(
     const dancer = userOption(interaction, "resend", "dancer");
     if (!dancer) return { content: "❌ Pick who to send it to." };
     const round = parseRound(option(interaction, "resend", "round") || "0") ?? 0;
+    // Reading it yourself: shown only to you, nothing sent to anyone.
+    if (option(interaction, "resend", "just_show_me") === "true") {
+      const record = await getRecord(env, dancer);
+      if (!record) return { content: `❌ <@${dancer}> isn't registered for this audition.` };
+      const sent = sentFeedback(record, round, await getDiamondsStaffIds(env));
+      if (!sent) return { content: `❌ <@${dancer}> hasn't been sent Round ${round} feedback yet.` };
+      return {
+        content:
+          `**<@${dancer}> · Round ${round} — ` +
+          (sent.exact
+            ? `the message they were sent**\n`
+            : `the feedback that was saved**\n-# Sent before the bot kept exact copies, so this is ` +
+              `the written feedback only, not the whole message they got.\n`) +
+          `-# Only you can see this. Nothing was sent to them.\n\n${sent.text}`,
+        allowed_mentions: { parse: [] },
+      };
+    }
     const result = await resendFeedback(env, dancer, round, await getDiamondsStaffIds(env));
     return result.ok
       ? { content: `📨 Sent <@${dancer}> their Round ${round} feedback again.` }

@@ -1423,19 +1423,41 @@ export async function resendFeedback(
 ): Promise<FlowResult> {
   const record = await getRecord(env, discordId);
   if (!record) return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
-
-  // What they actually got, edits included, where it was kept.
-  const sentText = roundOf(record, round).resultSentAt ? roundOf(record, round).sentText : undefined;
-  if (sentText) {
-    const reached = await dmDancer(env, record, discordId, {
-      content:
-        `**Round ${round} — your result, sent again**\n` +
-        `-# Any buttons are on the original message.\n\n${sentText}`,
-    });
-    return reached
-      ? { ok: true, record }
-      : { ok: false, reason: `Couldn't DM <@${discordId}> — their DMs are closed.` };
+  const sent = sentFeedback(record, round, directorIds);
+  if (!sent) {
+    return {
+      ok: false,
+      reason: `<@${discordId}> hasn't been sent Round ${round} feedback yet, so there's nothing to send again.`,
+    };
   }
+  const reached = await dmDancer(env, record, discordId, {
+    content: sent.exact
+      ? `**Round ${round} — your result, sent again**\n` +
+        `-# Any buttons are on the original message.\n\n${sent.text}`
+      : `**Round ${round} — your feedback, sent again**\n\n${sent.text}`,
+  });
+  if (!reached) {
+    return { ok: false, reason: `Couldn't DM <@${discordId}> — their DMs are closed.` };
+  }
+  return { ok: true, record };
+}
+
+/**
+ * The feedback from a result that has been sent, for sending again or for a
+ * director to read.
+ *
+ * `exact` when the message as sent was kept (results sent from Dec 21, 2026,
+ * edits included). Older results weren't kept word for word, so for those it's
+ * put back together from what's saved: the Round 0 document, or each
+ * director's note — not the whole message they got.
+ */
+export function sentFeedback(
+  record: DiamondsRecord,
+  round: Round,
+  directorIds: readonly string[],
+): { text: string; exact: boolean } | undefined {
+  const sentText = roundOf(record, round).resultSentAt ? roundOf(record, round).sentText : undefined;
+  if (sentText) return { text: sentText, exact: true };
 
   let body: string | undefined;
   if (round === 0) {
@@ -1445,25 +1467,12 @@ export async function resendFeedback(
     }
   } else if (roundOf(record, round).resultSentAt) {
     // Everyone who wrote a note, including a director who has since left the
-    // roster — the dancer was sent their words, so they're sent again.
+    // roster — the dancer was sent their words.
     const entry = roundOf(record, round);
     const authors = [...new Set([...directorIds, ...Object.keys(entry.feedback ?? {})])];
     body = composeFeedback(entry, authors).trim() || undefined;
   }
-  if (!body) {
-    return {
-      ok: false,
-      reason: `<@${discordId}> hasn't been sent Round ${round} feedback yet, so there's nothing to send again.`,
-    };
-  }
-
-  const reached = await dmDancer(env, record, discordId, {
-    content: `**Round ${round} — your feedback, sent again**\n\n${body}`,
-  });
-  if (!reached) {
-    return { ok: false, reason: `Couldn't DM <@${discordId}> — their DMs are closed.` };
-  }
-  return { ok: true, record };
+  return body ? { text: body, exact: false } : undefined;
 }
 
 /**

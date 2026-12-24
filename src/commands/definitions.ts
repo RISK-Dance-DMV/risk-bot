@@ -592,6 +592,12 @@ const DIAMONDS_SUBCOMMANDS = [
             { name: "Round 2", value: "2" },
           ],
         },
+        {
+          type: ApplicationCommandOptionType.BOOLEAN,
+          name: "just_show_me",
+          description: "Show it to you only, instead of DMing them. Nothing is sent",
+          required: false,
+        },
       ],
     },
     {

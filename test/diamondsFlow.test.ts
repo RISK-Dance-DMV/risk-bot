@@ -145,6 +145,7 @@ import {
   extendWindow,
   nextSweepUnix,
   resendFeedback,
+  sentFeedback,
   fileFeedback,
   reviewDeadlineMessage,
   calendarDaysBetween,
@@ -4828,6 +4829,18 @@ describe("feedback that went missing", () => {
   it("won't send feedback that hasn't gone out yet", async () => {
     const { env } = envWith(Object.fromEntries([seed(dancer({ rounds: { 0: { submittedAt: "x" } } }))]));
     expect((await resendFeedback(env, "100", 0, DIRECTORS)).ok).toBe(false);
+  });
+
+  it("lets a director read it: the exact message when kept, the saved feedback when older", () => {
+    const old = dancer({ rounds: { 0: { ...zeroPassed(), resultSentAt: "2026-11-18T00:00:00.000Z" } }, document: feedbackSent() });
+    const rebuilt = sentFeedback(old, 0, DIRECTORS);
+    expect(rebuilt?.exact).toBe(false);
+    expect(rebuilt?.text).toContain("A good season.");
+
+    const kept = dancer({ rounds: { 0: { ...zeroPassed(), resultSentAt: "2026-12-22T00:00:00.000Z", sentText: "Exactly this." } }, document: feedbackSent() });
+    expect(sentFeedback(kept, 0, DIRECTORS)).toEqual({ text: "Exactly this.", exact: true });
+
+    expect(sentFeedback(dancer({ rounds: { 0: { submittedAt: "x" } } }), 0, DIRECTORS)).toBeUndefined();
   });
 });
 
