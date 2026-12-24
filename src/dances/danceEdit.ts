@@ -2,15 +2,20 @@
  * Edit dance, after a dance is posted (flag `dance_deposit_edit`, switched by
  * `/director roles edit_dance`). Pure: the rules and the messages.
  *
- *   Edit dance        a button on the sign-up control panel (Majors and Clubs,
- *                     not Diamonds sets), until the lineup channel is made.
- *                     The dance's leaders and directors. It asks which part:
- *   Dance basics      the start form's page 1: name, deadline, dates, paying dancers.
- *   Extras            artist, when2dance yes/no, dance dump post.
- *   Deposit           the start form's deposit dropdown (depositEdit.ts).
+ *   Edit dance        a button on the sign-up control panel (Majors, Clubs and
+ *                     Diamonds sets), until the lineup channel (a set: its role)
+ *                     is made. The dance's leaders and directors. It asks which part:
+ *   Dance basics      the start form's page 1: name, deadline, dates, paying dancers
+ *                     (a set: its deposit; its sign-up post can't move).
+ *   Extras            the start form's page 2: artist, co-leaders, supporting leader,
+ *                     when2dance, dance dump post (a set: who can sign up, co-leaders,
+ *                     when2dance).
+ *   Deposit           the start form's deposit dropdown (depositEdit.ts), Majors only.
+ *   After paying      everything can change (Alina, Dec 24). A renamed dance keeps
+ *                     its old names, so Venmo notes with them still match; a $0
+ *                     deposit still settles what was paid when the dance is finished.
  *   Refused           after the lineup channel, a lock or a cancel; for 90 seconds
- *                     after any change (KV reads can be a minute old). The name and
- *                     the deposit also once anyone has paid: Venmo notes name the dance.
+ *                     after any change (KV reads can be a minute old).
  *   After a change    card, panel and sign-up post redrawn; a note in the leader
  *                     thread. Dancers aren't messaged.
  */
@@ -31,19 +36,17 @@ export interface EditState {
   views: SignupView[];
   /** Credit each dancer put toward this deposit, in cents. */
   creditUsed: Record<string, number>;
-  /** Venmo payments naming this dance, waiting for a director in #member-deposits. */
-  waitingVenmo?: number;
   /** When the dance was last edited: another change waits until reads have caught up. */
   changedAt?: string;
   now?: Date;
 }
 
-/** Why this dance can't be edited now, or null if it can (the name and deposit have a money check too). */
+/** Why this dance can't be edited now, or null if it can. */
 export function editRefusal(dance: Pick<DanceRecord, "diamonds" | "stage">, role: EditRole, state: EditState): string | null {
   if (!role.leader && !role.director) return "Only this dance's leaders and directors can change it.";
-  if (dance.diamonds) return "A Diamonds set can't be changed here yet. Ask a director.";
   if (dance.stage !== "signups") return "This dance hasn't been posted yet. Use **Edit details** on the preview.";
   if (state.cancelled) return "This dance was cancelled, so it can't change.";
+  if (dance.diamonds && state.locked) return "The set's dance role is already made, so its details can't change now. Ask a director.";
   if (state.locked || state.channel) return "The lineup is already posted, so the dance's details can't change now. Ask a director.";
   if (state.changedAt && state.now && state.now.getTime() - Date.parse(state.changedAt) < EDIT_SETTLE_MS) {
     return "This dance was just changed. Wait a minute and try again, so the bot sees the last change first.";
@@ -55,24 +58,41 @@ const row = (...components: unknown[]) => ({ type: ComponentType.ACTION_ROW, com
 const button = (label: string, custom_id: string, style: number = ButtonStyle.PRIMARY) => ({ type: ComponentType.BUTTON, style, label, custom_id });
 
 /** Edit dance: which part, only for whoever pressed. */
-export function editChooserPayload(dance: Pick<DanceRecord, "id" | "name" | "artist">, signedUp: number): MessagePayload {
+export function editChooserPayload(dance: Pick<DanceRecord, "id" | "name" | "artist" | "diamonds">, signedUp: number): MessagePayload {
+  const set = !!dance.diamonds;
   return {
     content: [
       `**What would you like to change in ${title(dance)}?**`,
-      "**Dance basics:** name, sign-up deadline, rehearsal dates and number of paying dancers.",
-      "**Extras:** artist, when2dance and the dance dump post.",
-      "**Deposit:** the deposit per dancer. Anyone who already paid keeps what they paid; directors are told who owes more.",
+      set
+        ? "**Dance basics:** the set's name, sign-up deadline, dates and deposit. Anyone who already paid keeps what they paid; directors are told who owes more."
+        : "**Dance basics:** name, sign-up deadline, rehearsal dates and number of paying dancers.",
+      set ? "**Extras:** who can sign up, co-leaders and when2dance." : "**Extras:** artist, co-leaders, supporting leader, when2dance and the dance dump post.",
+      ...(set ? [] : ["**Deposit:** the deposit per dancer. Anyone who already paid keeps what they paid; directors are told who owes more."]),
       ...(signedUp ? [`-# ${signedUp} ${signedUp === 1 ? "person has" : "people have"} signed up. They aren't messaged about changes, so let them know.`] : []),
     ].join("\n"),
     components: [
-      row(button("Dance basics", danceCustomId("edbasics", dance.id)), button("Extras", danceCustomId("edextras", dance.id)), button("Deposit", danceCustomId("depedit", dance.id))),
+      row(
+        button("Dance basics", danceCustomId("edbasics", dance.id)),
+        button("Extras", danceCustomId("edextras", dance.id)),
+        ...(set ? [] : [button("Deposit", danceCustomId("depedit", dance.id))]),
+      ),
     ],
     flags: MessageFlags.EPHEMERAL,
     allowed_mentions: { parse: [] },
   };
 }
 
-export type Editable = Pick<DanceRecord, "name" | "artist" | "deadline" | "startsOn" | "endsOn" | "castSize" | "noWhen2dance" | "dumpUrl" | "deposit">;
+export type Editable = Pick<DanceRecord, "name" | "artist" | "deadline" | "startsOn" | "endsOn" | "castSize" | "noWhen2dance" | "dumpUrl" | "deposit" | "coLeaderIds" | "supportingLeaderId" | "diamonds">;
+
+/** Who was added and who was taken off as a co-leader or the supporting leader (the main leader never changes). */
+export function leaderChanges(before: Pick<DanceRecord, "coLeaderIds" | "supportingLeaderId">, after: Pick<DanceRecord, "coLeaderIds" | "supportingLeaderId">): { added: string[]; removed: string[] } {
+  const ids = (d: Pick<DanceRecord, "coLeaderIds" | "supportingLeaderId">) => new Set([...(d.coLeaderIds ?? []), ...(d.supportingLeaderId ? [d.supportingLeaderId] : [])]);
+  const was = ids(before);
+  const now = ids(after);
+  return { added: [...now].filter((id) => !was.has(id)), removed: [...was].filter((id) => !now.has(id)) };
+}
+
+const people = (ids: string[]) => (ids.length ? ids.map((id) => `<@${id}>`).join(", ") : "none");
 
 const day = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
@@ -89,19 +109,27 @@ export function changeLines(before: Editable, after: Editable): string[] {
   if (!!before.noWhen2dance !== !!after.noWhen2dance) out.push(`**when2dance:** ${before.noWhen2dance ? "no" : "yes"} → ${after.noWhen2dance ? "no" : "yes"}`);
   if ((before.dumpUrl ?? "") !== (after.dumpUrl ?? "")) out.push(`**Dance dump post:** ${after.dumpUrl ? `now ${after.dumpUrl}` : "removed"}`);
   if (before.deposit !== after.deposit) out.push(`**Deposit:** $${before.deposit} → $${after.deposit} per dancer`);
+  const co = (d: Editable) => d.coLeaderIds ?? [];
+  if (co(before).join() !== co(after).join()) out.push(`**Co-leaders:** ${people(co(before))} → ${people(co(after))}`);
+  if ((before.supportingLeaderId ?? "") !== (after.supportingLeaderId ?? "")) {
+    out.push(`**Supporting leader:** ${people(before.supportingLeaderId ? [before.supportingLeaderId] : [])} → ${people(after.supportingLeaderId ? [after.supportingLeaderId] : [])}`);
+  }
+  const open = (d: Editable) => (d.diamonds?.openTo === "anyone" ? "anyone in the dance server" : "Diamonds only");
+  if (before.diamonds && after.diamonds && before.diamonds.openTo !== after.diamonds.openTo) out.push(`**Who can sign up:** ${open(before)} → ${open(after)}`);
   return out;
 }
 
-/** In the leader thread, so co-leaders see it too. */
-export function editedThreadPayload(dance: Pick<DanceRecord, "name" | "test">, lines: string[], by: string, renamedFrom?: string): MessagePayload {
+/** In the leader thread, so co-leaders see it too. New leaders are tagged (not on a test dance). */
+export function editedThreadPayload(dance: Pick<DanceRecord, "name" | "test">, lines: string[], by: string, renamedFrom?: string, added: string[] = []): MessagePayload {
   return {
     content: [
       `${dance.test ? "🧪 " : ""}✏️ <@${by}> changed **${dance.name}**:`,
       ...lines.map((l) => `• ${l}`),
+      ...(added.length ? [`👋 ${added.map((id) => `<@${id}>`).join(" ")}: you're now leading **${dance.name}** with everyone here. The control panel is pinned in this thread.`] : []),
       ...(renamedFrom ? [`📒 Studios already in the booking sheet under **${renamedFrom}**: change their Dance column to **${dance.name}**, or the bot won't count them.`] : []),
       "-# Dancers who already signed up aren't messaged, except when2dance rechecks in the sign-up thread: let them know.",
     ].join("\n"),
-    allowed_mentions: { parse: [] },
+    allowed_mentions: added.length ? pings(dance, added) : { parse: [] },
     flags: MessageFlags.SUPPRESS_EMBEDS,
   };
 }
@@ -119,10 +147,10 @@ export function recheckPayload(dance: Pick<DanceRecord, "name" | "artist" | "tes
   };
 }
 
-/** In #member-deposits after a rename: a Venmo note with the old name won't match by itself. */
+/** In #member-deposits after a rename: payments stay with the dance, and the old name still matches. */
 export function renamedDirectorsPayload(dance: Pick<DanceRecord, "test">, from: string, to: string, by: string): MessagePayload {
   return {
-    content: `${dance.test ? "🧪 Test dance. " : ""}✏️ **${from}** was renamed **${to}** by <@${by}>. Nobody had paid that the bot could see. A Venmo payment with the old name in its note will be asked about here.`,
+    content: `${dance.test ? "🧪 Test dance. " : ""}✏️ **${from}** was renamed **${to}** by <@${by}>. Payments already matched stay with it, and a Venmo note with either name is matched to it.`,
     allowed_mentions: { parse: [] },
   };
 }

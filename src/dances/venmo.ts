@@ -134,16 +134,29 @@ function wordRuns(note: string): Set<string> {
  * "On"). "Genie 2" beats "Genie"; null if none, or the note names two
  * different dances (one payment for both goes to a director).
  */
-export function matchDance<D extends Pick<DanceRecord, "id" | "name">>(note: string, dances: D[]): D | null {
+export function matchDance<D extends Pick<DanceRecord, "id" | "name"> & { oldNames?: string[] }>(note: string, dances: D[]): D | null {
   const runs = wordRuns(note);
   if (runs.size === 0) return null;
-  let fits = dances.filter((d) => nameKey(d.name).length >= 2 && runs.has(nameKey(d.name)));
+  // A dance renamed with Edit dance still answers to its old names (Alina, Dec 24).
+  const names = (d: D) => [d.name, ...(d.oldNames ?? [])];
+  const hit = (n: string) => nameKey(n).length >= 2 && runs.has(nameKey(n));
+  const matched = new Map<D, string>();
+  for (const d of dances) {
+    const n = names(d).filter(hit).sort((a, b) => nameKey(b).length - nameKey(a).length)[0];
+    if (n) matched.set(d, nameKey(n));
+  }
   // A test dance named "Test Danger" is "test-Test Danger": its name without the "test-" also counts, when nothing else fits.
-  if (fits.length === 0) fits = dances.filter((d) => /^test-/i.test(d.name) && nameKey(d.name.slice(5)).length >= 2 && runs.has(nameKey(d.name.slice(5))));
+  if (matched.size === 0) {
+    for (const d of dances) {
+      const n = names(d).filter((x) => /^test-/i.test(x) && hit(x.slice(5)))[0];
+      if (n) matched.set(d, nameKey(n.slice(5)));
+    }
+  }
+  const fits = [...matched.keys()];
   if (fits.length === 0) return null;
   if (fits.length === 1) return fits[0]!;
   // "Genie" inside "Genie 2" is the same mention; two separate dances ("Genie and Loco") are for a director.
-  const keys = fits.map((d) => nameKey(d.name));
+  const keys = fits.map((d) => matched.get(d)!);
   const best = fits.filter((_, i) => !keys.some((k, j) => j !== i && k !== keys[i] && k.includes(keys[i]!)));
   return best.length === 1 ? best[0]! : null;
 }

@@ -254,7 +254,15 @@ function radio(id: string, labelText: string, options: { label: string; value: s
 }
 
 /** Page 1: only what every dance needs. */
-export function page1Modal(kind: StartKind, customId: string, today: Date, prefill?: Partial<Page1>, title?: string): unknown {
+export function page1Modal(
+  kind: StartKind,
+  customId: string,
+  today: Date,
+  prefill?: Partial<Page1>,
+  title?: string,
+  /** A posted set's Edit dance: its sign-up post can't move, so there's no box for it. */
+  posted = false,
+): unknown {
   const diamonds = kind === "diamonds";
   const deposit = prefill?.deposit !== undefined && prefill.deposit !== "" ? Number(prefill.deposit) : undefined;
   return {
@@ -276,12 +284,12 @@ export function page1Modal(kind: StartKind, customId: string, today: Date, prefi
         ...(diamonds
           ? [
               select(FIELD.deposit, "Deposit per dancer", depositOptions(Number.isInteger(deposit) ? deposit : undefined), "Studio costs are split evenly across everyone in the set."),
-              text(FIELD.post, "#perf-opportunities post", {
+              ...(posted ? [] : [text(FIELD.post, "#perf-opportunities post", {
                 description: "A link to the post the sign-ups go in.",
                 placeholder: "https://discord.com/channels/...",
                 value: prefill?.post,
                 max: 200,
-              }),
+              })]),
             ]
           : [
               text(FIELD.cast, "Dancers who split studio costs", {
@@ -301,7 +309,7 @@ export function page2Modal(
   kind: StartKind,
   draftId: string,
   prefill: Page2,
-  /** A posted dance's Edit dance > Extras: its own form id, and no co-leaders or supporting leader. */
+  /** A posted dance's Edit dance > Extras: its own form id and title; the dump post isn't tagged again. */
   posted?: { customId: string },
 ): unknown {
   const diamonds = kind === "diamonds";
@@ -315,18 +323,7 @@ export function page2Modal(
     data: {
       custom_id: posted?.customId ?? startCustomId("p2", draftId),
       title: posted ? "Edit dance: extras" : "Optional details",
-      components: posted
-        ? [
-            text(FIELD.artist, "Artist", { description: "Shown beside the dance's name.", placeholder: "SNSD", value: prefill.artist, required: false, max: 40 }),
-            w2d,
-            text(FIELD.dump, "Dance dump post", {
-              description: "Optional. Your dance dump post's link: the panel lists who reacted but hasn't signed up.",
-              value: prefill.dump,
-              required: false,
-              max: 200,
-            }),
-          ]
-        : diamonds
+      components: diamonds
         ? [
             radio(FIELD.openTo, "Who can sign up?", [
               { label: "Diamonds only", value: "diamonds", ...(prefill.openTo !== "anyone" ? { default: true } : {}) },
@@ -347,7 +344,9 @@ export function page2Modal(
             ),
             w2d,
             text(FIELD.dump, "Dance dump post", {
-              description: "Optional. Your dance dump post's link, if you made one: everyone who reacted gets tagged.",
+              description: posted
+                ? "Optional. Your dance dump post's link: the panel lists who reacted but hasn't signed up."
+                : "Optional. Your dance dump post's link, if you made one: everyone who reacted gets tagged.",
               value: prefill.dump,
               required: false,
               max: 200,

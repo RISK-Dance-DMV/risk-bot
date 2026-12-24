@@ -513,6 +513,12 @@ export async function createPrivateThread(
   return ((await res.json()) as { id: string }).id;
 }
 
+/** Takes someone off a thread (a private thread then stops showing for them). */
+export async function removeThreadMember(env: Env, threadId: string, userId: string): Promise<void> {
+  const res = await discordFetch(env, `/channels/${threadId}/thread-members/${userId}`, { method: "DELETE" });
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
+}
+
 /** Adds someone to a thread, so a private thread shows up for them. */
 export async function addThreadMember(env: Env, threadId: string, userId: string): Promise<void> {
   const res = await discordFetch(env, `/channels/${threadId}/thread-members/${userId}`, {

@@ -123,21 +123,6 @@ export async function processPayment(
   return outcome;
 }
 
-/** Venmo payments naming this dance still waiting for a director in #member-deposits (Change deposit). */
-export async function waitingPaymentsFor(env: Env, danceId: string): Promise<WaitingPayment[]> {
-  const out: WaitingPayment[] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await env.KV.list({ prefix: "venmo-pay:", ...(cursor ? { cursor } : {}) });
-    for (const k of page.keys) {
-      const w = (await env.KV.get(k.name, "json")) as (WaitingPayment & { done?: unknown }) | null;
-      if (w && w.danceId === danceId && !w.done) out.push(w);
-    }
-    cursor = page.list_complete ? undefined : (page as { cursor?: string }).cursor;
-  } while (cursor);
-  return out;
-}
-
 /**
  * After the check is switched on or off: open dances' sign-up posts say how
  * Venmo is ticked now (by itself, or "press Sign up → Paid by Venmo").

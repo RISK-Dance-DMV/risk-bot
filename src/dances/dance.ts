@@ -93,6 +93,13 @@ export interface DanceRecord {
    * payment a director ties to someone counts for what it was, not the deposit.
    */
   depositEdited?: boolean;
+  /** Names the dance had before Edit dance renamed it: Venmo notes with them still match it. */
+  oldNames?: string[];
+  /**
+   * Edit dance took the deposit to $0 after people had paid: what they paid is
+   * still settled at Lock, Cancel and Finish (holdsMoney).
+   */
+  paidBeforeFree?: boolean;
   /** A Diamonds set (diamondSet.ts): no channel, no AD, the role straight from the sign-ups. Absent for Majors dances. */
   diamonds?: SetSetup;
 }
@@ -325,6 +332,11 @@ function isoToday(today: Date): string {
 /** Past the deadline by the group's day (New York), not UTC's: at 9 PM on the deadline day it hasn't passed yet. */
 export function deadlinePassed(dance: Pick<DanceRecord, "deadline">, now: Date, timeZone = DEFAULT_TIME_ZONE): boolean {
   return isoToday(localToday(now, timeZone)) > dance.deadline;
+}
+
+/** Money to settle: a deposit, or one Edit dance took to $0 after people had paid. */
+export function holdsMoney(dance: Pick<DanceRecord, "deposit" | "paidBeforeFree">): boolean {
+  return dance.deposit > 0 || !!dance.paidBeforeFree;
 }
 
 /** The dance as its title reads: "Genie (SNSD)". */
@@ -689,7 +701,7 @@ export function panelPayload(
   /** depositEdit: Edit dance is switched on (flag dance_deposit_edit), shown until the lineup channel. */
   opts: { depositEdit?: boolean } = {},
 ): MessagePayload {
-  if (dance.diamonds) return setPanel(dance, views, now, lineup?.set);
+  if (dance.diamonds) return setPanel(dance, views, now, lineup?.set, !!opts.depositEdit);
   // Step 3: from the channel on, the panel is the scheduling panel.
   const channel = lineup?.lineup?.channel;
   if (channel && lineup?.lock) {
@@ -779,7 +791,7 @@ function panelMissing(dance: Pick<DanceRecord, "deposit" | "noWhen2dance">, v: S
 }
 
 /** A Diamonds set's pinned panel: the cast as stored, with everyone who signed up since laid on. */
-function setPanel(dance: DanceRecord, views: SignupView[], now: Date, view: SetView | undefined): MessagePayload {
+function setPanel(dance: DanceRecord, views: SignupView[], now: Date, view: SetView | undefined, editOn = false): MessagePayload {
   const cast = mergeSignups(view?.cast ?? startCast(dance.id, now), views.map((v) => v.signup), now);
   const b = view?.bookings;
   const free = !dance.deposit && !(b?.cost ?? 0) && !(b?.rehearsals?.length ?? 0) && !(b?.unreadable?.length ?? 0);
@@ -800,6 +812,7 @@ function setPanel(dance: DanceRecord, views: SignupView[], now: Date, view: SetV
     panelCost(dance, cast, b),
     free,
     b ? { cost: b.cost, count: b.rehearsals.length } : null,
+    editOn ? danceCustomId("edit", dance.id) : undefined,
   );
 }
 

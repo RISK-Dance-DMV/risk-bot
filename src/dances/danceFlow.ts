@@ -907,6 +907,33 @@ async function leadersJoin(
   return leaderView;
 }
 
+/**
+ * Co-leaders Edit dance added after Post: signed up and tagged in the leader
+ * thread, as leadersJoin does at Post. Majors only, with sign-ups joining the
+ * lineup; a supporting leader joins by pressing Sign up. Returns the new sign-ups.
+ */
+export async function addedLeadersJoin(env: Env, dance: DanceRecord, ids: string[], now: Date, problems: string[]): Promise<SignupRecord[]> {
+  if (dance.diamonds || !ids.length || !(await signupLineupSince(env))) return [];
+  const joined: SignupRecord[] = [];
+  for (const id of ids.filter((i) => i !== dance.supportingLeaderId)) {
+    try {
+      const name = (await memberName(env, env.GUILD_DANCE_ID, id)) ?? id;
+      const { view, created } = await signUp(env, dance, { id, name }, now);
+      if (created) joined.push(view.signup);
+    } catch (err) {
+      problems.push(`Couldn't sign <@${id}> up (${String(err)}). They can press **Sign up** on the post.`);
+    }
+  }
+  if (joined.length && dance.threadId) {
+    try {
+      await postMessage(env, dance.threadId, leadersJoinedPayload(dance, joined.map((j) => j.userId)));
+    } catch (err) {
+      problems.push(`Couldn't tag the new co-leaders in the thread (${String(err)}). They can press **Sign up** on the post.`);
+    }
+  }
+  return joined;
+}
+
 /** The #perf-opportunities forum in the dance server, or null if it can't be found. */
 export async function findPerfForum(env: Env): Promise<string | null> {
   const forums = (await listGuildChannels(env, env.GUILD_DANCE_ID)).filter((c) => c.type === 15);
@@ -1172,7 +1199,7 @@ export async function refreshDance(
     }
     if (dance.card) await editMessage(env, dance.card.channelId, dance.card.messageId, cardPayload(dance, views.length, now, lineup));
     if (dance.panel) {
-      await editMessage(env, dance.panel.channelId, dance.panel.messageId, panelPayload(dance, views, now, lineup, { depositEdit: !dance.diamonds && (fresh.depositEditOn ?? (await isEnabled(env, "dance_deposit_edit"))) }));
+      await editMessage(env, dance.panel.channelId, dance.panel.messageId, panelPayload(dance, views, now, lineup, { depositEdit: fresh.depositEditOn ?? (await isEnabled(env, "dance_deposit_edit")) }));
     }
     if (dance.card && dance.threadId) {
       const { stage, next } = cardStage(dance, views.length, now, lineup);

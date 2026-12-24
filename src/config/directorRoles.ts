@@ -170,7 +170,7 @@ export async function handleDirectorRoles(
           await env.KV.put("config:features.dance_deposit_edit", deposits ? "true" : "false");
           // Redrawn now, so the button shows (or goes) without waiting for the next sign-up.
           const { listDances, refreshDance } = await import("../dances/danceFlow");
-          for (const d of await listDances(env)) if (d.stage === "signups" && !d.diamonds) await refreshDance(env, d, { depositEditOn: deposits });
+          for (const d of await listDances(env)) if (d.stage === "signups") await refreshDance(env, d, { depositEditOn: deposits });
           notes.push(deposits ? "✅ Edit dance now shows on each posted dance's sign-up panel. It can take a minute to answer." : "Edit dance is gone from dance panels.");
         }
         // The values just written, since a read-back can be up to a minute stale.

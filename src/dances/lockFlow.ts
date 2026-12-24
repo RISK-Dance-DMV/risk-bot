@@ -22,7 +22,7 @@ import {
 import { splitPayload } from "../discord/split";
 import type { Env } from "../env";
 import { firstRehearsal } from "./bookings";
-import { danceCustomId, type DanceRecord } from "./dance";
+import { danceCustomId, holdsMoney, type DanceRecord } from "./dance";
 import {
   clearButtons,
   getBookings,
@@ -195,7 +195,7 @@ export async function setPays(env: Env, dance: DanceRecord, userId: string, doll
 
 /** People whose deposits are owed back: paid or received, and not dancing. */
 async function owedDeposits(env: Env, dance: DanceRecord, dancing: string[]) {
-  if (!dance.deposit) return [];
+  if (!holdsMoney(dance)) return [];
   const views = await listSignups(env, dance.id);
   return views
     .filter((v) => !dancing.includes(v.signup.userId) && (v.receipt || v.signup.paid))
@@ -383,7 +383,7 @@ async function cancelMadeSet(env: Env, dance: DanceRecord, cast: CastRecord, by:
     );
   }
   problems.push(...(await deleteSongRoles(env, dance.id)));
-  const settling = !!dance.deposit && (await moneyOn(env));
+  const settling = holdsMoney(dance) && (await moneyOn(env));
   const moneyProblem = await settleAtFinish(env, dance, now, cast);
   if (moneyProblem) problems.push(moneyProblem);
   if (dance.threadId) {

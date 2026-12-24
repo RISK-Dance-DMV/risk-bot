@@ -7,9 +7,10 @@
  *                      settling counts what they really paid. #member-deposits lists
  *                      who owes more; their Sign up asks for the rest by Venmo, and a
  *                      director ties that payment to them (a top-up). Lowered: the
- *                      extra comes back when the dance is finished.
- *   Refused            as any edit (danceEdit.ts), and $0 once anyone has paid:
- *                      with no deposit, nothing would settle what they paid.
+ *                      extra comes back when the dance is finished. $0 too (Alina,
+ *                      Dec 24): directors are told who paid, and each is asked
+ *                      refund or credit when it's finished (dance.paidBeforeFree).
+ *   Refused            as any edit (danceEdit.ts).
  */
 import { ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
 import { danceCustomId, DEPOSIT_MAX, type DanceRecord, type SignupView } from "./dance";
@@ -22,22 +23,6 @@ export type { EditRole as DepositEditRole } from "./danceEdit";
 export function depositEditRefusal(dance: Pick<DanceRecord, "diamonds" | "stage">, role: EditRole, state: EditState): string | null {
   // It can change after people have paid (Alina, Dec 24): what they paid is kept, and directors are told who owes more.
   return editRefusal(dance, role, state);
-}
-
-/** Once anyone has put money toward the deposit, the name Venmo notes use can't change, and the deposit can't go to $0. */
-export function paidRefusal(state: Pick<EditState, "views" | "creditUsed" | "waitingVenmo">, what: "deposit" | "name"): string | null {
-  const paid = whoPaid(state.views, state.creditUsed);
-  if (state.waitingVenmo) {
-    paid.push({ userId: "", how: `${state.waitingVenmo} Venmo payment${state.waitingVenmo === 1 ? "" : "s"} for this dance waiting for a director in #member-deposits` });
-  }
-  if (!paid.length) return null;
-  return [
-    what === "deposit" ? "**The deposit can't go to $0 now:** someone has already paid." : "**The dance's name can't change now:** someone has already paid.",
-    ...paid.map((p) => (p.userId ? `• <@${p.userId}>: ${p.how}` : `• ${p.how}`)),
-    what === "deposit"
-      ? "-# With no deposit, the bot wouldn't settle what they paid when the dance is finished. Pick another amount, or ask a director."
-      : "-# Venmo payments are matched to a dance by its name in the note, so the name stays. Everything else can still change.",
-  ].join("\n");
 }
 
 /** Everyone who has put money toward this deposit, confirmed or not. */
@@ -108,9 +93,10 @@ export function depositChangedDirectorsPayload(
   from: number,
   to: number,
   by: string,
-  paid: { owe: { userId: string; cents: number }[]; over: number } = { owe: [], over: 0 },
+  paid: { owe: { userId: string; cents: number }[]; over: string[] } = { owe: [], over: [] },
 ): MessagePayload {
   const money = (c: number) => `$${(c / 100).toFixed(2).replace(/\.00$/, "")}`;
+  const who = (ids: string[]) => ids.map((id) => `<@${id}>`).join(", ");
   return {
     content: [
       `${dance.test ? "🧪 Test dance. " : ""}💸 The deposit for **${dance.name}** was changed from ${dollars(from)} to **${dollars(to)}** by <@${by}>.`,
@@ -120,8 +106,12 @@ export function depositChangedDirectorsPayload(
             ...paid.owe.map((o) => `• <@${o.userId}>: ${money(o.cents)} more`),
           ]
         : []),
-      ...(paid.over ? [`${paid.over} ${paid.over === 1 ? "person" : "people"} paid the old, higher amount: the extra comes back when the dance is finished.`] : []),
-      ...(!paid.owe.length && !paid.over ? ["Nobody had paid that the bot could see. If a payment of the old amount comes in, check it against the new one."] : []),
+      ...(paid.over.length && to === 0
+        ? [`**Already paid (${paid.over.length}):** ${who(paid.over)}. With no deposit now, each is asked when the dance is finished whether they want it refunded or kept as credit.`]
+        : paid.over.length
+          ? [`**Paid the old, higher amount (${paid.over.length}):** ${who(paid.over)}. The extra comes back when the dance is finished.`]
+          : []),
+      ...(!paid.owe.length && !paid.over.length ? ["Nobody had paid that the bot could see. If a payment of the old amount comes in, check it against the new one."] : []),
       "-# A Zelle payment of the difference: note it, and settle it by hand when the dance is finished.",
     ].join("\n"),
     allowed_mentions: { parse: [] },
