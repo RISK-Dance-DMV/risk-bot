@@ -7,13 +7,14 @@ import { getDirectorIds, isDirector } from "../config/directors";
 import { editMessage, postMessage, postToChannelByName, renameChannel } from "../discord/rest";
 import type { Env } from "../env";
 import { deadlinePassed, signupPostPayload, type DanceRecord } from "./dance";
-import { getCast, getDanceSettings, getJobMarks, getLineup, listSignups, putJobMarks, refreshDance, savePostedDance } from "./danceFlow";
-import { changeLines, editRefusal, editedThreadPayload, renamedDirectorsPayload, type EditRole, type EditState } from "./danceEdit";
+import type { SignupRecord } from "./dance";
+import { clearDates, getCast, getDanceSettings, getJobMarks, getLineup, keepAskedDeposit, listSignups, markW2dRescan, putJobMarks, refreshDance, savePostedDance } from "./danceFlow";
+import { changeLines, editRefusal, editedThreadPayload, recheckPayload, renamedDirectorsPayload, type EditRole, type EditState } from "./danceEdit";
+import { askedCents, paidCents } from "./money";
 import { depositChangedDirectorsPayload } from "./depositEdit";
 import { leaderIds } from "./lineup";
 import { creditUsed } from "./moneyFlow";
 import { waitingPaymentsFor } from "./venmoFlow";
-import { baselineDance } from "./when2danceFlow";
 
 /** When a dance was last edited, so the next change waits for reads to catch up (and never writes over it). */
 const editedKey = (danceId: string) => `dance-edited:${danceId}`;
@@ -55,18 +56,20 @@ export async function editCheck(env: Env, dance: DanceRecord, userId: string, no
 }
 
 /**
- * Saves the edited dance, then: the sign-up post, the job marks a moved deadline
- * resets, the thread names after a rename, the dump-post list, when2dance's first
- * look, a note in the leader thread (and #member-deposits for a deposit or a
- * rename), then the card and panel. The caller has checked the rules just before.
- * Returns the lines saying what changed (none: nothing was saved).
+ * Saves the edited dance, then (Alina, Dec 24):
+ * - deposit: every payment keeps the deposit it was for; #member-deposits lists who owes more.
+ * - deadline: the sign-up post only.
+ * - dates, or when2dance switched on: ticks come off, the check reads every tab afresh,
+ *   and whoever had filled it in is tagged in the sign-up thread to recheck.
+ * - dump post: the panel's lists read the new one.
+ * - name: thread names, a note for directors (Venmo) and the booking sheet.
+ * Then a note in the leader thread, and the card and panel. The caller checked the rules.
  */
 export async function saveEdit(env: Env, dance: DanceRecord, next: DanceRecord, by: string, now = new Date()): Promise<{ lines: string[]; problems: string[] }> {
   const lines = changeLines(dance, next);
   if (!lines.length) return { lines, problems: [] };
   // Marked first, so another change in the next 90 seconds waits even if this one fails halfway.
   await env.KV.put(editedKey(dance.id), JSON.stringify({ at: now.toISOString(), by }), { expirationTtl: 24 * 3600 });
-  const saved = await savePostedDance(env, next);
   const problems: string[] = [];
   const tryTo = async (what: string, run: () => Promise<unknown>) => {
     try {
@@ -76,21 +79,37 @@ export async function saveEdit(env: Env, dance: DanceRecord, next: DanceRecord, 
     }
   };
 
-  // A moved deadline: the morning job's marks follow it.
+  // Before the new deposit is saved: what everyone paid stays what it was for.
+  let paidNote: { owe: { userId: string; cents: number }[]; over: number } | undefined;
+  if (dance.deposit !== next.deposit) {
+    const before = dance.deposit * 100;
+    const after = next.deposit * 100;
+    const owe: { userId: string; cents: number }[] = [];
+    let over = 0;
+    for (const v of await listSignups(env, dance.id)) {
+      const kept = await keepAskedDeposit(env, v, before);
+      if (!kept.receipt && !kept.signup.paid) continue;
+      const paid = kept.receipt ? paidCents(kept, after, await creditUsed(env, dance.id, v.signup.userId)) : askedCents(kept, after);
+      if (paid < after) owe.push({ userId: v.signup.userId, cents: after - paid });
+      else if (paid > after) over++;
+    }
+    paidNote = { owe, over };
+  }
+
+  const saved = await savePostedDance(env, next);
+  const datesMoved = dance.startsOn !== saved.startsOn || dance.endsOn !== saved.endsOn;
+  const w2dOn = !!dance.noWhen2dance && !saved.noWhen2dance;
+
+  // A moved deadline: the sign-up post says whether it has passed. Nobody is tagged again.
   if (dance.deadline !== saved.deadline) {
-    await tryTo("Couldn't update the morning reminders", async () => {
+    await tryTo("Couldn't update the sign-up post's deadline", async () => {
       const marks = { ...(await getJobMarks(env, dance.id)) };
-      if (saved.deadline > dance.deadline) {
-        // Later: the day-before reminder and the deadline tag go out again on the new dates.
-        delete marks.remindedAt;
-        delete marks.deadlineTaggedAt;
-      }
       if (deadlinePassed(saved, now)) marks.postClosedAt ??= now.toISOString();
       else delete marks.postClosedAt;
       await putJobMarks(env, dance.id, marks);
     });
   }
-  const postChanged = dance.name !== saved.name || dance.artist !== saved.artist || dance.deadline !== saved.deadline || dance.startsOn !== saved.startsOn || dance.endsOn !== saved.endsOn;
+  const postChanged = dance.name !== saved.name || dance.artist !== saved.artist || dance.deadline !== saved.deadline || datesMoved;
   if (postChanged && saved.signupPost) {
     const post = saved.signupPost;
     await tryTo("Couldn't update the sign-up post", async () => {
@@ -102,19 +121,33 @@ export async function saveEdit(env: Env, dance: DanceRecord, next: DanceRecord, 
     if (saved.threadId) await tryTo("Couldn't rename the leader thread", () => renameChannel(env, saved.threadId!, `${saved.name} · leader thread`));
     if (saved.signupPost?.threadId) await tryTo("Couldn't rename the sign-up thread", () => renameChannel(env, saved.signupPost!.threadId!, `${saved.name} sign-ups`));
   }
-  // The panel's "reacted but not signed up" list reads the new post.
+  // The panel's dump-post lists read the new post.
   if ((dance.dumpUrl ?? "") !== (saved.dumpUrl ?? "")) await env.KV.delete(`dance-dumpreact:${dance.id}`).catch(() => {});
-  // when2dance switched on, or new dates: the bot looks at every tab first, so (with
-  // when2dance_any_highlight off) only highlights made from now on tick. Tabs it has
-  // already looked at keep their first look; days new to them are taken as they are.
-  if (!saved.noWhen2dance && (dance.noWhen2dance || dance.startsOn !== saved.startsOn || dance.endsOn !== saved.endsOn)) {
-    await baselineDance(env, saved, now);
+
+  // New dates, or when2dance switched on: the check decides again for everyone.
+  let fresh: SignupRecord[] | undefined;
+  if (!saved.noWhen2dance && (datesMoved || w2dOn)) {
+    await tryTo("Couldn't start the when2dance recheck", async () => {
+      await markW2dRescan(env, dance.id, now);
+      const ticked = (await listSignups(env, dance.id)).filter((v) => v.signup.datesAt);
+      for (const v of ticked) await clearDates(env, dance.id, v.signup.userId);
+      fresh = ticked.map((v) => {
+        const { datesAt: _d, ...rest } = v.signup;
+        return rest;
+      });
+      const recheck = recheckPayload(saved, ticked.map((v) => v.signup.userId), datesMoved ? "dates" : "on");
+      if (recheck) {
+        const where = saved.signupPost?.threadId ?? saved.signupPost?.channelId;
+        if (!where) throw new Error("the dance has no sign-up post");
+        await postMessage(env, where, recheck);
+      }
+    });
   }
 
-  if (saved.threadId) await tryTo("Couldn't post in the leader thread", () => postMessage(env, saved.threadId!, editedThreadPayload(saved, lines, by)));
-  if (dance.deposit !== saved.deposit) {
+  if (saved.threadId) await tryTo("Couldn't post in the leader thread", () => postMessage(env, saved.threadId!, editedThreadPayload(saved, lines, by, dance.name !== saved.name ? dance.name : undefined)));
+  if (paidNote) {
     await tryTo("Couldn't tell the directors in #member-deposits. Let them know yourself", () =>
-      postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_MEMBER_DEPOSITS, depositChangedDirectorsPayload(saved, dance.deposit, saved.deposit, by)),
+      postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_MEMBER_DEPOSITS, depositChangedDirectorsPayload(saved, dance.deposit, saved.deposit, by, paidNote)),
     );
   }
   if (dance.name !== saved.name) {
@@ -122,7 +155,7 @@ export async function saveEdit(env: Env, dance: DanceRecord, next: DanceRecord, 
       postToChannelByName(env, env.GUILD_COMMUNITY_ID, env.CH_MEMBER_DEPOSITS, renamedDirectorsPayload(saved, dance.name, saved.name, by)),
     );
   }
-  await refreshDance(env, saved, {}, now);
+  await refreshDance(env, saved, fresh ? { signups: fresh } : {}, now);
   return { lines, problems };
 }
 

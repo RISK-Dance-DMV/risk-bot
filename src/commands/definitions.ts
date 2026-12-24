@@ -1005,6 +1005,23 @@ export const DANCE_COMMAND = {
     },
     {
       type: ApplicationCommandOptionType.SUB_COMMAND,
+      name: "edit",
+      description: "Change a posted dance (the same as Edit dance on its control panel). Leave out what stays",
+      options: [
+        { type: ApplicationCommandOptionType.STRING, name: "dance", description: "The dance to change: pick it from the list", required: true, autocomplete: true },
+        { type: ApplicationCommandOptionType.STRING, name: "name", description: "New name, e.g. Genie (stays once anyone has paid: Venmo notes use it)", required: false, max_length: 60 },
+        { type: ApplicationCommandOptionType.STRING, name: "deadline", description: "New sign-up deadline, e.g. Jan 9", required: false },
+        { type: ApplicationCommandOptionType.STRING, name: "starts", description: "New first rehearsal date, e.g. Jan 10", required: false },
+        { type: ApplicationCommandOptionType.STRING, name: "ends", description: "New last rehearsal or filming date, e.g. Feb 22", required: false },
+        { type: ApplicationCommandOptionType.INTEGER, name: "paying_dancers", description: "How many dancers split studio costs", required: false, min_value: 1, max_value: 40 },
+        { type: ApplicationCommandOptionType.INTEGER, name: "deposit", description: "Deposit per dancer, $1 to $35, or 0 (only before anyone pays). Payments so far are kept", required: false, min_value: 0, max_value: 35 },
+        { type: ApplicationCommandOptionType.STRING, name: "artist", description: "The artist, e.g. SNSD, or none to take it off", required: false, max_length: 40 },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "uses_when2dance", description: "Are dancers filling in when2dance for this dance?", required: false },
+        { type: ApplicationCommandOptionType.STRING, name: "dump_link", description: "Link to the dance dump post, or none to take it off", required: false },
+      ],
+    },
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND,
       name: "diamonds",
       description: "Directors: start a Diamonds set (sign-ups, deposits, studio costs, roles). Preview first",
       options: [

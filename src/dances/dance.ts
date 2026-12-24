@@ -12,14 +12,14 @@
  * Until build steps 5 and 6 land, the when2dance and Venmo ticks are the
  * dancer saying so (a button), not the bot checking.
  */
-import { creditLine } from "./money";
+import { creditLine, paidCents } from "./money";
 import { readDate } from "../cycles/cycle";
 import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
 import { localToday, panelCost, type BookingSnapshot } from "./bookings";
 import { DEFAULT_TIME_ZONE } from "../config/settings";
 import { castFromLineup, castStage, LEADER_RESOURCES_CHANNEL, schedulingPanel, type CastRecord, type LockAction } from "./lock";
 import { tabMenus, TAB_MENUS_MAX, TABS_PER_MENU, type When2danceView } from "./when2dance";
-import { interestedLines, lineupButtonRow, lineupButtons, lineupStage, panelLineupLines, pings, type LineupButton, type LineupRecord } from "./lineup";
+import { interestedLines, leaderIds, lineupButtonRow, lineupButtons, lineupStage, panelLineupLines, pings, type LineupButton, type LineupRecord } from "./lineup";
 import { mergeSignups, setCardPayload, setStage, SET_STAGE_EMOJI, setPanelPayload, startCast, SET_ACTIONS, type SetAction, type SetSetup, type SetView } from "./diamondSet";
 
 const TABS_SHOWN = TAB_MENUS_MAX * TABS_PER_MENU;
@@ -103,8 +103,11 @@ export interface SignupRecord {
   signedUpAt: string;
   /** When they said their when2dance is filled in. */
   datesAt?: string;
-  /** When they said they paid, and how. */
-  paid?: { method: "zelle" | "venmo"; at: string };
+  /**
+   * When they said they paid, and how. depositCents: the deposit they were
+   * asked for then, written when a posted dance's deposit changes (Edit dance).
+   */
+  paid?: { method: "zelle" | "venmo"; at: string; depositCents?: number };
 }
 
 /** A director confirming the money arrived. Only directors write this. */
@@ -116,6 +119,14 @@ export interface ReceiptRecord {
   at: string;
   /** Step 6: the Venmo payment it came from. */
   venmo?: { paymentId: string; cents: number; payer: string };
+  /**
+   * The deposit this receipt was for, in cents. Absent (older records, and
+   * every receipt until the dance's deposit is changed): the dance's deposit.
+   * Edit dance writes it on every receipt before the deposit changes.
+   */
+  depositCents?: number;
+  /** More Venmo payments a director tied to this dancer after the first: a raised deposit's difference. */
+  topUps?: { paymentId: string; cents: number }[];
 }
 
 export interface SignupView {
@@ -707,7 +718,7 @@ export function panelPayload(
     ...(shown.length < todoLines.length ? [`• …and ${todoLines.length - shown.length} more with something left`] : []),
     ...(ready.length ? (doneCount ? [`• ${ready.length} done ✅${lineup ? " (see Pick dancers)" : ""}`] : readyLines) : []),
     "",
-    ...(lineup?.autoJoin?.interested && dance.dumpUrl ? [...interestedLines(lineup.autoJoin.interested, views.map((v) => v.signup.userId), compact), ""] : []),
+    ...(lineup?.autoJoin?.interested && dance.dumpUrl ? [...interestedLines(lineup.autoJoin.interested, views.map((v) => v.signup.userId), compact, leaderIds(dance)), ""] : []),
     ...(lineup ? [...panelLineupLines(lineup.lineup).slice(0, compact ? 2 : undefined), ""] : []),
     lineup
       ? "-# This panel updates by itself."
@@ -926,8 +937,13 @@ export function signupViewPayload(
     }
   }
   if (dance.deposit) {
+    // The deposit went up after they paid (Edit dance): what's still to pay, by Venmo.
+    const short = view.receipt ? dance.deposit * 100 - paidCents(view, dance.deposit * 100, opts.credit?.usedCents ?? 0) : 0;
     const depositState = view.receipt
-      ? [view.receipt.by === "credit" ? "Paid with your credit ✔" : "Received ✔"]
+      ? [
+          view.receipt.by === "credit" ? "Paid with your credit ✔" : "Received ✔",
+          ...(short > 0 ? [`The deposit went up after you paid. Venmo the other **$${(short / 100).toFixed(2).replace(/\.00$/, "")}** to ${VENMO_HANDLE} with the note **"${dance.name}"**.`] : []),
+        ]
       : s.paid
         ? [`You said you paid by ${s.paid.method === "zelle" ? "Zelle" : "Venmo"}; a director will confirm it soon.`]
         : [

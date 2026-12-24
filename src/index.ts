@@ -642,7 +642,7 @@ async function handleInteraction(
   }
 
   if (interaction.type === InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE) {
-    if (interaction.data?.name === "dance") return handleDanceAutocomplete(interaction);
+    if (interaction.data?.name === "dance") return handleDanceAutocomplete(interaction, env);
     if (interaction.data?.name === "activity" || interaction.data?.name === "majors") return handleMajorsAutocomplete(env, interaction);
     return json({ type: InteractionResponseType.APPLICATION_COMMAND_AUTOCOMPLETE_RESULT, data: { choices: [] } });
   }

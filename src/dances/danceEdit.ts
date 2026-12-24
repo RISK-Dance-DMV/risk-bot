@@ -16,6 +16,7 @@
  */
 import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
 import { danceCustomId, title, type DanceRecord, type SignupView } from "./dance";
+import { pings } from "./lineup";
 
 /** How long after a change another one waits: KV reads can be a minute old. */
 export const EDIT_SETTLE_MS = 90_000;
@@ -60,7 +61,7 @@ export function editChooserPayload(dance: Pick<DanceRecord, "id" | "name" | "art
       `**What would you like to change in ${title(dance)}?**`,
       "**Dance basics:** name, sign-up deadline, rehearsal dates and number of paying dancers.",
       "**Extras:** artist, when2dance and the dance dump post.",
-      "**Deposit:** the deposit per dancer, until anyone has paid.",
+      "**Deposit:** the deposit per dancer. Anyone who already paid keeps what they paid; directors are told who owes more.",
       ...(signedUp ? [`-# ${signedUp} ${signedUp === 1 ? "person has" : "people have"} signed up. They aren't messaged about changes, so let them know.`] : []),
     ].join("\n"),
     components: [
@@ -92,11 +93,29 @@ export function changeLines(before: Editable, after: Editable): string[] {
 }
 
 /** In the leader thread, so co-leaders see it too. */
-export function editedThreadPayload(dance: Pick<DanceRecord, "name" | "test">, lines: string[], by: string): MessagePayload {
+export function editedThreadPayload(dance: Pick<DanceRecord, "name" | "test">, lines: string[], by: string, renamedFrom?: string): MessagePayload {
   return {
-    content: [`${dance.test ? "🧪 " : ""}✏️ <@${by}> changed **${dance.name}**:`, ...lines.map((l) => `• ${l}`), "-# Dancers who already signed up aren't messaged: let them know."].join("\n"),
+    content: [
+      `${dance.test ? "🧪 " : ""}✏️ <@${by}> changed **${dance.name}**:`,
+      ...lines.map((l) => `• ${l}`),
+      ...(renamedFrom ? [`📒 Studios already in the booking sheet under **${renamedFrom}**: change their Dance column to **${dance.name}**, or the bot won't count them.`] : []),
+      "-# Dancers who already signed up aren't messaged, except when2dance rechecks in the sign-up thread: let them know.",
+    ].join("\n"),
     allowed_mentions: { parse: [] },
     flags: MessageFlags.SUPPRESS_EMBEDS,
+  };
+}
+
+/** In the sign-up thread: people who'd filled in when2dance check it covers the new dates. */
+export function recheckPayload(dance: Pick<DanceRecord, "name" | "artist" | "test" | "startsOn" | "endsOn">, ids: string[], why: "dates" | "on"): MessagePayload | null {
+  if (!ids.length) return null;
+  const range = `${day(dance.startsOn)} to ${day(dance.endsOn)}`;
+  return {
+    content: [
+      `${dance.test ? "🧪 Test dance, so nobody is pinged. " : ""}📅 **${title(dance)}** ${why === "dates" ? `has new rehearsal dates: **${range}**.` : `now uses when2dance, for **${range}**.`}`,
+      `${ids.map((id) => `<@${id}>`).join(" ")}: you'd already filled in when2dance, so check your tab covers these dates. The bot ticks you again once it sees them highlighted.`,
+    ].join("\n"),
+    allowed_mentions: pings(dance, ids),
   };
 }
 

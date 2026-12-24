@@ -513,6 +513,24 @@ export async function putW2dPostedNames(env: Env, danceId: string, names: string
 }
 
 /** The 15-minute check saw their tab change: the same "done" as their own press. */
+/** Edit dance: new dates (or when2dance switched on) take the tick off, for the check to decide again. */
+export async function clearDates(env: Env, danceId: string, userId: string): Promise<void> {
+  await env.KV.delete(datesKey(danceId, userId));
+}
+
+/**
+ * Edit dance: the dance's dates moved, or when2dance was switched on, so the check
+ * reads every tab afresh for it: anything highlighted in the dance's dates ticks,
+ * as with when2dance_any_highlight. Kept as long as the dance could need it.
+ */
+export async function markW2dRescan(env: Env, danceId: string, now = new Date()): Promise<void> {
+  await put(env, `dance-w2d-rescan:${danceId}`, JSON.stringify({ at: now.toISOString() }), { expirationTtl: 180 * 24 * 3600 });
+}
+
+export async function hasW2dRescan(env: Env, danceId: string): Promise<boolean> {
+  return !!(await env.KV.get(`dance-w2d-rescan:${danceId}`));
+}
+
 export async function markDatesByBot(env: Env, danceId: string, userId: string, now = new Date()): Promise<void> {
   await put(env, datesKey(danceId, userId), JSON.stringify({ at: now.toISOString(), by: "bot" }));
 }
@@ -677,6 +695,27 @@ export async function savePostedDance(env: Env, next: DanceRecord): Promise<Danc
   if (next.stage !== "signups") throw new Error("Only a posted dance can change here.");
   await putDance(env, next);
   return next;
+}
+
+/**
+ * Before a posted dance's deposit changes: each receipt, and each "said they
+ * paid" not yet confirmed, keeps the deposit it was for. Already kept: unchanged.
+ * Returns the view as it now reads.
+ */
+export async function keepAskedDeposit(env: Env, view: SignupView, cents: number): Promise<SignupView> {
+  const { receipt, signup } = view;
+  if (receipt) {
+    if (receipt.depositCents !== undefined) return view;
+    const kept = { ...receipt, depositCents: cents };
+    await put(env, `${receiptPrefix(receipt.danceId)}${receipt.userId}`, JSON.stringify(kept));
+    return { ...view, receipt: kept };
+  }
+  if (signup.paid && signup.paid.depositCents === undefined) {
+    const paid = { ...signup.paid, depositCents: cents };
+    await put(env, paidKey(signup.danceId, signup.userId), JSON.stringify(paid));
+    return { ...view, signup: { ...signup, paid } };
+  }
+  return view;
 }
 
 /** Saves changes to a draft (the form's Edit details pages). Only a draft. */
@@ -1046,7 +1085,14 @@ export async function saveVenmoReceipt(
   now = new Date(),
 ): Promise<ReceiptRecord> {
   const existing = await getReceipt(env, danceId, userId);
-  if (existing) return existing;
+  if (existing) {
+    // A director tying another payment to someone already received: it counts too
+    // (a raised deposit's difference, or a mistake that comes back at the end). Once per payment.
+    if (by === "venmo" || existing.venmo?.paymentId === venmo.paymentId || existing.topUps?.some((t) => t.paymentId === venmo.paymentId)) return existing;
+    const topped: ReceiptRecord = { ...existing, topUps: [...(existing.topUps ?? []), { paymentId: venmo.paymentId, cents: venmo.cents }] };
+    await put(env, `${receiptPrefix(danceId)}${userId}`, JSON.stringify(topped));
+    return topped;
+  }
   const receipt: ReceiptRecord = { danceId, userId, by, at: now.toISOString(), venmo };
   await put(env, `${receiptPrefix(danceId)}${userId}`, JSON.stringify(receipt));
   return receipt;
@@ -1067,7 +1113,8 @@ export async function receive(
   if (!directorIds.includes(by)) return { ok: false, reason: "Only directors can confirm deposits." };
   const existing = await getReceipt(env, dance.id, userId);
   const signup = await getSignup(env, dance.id, userId);
-  const receipt: ReceiptRecord = existing ?? { danceId: dance.id, userId, by, at: now.toISOString() };
+  const asked = signup?.paid?.depositCents;
+  const receipt: ReceiptRecord = existing ?? { danceId: dance.id, userId, by, at: now.toISOString(), ...(asked !== undefined ? { depositCents: asked } : {}) };
   if (!existing) await put(env, `${receiptPrefix(dance.id)}${userId}`, JSON.stringify(receipt));
   return {
     ok: true,
