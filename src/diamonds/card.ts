@@ -964,7 +964,7 @@ export function configReadout(readout: {
       "review turnaround",
       `${policy.reviewMinDays}–${policy.reviewMaxDays} days, promised to them`,
     ],
-    ["diamonds_bar", "bar", `${policy.bar} weighted, Round 2 only`],
+    ["diamonds_bar", "bar", `${policy.bar}: Round 2 weighted score, and what Round 1 counts up to`],
     ["diamonds_floor", "floor", `${policy.floor} in any one dimension`],
     [
       "diamonds_start_heads_up_days",
