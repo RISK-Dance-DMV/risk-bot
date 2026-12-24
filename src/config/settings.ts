@@ -131,7 +131,7 @@ const DEFAULTS: Record<SettingKey, number> = {
    * between cycles — and because Round 2's outcome is derived from it, moving
    * it re-derives everyone who hasn't had a result sent yet, together.
    */
-  diamonds_bar: 7.5,
+  diamonds_bar: 7,
   /**
    * And the floor no single dimension may sit below, whatever the average does.
    * Weighting makes this matter more, not less: 10/10/10 with a zero in

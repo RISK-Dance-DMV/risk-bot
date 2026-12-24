@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { getNumber } from "../src/config/settings";
 import {
   ANCHOR_STEP,
   advancesRound1,
@@ -1650,5 +1651,17 @@ describe("the wait after an audition that didn't pass", () => {
     };
     const until = new Date(retryBlockedUntil(august, 6)!);
     expect(until.getTime()).toBeGreaterThan(new Date("2028-02-29T00:00:00.000Z").getTime());
+  });
+});
+
+describe("the bar at 7 (Dec 2026)", () => {
+  it("is the built-in default", async () => {
+    const env = { KV: { get: async () => null } } as unknown as Parameters<typeof getNumber>[0];
+    expect(await getNumber(env, "diamonds_bar")).toBe(7);
+  });
+  it("Round 1: a 6.5 that stays 6.5 still doesn't advance; a 7 that stays 7 does", () => {
+    expect(advancesRound1(6.5, 6.5, 7, 1).advanced).toBe(false);
+    expect(advancesRound1(6.5, 7, 7, 1).advanced).toBe(true);
+    expect(advancesRound1(7, 7, 7, 1).advanced).toBe(true);
   });
 });
