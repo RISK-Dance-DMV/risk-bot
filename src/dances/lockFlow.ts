@@ -52,6 +52,7 @@ import {
   type CastRecord,
 } from "./lock";
 
+import { askedCents } from "./money";
 import { moneyOn, settleAtFinish, settleWholeDeposits } from "./moneyFlow";
 import { mergeSignups, startCast } from "./diamondSet";
 import { deleteSongRoles, dropFromSongs } from "./diamondSetFlow";
@@ -202,7 +203,8 @@ async function owedDeposits(env: Env, dance: DanceRecord, dancing: string[]) {
     .map((v) => ({
       id: v.signup.userId,
       name: v.signup.name,
-      amount: dance.deposit,
+      // What they were asked for: a deposit Edit dance changed since (even to $0) keeps the old amount.
+      amount: askedCents(v, dance.deposit * 100) / 100,
       how: v.receipt ? "received" : `they said they paid by ${v.signup.paid!.method === "zelle" ? "Zelle" : "Venmo"} (not confirmed yet)`,
     }));
 }
@@ -390,7 +392,7 @@ async function cancelMadeSet(env: Env, dance: DanceRecord, cast: CastRecord, by:
     await postMessage(env, dance.threadId, {
       content: [
         `❌ **${dance.name}** was cancelled by <@${by}>. The set and song roles are deleted.`,
-        ...(dance.deposit === 0
+        ...(!holdsMoney(dance)
           ? []
           : [settling
               ? "-# Studios already booked are shared by the final dancers; the deposits are worked out in #member-deposits, where a director checks them before each dancer is asked: refund or credit."

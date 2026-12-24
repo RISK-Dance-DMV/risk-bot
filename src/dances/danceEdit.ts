@@ -120,12 +120,13 @@ export function changeLines(before: Editable, after: Editable): string[] {
 }
 
 /** In the leader thread, so co-leaders see it too. New leaders are tagged (not on a test dance). */
-export function editedThreadPayload(dance: Pick<DanceRecord, "name" | "test">, lines: string[], by: string, renamedFrom?: string, added: string[] = []): MessagePayload {
+export function editedThreadPayload(dance: Pick<DanceRecord, "name" | "test">, lines: string[], by: string, renamedFrom?: string, added: string[] = [], removed: string[] = []): MessagePayload {
   return {
     content: [
       `${dance.test ? "🧪 " : ""}✏️ <@${by}> changed **${dance.name}**:`,
       ...lines.map((l) => `• ${l}`),
       ...(added.length ? [`👋 ${added.map((id) => `<@${id}>`).join(" ")}: you're now leading **${dance.name}** with everyone here. The control panel is pinned in this thread.`] : []),
+      ...(removed.length ? [`${removed.map((id) => `<@${id}>`).join(" ")} ${removed.length === 1 ? "is" : "are"} no longer leading. Anyone who signed up stays signed up: untick them in **Pick dancers** if they aren't dancing.`] : []),
       ...(renamedFrom ? [`📒 Studios already in the booking sheet under **${renamedFrom}**: change their Dance column to **${dance.name}**, or the bot won't count them.`] : []),
       "-# Dancers who already signed up aren't messaged, except when2dance rechecks in the sign-up thread: let them know.",
     ].join("\n"),

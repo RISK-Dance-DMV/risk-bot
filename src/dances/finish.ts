@@ -19,7 +19,7 @@
 import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
 import { normalizeChannelName } from "../discord/channelName";
 import { rehearsalLabel, totalCost, type Rehearsal } from "./bookings";
-import type { DanceRecord } from "./dance";
+import { holdsMoney, type DanceRecord } from "./dance";
 import { leaderIds, pings } from "./lineup";
 import { dollars, type CastRecord } from "./lock";
 
@@ -158,14 +158,14 @@ export function confirmedNote(cast: CastRecord, by: string, cost: number | null)
 }
 
 /** In the thread once finished. No pings. */
-export function finishedNote(dance: Pick<DanceRecord, "name"> & { deposit?: number; diamonds?: unknown }, by: string, problems: string[], settling = false, stageLine = false): MessagePayload {
+export function finishedNote(dance: Pick<DanceRecord, "name"> & { deposit?: number; paidBeforeFree?: boolean; diamonds?: unknown }, by: string, problems: string[], settling = false, stageLine = false): MessagePayload {
   const who = by === "channel" ? "The channel was moved to Finished Dances, so" : `<@${by}> finished it:`;
   return {
     content: [
       // A dance's Done stage post is this message (Alina, Dec 23). A Diamonds set keeps its own stage post.
       ...(stageLine && !dance.diamonds ? ["📍 **Now: 🎬 Done**"] : []),
       `🎬 **${dance.name}** is finished. ${who} the ${dance.diamonds ? "set and song roles are" : "dance role is"} deleted.`,
-      dance.deposit === 0
+      dance.deposit !== undefined && !holdsMoney({ deposit: dance.deposit, paidBeforeFree: dance.paidBeforeFree })
         ? null
         : settling
         ? "-# The deposits are worked out in #member-deposits, where a director checks them before each dancer is asked: refund or credit."

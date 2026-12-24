@@ -3592,11 +3592,16 @@ describe("Edit dance (flag dance_deposit_edit)", () => {
     const { settleWhole } = await import("../src/dances/money");
     const s = settleWhole(dance, "cancelled", await listSignups(env, id), [], new Date());
     expect(s.rows).toEqual([expect.objectContaining({ userId: "200", paidCents: 2500, leftCents: 2500 })]);
-    // Nobody paid: $0 doesn't keep anything to settle.
+    // At Finish: nobody owes a share; only whoever paid is listed, with all of it back.
+    const { settleFinal } = await import("../src/dances/money");
+    const cast = { danceId: id, pool: ["200", "201"], final: ["200", "201"], names: {}, pays: {}, updatedAt: "", updatedBy: LEADER } as never;
+    const f = settleFinal(dance, cast, await listSignups(env, id), 10000, new Date());
+    expect(f.rows.map((r) => [r.userId, r.shareCents, r.leftCents])).toEqual([["200", 0, 2500]]);
+    // Marked even when the bot saw nobody pay: a Venmo can still come in or be sorted later.
     const { env: env2, id: id2, ctx: ctx2, settle: settle2 } = await posted();
     await routeDanceInteraction(env2, press(danceCustomId("depsave", id2), member(LEADER), { values: ["0"] }), ctx2);
     await settle2();
-    expect((await getDance(env2, id2))!.paidBeforeFree).toBeUndefined();
+    expect((await getDance(env2, id2))!.paidBeforeFree).toBe(true);
   });
 
   it("goes from the panel once the lineup channel is made, and is refused after", async () => {
@@ -3857,6 +3862,11 @@ describe("Edit dance (flag dance_deposit_edit)", () => {
     saved = (await getDance(env, id))!;
     expect([saved.coLeaderIds, saved.supportingLeaderId]).toEqual([[DIRECTOR], undefined]);
     expect(rest.removedMembers.sort()).toEqual(["150", "151"]);
+    expect(rest.posts.at(-1)!.payload.content).toContain("are no longer leading. Anyone who signed up stays signed up");
+    // The leader can't be their own supporting leader.
+    env.store.delete(`dance-edited:${id}`);
+    const self = await body(await handleDanceCommand(env, command("edit", [{ name: "dance", type: 3, value: id }, { name: "supporting_leader", type: 6, value: LEADER }]), ctx));
+    expect(self.data?.content).toContain("can't also be its supporting leader");
     env.store.delete(`dance-edited:${id}`);
     await handleDanceCommand(env, command("edit", [{ name: "dance", type: 3, value: id }, { name: "no_co_leaders", type: 5, value: true }]), ctx);
     await settle();

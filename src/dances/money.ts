@@ -149,14 +149,18 @@ export function settleFinal(
   const fixed = cast.final.filter((id) => cast.pays[id] !== undefined);
   const even = cast.final.filter((id) => cast.pays[id] === undefined);
   const fixedTotal = fixed.reduce((s, id) => s + Math.round(cast.pays[id]! * 100), 0);
-  const evenShare = even.length ? Math.round(Math.max(0, costCents - fixedTotal) / even.length) : 0;
+  // A deposit Edit dance took to $0 after people paid (dance.paidBeforeFree): nobody owes a share, and
+  // whoever paid gets it all back, refund or credit (Alina, Dec 24). Only they are listed.
+  const free = deposit === 0;
+  const evenShare = even.length && !free ? Math.round(Math.max(0, costCents - fixedTotal) / even.length) : 0;
   const rows: SettleRow[] = [];
   const unconfirmed: Settlement["unconfirmed"] = [];
   for (const id of cast.final) {
     const v = byId.get(id);
     const name = cast.names[id] ?? v?.signup.name ?? id;
-    const share = cast.pays[id] !== undefined ? Math.round(cast.pays[id]! * 100) : evenShare;
+    const share = free ? 0 : cast.pays[id] !== undefined ? Math.round(cast.pays[id]! * 100) : evenShare;
     const paid = paidCents(v, deposit, creditUsed[id]);
+    if (free && !paid && !v?.signup.paid) continue;
     const pending = !v?.receipt && !!v?.signup.paid;
     if (pending) unconfirmed.push({ userId: id, name });
     const extra = extraNote(paid, Math.max(deposit, askedCents(v, deposit)));

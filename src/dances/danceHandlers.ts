@@ -649,17 +649,18 @@ async function handleEditCommand(env: Env, interaction: Interaction, ctx: Execut
     ends: o.get("ends") ?? dance.endsOn,
     deposit: o.has("deposit") ? Number(o.get("deposit")) : dance.deposit,
     coLeaderIds,
-    ...(supportingLeaderId && supportingLeaderId !== dance.leaderId ? { supportingLeaderId } : {}),
+    ...(supportingLeaderId ? { supportingLeaderId } : {}),
     ...(o.has("paying_dancers") ? { castSize: Number(o.get("paying_dancers")) } : dance.castSize !== undefined ? { castSize: dance.castSize } : {}),
     usesWhen2dance: o.has("uses_when2dance") ? o.get("uses_when2dance") !== "false" : !dance.noWhen2dance,
     ...(o.has("dump_link") ? (none(o.get("dump_link")) ? {} : { dumpUrl: o.get("dump_link")!.trim() }) : dance.dumpUrl ? { dumpUrl: dance.dumpUrl } : {}),
   };
+  if (input.supportingLeaderId === dance.leaderId) return json(ephemeral("The dance's leader can't also be its supporting leader. Pick someone else.\n-# Nothing was changed."));
   // A deadline left as it was is never refused for having passed since.
   const day = o.has("deadline") ? today : checkDay(today, dance, { deadline: dance.deadline } as never);
   const check = checkNewDance(input, { trial: false, test: dance.test, leaderId: dance.leaderId }, day);
   if (!check.ok) return json(ephemeral(`${check.reason}\n-# Nothing was changed.`));
   const artist = o.has("artist") ? (none(o.get("artist")) ? undefined : o.get("artist")!.trim()) : dance.artist;
-  const openTo = o.get("open_to") === "anyone" ? "anyone" : o.get("open_to") === "diamonds" ? "diamonds" : dance.diamonds?.openTo;
+  const openTo = o.get("open_to") === "anyone" ? "anyone" : o.get("open_to") === "diamonds" ? "diamonds" : (dance.diamonds?.openTo ?? "diamonds");
   const next = withFields(
     dance,
     {
@@ -713,7 +714,7 @@ async function checkAndSave(env: Env, dance: DanceRecord, next: DanceRecord, by:
  * the booking sheet go by the name. This dance's own old names are fine.
  */
 async function nameTaken(env: Env, next: DanceRecord): Promise<string | null> {
-  const key = (n: string) => n.trim().toLowerCase().replace(/^test-/, "");
+  const key = (n: string) => n.trim().toLowerCase();
   const wanted = key(next.name);
   const other = (await listDances(env)).find((d) => d.id !== next.id && d.stage === "signups" && [d.name, ...(d.oldNames ?? [])].some((n) => key(n) === wanted));
   if (other) {
@@ -786,7 +787,7 @@ async function handleDanceEdit(
       : { ...(kind === "majors" ? { cast: "1" } : {}), ...page1From(dance) };
   const page2 = action === "ed2" ? readPage2(interaction, kind) : page2Now;
   page2.coLeaderIds = coLeadersOf(dance, page2.coLeaderIds);
-  if (page2.supportingLeaderId === dance.leaderId) delete page2.supportingLeaderId;
+  if (page2.supportingLeaderId === dance.leaderId) return json(ephemeral("The dance's leader can't also be its supporting leader. Pick someone else.\n-# Nothing was changed."));
   const built = buildDraft(kind, page1, page2, { test: dance.test, leaderId: dance.leaderId }, dance.diamonds?.postChannelId, checkDay(today, dance, page1));
   if (!built.ok) return json(ephemeral(`${built.reason}\n-# Nothing was changed. Press **Edit dance** on the control panel to try again.`));
   const next =

@@ -102,7 +102,8 @@ export async function saveEdit(env: Env, dance: DanceRecord, next: DanceRecord, 
   // A renamed dance keeps its old names, so a Venmo note with one still finds it (Alina, Dec 24).
   const oldNames = dance.name !== next.name ? [...new Set([...(dance.oldNames ?? []), dance.name])].filter((n) => n !== next.name) : dance.oldNames;
   // $0 after people paid: what they paid is still settled when the dance is finished.
-  const paidBeforeFree = next.deposit === 0 && dance.deposit !== 0 ? !!paidNote?.over.length || !!dance.paidBeforeFree : dance.paidBeforeFree;
+  // Always marked, not only when the bot saw a payment: a Venmo can arrive, or be sorted, after the change.
+  const paidBeforeFree = (next.deposit === 0 && dance.deposit !== 0) || !!dance.paidBeforeFree;
   const saved = await savePostedDance(env, {
     ...next,
     ...(dance.deposit !== next.deposit ? { depositEdited: true } : {}),
@@ -178,7 +179,7 @@ export async function saveEdit(env: Env, dance: DanceRecord, next: DanceRecord, 
   if (saved.threadId) {
     // Co-leaders just signed up were tagged already, with their Sign up button.
     const tag = added.filter((id) => !joined.some((j) => j.userId === id));
-    await tryTo("Couldn't post in the leader thread", () => postMessage(env, saved.threadId!, editedThreadPayload(saved, lines, by, dance.name !== saved.name ? dance.name : undefined, tag)));
+    await tryTo("Couldn't post in the leader thread", () => postMessage(env, saved.threadId!, editedThreadPayload(saved, lines, by, dance.name !== saved.name ? dance.name : undefined, tag, removed)));
   }
   if (paidNote) {
     await tryTo("Couldn't tell the directors in #member-deposits. Let them know yourself", () =>
