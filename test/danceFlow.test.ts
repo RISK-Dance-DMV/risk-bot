@@ -35,12 +35,16 @@ const rest = vi.hoisted(() => {
       { user: { id: "200", username: "mimi.x" }, nick: "𝓜𝓲𝓶𝓲 🌸" },
       { user: { id: "201", username: "aneesa" }, nick: "Seto Kaiba" },
     ]),
+    renamed: [] as string[],
+    renameChannel: vi.fn(async (_e: unknown, id: string, name: string) => void rest.renamed.push(`${id}:${name}`)),
     editMessage: vi.fn(async (_e: unknown, channel: string, id: string, payload: { content?: string }) => {
       edits.set(`${channel}/${id}`, payload);
     }),
     createPrivateThread: vi.fn(async () => "leader-thread"),
     createThreadOnMessage: vi.fn(async () => "signup-thread"),
     addThreadMember: vi.fn(async (_e: unknown, _t: string, id: string) => void rest.threadMembers.push(id)),
+    removedMembers: [] as string[],
+    removeThreadMember: vi.fn(async (_e: unknown, _t: string, id: string) => void rest.removedMembers.push(id)),
     pinMessage: vi.fn(async (_e: unknown, _c: string, id: string) => void rest.pins.push(id)),
     /** Pinned button posts: messages someone deleted, and the ones the bot took down. */
     gone: new Set<string>(),
@@ -186,7 +190,7 @@ import { routeStartInteraction } from "../src/dances/startFormFlow";
 import { startCustomId } from "../src/dances/startForm";
 import { keepPinnedPosts, routePinnedInteraction } from "../src/pinnedPosts";
 import { danceCustomId, panelPayload, ZELLE_UPLOAD_ID } from "../src/dances/dance";
-import { getCast, getDance, getLineup, listSignups, refreshDance } from "../src/dances/danceFlow";
+import { getCast, getDance, getLineup, getSignup, listSignups, refreshDance } from "../src/dances/danceFlow";
 import { danceCounts, loadPastDances } from "../src/dances/lineupFlow";
 import { runDancesDaily } from "../src/dances/lineupFlow";
 import { bookingsMorning, runBookingsTick } from "../src/dances/bookingsFlow";
@@ -312,6 +316,8 @@ beforeEach(() => {
   rest.edits.clear();
   rest.originals.length = 0;
   rest.threadMembers.length = 0;
+  rest.removedMembers.length = 0;
+  rest.renamed.length = 0;
   rest.pins.length = 0;
   rest.gone.clear();
   rest.deleted.length = 0;
@@ -374,7 +380,7 @@ describe("/dance setup switched_on", () => {
 describe("/dance new deposit suggestions", () => {
   it("answer with the estimate for the paying dancers typed so far", async () => {
     const res = await body(
-      handleDanceAutocomplete({
+      await handleDanceAutocomplete({
         id: "i",
         type: 4,
         token: "t",
@@ -1544,6 +1550,37 @@ describe("step 5: the automatic when2dance check", () => {
     expect(apps.w2dReads.at(-1)?.tabs).toEqual([]);
   });
 
+  it("Edit dance with new dates: ticks come off, the filled-in are tagged in the sign-up thread, and the check reads every tab afresh", async () => {
+    const env = makeEnv();
+    env.store.set("config:features.dance_deposit_edit", "true");
+    await setUp(env);
+    const tab = blankTab();
+    apps.w2d.set("Mimi", tab);
+    apps.w2d.set("Carter", blankTab());
+    await switchOn(env);
+    const id = await startDance(env);
+    await view(env, id);
+    await tap(env, danceCustomId("w2dyes", id));
+    tab["2/3"] = { c: tab["2/3"]!.c, r: "8,9" };
+    expect(await runWhen2danceTick(env)).toMatchObject({ ticked: 1 });
+
+    rest.posts.length = 0;
+    const form = (fields: Record<string, string | string[]>) => ({
+      components: Object.entries(fields).map(([custom_id, v]) => ({ type: 18, component: Array.isArray(v) ? { custom_id, values: v } : { custom_id, value: v } })),
+    });
+    await tap(env, danceCustomId("ed1", id), member(LEADER) as never, form({ name: "Genie", deadline: ["2099-01-09"], dates: "Feb 1 2099 to Feb 20 2099", cast: "8" }) as never);
+    expect(await dates(env, id)).toBeUndefined();
+    const dance = (await getDance(env, id))!;
+    const recheck = rest.posts.find((p) => p.channel === dance.signupPost!.threadId)!;
+    expect(recheck.payload.content).toContain("🧪 Test dance, so nobody is pinged. 📅 **test-Genie** has new rehearsal dates: **Feb 1 to Feb 20**.");
+    expect(recheck.payload.content).toContain("<@201>: you'd already filled in when2dance");
+    expect((recheck.payload as { allowed_mentions?: unknown }).allowed_mentions).toEqual({ parse: [] });
+
+    // Read afresh: the highlight already on 2/3 counts, though nothing changed and any_highlight is off.
+    expect(await runWhen2danceTick(env)).toMatchObject({ ticked: 1 });
+    expect(await dates(env, id)).toContain('"by":"bot"');
+  });
+
   it("with when2dance_any_highlight, an old highlight in the dance's dates ticks it, and the up-to-date button is gone", async () => {
     const env = makeEnv();
     await setUp(env);
@@ -2601,6 +2638,75 @@ describe("Diamonds sets", () => {
     expect((await getDance(env, id))!.signupPost).toEqual({ channelId: "post-1", messageId: "post-1" });
   });
 
+  it("Edit dance on a set (flag dance_deposit_edit): basics with its deposit, extras with who can sign up; the post doesn't move", async () => {
+    const { env, id, ctx, settle } = await started();
+    env.store.set("config:features.dance_deposit_edit", "true");
+    const form = (fields: Record<string, string | string[]>) => ({
+      components: Object.entries(fields).map(([custom_id, v]) => ({ type: 18, component: Array.isArray(v) ? { custom_id, values: v } : { custom_id, value: v } })),
+    });
+    await routeDanceInteraction(env, press(danceCustomId("edit", id), member(DIRECTOR)), ctx);
+    await settle();
+    const chooser = rest.originals.at(-1)!;
+    expect(chooser.content).toContain("**Dance basics:** the set's name, sign-up deadline, dates and deposit.");
+    expect(buttonIds(chooser)).toEqual([danceCustomId("edbasics", id), danceCustomId("edextras", id)]);
+    const modal = JSON.stringify(await body((await routeDanceInteraction(env, press(danceCustomId("edbasics", id), member(DIRECTOR)), ctx))!));
+    expect(modal).toContain("Deposit per dancer");
+    expect(modal).not.toContain("#perf-opportunities post");
+
+    const before = (await getDance(env, id))!;
+    rest.renamed.length = 0;
+    await routeDanceInteraction(env, press(danceCustomId("ed1", id), member(DIRECTOR), form({ name: "STELLAR", deadline: ["2099-01-09"], dates: "Jan 10 2099 to Mar 14 2099", deposit: ["20"] }) as never), ctx);
+    await settle();
+    expect(rest.originals.at(-1)!.content).toContain("✅ Saved.");
+    let saved = (await getDance(env, id))!;
+    expect([saved.name.replace(/^test-/, ""), saved.deposit, saved.diamonds]).toEqual(["STELLAR", 20, { openTo: "diamonds", postChannelId: POST }]);
+    expect(rest.edits.get(`${POST}/${before.signupPost!.messageId}`)!.content).toContain("STELLAR");
+    // The post a director linked keeps its own name; the leader thread is renamed.
+    expect(rest.renamed).toEqual([`${saved.threadId}:${saved.name} · leader thread`]);
+
+    env.store.delete(`dance-edited:${id}`);
+    const extras = JSON.stringify(await body((await routeDanceInteraction(env, press(danceCustomId("edextras", id), member(DIRECTOR)), ctx))!));
+    expect(extras).toContain("Who can sign up?");
+    rest.threadMembers.length = 0;
+    await routeDanceInteraction(env, press(danceCustomId("ed2", id), member(DIRECTOR), form({ opento: "anyone", coleads: ["150"], w2d: "no" }) as never), ctx);
+    await settle();
+    saved = (await getDance(env, id))!;
+    expect([saved.diamonds, saved.coLeaderIds, saved.noWhen2dance]).toEqual([{ openTo: "anyone", postChannelId: POST }, ["150"], true]);
+    expect(rest.threadMembers).toEqual(["150"]);
+    // A set's co-leaders aren't signed up for it.
+    expect(await getSignup(env, id, "150")).toBeNull();
+    expect(rest.originals.at(-1)!.content).toContain("**Who can sign up:** Diamonds only → anyone in the dance server");
+    expect(rest.edits.get(`${POST}/${before.signupPost!.messageId}`)!.content).toContain("open to anyone");
+    // Someone without the Diamond role can sign up now.
+    const yes = await body((await routeDanceInteraction(env, press(danceCustomId("signup", id), member("300")), ctx))!);
+    expect(yes.data?.content).not.toContain("for Diamonds");
+  });
+
+  it("Edit dance renames a set's own #perf-opportunities post, and is refused once the set's role is made", async () => {
+    const env = setEnv();
+    env.store.set("config:features.dance_diamonds", "true");
+    env.store.set("config:features.dance_deposit_edit", "true");
+    env.store.set("config:role.diamonds", DIAMOND_ROLE);
+    await setUp(env, false);
+    const { ctx, settle } = makeCtx();
+    const preview = await body(await handleDanceCommand(env, command("diamonds", SET.filter((o) => o.name !== "signup_post"), member(DIRECTOR)), ctx));
+    const id = JSON.stringify(preview.data?.components).match(/dance\|post\|([a-z0-9-]+)/)![1]!;
+    await routeDanceInteraction(env, press(danceCustomId("post", id), member(DIRECTOR)), ctx);
+    await settle();
+    expect(buttonIds(await panelOf(env, id))).toContain(danceCustomId("edit", id));
+    rest.renamed.length = 0;
+    await handleDanceCommand(env, command("edit", [{ name: "dance", type: 3, value: id }, { name: "name", type: 3, value: "STELLAR" }], member(DIRECTOR)), ctx);
+    await settle();
+    expect(rest.renamed).toContain("post-1:STELLAR");
+    // A set has no artist.
+    env.store.delete(`dance-edited:${id}`);
+    const res = await body(await handleDanceCommand(env, command("edit", [{ name: "dance", type: 3, value: id }, { name: "artist", type: 3, value: "SNSD" }], member(DIRECTOR)), ctx));
+    expect(res.data?.content).toContain("A Diamonds set has no `artist`");
+    const { editRefusal } = await import("../src/dances/danceEdit");
+    const state = { channel: false, locked: true, cancelled: false, views: [], creditUsed: {} };
+    expect(editRefusal((await getDance(env, id))!, { leader: true, director: true }, state)).toContain("The set's dance role is already made");
+  });
+
   it("Diamonds-only: someone without the role can't sign up; a director can; open to anyone lets everyone in", async () => {
     const { env, id, ctx, settle } = await started();
     const no = await body((await routeDanceInteraction(env, press(danceCustomId("signup", id), member("300")), ctx))!);
@@ -3335,7 +3441,7 @@ describe("sign-ups join the lineup (dance_signup_lineup)", () => {
   });
 });
 
-describe("Change deposit (flag dance_deposit_edit)", () => {
+describe("Edit dance (flag dance_deposit_edit)", () => {
   async function posted(on = true) {
     const env = makeEnv();
     if (on) env.store.set("config:features.dance_deposit_edit", "true");
@@ -3349,7 +3455,7 @@ describe("Change deposit (flag dance_deposit_edit)", () => {
 
   it("is hidden and refused while switched off", async () => {
     const { env, id, ctx } = await posted(false);
-    expect(JSON.stringify(panelOf((await getDance(env, id))!).components)).not.toContain("dance|depedit|");
+    expect(JSON.stringify(panelOf((await getDance(env, id))!).components)).not.toContain("dance|edit|");
     const res = await body((await routeDanceInteraction(env, press(danceCustomId("depedit", id), member(LEADER)), ctx))!);
     expect(res.data?.content).toContain("switched off");
   });
@@ -3357,7 +3463,7 @@ describe("Change deposit (flag dance_deposit_edit)", () => {
   it("the leader changes it before anyone pays: the dance, the panel, a thread note and a #member-deposits note", async () => {
     const { env, id, ctx, settle } = await posted();
     const dance = (await getDance(env, id))!;
-    expect(JSON.stringify(panelOf(dance).components)).toContain(`dance|depedit|${id}`);
+    expect(JSON.stringify(panelOf(dance).components)).toContain(`dance|edit|${id}`);
     await routeDanceInteraction(env, press(danceCustomId("signup", id), member("200")), ctx);
     await settle();
 
@@ -3370,7 +3476,7 @@ describe("Change deposit (flag dance_deposit_edit)", () => {
     await settle();
     const menu = rest.originals.at(-1)!;
     expect(menu.content).toContain("It's **$25** per dancer now.");
-    expect(menu.content).toContain("1 person has signed up. They aren't messaged");
+    expect(menu.content).toContain("1 person has signed up. Anyone who already paid keeps what they paid");
     expect(JSON.stringify(menu.components)).toContain(`"custom_id":"dance|depsave|${id}"`);
     expect(JSON.stringify(menu.components)).toContain('"value":"25","description":"8 dancers: $200 total');
 
@@ -3379,8 +3485,8 @@ describe("Change deposit (flag dance_deposit_edit)", () => {
     await settle();
     expect(rest.originals.at(-1)!.content).toContain("is now **$20** per dancer (was $25)");
     expect((await getDance(env, id))!.deposit).toBe(20);
-    expect(rest.posts.find((p) => p.channel === dance.threadId)!.payload.content).toContain("from $25 to **$20** per dancer");
-    expect(rest.posts.find((p) => p.channel === "member-deposits")!.payload.content).toContain("from $25 to **$20** by <@100>. Nobody had paid that the bot could see.");
+    expect(rest.posts.find((p) => p.channel === dance.threadId)!.payload.content).toContain("• **Deposit:** $25 → $20 per dancer");
+    expect(rest.posts.find((p) => p.channel === "member-deposits")!.payload.content).toContain("from $25 to **$20** by <@100>.\nNobody had paid that the bot could see.");
     expect(panelOf(dance).content).toContain("**Total budget:** $160 · 8 paying dancers ($20 each)");
 
     // The dancer's Sign up view asks for the new amount.
@@ -3388,29 +3494,114 @@ describe("Change deposit (flag dance_deposit_edit)", () => {
     expect(view.data?.content).toContain("Pay the $20 deposit");
   });
 
-  it("is refused once anyone has paid, says they paid, or used credit, and says who", async () => {
+  it("after people paid: each keeps what they paid, directors see who owes more, Sign up asks for the rest, a top-up counts", async () => {
+    const { env, id, ctx, settle } = await posted();
+    for (const d of ["200", "201", "202"]) await routeDanceInteraction(env, press(danceCustomId("signup", id), member(d)), ctx);
+    await settle();
+    // 200 paid by Zelle and was received; 201 says they paid by Venmo; 202 hasn't paid.
+    await routeDanceInteraction(env, press(danceCustomId("venmo", id), member("200")), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("recv", id, "200"), member(DIRECTOR)), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("venmo", id), member("201")), ctx);
+    await settle();
+
+    rest.posts.length = 0;
+    await routeDanceInteraction(env, press(danceCustomId("depsave", id), member(LEADER), { values: ["30"] }), ctx);
+    await settle();
+    expect((await getDance(env, id))!.deposit).toBe(30);
+    const note = rest.posts.find((p) => p.channel === "member-deposits")!.payload.content!;
+    expect(note).toContain("**Paid the old amount and owe more (2):**");
+    expect(note).toContain("• <@200>: $5 more");
+    expect(note).toContain("• <@201>: $5 more");
+    expect(note).not.toContain("<@202>");
+    // What they paid was kept on their records.
+    expect(JSON.parse(env.store.get(`dance-receipt:${id}:200`)!).depositCents).toBe(2500);
+    expect(JSON.parse(env.store.get(`dance-paid:${id}:201`)!).depositCents).toBe(2500);
+
+    // 200's Sign up asks for the other $5; 202 is asked for $30.
+    const v200 = await body((await routeDanceInteraction(env, press(danceCustomId("signup", id), member("200")), ctx))!);
+    expect(v200.data?.content).toContain("Venmo the other **$5**");
+    const v202 = await body((await routeDanceInteraction(env, press(danceCustomId("signup", id), member("202")), ctx))!);
+    expect(v202.data?.content).toContain("Pay the $30 deposit");
+
+    // 201 confirmed later: the receipt is for the $25 they were asked for.
+    await routeDanceInteraction(env, press(danceCustomId("recv", id, "201"), member(DIRECTOR)), ctx);
+    await settle();
+    expect(JSON.parse(env.store.get(`dance-receipt:${id}:201`)!).depositCents).toBe(2500);
+
+    // A Venmo payment waiting in #member-deposits, sorted by a director picking who paid.
+    const pick = async (pid: string, cents: number, userId: string) => {
+      env.store.set(`venmo-pay:${pid}`, JSON.stringify({ payment: { id: pid, cents, payer: "Ann", note: "test-Genie", date: "2099-01-02" }, reason: "x", danceId: id }));
+      await routeVenmoInteraction(env, press(`venmo|who|${pid}|${id}`, member(DIRECTOR), { values: [userId] }), ctx);
+      await settle();
+      return rest.originals.at(-1)!.content!;
+    };
+    // 200 Venmos the $5: added to what they'd paid, and their Sign up asks for nothing more.
+    expect(await pick("pay5", 500, "200")).toContain("Added it to what <@200> had paid");
+    expect(JSON.parse(env.store.get(`dance-receipt:${id}:200`)!).topUps).toEqual([{ paymentId: "pay5", cents: 500 }]);
+    const v200b = await body((await routeDanceInteraction(env, press(danceCustomId("signup", id), member("200")), ctx))!);
+    expect(v200b.data?.content).not.toContain("Venmo the other");
+    // The same Venmo seen again for someone no longer short: nothing added.
+    expect(await pick("pay25again", 2500, "200")).toContain("was already counted, so nothing was added");
+    expect(JSON.parse(env.store.get(`dance-receipt:${id}:200`)!).topUps).toHaveLength(1);
+
+    // 202 Venmos the old $25 from a Sign up view opened before the change: it counts as $25, not $30.
+    expect(await pick("old25", 2500, "202")).toContain("It counts as $25, so they still owe $5: their Sign up asks for it.");
+    expect(JSON.parse(env.store.get(`dance-receipt:${id}:202`)!).depositCents).toBe(2500);
+    const v202b = await body((await routeDanceInteraction(env, press(danceCustomId("signup", id), member("202")), ctx))!);
+    expect(v202b.data?.content).toContain("Venmo the other **$5**");
+
+    // At the end, everyone is settled on what they really paid.
+    const { settleWhole } = await import("../src/dances/money");
+    const s = settleWhole((await getDance(env, id))!, "cancelled", await listSignups(env, id), [], new Date());
+    expect(Object.fromEntries(s.rows.map((r) => [r.userId, r.paidCents]))).toEqual({ "200": 3000, "201": 2500, "202": 2500 });
+  });
+
+  it("lowered after people paid: the extra comes back at the end, with no 'paid more' warning", async () => {
     const { env, id, ctx, settle } = await posted();
     await routeDanceInteraction(env, press(danceCustomId("venmo", id), member("200")), ctx);
-    await settle();
-    await routeDanceInteraction(env, press(danceCustomId("depedit", id), member(LEADER)), ctx);
-    await settle();
-    expect(rest.originals.at(-1)!.content).toContain("**The deposit can't change now:** someone has already paid.");
-    expect(rest.originals.at(-1)!.content).toContain("<@200>: says they paid by Venmo");
-
-    // A dropdown opened before the payment is refused too, and nothing changes.
-    await routeDanceInteraction(env, press(danceCustomId("depsave", id), member(DIRECTOR), { values: ["10"] }), ctx);
-    await settle();
-    expect(rest.originals.at(-1)!.content).toContain("can't change now");
-    expect((await getDance(env, id))!.deposit).toBe(25);
-
     await routeDanceInteraction(env, press(danceCustomId("recv", id, "200"), member(DIRECTOR)), ctx);
-    env.store.set(`dance-creditused:${id}:201`, JSON.stringify({ cents: 500, at: "" }));
-    await routeDanceInteraction(env, press(danceCustomId("signup", id), member("201")), ctx);
     await settle();
-    await routeDanceInteraction(env, press(danceCustomId("depedit", id), member(DIRECTOR)), ctx);
+    rest.posts.length = 0;
+    await routeDanceInteraction(env, press(danceCustomId("depsave", id), member(LEADER), { values: ["20"] }), ctx);
     await settle();
-    expect(rest.originals.at(-1)!.content).toContain("<@200>: paid (received)");
-    expect(rest.originals.at(-1)!.content).toContain("<@201>: used credit toward it");
+    expect(rest.posts.find((p) => p.channel === "member-deposits")!.payload.content).toContain("**Paid the old, higher amount (1):** <@200>. The extra comes back when the dance is finished.");
+    const { settleWhole } = await import("../src/dances/money");
+    const views = await listSignups(env, id);
+    const s = settleWhole((await getDance(env, id))!, "cancelled", views, [], new Date());
+    expect(s.rows[0]).toMatchObject({ userId: "200", paidCents: 2500, leftCents: 2500 });
+    expect(s.rows[0]!.note).toBeUndefined();
+  });
+
+  it("to $0 after people paid (Alina, Dec 24): directors see who paid, and it's still settled at the end", async () => {
+    const { env, id, ctx, settle } = await posted();
+    for (const d of ["200", "201"]) await routeDanceInteraction(env, press(danceCustomId("signup", id), member(d)), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("venmo", id), member("200")), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("recv", id, "200"), member(DIRECTOR)), ctx);
+    await settle();
+    rest.posts.length = 0;
+    await routeDanceInteraction(env, press(danceCustomId("depsave", id), member(LEADER), { values: ["0"] }), ctx);
+    await settle();
+    expect(rest.originals.at(-1)!.content).toContain("is now **$0 (no deposit)** per dancer (was $25)");
+    const note = rest.posts.find((p) => p.channel === "member-deposits")!.payload.content!;
+    expect(note).toContain("**Already paid (1):** <@200>. With no deposit now, each is asked when the dance is finished whether they want it refunded or kept as credit.");
+    expect(note).not.toContain("<@201>");
+    const dance = (await getDance(env, id))!;
+    expect([dance.deposit, dance.paidBeforeFree]).toEqual([0, true]);
+    const { holdsMoney } = await import("../src/dances/dance");
+    expect(holdsMoney(dance)).toBe(true);
+    const { settleWhole } = await import("../src/dances/money");
+    const s = settleWhole(dance, "cancelled", await listSignups(env, id), [], new Date());
+    expect(s.rows).toEqual([expect.objectContaining({ userId: "200", paidCents: 2500, leftCents: 2500 })]);
+    // At Finish: nobody owes a share; only whoever paid is listed, with all of it back.
+    const { settleFinal } = await import("../src/dances/money");
+    const cast = { danceId: id, pool: ["200", "201"], final: ["200", "201"], names: {}, pays: {}, updatedAt: "", updatedBy: LEADER } as never;
+    const f = settleFinal(dance, cast, await listSignups(env, id), 10000, new Date());
+    expect(f.rows.map((r) => [r.userId, r.shareCents, r.leftCents])).toEqual([["200", 0, 2500]]);
+    // Marked even when the bot saw nobody pay: a Venmo can still come in or be sorted later.
+    const { env: env2, id: id2, ctx: ctx2, settle: settle2 } = await posted();
+    await routeDanceInteraction(env2, press(danceCustomId("depsave", id2), member(LEADER), { values: ["0"] }), ctx2);
+    await settle2();
+    expect((await getDance(env2, id2))!.paidBeforeFree).toBe(true);
   });
 
   it("goes from the panel once the lineup channel is made, and is refused after", async () => {
@@ -3428,21 +3619,14 @@ describe("Change deposit (flag dance_deposit_edit)", () => {
     await routeDanceInteraction(env, press(danceCustomId("channel", id), member(LEADER)), ctx);
     await settle();
     const dance = (await getDance(env, id))!;
-    expect(JSON.stringify(panelOf(dance).components)).not.toContain("dance|depedit|");
+    expect(JSON.stringify(panelOf(dance).components)).not.toContain("dance|edit|");
     await routeDanceInteraction(env, press(danceCustomId("depedit", id), member(LEADER)), ctx);
     await settle();
     expect(rest.originals.at(-1)!.content).toContain("The lineup is already posted");
   });
 
-  it("is refused while a Venmo payment for the dance waits for a director, and for 90 seconds after a change", async () => {
+  it("waits 90 seconds after a change; to $0 before anyone pays drops the deposit from Sign up", async () => {
     const { env, id, ctx, settle } = await posted();
-    env.store.set("venmo-pay:p1", JSON.stringify({ payment: { id: "p1" }, reason: "x", danceId: id }));
-    env.store.set("venmo-pay:p2", JSON.stringify({ payment: { id: "p2" }, reason: "x", danceId: "other" }));
-    await routeDanceInteraction(env, press(danceCustomId("depedit", id), member(LEADER)), ctx);
-    await settle();
-    expect(rest.originals.at(-1)!.content).toContain("• 1 Venmo payment for this dance waiting for a director in #member-deposits");
-    // Sorted by a director: no longer in the way.
-    env.store.set("venmo-pay:p1", JSON.stringify({ payment: { id: "p1" }, reason: "x", danceId: id, done: { by: DIRECTOR, at: "" } }));
 
     // To $0 and straight back: the second waits until reads catch up.
     await routeDanceInteraction(env, press(danceCustomId("depsave", id), member(LEADER), { values: ["0"] }), ctx);
@@ -3454,13 +3638,251 @@ describe("Change deposit (flag dance_deposit_edit)", () => {
     expect(view.data?.content).not.toContain("deposit");
     await routeDanceInteraction(env, press(danceCustomId("depsave", id), member(LEADER), { values: ["25"] }), ctx);
     await settle();
-    expect(rest.originals.at(-1)!.content).toContain("The deposit was just changed. Wait a minute");
+    expect(rest.originals.at(-1)!.content).toContain("This dance was just changed. Wait a minute");
     expect((await getDance(env, id))!.deposit).toBe(0);
   });
 
-  it("never shows on a Diamonds set's panel", () => {
+  /** A form sent: the fields as Discord's modal submit carries them. */
+  const form = (fields: Record<string, string | string[]>) => ({
+    components: Object.entries(fields).map(([custom_id, v]) => ({ type: 18, component: Array.isArray(v) ? { custom_id, values: v } : { custom_id, value: v } })),
+  });
+
+  it("Edit dance asks which part; Dance basics opens the start form filled in, and saves name, deadline, dates and size", async () => {
+    const { env, id, ctx, settle } = await posted();
+    const dance = (await getDance(env, id))!;
+    await routeDanceInteraction(env, press(danceCustomId("edit", id), member(LEADER)), ctx);
+    await settle();
+    const chooser = rest.originals.at(-1)!;
+    expect(chooser.content).toContain("**What would you like to change in test-Genie?**");
+    for (const a of ["edbasics", "edextras", "depedit"]) expect(JSON.stringify(chooser.components)).toContain(`dance|${a}|${id}`);
+
+    const modal = (await body((await routeDanceInteraction(env, press(danceCustomId("edbasics", id), member(LEADER)), ctx))!)) as { type: number; data: { title: string; custom_id: string } };
+    expect(modal.type).toBe(9);
+    expect(modal.data.title).toBe("Edit dance: basics");
+    expect(JSON.stringify(modal.data)).toContain('"value":"Genie"');
+    expect(JSON.stringify(modal.data)).toContain('"value":"Jan 10 2099 to Feb 22 2099"');
+    // Not a leader: no form.
+    const no = await body((await routeDanceInteraction(env, press(danceCustomId("edbasics", id), member("200")), ctx))!);
+    expect(no.data?.content).toContain("Only this dance's leaders and directors");
+
+    rest.posts.length = 0;
+    const res = await body(
+      (await routeDanceInteraction(env, press(danceCustomId("ed1", id), member(LEADER), form({ name: "Lamp", deadline: ["2099-01-12"], dates: "Jan 14 2099 to Mar 1 2099", cast: "6" }) as never), ctx))!,
+    );
+    expect(res.type).toBe(6);
+    await settle();
+    const saved = (await getDance(env, id))!;
+    expect([saved.name, saved.deadline, saved.startsOn, saved.endsOn, saved.castSize, saved.deposit]).toEqual(["test-Lamp", "2099-01-12", "2099-01-14", "2099-03-01", 6, 25]);
+    expect(rest.originals.at(-1)!.content).toContain("✅ Saved.");
+    const note = rest.posts.find((p) => p.channel === dance.threadId)!.payload.content!;
+    expect(note).toContain("**Name:** test-Genie → test-Lamp");
+    expect(note).toContain("**Sign-up deadline:** Jan 9 → Jan 12");
+    expect(note).toContain("**Rehearsal dates:** Jan 10 to Feb 22 → Jan 14 to Mar 1");
+    expect(note).toContain("**Paying dancers:** 8 → 6");
+    expect(rest.posts.find((p) => p.channel === "member-deposits")!.payload.content).toContain("**test-Genie** was renamed **test-Lamp**");
+    // The sign-up post says the new name, deadline and dates.
+    const post = rest.edits.get(`${saved.signupPost!.channelId}/${saved.signupPost!.messageId}`)!;
+    expect(post.content).toContain("## test-Lamp");
+    expect(post.content).toContain("Jan 14 to Mar 1");
+    expect(panelOf(saved).content).toContain("$150 · 6 paying dancers");
+  });
+
+  it("the name can change after someone paid: their payment stays, and Venmo notes with the old name still match", async () => {
+    const { env, id, ctx, settle } = await posted();
+    await routeDanceInteraction(env, press(danceCustomId("venmo", id), member("200")), ctx);
+    await routeDanceInteraction(env, press(danceCustomId("recv", id, "200"), member(DIRECTOR)), ctx);
+    await settle();
+    rest.posts.length = 0;
+    await routeDanceInteraction(env, press(danceCustomId("ed1", id), member(LEADER), form({ name: "Lamp", deadline: ["2099-01-09"], dates: "Jan 10 2099 to Feb 22 2099", cast: "8" }) as never), ctx);
+    await settle();
+    expect(rest.originals.at(-1)!.content).toContain("✅ Saved.");
+    const dance = (await getDance(env, id))!;
+    expect([dance.name, dance.oldNames]).toEqual(["test-Lamp", ["test-Genie"]]);
+    expect(env.store.has(`dance-receipt:${id}:200`)).toBe(true);
+    expect(rest.posts.find((p) => p.channel === "member-deposits")!.payload.content).toContain("Payments already matched stay with it, and a Venmo note with either name is matched to it.");
+    const { matchDance } = await import("../src/dances/venmo");
+    expect(matchDance("test-Genie deposit", [dance])?.id).toBe(id);
+    expect(matchDance("test-Lamp deposit", [dance])?.id).toBe(id);
+
+    // Back to the old name: it isn't kept twice. Another dance can't take either name.
+    env.store.delete(`dance-edited:${id}`);
+    await routeDanceInteraction(env, press(danceCustomId("ed1", id), member(LEADER), form({ name: "Genie", deadline: ["2099-01-09"], dates: "Jan 10 2099 to Feb 22 2099", cast: "8" }) as never), ctx);
+    await settle();
+    expect([(await getDance(env, id))!.name, (await getDance(env, id))!.oldNames]).toEqual(["test-Genie", ["test-Lamp"]]);
+    const other = { ...dance, id: "other", name: "test-Kiss", oldNames: undefined };
+    env.store.set("dance:other", JSON.stringify(other));
+    await routeDanceInteraction(env, press(danceCustomId("ed1", "other"), member(LEADER), form({ name: "Lamp", deadline: ["2099-01-09"], dates: "Jan 10 2099 to Feb 22 2099", cast: "8" }) as never), ctx);
+    await settle();
+    expect(rest.originals.at(-1)!.content).toContain("**test-Genie** was called that before");
+    expect((await getDance(env, "other"))!.name).toBe("test-Kiss");
+
+    // Everything else still can.
+    env.store.delete(`dance-edited:${id}`);
+    await routeDanceInteraction(env, press(danceCustomId("ed1", id), member(LEADER), form({ name: "Genie", deadline: ["2099-01-09"], dates: "Jan 10 2099 to Feb 22 2099", cast: "9" }) as never), ctx);
+    await settle();
+    expect((await getDance(env, id))!.castSize).toBe(9);
+    const bad = await body((await routeDanceInteraction(env, press(danceCustomId("ed1", id), member(LEADER), form({ name: "Genie", deadline: ["2099-01-09"], dates: "soon", cast: "9" }) as never), ctx))!);
+    expect(bad.data?.content).toContain("Nothing was changed.");
+  });
+
+  it("Extras: artist, when2dance and the dump post; when2dance switched off drops it from Sign up", async () => {
+    const { env, id, ctx, settle } = await posted();
+    const modal = (await body((await routeDanceInteraction(env, press(danceCustomId("edextras", id), member(DIRECTOR)), ctx))!)) as { data: unknown };
+    const text = JSON.stringify(modal.data);
+    expect(text).toContain("Edit dance: extras");
+    expect(text).toContain("Co-leaders");
+    expect(text).toContain("Supporting leader");
+    expect(text).toContain("the panel lists who reacted but hasn't signed up");
+    env.store.set(`dance-dumpreact:${id}`, JSON.stringify(["301"]));
+    await routeDanceInteraction(env, press(danceCustomId("ed2", id), member(DIRECTOR), form({ artist: "SNSD", w2d: "no", dump: "" }) as never), ctx);
+    await settle();
+    const saved = (await getDance(env, id))!;
+    expect(saved.artist).toBe("SNSD");
+    expect(saved.noWhen2dance).toBe(true);
+    expect(saved.dumpUrl).toBeUndefined();
+    expect(env.store.has(`dance-dumpreact:${id}`)).toBe(false);
+    expect(rest.originals.at(-1)!.content).toContain("**when2dance:** yes → no");
+    const view = await body((await routeDanceInteraction(env, press(danceCustomId("signup", id), member("200")), ctx))!);
+    expect(view.data?.content).not.toContain("when2dance");
+  });
+
+  it("a deadline moved later reopens a closed post, and tags nobody again", async () => {
+    const { env, id, ctx, settle } = await posted();
+    env.store.set(`dance-jobs:${id}`, JSON.stringify({ remindedAt: "x", deadlineTaggedAt: "y", postClosedAt: "z" }));
+    await routeDanceInteraction(env, press(danceCustomId("ed1", id), member(LEADER), form({ name: "Genie", deadline: ["2099-01-11"], dates: "Jan 10 2099 to Feb 22 2099", cast: "8" }) as never), ctx);
+    await settle();
+    const marks = JSON.parse(env.store.get(`dance-jobs:${id}`) ?? "{}");
+    expect(marks).toEqual({ remindedAt: "x", deadlineTaggedAt: "y" });
+    const saved = (await getDance(env, id))!;
+    expect(rest.edits.get(`${saved.signupPost!.channelId}/${saved.signupPost!.messageId}`)!.content).toContain("Sign-ups are open until");
+  });
+
+  it("the panel lists who signed up without reacting on the dump post, leaving the leaders out", async () => {
+    const { interestedLines } = await import("../src/dances/lineup");
+    expect(interestedLines(["5", "6"], ["6", "7", "100"], false, ["100"])).toEqual([
+      "🔥 **Reacted on the dump post, not signed up yet (1)**",
+      "<@5>",
+      "🤍 **Signed up, didn't react on the dump post (1)**",
+      "<@7>",
+    ]);
+  });
+
+  it("Extras saves for a dance started without a number of paying dancers; a rename to another dance's name is refused", async () => {
+    const { env, id, ctx, settle } = await posted();
+    const d = (await getDance(env, id))!;
+    delete d.castSize;
+    env.store.set(`dance:${id}`, JSON.stringify(d));
+    await routeDanceInteraction(env, press(danceCustomId("ed2", id), member(LEADER), form({ artist: "SNSD", w2d: "yes", dump: "" }) as never), ctx);
+    await settle();
+    expect(rest.originals.at(-1)!.content).toContain("✅ Saved.");
+    expect((await getDance(env, id))!.castSize).toBeUndefined();
+
+    env.store.set("dance:other", JSON.stringify({ ...d, id: "other", name: "test-Lamp" }));
+    env.store.delete(`dance-edited:${id}`);
+    await routeDanceInteraction(env, press(danceCustomId("ed1", id), member(LEADER), form({ name: "lamp", deadline: ["2099-01-09"], dates: "Jan 10 2099 to Feb 22 2099", cast: "8" }) as never), ctx);
+    await settle();
+    expect(rest.originals.at(-1)!.content).toContain("Another dance is already called **test-Lamp**");
+  });
+
+  it("a rename tells the leaders to update the booking sheet's Dance column", async () => {
+    const { env, id, ctx, settle } = await posted();
+    rest.posts.length = 0;
+    await routeDanceInteraction(env, press(danceCustomId("ed1", id), member(LEADER), form({ name: "Lamp", deadline: ["2099-01-09"], dates: "Jan 10 2099 to Feb 22 2099", cast: "8" }) as never), ctx);
+    await settle();
+    const dance = (await getDance(env, id))!;
+    expect(rest.posts.find((p) => p.channel === dance.threadId)!.payload.content).toContain("change their Dance column to **test-Lamp**");
+    expect(rest.renamed).toEqual(expect.arrayContaining([`${dance.threadId}:test-Lamp · leader thread`, `${dance.signupPost!.threadId}:test-Lamp sign-ups`]));
+  });
+
+  it("/dance edit does the same, typed: lists the leader's dances, keeps what's left out, takes off with none", async () => {
+    const { env, id, ctx, settle } = await posted();
+    const auto = (await (
+      await handleDanceAutocomplete(
+        { id: "i", type: 4, token: "t", application_id: "a", member: member(LEADER), data: { name: "dance", options: [{ name: "edit", type: 1, options: [{ name: "dance", type: 3, value: "gen", focused: true }] }] } } as never,
+        env,
+      )
+    ).json()) as { data: { choices: { name: string; value: string }[] } };
+    expect(auto.data.choices).toEqual([{ name: "test-Genie", value: id }]);
+    const stranger = (await (
+      await handleDanceAutocomplete(
+        { id: "i", type: 4, token: "t", application_id: "a", member: member("200"), data: { name: "dance", options: [{ name: "edit", type: 1, options: [{ name: "dance", type: 3, value: "", focused: true }] }] } } as never,
+        env,
+      )
+    ).json()) as { data: { choices: unknown[] } };
+    expect(stranger.data.choices).toEqual([]);
+
+    await handleDanceCommand(env, command("edit", [{ name: "dance", type: 3, value: id }, { name: "deposit", type: 4, value: 30 }, { name: "ends", type: 3, value: "2099-03-01" }, { name: "dump_link", type: 3, value: "none" }]), ctx);
+    await settle();
+    const saved = (await getDance(env, id))!;
+    expect([saved.deposit, saved.endsOn, saved.startsOn, saved.name, saved.castSize, saved.dumpUrl]).toEqual([30, "2099-03-01", "2099-01-10", "test-Genie", 8, undefined]);
+    expect(rest.originals.at(-1)!.content).toContain("✅ Saved.");
+    expect(rest.originals.at(-1)!.content).toContain("**Deposit:** $25 → $30 per dancer");
+
+    // Someone who doesn't lead it can't.
+    const no = await body(await handleDanceCommand(env, command("edit", [{ name: "dance", type: 3, value: id }, { name: "deposit", type: 4, value: 10 }], member("200")), ctx));
+    expect(no.data?.content).toContain("Couldn't find that dance");
+  });
+
+  it("shows on a Diamonds set's panel only while it's switched on", () => {
     const set = { id: "s", name: "S", diamonds: { openTo: "anyone" }, deposit: 10, castSize: 4, leaderId: "1", coLeaderIds: [], stage: "signups", startsOn: "2099-01-10", endsOn: "2099-02-01", deadline: "2099-01-09" } as never;
-    expect(JSON.stringify(panelPayload(set, [], new Date("2099-01-01"), undefined, { depositEdit: true }).components)).not.toContain("depedit");
+    const on = panelPayload(set, [], new Date("2099-01-01"), undefined, { depositEdit: true });
+    expect(JSON.stringify(on.components)).toContain("dance|edit|s");
+    expect(on.content).toContain("**Edit dance**: the set's name, dates, deposit, who can sign up, co-leaders or when2dance.");
+    expect(JSON.stringify(panelPayload(set, [], new Date("2099-01-01"), undefined, {}).components)).not.toContain("dance|edit|");
+  });
+
+  it("co-leaders and the supporting leader: new ones join the thread (a co-leader is signed up), ones taken off leave it", async () => {
+    const { env, id, ctx, settle } = await posted();
+    env.store.set("config:features.dance_lineup", "true");
+    env.store.set("config:features.dance_signup_lineup", "true");
+    env.store.set("config:dances.signup_lineup_since", "2000-01-01T00:00:00.000Z");
+    const dance = (await getDance(env, id))!;
+    rest.posts.length = 0;
+    rest.threadMembers.length = 0;
+    // The leader is left out of their own co-leaders.
+    await routeDanceInteraction(env, press(danceCustomId("ed2", id), member(LEADER), form({ artist: "", coleads: ["150", LEADER], support: ["151"], w2d: "yes", dump: "" }) as never), ctx);
+    await settle();
+    let saved = (await getDance(env, id))!;
+    expect([saved.coLeaderIds, saved.supportingLeaderId]).toEqual([["150"], "151"]);
+    expect(rest.threadMembers.sort()).toEqual(["150", "151"]);
+    expect(await getSignup(env, id, "150")).toBeTruthy();
+    expect(await getSignup(env, id, "151")).toBeNull();
+    const notes = rest.posts.filter((p) => p.channel === dance.threadId).map((p) => p.payload.content ?? "");
+    expect(notes.some((n) => n.includes("<@150>: you're leading **test-Genie**, so you're signed up"))).toBe(true);
+    const note = notes.find((n) => n.includes("changed **test-Genie**"))!;
+    expect(note).toContain("**Co-leaders:** none → <@150>");
+    expect(note).toContain("**Supporting leader:** none → <@151>");
+    expect(note).toContain("👋 <@151>: you're now leading");
+    expect(note).not.toContain("👋 <@150>");
+
+    // Taken off again with /dance edit: they leave the thread; a director stays in it.
+    env.store.delete(`dance-edited:${id}`);
+    await handleDanceCommand(env, command("edit", [{ name: "dance", type: 3, value: id }, { name: "co_leader", type: 6, value: DIRECTOR }, { name: "no_supporting_leader", type: 5, value: true }]), ctx);
+    await settle();
+    saved = (await getDance(env, id))!;
+    expect([saved.coLeaderIds, saved.supportingLeaderId]).toEqual([[DIRECTOR], undefined]);
+    expect(rest.removedMembers.sort()).toEqual(["150", "151"]);
+    expect(rest.posts.at(-1)!.payload.content).toContain("are no longer leading. Anyone who signed up stays signed up");
+    // The leader can't be their own supporting leader.
+    env.store.delete(`dance-edited:${id}`);
+    const self = await body(await handleDanceCommand(env, command("edit", [{ name: "dance", type: 3, value: id }, { name: "supporting_leader", type: 6, value: LEADER }]), ctx));
+    expect(self.data?.content).toContain("can't also be its supporting leader");
+    env.store.delete(`dance-edited:${id}`);
+    await handleDanceCommand(env, command("edit", [{ name: "dance", type: 3, value: id }, { name: "no_co_leaders", type: 5, value: true }]), ctx);
+    await settle();
+    expect((await getDance(env, id))!.coLeaderIds).toEqual([]);
+    expect(rest.removedMembers).not.toContain(DIRECTOR);
+
+    // A trial leader's dance keeps a supporting leader.
+    env.store.delete(`dance-edited:${id}`);
+    env.store.set(`dance:${id}`, JSON.stringify({ ...(await getDance(env, id))!, trial: true, supportingLeaderId: "151" }));
+    await handleDanceCommand(env, command("edit", [{ name: "dance", type: 3, value: id }, { name: "no_supporting_leader", type: 5, value: true }]), ctx);
+    await settle();
+    expect(rest.originals.at(-1)!.content).toContain("needs a supporting leader");
+    expect((await getDance(env, id))!.supportingLeaderId).toBe("151");
+    // Options a dance doesn't have are refused.
+    const res = await body(await handleDanceCommand(env, command("edit", [{ name: "dance", type: 3, value: id }, { name: "open_to", type: 3, value: "anyone" }]), ctx));
+    expect(res.data?.content).toContain("only for Diamonds sets");
   });
 
   it("an amount the bot doesn't allow is refused", async () => {

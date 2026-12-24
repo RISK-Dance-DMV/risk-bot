@@ -290,7 +290,7 @@ function replaceFields(dance: DanceRecord, fields: DraftFields): DanceRecord {
  * never refused for having passed since (a draft started this morning still
  * takes its optional details tonight); a new one must be today or later.
  */
-function checkDay(today: Date, dance: DanceRecord, page1: Page1): Date {
+export function checkDay(today: Date, dance: DanceRecord, page1: Page1): Date {
   return page1.deadline === dance.deadline && dance.deadline < today.toISOString().slice(0, 10) ? new Date(`${dance.deadline}T12:00:00Z`) : today;
 }
 

@@ -22,7 +22,7 @@ import {
 import { splitPayload } from "../discord/split";
 import type { Env } from "../env";
 import { firstRehearsal } from "./bookings";
-import { danceCustomId, type DanceRecord } from "./dance";
+import { danceCustomId, holdsMoney, type DanceRecord } from "./dance";
 import {
   clearButtons,
   getBookings,
@@ -52,6 +52,7 @@ import {
   type CastRecord,
 } from "./lock";
 
+import { askedCents } from "./money";
 import { moneyOn, settleAtFinish, settleWholeDeposits } from "./moneyFlow";
 import { mergeSignups, startCast } from "./diamondSet";
 import { deleteSongRoles, dropFromSongs } from "./diamondSetFlow";
@@ -195,14 +196,15 @@ export async function setPays(env: Env, dance: DanceRecord, userId: string, doll
 
 /** People whose deposits are owed back: paid or received, and not dancing. */
 async function owedDeposits(env: Env, dance: DanceRecord, dancing: string[]) {
-  if (!dance.deposit) return [];
+  if (!holdsMoney(dance)) return [];
   const views = await listSignups(env, dance.id);
   return views
     .filter((v) => !dancing.includes(v.signup.userId) && (v.receipt || v.signup.paid))
     .map((v) => ({
       id: v.signup.userId,
       name: v.signup.name,
-      amount: dance.deposit,
+      // What they were asked for: a deposit Edit dance changed since (even to $0) keeps the old amount.
+      amount: askedCents(v, dance.deposit * 100) / 100,
       how: v.receipt ? "received" : `they said they paid by ${v.signup.paid!.method === "zelle" ? "Zelle" : "Venmo"} (not confirmed yet)`,
     }));
 }
@@ -383,14 +385,14 @@ async function cancelMadeSet(env: Env, dance: DanceRecord, cast: CastRecord, by:
     );
   }
   problems.push(...(await deleteSongRoles(env, dance.id)));
-  const settling = !!dance.deposit && (await moneyOn(env));
+  const settling = holdsMoney(dance) && (await moneyOn(env));
   const moneyProblem = await settleAtFinish(env, dance, now, cast);
   if (moneyProblem) problems.push(moneyProblem);
   if (dance.threadId) {
     await postMessage(env, dance.threadId, {
       content: [
         `❌ **${dance.name}** was cancelled by <@${by}>. The set and song roles are deleted.`,
-        ...(dance.deposit === 0
+        ...(!holdsMoney(dance)
           ? []
           : [settling
               ? "-# Studios already booked are shared by the final dancers; the deposits are worked out in #member-deposits, where a director checks them before each dancer is asked: refund or credit."

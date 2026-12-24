@@ -30,6 +30,7 @@ import {
   putW2dPostedNames,
   putW2dTabs,
   refreshDance,
+  hasW2dRescan,
 } from "./danceFlow";
 import { isClosed } from "./lock";
 import { anyHighlighted, baselineFrom, compare, guessTab, rangeLabels, withNewDates, type When2danceView } from "./when2dance";
@@ -141,13 +142,15 @@ export async function runWhen2danceTick(env: Env, now = new Date()): Promise<Tic
   if (dances.length === 0) return { dances: 0, waiting: 0 };
 
   // Who's waiting, and on which tab.
-  const waiting: { dance: DanceRecord; signup: SignupRecord; tab: string; labels: string[] }[] = [];
+  const waiting: { dance: DanceRecord; signup: SignupRecord; tab: string; labels: string[]; rescan: boolean }[] = [];
   for (const dance of dances) {
     const labels = rangeLabels(dance.startsOn, dance.endsOn);
+    // Edit dance moved its dates or switched when2dance on: every tab is read afresh for it.
+    const rescan = await hasW2dRescan(env, dance.id);
     for (const v of await listSignups(env, dance.id)) {
       if (v.signup.datesAt) continue;
       const tab = await getW2dTab(env, v.signup.userId);
-      if (tab) waiting.push({ dance, signup: v.signup, tab, labels });
+      if (tab) waiting.push({ dance, signup: v.signup, tab, labels, rescan });
     }
   }
 
@@ -167,7 +170,7 @@ export async function runWhen2danceTick(env: Env, now = new Date()): Promise<Tic
     const tab = byTab.get(w.tab);
     if (!tab) continue; // not reached this time, or the tab was renamed (their view asks them to pick again)
     // Anything highlighted in the dance's dates counts, old or new: no baseline needed.
-    if (anyHighlight && anyHighlighted(tab, w.labels)) {
+    if ((anyHighlight || w.rescan) && anyHighlighted(tab, w.labels)) {
       await markDatesByBot(env, w.dance.id, w.signup.userId, now);
       const entry = ticked.get(w.dance.id) ?? { dance: w.dance, signups: [] };
       entry.signups.push({ ...w.signup, datesAt: now.toISOString() });

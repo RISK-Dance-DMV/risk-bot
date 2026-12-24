@@ -132,7 +132,8 @@ export async function handleDirectorRoles(
   const switched = get("switched_on");
   const threads = get("leader_threads");
   const stages = get("stage_posts");
-  const deposits = get("deposit_edit");
+  // edit_dance (deposit_edit before Edit dance grew past the deposit): the same switch.
+  const deposits = get("edit_dance") ?? get("deposit_edit");
   ctx.waitUntil(
     (async () => {
       let text: string;
@@ -169,8 +170,8 @@ export async function handleDirectorRoles(
           await env.KV.put("config:features.dance_deposit_edit", deposits ? "true" : "false");
           // Redrawn now, so the button shows (or goes) without waiting for the next sign-up.
           const { listDances, refreshDance } = await import("../dances/danceFlow");
-          for (const d of await listDances(env)) if (d.stage === "signups" && !d.diamonds) await refreshDance(env, d, { depositEditOn: deposits });
-          notes.push(deposits ? "✅ Change deposit now shows on each posted dance's sign-up panel. It can take a minute to answer." : "Change deposit is gone from dance panels.");
+          for (const d of await listDances(env)) if (d.stage === "signups") await refreshDance(env, d, { depositEditOn: deposits });
+          notes.push(deposits ? "✅ Edit dance now shows on each posted dance's sign-up panel. It can take a minute to answer." : "Edit dance is gone from dance panels.");
         }
         // The values just written, since a read-back can be up to a minute stale.
         const threadsOn = typeof threads === "boolean" ? threads : await isEnabled(env, "dance_thread_directors");
@@ -196,8 +197,8 @@ export async function handleDirectorRoles(
             ? "**Stage posts:** ✅ when a dance's card moves to another stage, the new stage and next step are posted in its leader thread, without a ping."
             : "**Stage posts:** off. Switch on with `stage_posts: True` to post each stage change in the leader thread.",
           depositsOn
-            ? "**Change deposit:** ✅ a posted dance's leaders and directors can change its deposit from the sign-up panel. It's refused once anyone has paid."
-            : "**Change deposit:** off. Switch on with `deposit_edit: True` to let leaders change a posted dance's deposit before anyone pays.",
+            ? "**Edit dance:** ✅ a posted dance's leaders and directors can change its details from the sign-up panel, until the lineup channel is made. The name and deposit lock once anyone has paid."
+            : "**Edit dance:** off. Switch on with `edit_dance: True` to let leaders change a posted dance's details from its sign-up panel.",
         ].join("\n");
       } catch (err) {
         text = `That didn't go through: ${err instanceof Error ? err.message : String(err)}`;

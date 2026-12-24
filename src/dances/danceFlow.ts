@@ -513,6 +513,24 @@ export async function putW2dPostedNames(env: Env, danceId: string, names: string
 }
 
 /** The 15-minute check saw their tab change: the same "done" as their own press. */
+/** Edit dance: new dates (or when2dance switched on) take the tick off, for the check to decide again. */
+export async function clearDates(env: Env, danceId: string, userId: string): Promise<void> {
+  await env.KV.delete(datesKey(danceId, userId));
+}
+
+/**
+ * Edit dance: the dance's dates moved, or when2dance was switched on, so the check
+ * reads every tab afresh for it: anything highlighted in the dance's dates ticks,
+ * as with when2dance_any_highlight. Kept as long as the dance could need it.
+ */
+export async function markW2dRescan(env: Env, danceId: string, now = new Date()): Promise<void> {
+  await put(env, `dance-w2d-rescan:${danceId}`, JSON.stringify({ at: now.toISOString() }), { expirationTtl: 180 * 24 * 3600 });
+}
+
+export async function hasW2dRescan(env: Env, danceId: string): Promise<boolean> {
+  return !!(await env.KV.get(`dance-w2d-rescan:${danceId}`));
+}
+
 export async function markDatesByBot(env: Env, danceId: string, userId: string, now = new Date()): Promise<void> {
   await put(env, datesKey(danceId, userId), JSON.stringify({ at: now.toISOString(), by: "bot" }));
 }
@@ -668,15 +686,36 @@ export async function saveDraft(
 }
 
 /**
- * Change deposit (flag dance_deposit_edit): a posted dance's deposit, saved.
- * The checks are in the caller (depositEditRefusal); this only writes. A posted
- * dance's record is written nowhere else, so nothing else is overwritten.
+ * Edit dance (flag dance_deposit_edit): a posted dance, saved as edited. The
+ * checks are in the caller (danceEdit.ts); this only writes. A posted dance's
+ * record is written nowhere else, and edits wait 90 seconds for each other,
+ * so nothing else is overwritten.
  */
-export async function saveDeposit(env: Env, dance: DanceRecord, deposit: number): Promise<DanceRecord> {
-  if (dance.stage !== "signups") throw new Error("Only a posted dance's deposit can change here.");
-  const next = { ...dance, deposit };
+export async function savePostedDance(env: Env, next: DanceRecord): Promise<DanceRecord> {
+  if (next.stage !== "signups") throw new Error("Only a posted dance can change here.");
   await putDance(env, next);
   return next;
+}
+
+/**
+ * Before a posted dance's deposit changes: each receipt, and each "said they
+ * paid" not yet confirmed, keeps the deposit it was for. Already kept: unchanged.
+ * Returns the view as it now reads.
+ */
+export async function keepAskedDeposit(env: Env, view: SignupView, cents: number): Promise<SignupView> {
+  const { receipt, signup } = view;
+  if (receipt) {
+    if (receipt.depositCents !== undefined) return view;
+    const kept = { ...receipt, depositCents: cents };
+    await put(env, `${receiptPrefix(receipt.danceId)}${receipt.userId}`, JSON.stringify(kept));
+    return { ...view, receipt: kept };
+  }
+  if (signup.paid && signup.paid.depositCents === undefined) {
+    const paid = { ...signup.paid, depositCents: cents };
+    await put(env, paidKey(signup.danceId, signup.userId), JSON.stringify(paid));
+    return { ...view, signup: { ...signup, paid } };
+  }
+  return view;
 }
 
 /** Saves changes to a draft (the form's Edit details pages). Only a draft. */
@@ -868,6 +907,33 @@ async function leadersJoin(
   return leaderView;
 }
 
+/**
+ * Co-leaders Edit dance added after Post: signed up and tagged in the leader
+ * thread, as leadersJoin does at Post. Majors only, with sign-ups joining the
+ * lineup; a supporting leader joins by pressing Sign up. Returns the new sign-ups.
+ */
+export async function addedLeadersJoin(env: Env, dance: DanceRecord, ids: string[], now: Date, problems: string[]): Promise<SignupRecord[]> {
+  if (dance.diamonds || !ids.length || !(await signupLineupSince(env))) return [];
+  const joined: SignupRecord[] = [];
+  for (const id of ids.filter((i) => i !== dance.supportingLeaderId)) {
+    try {
+      const name = (await memberName(env, env.GUILD_DANCE_ID, id)) ?? id;
+      const { view, created } = await signUp(env, dance, { id, name }, now);
+      if (created) joined.push(view.signup);
+    } catch (err) {
+      problems.push(`Couldn't sign <@${id}> up (${String(err)}). They can press **Sign up** on the post.`);
+    }
+  }
+  if (joined.length && dance.threadId) {
+    try {
+      await postMessage(env, dance.threadId, leadersJoinedPayload(dance, joined.map((j) => j.userId)));
+    } catch (err) {
+      problems.push(`Couldn't tag the new co-leaders in the thread (${String(err)}). They can press **Sign up** on the post.`);
+    }
+  }
+  return joined;
+}
+
 /** The #perf-opportunities forum in the dance server, or null if it can't be found. */
 export async function findPerfForum(env: Env): Promise<string | null> {
   const forums = (await listGuildChannels(env, env.GUILD_DANCE_ID)).filter((c) => c.type === 15);
@@ -1044,10 +1110,24 @@ export async function saveVenmoReceipt(
   by: string,
   venmo: NonNullable<ReceiptRecord["venmo"]>,
   now = new Date(),
+  /**
+   * Edit dance raised the deposit. shortCents: what this dancer still owes, so a
+   * director's pick for someone already received adds the payment only while
+   * they're short (otherwise it's the same payment seen twice). stampCents: a new
+   * receipt counts for this much (a payment of the old amount), not the deposit.
+   */
+  opts: { shortCents?: number; stampCents?: number } = {},
 ): Promise<ReceiptRecord> {
   const existing = await getReceipt(env, danceId, userId);
-  if (existing) return existing;
-  const receipt: ReceiptRecord = { danceId, userId, by, at: now.toISOString(), venmo };
+  if (existing) {
+    // A director tying another payment to someone still short after a raised deposit: it's added. Once per payment.
+    if (by === "venmo" || !(opts.shortCents && opts.shortCents > 0)) return existing;
+    if (existing.venmo?.paymentId === venmo.paymentId || existing.topUps?.some((t) => t.paymentId === venmo.paymentId)) return existing;
+    const topped: ReceiptRecord = { ...existing, topUps: [...(existing.topUps ?? []), { paymentId: venmo.paymentId, cents: venmo.cents }] };
+    await put(env, `${receiptPrefix(danceId)}${userId}`, JSON.stringify(topped));
+    return topped;
+  }
+  const receipt: ReceiptRecord = { danceId, userId, by, at: now.toISOString(), venmo, ...(opts.stampCents !== undefined ? { depositCents: opts.stampCents } : {}) };
   await put(env, `${receiptPrefix(danceId)}${userId}`, JSON.stringify(receipt));
   return receipt;
 }
@@ -1067,7 +1147,8 @@ export async function receive(
   if (!directorIds.includes(by)) return { ok: false, reason: "Only directors can confirm deposits." };
   const existing = await getReceipt(env, dance.id, userId);
   const signup = await getSignup(env, dance.id, userId);
-  const receipt: ReceiptRecord = existing ?? { danceId: dance.id, userId, by, at: now.toISOString() };
+  const asked = signup?.paid?.depositCents;
+  const receipt: ReceiptRecord = existing ?? { danceId: dance.id, userId, by, at: now.toISOString(), ...(asked !== undefined ? { depositCents: asked } : {}) };
   if (!existing) await put(env, `${receiptPrefix(dance.id)}${userId}`, JSON.stringify(receipt));
   return {
     ok: true,
@@ -1118,7 +1199,7 @@ export async function refreshDance(
     }
     if (dance.card) await editMessage(env, dance.card.channelId, dance.card.messageId, cardPayload(dance, views.length, now, lineup));
     if (dance.panel) {
-      await editMessage(env, dance.panel.channelId, dance.panel.messageId, panelPayload(dance, views, now, lineup, { depositEdit: !dance.diamonds && (fresh.depositEditOn ?? (await isEnabled(env, "dance_deposit_edit"))) }));
+      await editMessage(env, dance.panel.channelId, dance.panel.messageId, panelPayload(dance, views, now, lineup, { depositEdit: fresh.depositEditOn ?? (await isEnabled(env, "dance_deposit_edit")) }));
     }
     if (dance.card && dance.threadId) {
       const { stage, next } = cardStage(dance, views.length, now, lineup);

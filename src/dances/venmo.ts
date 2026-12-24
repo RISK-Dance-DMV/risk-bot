@@ -134,16 +134,29 @@ function wordRuns(note: string): Set<string> {
  * "On"). "Genie 2" beats "Genie"; null if none, or the note names two
  * different dances (one payment for both goes to a director).
  */
-export function matchDance<D extends Pick<DanceRecord, "id" | "name">>(note: string, dances: D[]): D | null {
+export function matchDance<D extends Pick<DanceRecord, "id" | "name"> & { oldNames?: string[] }>(note: string, dances: D[]): D | null {
   const runs = wordRuns(note);
   if (runs.size === 0) return null;
-  let fits = dances.filter((d) => nameKey(d.name).length >= 2 && runs.has(nameKey(d.name)));
+  // A dance renamed with Edit dance still answers to its old names (Alina, Dec 24).
+  const names = (d: D) => [d.name, ...(d.oldNames ?? [])];
+  const hit = (n: string) => nameKey(n).length >= 2 && runs.has(nameKey(n));
+  const matched = new Map<D, string>();
+  for (const d of dances) {
+    const n = names(d).filter(hit).sort((a, b) => nameKey(b).length - nameKey(a).length)[0];
+    if (n) matched.set(d, nameKey(n));
+  }
   // A test dance named "Test Danger" is "test-Test Danger": its name without the "test-" also counts, when nothing else fits.
-  if (fits.length === 0) fits = dances.filter((d) => /^test-/i.test(d.name) && nameKey(d.name.slice(5)).length >= 2 && runs.has(nameKey(d.name.slice(5))));
+  if (matched.size === 0) {
+    for (const d of dances) {
+      const n = names(d).filter((x) => /^test-/i.test(x) && hit(x.slice(5)))[0];
+      if (n) matched.set(d, nameKey(n.slice(5)));
+    }
+  }
+  const fits = [...matched.keys()];
   if (fits.length === 0) return null;
   if (fits.length === 1) return fits[0]!;
   // "Genie" inside "Genie 2" is the same mention; two separate dances ("Genie and Loco") are for a director.
-  const keys = fits.map((d) => nameKey(d.name));
+  const keys = fits.map((d) => matched.get(d)!);
   const best = fits.filter((_, i) => !keys.some((k, j) => j !== i && k !== keys[i] && k.includes(keys[i]!)));
   return best.length === 1 ? best[0]! : null;
 }
@@ -301,9 +314,23 @@ export function askPayload(
 }
 
 /** After a director picked who paid. */
-export function pickedPayload(p: VenmoPayment, dance: Pick<DanceRecord, "name" | "test">, userId: string, by: string): MessagePayload {
+export function pickedPayload(
+  p: VenmoPayment,
+  dance: Pick<DanceRecord, "name" | "test">,
+  userId: string,
+  by: string,
+  /** After a changed deposit: added to what they'd paid, already counted, or still this many cents short. */
+  extra?: "topup" | "same" | number,
+): MessagePayload {
+  const what =
+    extra === "topup"
+      ? `Added it to what <@${userId}> had paid for **${dance.name}**`
+      : extra === "same"
+        ? `<@${userId}>'s **${dance.name}** deposit was already counted, so nothing was added`
+        : `Ticked <@${userId}>'s **${dance.name}** deposit`;
+  const owe = typeof extra === "number" ? ` It counts as ${money(p.cents)}, so they still owe ${money(extra)}: their Sign up asks for it.` : "";
   return {
-    content: `${dance.test || p.simulated ? "🧪 " : ""}${p.simulated ? "Simulated: " : ""}✅ ${paymentLine(p)}. Ticked <@${userId}>'s **${dance.name}** deposit, picked by <@${by}>.`,
+    content: `${dance.test || p.simulated ? "🧪 " : ""}${p.simulated ? "Simulated: " : ""}✅ ${paymentLine(p)}. ${what}, picked by <@${by}>.${owe}`,
     components: [],
     allowed_mentions: NO_PINGS,
   };
