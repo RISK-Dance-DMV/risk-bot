@@ -1671,8 +1671,12 @@ function reviewOutcome(
             `They'll be told it's still to meet. *Undo pass anyway* below to send it as a fail.`
         : settled.outcome === "advanced"
           ? `🎉 **${sent ? "Advanced" : "Advances"}.**`
-          : `🚫 **${sent ? "Didn't advance" : "Doesn't advance"}** — reached ${after.toFixed(2)}, needed ${needed.toFixed(2)}.` +
-            (sent ? "" : ` *Pass anyway* below moves them on to Round 2 regardless.`))
+          : sent
+            ? `🚫 **Didn't advance.**`
+            : // Only while unsent: a sent result's "needed" is worked out at
+              // today's bar, which may not be the bar it was sent against.
+              `🚫 **Doesn't advance** — reached ${after.toFixed(2)}, needed ${needed.toFixed(2)}. ` +
+              `*Pass anyway* below moves them on to Round 2 regardless.`)
     );
   }
 
