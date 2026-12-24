@@ -1112,7 +1112,7 @@ export function ballotReceipt(
   }
 
   if (round === 1 && settled?.advancement) {
-    const { before, after, steps, because } = settled.advancement;
+    const { before, after, steps, because, needed } = settled.advancement;
     lines.push(
       "",
       `**${record.target ?? "the target"}:** ${before.toFixed(2)} → ${after.toFixed(2)} ` +
@@ -1122,8 +1122,8 @@ export function ballotReceipt(
         : settled.outcome === "advanced"
         ? because === "already-there"
           ? `🎉 **Advances** — already at the bar on this and didn't regress.`
-          : `🎉 **Advances** — moved ${steps.toFixed(1)} steps, needed 1.`
-        : `🚫 **Doesn't advance** — no real movement on the thing we named.`,
+          : `🎉 **Advances** — reached ${after.toFixed(2)}, needed ${needed.toFixed(2)}.`
+        : `🚫 **Doesn't advance** — reached ${after.toFixed(2)}, needed ${needed.toFixed(2)}.`,
     );
   }
 
@@ -1659,7 +1659,7 @@ function reviewOutcome(
   }
 
   if (round === 1 && settled.advancement) {
-    const { before, after } = settled.advancement;
+    const { before, after, needed } = settled.advancement;
     return (
       `**${record.target ?? "the target"}:** ${before.toFixed(2)} → ` +
       `${after.toFixed(2)}
@@ -1671,7 +1671,7 @@ function reviewOutcome(
             `They'll be told it's still to meet. *Undo pass anyway* below to send it as a fail.`
         : settled.outcome === "advanced"
           ? `🎉 **${sent ? "Advanced" : "Advances"}.**`
-          : `🚫 **${sent ? "Didn't advance" : "Doesn't advance"}** — no real movement on the thing we named.` +
+          : `🚫 **${sent ? "Didn't advance" : "Doesn't advance"}** — reached ${after.toFixed(2)}, needed ${needed.toFixed(2)}.` +
             (sent ? "" : ` *Pass anyway* below moves them on to Round 2 regardless.`))
     );
   }
@@ -1694,7 +1694,7 @@ ${overallBand(counted.scores, opts.bar)}
   if (round === 1) {
     return settled.outcome === "advanced"
       ? `🎉 **Advanced.**`
-      : `🚫 **Didn't advance** — no real movement on the thing we named.`;
+      : `🚫 **Didn't advance.**`;
   }
   return settled.outcome === "passed" ? `🎉 **Passed.**` : `🚫 **Didn't pass.**`;
 }
