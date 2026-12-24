@@ -667,6 +667,18 @@ export async function saveDraft(
   return dance;
 }
 
+/**
+ * Change deposit (flag dance_deposit_edit): a posted dance's deposit, saved.
+ * The checks are in the caller (depositEditRefusal); this only writes. A posted
+ * dance's record is written nowhere else, so nothing else is overwritten.
+ */
+export async function saveDeposit(env: Env, dance: DanceRecord, deposit: number): Promise<DanceRecord> {
+  if (dance.stage !== "signups") throw new Error("Only a posted dance's deposit can change here.");
+  const next = { ...dance, deposit };
+  await putDance(env, next);
+  return next;
+}
+
 /** Saves changes to a draft (the form's Edit details pages). Only a draft. */
 export async function updateDraft(env: Env, dance: DanceRecord): Promise<DanceRecord | null> {
   // Read again just before writing: a draft someone has started posting is never written back as a draft.
@@ -732,7 +744,7 @@ export async function publishDance(
     }
 
     try {
-      const panel = await postMessage(env, threadId, panelPayload(dance, [], now, lineup));
+      const panel = await postMessage(env, threadId, panelPayload(dance, [], now, lineup, { depositEdit: await isEnabled(env, "dance_deposit_edit") }));
       dance.panel = { channelId: threadId, messageId: panel.id };
       try {
         await pinMessage(env, threadId, panel.id);
@@ -1085,6 +1097,8 @@ export async function refreshDance(
     /** The message just posted already says the stage (the deadline tag): save it without a stage post. */
     quietStage?: boolean;
     songs?: SongRecord[];
+    /** Change deposit's switch, just set (a read-back can be a minute stale). */
+    depositEditOn?: boolean;
   } = {},
   now = new Date(),
 ): Promise<void> {
@@ -1104,7 +1118,7 @@ export async function refreshDance(
     }
     if (dance.card) await editMessage(env, dance.card.channelId, dance.card.messageId, cardPayload(dance, views.length, now, lineup));
     if (dance.panel) {
-      await editMessage(env, dance.panel.channelId, dance.panel.messageId, panelPayload(dance, views, now, lineup));
+      await editMessage(env, dance.panel.channelId, dance.panel.messageId, panelPayload(dance, views, now, lineup, { depositEdit: !dance.diamonds && (fresh.depositEditOn ?? (await isEnabled(env, "dance_deposit_edit"))) }));
     }
     if (dance.card && dance.threadId) {
       const { stage, next } = cardStage(dance, views.length, now, lineup);
