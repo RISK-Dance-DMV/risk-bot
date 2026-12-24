@@ -324,6 +324,11 @@ export async function archiveThread(env: Env, threadId: string): Promise<void> {
   });
 }
 
+/** Renames a channel or thread (Discord allows two renames per channel every 10 minutes). */
+export async function renameChannel(env: Env, channelId: string, name: string): Promise<void> {
+  await discordFetch(env, `/channels/${channelId}`, { method: "PATCH", body: JSON.stringify({ name: name.slice(0, 100) }) });
+}
+
 /** A member's current role ids, or null when they can't be read. */
 export async function memberRoles(
   env: Env,

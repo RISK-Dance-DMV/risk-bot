@@ -668,13 +668,13 @@ export async function saveDraft(
 }
 
 /**
- * Change deposit (flag dance_deposit_edit): a posted dance's deposit, saved.
- * The checks are in the caller (depositEditRefusal); this only writes. A posted
- * dance's record is written nowhere else, so nothing else is overwritten.
+ * Edit dance (flag dance_deposit_edit): a posted dance, saved as edited. The
+ * checks are in the caller (danceEdit.ts); this only writes. A posted dance's
+ * record is written nowhere else, and edits wait 90 seconds for each other,
+ * so nothing else is overwritten.
  */
-export async function saveDeposit(env: Env, dance: DanceRecord, deposit: number): Promise<DanceRecord> {
-  if (dance.stage !== "signups") throw new Error("Only a posted dance's deposit can change here.");
-  const next = { ...dance, deposit };
+export async function savePostedDance(env: Env, next: DanceRecord): Promise<DanceRecord> {
+  if (next.stage !== "signups") throw new Error("Only a posted dance can change here.");
   await putDance(env, next);
   return next;
 }

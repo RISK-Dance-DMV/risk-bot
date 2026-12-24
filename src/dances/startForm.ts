@@ -254,14 +254,14 @@ function radio(id: string, labelText: string, options: { label: string; value: s
 }
 
 /** Page 1: only what every dance needs. */
-export function page1Modal(kind: StartKind, customId: string, today: Date, prefill?: Partial<Page1>): unknown {
+export function page1Modal(kind: StartKind, customId: string, today: Date, prefill?: Partial<Page1>, title?: string): unknown {
   const diamonds = kind === "diamonds";
   const deposit = prefill?.deposit !== undefined && prefill.deposit !== "" ? Number(prefill.deposit) : undefined;
   return {
     type: InteractionResponseType.MODAL,
     data: {
       custom_id: customId,
-      title: diamonds ? "Start a Diamonds set" : "Start a dance",
+      title: title ?? (diamonds ? "Start a Diamonds set" : "Start a dance"),
       components: [
         text(FIELD.name, diamonds ? "Set name" : "Dance name", { placeholder: diamonds ? "INFINITE" : "Genie", value: prefill?.name, max: 60 }),
         select(FIELD.deadline, "Sign-up deadline", deadlineOptions(today, prefill?.deadline || undefined)),
@@ -297,7 +297,13 @@ export function page1Modal(kind: StartKind, customId: string, today: Date, prefi
 }
 
 /** Page 2: the optional answers. */
-export function page2Modal(kind: StartKind, draftId: string, prefill: Page2): unknown {
+export function page2Modal(
+  kind: StartKind,
+  draftId: string,
+  prefill: Page2,
+  /** A posted dance's Edit dance > Extras: its own form id, and no co-leaders or supporting leader. */
+  posted?: { customId: string },
+): unknown {
   const diamonds = kind === "diamonds";
   const w2d = radio(FIELD.when2dance, "Are dancers filling in when2dance?", [
     { label: "Yes", value: "yes", ...(prefill.usesWhen2dance ? { default: true } : {}) },
@@ -307,9 +313,20 @@ export function page2Modal(kind: StartKind, draftId: string, prefill: Page2): un
   return {
     type: InteractionResponseType.MODAL,
     data: {
-      custom_id: startCustomId("p2", draftId),
-      title: "Optional details",
-      components: diamonds
+      custom_id: posted?.customId ?? startCustomId("p2", draftId),
+      title: posted ? "Edit dance: extras" : "Optional details",
+      components: posted
+        ? [
+            text(FIELD.artist, "Artist", { description: "Shown beside the dance's name.", placeholder: "SNSD", value: prefill.artist, required: false, max: 40 }),
+            w2d,
+            text(FIELD.dump, "Dance dump post", {
+              description: "Optional. Your dance dump post's link: the panel lists who reacted but hasn't signed up.",
+              value: prefill.dump,
+              required: false,
+              max: 200,
+            }),
+          ]
+        : diamonds
         ? [
             radio(FIELD.openTo, "Who can sign up?", [
               { label: "Diamonds only", value: "diamonds", ...(prefill.openTo !== "anyone" ? { default: true } : {}) },

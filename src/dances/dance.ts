@@ -362,8 +362,13 @@ export type DanceAction =
   | "vmsim" // step 6, test dances: opens the Simulate Venmo payment form
   | "vmsimsave" // step 6: that form
   | "usecredit" // step 8, dancer: Use my credit toward the deposit
-  | "depedit" // leaders and directors: Change deposit on the sign-up panel (flag dance_deposit_edit)
-  | "depsave" // the deposit picked in Change deposit's dropdown
+  | "edit" // leaders and directors: Edit dance on the sign-up panel (flag dance_deposit_edit): asks which part
+  | "edbasics" // Edit dance > Dance basics: opens the form
+  | "edextras" // Edit dance > Extras: opens the form
+  | "ed1" // the Dance basics form, sent
+  | "ed2" // the Extras form, sent
+  | "depedit" // Edit dance > Deposit (and older panels' Change deposit): the dropdown
+  | "depsave" // the deposit picked in that dropdown
   | LockAction // step 3: see lock.ts
   | SetAction; // Diamonds sets: see diamondSet.ts
 
@@ -389,6 +394,11 @@ const ACTIONS: readonly DanceAction[] = [
   "vmsim",
   "vmsimsave",
   "usecredit",
+  "edit",
+  "edbasics",
+  "edextras",
+  "ed1",
+  "ed2",
   "depedit",
   "depsave",
   "lock",
@@ -660,7 +670,7 @@ export function panelPayload(
   views: SignupView[],
   now: Date,
   lineup?: LineupView,
-  /** depositEdit: Change deposit is switched on (flag dance_deposit_edit), shown until the lineup channel. */
+  /** depositEdit: Edit dance is switched on (flag dance_deposit_edit), shown until the lineup channel. */
   opts: { depositEdit?: boolean } = {},
 ): MessagePayload {
   if (dance.diamonds) return setPanel(dance, views, now, lineup?.set);
@@ -720,7 +730,7 @@ export function panelPayload(
   if (content.length > PANEL_LIMIT) content = build([], true);
   const buttons = lineup ? lineupButtons(lineup.lineup) : [];
   const locked = !!(lineup?.lock?.cast?.locked || lineup?.lock?.cast?.cancelled);
-  const depositRow = opts.depositEdit && !l?.channel && !locked ? [row(button("Change deposit", danceCustomId("depedit", dance.id)))] : [];
+  const depositRow = opts.depositEdit && !l?.channel && !locked ? [row(button("Edit dance", danceCustomId("edit", dance.id)))] : [];
   return {
     content: content.slice(0, 2000),
     // Always sent, even empty: an edit without it keeps old buttons forever.

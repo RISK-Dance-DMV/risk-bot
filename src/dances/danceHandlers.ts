@@ -49,8 +49,12 @@ import { addToCast, cancelDance, currentCast, lockLineup, saveFinal, setPays } f
 import { finishConfirmPayload } from "./finish";
 import { confirmFinalCheck, finishDance, finishDiagnosis, finishOn } from "./finishFlow";
 import { afterCreditUsed, creditView, moneyOn, useCredit } from "./moneyFlow";
-import { depositEditPayload, parseDeposit } from "./depositEdit";
+import { depositEditPayload, paidRefusal, parseDeposit } from "./depositEdit";
 import { changeDeposit, depositEditCheck } from "./depositEditFlow";
+import { editChooserPayload, editRefusal } from "./danceEdit";
+import { editCheck, editContext, saveEdit, savedReply } from "./danceEditFlow";
+import { page1From, page1Modal, page2From, page2Modal } from "./startForm";
+import { buildDraft, checkDay, readPage1, readPage2 } from "./startFormFlow";
 import { localToday } from "./bookings";
 import { readSheet, redrawCosts, updateSnapshots } from "./bookingsFlow";
 import { approveLineup, createDanceChannel, loadPastDances, pickerFor, redrawOpenDances, savePicks, saveShownPicks, talkToAd } from "./lineupFlow";
@@ -555,7 +559,7 @@ async function handleDepositEdit(
   dance: DanceRecord,
   who: { id: string; name: string },
 ): Promise<Response> {
-  if (!(await isEnabled(env, "dance_deposit_edit"))) return json(ephemeral("Changing the deposit is switched off for now."));
+  if (!(await isEnabled(env, "dance_deposit_edit"))) return json(ephemeral("Editing a posted dance is switched off for now."));
   if (action === "depedit") {
     // The dropdown, or why not, only for whoever pressed.
     ctx.waitUntil(
@@ -573,7 +577,8 @@ async function handleDepositEdit(
         }
       })(),
     );
-    return deferred();
+    // From Edit dance's own message: in place. From an older panel's Change deposit: a new message.
+    return onOwnMessage(interaction) ? json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE }) : deferred();
   }
   const deposit = parseDeposit((interaction.data?.values ?? [])[0]);
   if (deposit === null) return json(ephemeral("Couldn't read that amount. Press **Change deposit** again."));
@@ -588,6 +593,86 @@ async function handleDepositEdit(
       await editOriginalResponse(env, interaction.application_id, interaction.token, { content, components: [], allowed_mentions: { parse: [] } }).catch(() => {});
     })(),
   );
+  return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+}
+
+/** Pressed on a message only that person sees (Edit dance's own), so it can change in place. */
+function onOwnMessage(interaction: Interaction): boolean {
+  return ((interaction.message as { flags?: number } | undefined)?.flags ?? 0) & MessageFlags.EPHEMERAL ? true : false;
+}
+
+/** The fields of a posted dance a form changes, with an answer left empty taken off. */
+function withFields(dance: DanceRecord, fields: Partial<DanceRecord>, keys: (keyof DanceRecord)[]): DanceRecord {
+  const next: DanceRecord = { ...dance };
+  for (const k of keys) {
+    if (fields[k] === undefined) delete next[k];
+    else (next as unknown as Record<string, unknown>)[k] = fields[k];
+  }
+  return next;
+}
+
+async function handleDanceEdit(
+  env: Env,
+  interaction: Interaction,
+  ctx: ExecutionContext,
+  action: "edit" | "edbasics" | "edextras" | "ed1" | "ed2",
+  dance: DanceRecord,
+  who: { id: string; name: string },
+): Promise<Response> {
+  if (!(await isEnabled(env, "dance_deposit_edit"))) return json(ephemeral("Editing a posted dance is switched off for now."));
+  const today = localToday(new Date(), await getTimeZone(env));
+
+  // Which part, or why not, only for whoever pressed.
+  if (action === "edit") {
+    ctx.waitUntil(
+      (async () => {
+        try {
+          const { refusal, signedUp } = await editCheck(env, dance, who.id);
+          await editOriginalResponse(env, interaction.application_id, interaction.token, refusal ? { content: refusal, allowed_mentions: { parse: [] } } : asEdit(editChooserPayload(dance, signedUp)));
+        } catch (err) {
+          await editOriginalResponse(env, interaction.application_id, interaction.token, { content: errorText(err) }).catch(() => {});
+        }
+      })(),
+    );
+    return deferred();
+  }
+
+  // A form opens at once (Discord allows no wait), so only who's asking is checked now; the rest on sending.
+  if (action === "edbasics" || action === "edextras") {
+    const directorIds = await getDirectorIds(env);
+    if (!leaderIds(dance).includes(who.id) && !isDirector(directorIds, who.id)) return json(ephemeral("Only this dance's leaders and directors can change it."));
+    if (dance.diamonds) return json(ephemeral("A Diamonds set can't be changed here yet. Ask a director."));
+    return json(
+      action === "edbasics"
+        ? page1Modal("majors", danceCustomId("ed1", dance.id), today, page1From(dance), "Edit dance: basics")
+        : page2Modal("majors", dance.id, page2From(dance, env.GUILD_DANCE_ID), { customId: danceCustomId("ed2", dance.id) }),
+    );
+  }
+
+  // A form sent: checked like Start a dance, then against the dance's own rules, then saved.
+  const page2Now = page2From(dance, env.GUILD_DANCE_ID);
+  const page1 = action === "ed1" ? { ...readPage1(interaction, "majors"), deposit: String(dance.deposit) } : page1From(dance);
+  const page2 = action === "ed2" ? { ...readPage2(interaction, "majors"), coLeaderIds: dance.coLeaderIds, ...(dance.supportingLeaderId ? { supportingLeaderId: dance.supportingLeaderId } : {}) } : page2Now;
+  const built = buildDraft("majors", page1, page2, { test: dance.test, leaderId: dance.leaderId }, undefined, checkDay(today, dance, page1));
+  if (!built.ok) return json(ephemeral(`${built.reason}\n-# Nothing was changed. Press **Edit dance** on the control panel to try again.`));
+  const next =
+    action === "ed1"
+      ? withFields(dance, built.fields, ["name", "deadline", "startsOn", "endsOn", "castSize"])
+      : withFields(dance, built.fields, ["artist", "dumpUrl", "noWhen2dance"]);
+  ctx.waitUntil(
+    (async () => {
+      let content: string;
+      try {
+        const { role, state } = await editContext(env, dance, who.id);
+        const refusal = editRefusal(dance, role, state) ?? (next.name !== dance.name ? paidRefusal(state, "name") : null);
+        content = refusal ?? savedReply(next, await saveEdit(env, dance, next, who.id));
+      } catch (err) {
+        content = `${errorText(err)} Press **Edit dance** again.`;
+      }
+      await editOriginalResponse(env, interaction.application_id, interaction.token, { content, components: [], allowed_mentions: { parse: [] }, flags: MessageFlags.SUPPRESS_EMBEDS }).catch(() => {});
+    })(),
+  );
+  // Sent from Edit dance's own message, which shows the result in place.
   return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
 }
 
@@ -1112,8 +1197,9 @@ async function handle(
 
   if (dance.stage !== "signups") return json(ephemeral("This dance hasn't been posted yet."));
 
-  // Leaders and directors: Change deposit on the sign-up panel, until anyone pays.
+  // Leaders and directors: Edit dance on the sign-up panel (the deposit until anyone pays).
   if (action === "depedit" || action === "depsave") return handleDepositEdit(env, interaction, ctx, action, dance, who);
+  if (action === "edit" || action === "edbasics" || action === "edextras" || action === "ed1" || action === "ed2") return handleDanceEdit(env, interaction, ctx, action, dance, who);
 
   if (action === "pick" || action === "picksel" || action === "picksave" || action === "talk" || action === "approve" || action === "channel") {
     return handleLineup(env, interaction, ctx, action, dance, who);

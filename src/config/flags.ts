@@ -250,7 +250,11 @@ const DEFAULTS: Record<Flag, boolean> = {
   dance_thread_directors: false,
   /** A short post in the leader thread whenever the card's stage changes. `/director roles stage_posts`. */
   dance_stage_posts: false,
-  /** Change deposit on a posted dance's sign-up panel, until anyone pays. `/director roles deposit_edit`. */
+  /**
+   * Edit dance on a posted dance's sign-up panel: basics, extras and the deposit
+   * (the deposit and name only until anyone pays). `/director roles edit_dance`.
+   * Named for the deposit, the first thing it could change.
+   */
   dance_deposit_edit: false,
   /** The activity clock, part 9a: watch only (fills the Member Directory, /activity list, /status). */
   activity_clock: false,
