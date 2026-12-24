@@ -301,9 +301,23 @@ export function askPayload(
 }
 
 /** After a director picked who paid. */
-export function pickedPayload(p: VenmoPayment, dance: Pick<DanceRecord, "name" | "test">, userId: string, by: string): MessagePayload {
+export function pickedPayload(
+  p: VenmoPayment,
+  dance: Pick<DanceRecord, "name" | "test">,
+  userId: string,
+  by: string,
+  /** After a changed deposit: added to what they'd paid, already counted, or still this many cents short. */
+  extra?: "topup" | "same" | number,
+): MessagePayload {
+  const what =
+    extra === "topup"
+      ? `Added it to what <@${userId}> had paid for **${dance.name}**`
+      : extra === "same"
+        ? `<@${userId}>'s **${dance.name}** deposit was already counted, so nothing was added`
+        : `Ticked <@${userId}>'s **${dance.name}** deposit`;
+  const owe = typeof extra === "number" ? ` It counts as ${money(p.cents)}, so they still owe ${money(extra)}: their Sign up asks for it.` : "";
   return {
-    content: `${dance.test || p.simulated ? "🧪 " : ""}${p.simulated ? "Simulated: " : ""}✅ ${paymentLine(p)}. Ticked <@${userId}>'s **${dance.name}** deposit, picked by <@${by}>.`,
+    content: `${dance.test || p.simulated ? "🧪 " : ""}${p.simulated ? "Simulated: " : ""}✅ ${paymentLine(p)}. ${what}, picked by <@${by}>.${owe}`,
     components: [],
     allowed_mentions: NO_PINGS,
   };

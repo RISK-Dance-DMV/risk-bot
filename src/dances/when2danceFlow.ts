@@ -29,7 +29,9 @@ import {
   putW2dBaseline,
   putW2dPostedNames,
   putW2dTabs,
-  refreshDance, hasW2dRescan } from "./danceFlow";
+  refreshDance,
+  hasW2dRescan,
+} from "./danceFlow";
 import { isClosed } from "./lock";
 import { anyHighlighted, baselineFrom, compare, guessTab, rangeLabels, withNewDates, type When2danceView } from "./when2dance";
 

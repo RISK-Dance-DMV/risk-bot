@@ -96,7 +96,7 @@ export async function saveEdit(env: Env, dance: DanceRecord, next: DanceRecord, 
     paidNote = { owe, over };
   }
 
-  const saved = await savePostedDance(env, next);
+  const saved = await savePostedDance(env, dance.deposit !== next.deposit ? { ...next, depositEdited: true } : next);
   const datesMoved = dance.startsOn !== saved.startsOn || dance.endsOn !== saved.endsOn;
   const w2dOn = !!dance.noWhen2dance && !saved.noWhen2dance;
 

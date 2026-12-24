@@ -539,6 +539,7 @@ export async function handleDanceCommand(
  * Suggestions for the deposit box in `/dance new`, each with how many
  * practices it covers for the paying dancers already typed. Answered straight
  * away, with no storage reads: Discord gives autocomplete very little time.
+ * `/dance edit`'s dance list is the exception: it reads the dance list once.
  */
 export async function handleDanceAutocomplete(interaction: Interaction, env?: Env): Promise<Response> {
   const sub = interaction.data?.options?.[0];

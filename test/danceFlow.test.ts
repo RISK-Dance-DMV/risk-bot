@@ -3460,13 +3460,32 @@ describe("Edit dance (flag dance_deposit_edit)", () => {
     await settle();
     expect(JSON.parse(env.store.get(`dance-receipt:${id}:201`)!).depositCents).toBe(2500);
 
-    // 200 Venmos the $5; a director ties it to them: it's added, once.
-    const { saveVenmoReceipt } = await import("../src/dances/danceFlow");
-    await saveVenmoReceipt(env, id, "200", DIRECTOR, { paymentId: "pay5", cents: 500, payer: "Ann" });
-    await saveVenmoReceipt(env, id, "200", DIRECTOR, { paymentId: "pay5", cents: 500, payer: "Ann" });
+    // A Venmo payment waiting in #member-deposits, sorted by a director picking who paid.
+    const pick = async (pid: string, cents: number, userId: string) => {
+      env.store.set(`venmo-pay:${pid}`, JSON.stringify({ payment: { id: pid, cents, payer: "Ann", note: "test-Genie", date: "2099-01-02" }, reason: "x", danceId: id }));
+      await routeVenmoInteraction(env, press(`venmo|who|${pid}|${id}`, member(DIRECTOR), { values: [userId] }), ctx);
+      await settle();
+      return rest.originals.at(-1)!.content!;
+    };
+    // 200 Venmos the $5: added to what they'd paid, and their Sign up asks for nothing more.
+    expect(await pick("pay5", 500, "200")).toContain("Added it to what <@200> had paid");
     expect(JSON.parse(env.store.get(`dance-receipt:${id}:200`)!).topUps).toEqual([{ paymentId: "pay5", cents: 500 }]);
     const v200b = await body((await routeDanceInteraction(env, press(danceCustomId("signup", id), member("200")), ctx))!);
     expect(v200b.data?.content).not.toContain("Venmo the other");
+    // The same Venmo seen again for someone no longer short: nothing added.
+    expect(await pick("pay25again", 2500, "200")).toContain("was already counted, so nothing was added");
+    expect(JSON.parse(env.store.get(`dance-receipt:${id}:200`)!).topUps).toHaveLength(1);
+
+    // 202 Venmos the old $25 from a Sign up view opened before the change: it counts as $25, not $30.
+    expect(await pick("old25", 2500, "202")).toContain("It counts as $25, so they still owe $5: their Sign up asks for it.");
+    expect(JSON.parse(env.store.get(`dance-receipt:${id}:202`)!).depositCents).toBe(2500);
+    const v202b = await body((await routeDanceInteraction(env, press(danceCustomId("signup", id), member("202")), ctx))!);
+    expect(v202b.data?.content).toContain("Venmo the other **$5**");
+
+    // At the end, everyone is settled on what they really paid.
+    const { settleWhole } = await import("../src/dances/money");
+    const s = settleWhole((await getDance(env, id))!, "cancelled", await listSignups(env, id), [], new Date());
+    expect(Object.fromEntries(s.rows.map((r) => [r.userId, r.paidCents]))).toEqual({ "200": 3000, "201": 2500, "202": 2500 });
   });
 
   it("lowered after people paid: the extra comes back at the end, with no 'paid more' warning", async () => {

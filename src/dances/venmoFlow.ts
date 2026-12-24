@@ -16,6 +16,7 @@ import { editMessage, editOriginalResponse, followUp, postToChannelByName } from
 import { InteractionResponseType, MessageFlags, type Interaction } from "../discord/types";
 import type { Env } from "../env";
 import { creditUsed, moneyOn } from "./moneyFlow";
+import { paidCents } from "./money";
 import { signupPostPayload, type DanceRecord, type SignupView } from "./dance";
 import { getCast, getDanceSettings, getJobMarks, listDances, listSignups, refreshDance, saveVenmoReceipt, signUp } from "./danceFlow";
 import {
@@ -256,10 +257,21 @@ async function handleVenmo(
         }
         // Someone who paid without pressing Sign up is signed up now: they've paid.
         const { view } = await signUp(env, dance, { id: userId, name });
-        const receipt = await saveVenmoReceipt(env, dance.id, userId, who.id, { paymentId: p.id, cents: p.cents, payer: p.payer });
+        // After Edit dance changed the deposit, money is counted as it came in (Alina, Dec 24).
+        let opts: { shortCents?: number; stampCents?: number } = {};
+        if (dance.depositEdited) {
+          const due = dance.deposit * 100;
+          const credit = await creditUsed(env, dance.id, userId);
+          if (view.receipt) opts = { shortCents: due - paidCents(view, due, credit) };
+          else if (credit + p.cents < due) opts = { stampCents: credit + p.cents };
+        }
+        const before = view.receipt?.topUps?.length ?? 0;
+        const receipt = await saveVenmoReceipt(env, dance.id, userId, who.id, { paymentId: p.id, cents: p.cents, payer: p.payer }, new Date(), opts);
         await finish(who.id);
         await rememberName(env, p, userId);
-        await editOriginalResponse(env, interaction.application_id, interaction.token, pickedPayload(p, dance, userId, who.id));
+        const topUp = (receipt.topUps?.length ?? 0) > before;
+        const short = receipt.depositCents !== undefined && !view.receipt ? dance.deposit * 100 - receipt.depositCents : 0;
+        await editOriginalResponse(env, interaction.application_id, interaction.token, pickedPayload(p, dance, userId, who.id, topUp ? "topup" : view.receipt ? "same" : short > 0 ? short : undefined));
         await refreshDance(env, dance, { signup: view.signup, receipt });
       } catch (err) {
         await followUp(env, interaction.application_id, interaction.token, {

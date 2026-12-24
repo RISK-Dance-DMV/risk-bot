@@ -1083,17 +1083,24 @@ export async function saveVenmoReceipt(
   by: string,
   venmo: NonNullable<ReceiptRecord["venmo"]>,
   now = new Date(),
+  /**
+   * Edit dance raised the deposit. shortCents: what this dancer still owes, so a
+   * director's pick for someone already received adds the payment only while
+   * they're short (otherwise it's the same payment seen twice). stampCents: a new
+   * receipt counts for this much (a payment of the old amount), not the deposit.
+   */
+  opts: { shortCents?: number; stampCents?: number } = {},
 ): Promise<ReceiptRecord> {
   const existing = await getReceipt(env, danceId, userId);
   if (existing) {
-    // A director tying another payment to someone already received: it counts too
-    // (a raised deposit's difference, or a mistake that comes back at the end). Once per payment.
-    if (by === "venmo" || existing.venmo?.paymentId === venmo.paymentId || existing.topUps?.some((t) => t.paymentId === venmo.paymentId)) return existing;
+    // A director tying another payment to someone still short after a raised deposit: it's added. Once per payment.
+    if (by === "venmo" || !(opts.shortCents && opts.shortCents > 0)) return existing;
+    if (existing.venmo?.paymentId === venmo.paymentId || existing.topUps?.some((t) => t.paymentId === venmo.paymentId)) return existing;
     const topped: ReceiptRecord = { ...existing, topUps: [...(existing.topUps ?? []), { paymentId: venmo.paymentId, cents: venmo.cents }] };
     await put(env, `${receiptPrefix(danceId)}${userId}`, JSON.stringify(topped));
     return topped;
   }
-  const receipt: ReceiptRecord = { danceId, userId, by, at: now.toISOString(), venmo };
+  const receipt: ReceiptRecord = { danceId, userId, by, at: now.toISOString(), venmo, ...(opts.stampCents !== undefined ? { depositCents: opts.stampCents } : {}) };
   await put(env, `${receiptPrefix(danceId)}${userId}`, JSON.stringify(receipt));
   return receipt;
 }

@@ -88,6 +88,11 @@ export interface DanceRecord {
    * one on screen (KV reads can lag). Absent: 0.
    */
   rev?: number;
+  /**
+   * Set once Edit dance has changed the deposit: from then on a short Venmo
+   * payment a director ties to someone counts for what it was, not the deposit.
+   */
+  depositEdited?: boolean;
   /** A Diamonds set (diamondSet.ts): no channel, no AD, the role straight from the sign-ups. Absent for Majors dances. */
   diamonds?: SetSetup;
 }
