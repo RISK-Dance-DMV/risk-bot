@@ -37,7 +37,7 @@ the process works.
   removal) 13:43 UTC. A failure is posted to directors. The GitHub workflows
   for them are by-hand only. Another Cloudflare timer runs every 15 minutes (`[triggers]` in
   `wrangler.toml`, `scheduled` in `src/index.ts`): the attendance checklist,
-  which must follow a session's end closely, the dance when2dance check, the dance Venmo check, the dance category check (step 7), putting back any pinned button post someone deleted (`src/pinnedPosts.ts`), the welcome DM for new Dance Leaders and Trial Leaders (`src/dances/leaderWelcomeFlow.ts`, flag `dance_leader_welcome`), and copying the Director and Diamonds Director roles' holders (`src/config/directorRoles.ts`, flag `director_roles`). The dance booking
+  which must follow a session's end closely, the dance when2dance check, the dance Venmo check, the dance category check (step 7), putting back any pinned button post someone deleted (`src/pinnedPosts.ts`), the welcome DM for new Dance Leaders and Trial Leaders (`src/dances/leaderWelcomeFlow.ts`, flag `dance_leader_welcome`), copying the Director and Diamonds Director roles' holders (`src/config/directorRoles.ts`, flag `director_roles`), and the M&M videos check (`src/videos/videosFlow.ts`, flag `mm_videos`). The dance booking
   sheet has its own 15-minute timer in Apps Script, which calls
   `/hooks/dance-bookings`.
 - **Slash commands are GUILD commands, never global.** After changing a
@@ -74,6 +74,7 @@ the process works.
 | Shared by trainees and Diamonds: asking for time, read-back digest and one-send-at-a-time, the Review & send form | `src/auditions/extensions.ts`, `send.ts`, `sendForm.ts` |
 | A card with a thread under it | `src/discord/cards.ts` |
 | Long messages split for Discord | `src/discord/split.ts` |
+| M&M videos (flag `mm_videos`, `/dance videos`): rows in the RISK Content Spreadsheet for Submit a reel form answers, dances arriving in Promoting and ♦ performances arriving in Finished; the pinned Submit a reel button; the Sunday list of what's not posted. Apps Script `readContent`, `addContent` | `src/videos/videos.ts` (rules) · `videosFlow.ts` |
 | Feature flags, directors, settings · who's a director by role (`/director roles`, flag `director_roles`: Director role = directors, Diamonds Director role = who scores Diamonds) | `src/config/` · `directorRoles.ts` |
 
 ## Hard constraints

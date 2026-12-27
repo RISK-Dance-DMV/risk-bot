@@ -337,3 +337,39 @@ export function writeDirectory(
 ): Promise<{ wrote: number; skipped: number }> {
   return call<{ wrote: number; skipped: number }>(env, "writeDirectory", { spreadsheet, writes });
 }
+
+/* M&M videos (src/videos/): the RISK Content Spreadsheet. */
+
+/** One row of the "Project Management" tab, as the sheet shows it. */
+export interface ContentRow {
+  row: number;
+  name: string;
+  type: string;
+  priority: string;
+  lead: string;
+  editor: string;
+  filmer: string;
+  editStatus: string;
+  filmDate: string;
+  uploadDate: string;
+  notes: string;
+}
+
+export interface ContentRead {
+  tab: string;
+  /** Rows with a Project Name. */
+  rows: ContentRow[];
+  /** The Submit a reel form's responses tab ("Timestamp" in A1), from `fromRow` on; null if there's none yet. */
+  responses: { tab: string; headers: string[]; rows: { row: number; values: string[] }[] } | null;
+}
+
+export function readContent(env: Env, spreadsheet: string, fromRow = 2): Promise<ContentRead> {
+  return call<ContentRead>(env, "readContent", { spreadsheet, fromRow });
+}
+
+/** A row to add. `key` is a link that is also in `notes`: a row whose key is already in the sheet is skipped. */
+export type ContentAdd = { key: string; name: string; notes: string } & Partial<Omit<ContentRow, "row" | "name" | "notes">>;
+
+export function addContent(env: Env, spreadsheet: string, rows: ContentAdd[]): Promise<{ added: number; skipped: number }> {
+  return call<{ added: number; skipped: number }>(env, "addContent", { spreadsheet, rows });
+}

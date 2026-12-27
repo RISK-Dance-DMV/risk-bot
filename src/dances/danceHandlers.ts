@@ -92,6 +92,7 @@ import { editPinnedButton } from "../discord/pinnedPost";
 import { START_PIN_KEY } from "./startForm";
 import { switchStartButton } from "./startFormFlow";
 import { switchLeaderWelcome } from "./leaderWelcomeFlow";
+import { videosSetup, type VideosSetupInput } from "../videos/videosFlow";
 
 const OFF = "The dance tools are switched off.";
 
@@ -136,6 +137,30 @@ export async function handleDanceCommand(
   const sub = subcommandOf(interaction);
   const directorIds = await getDirectorIds(env);
   const director = isDirector(directorIds, who.id);
+
+  if (sub?.name === "videos") {
+    if (!director) return json(ephemeral("`/dance videos` is for directors."));
+    const o = sub.options;
+    const bool = (k: string) => (o.has(k) ? o.get(k) === "true" : undefined);
+    const input: VideosSetupInput = {
+      switchedOn: bool("switched_on"),
+      formUrl: o.get("form_link"),
+      sheetUrl: o.get("sheet_link"),
+      buttonChannelId: o.get("button_channel"),
+      reminderChannelId: o.get("reminder_channel"),
+      posterId: o.get("tessie"),
+      remindNow: bool("send_list_now"),
+    };
+    ctx.waitUntil(
+      videosSetup(env, input)
+        .then((content) => editOriginalResponse(env, interaction.application_id, interaction.token, { content, allowed_mentions: { parse: [] } }))
+        .catch(async (err) => {
+          console.error("videos setup failed", err);
+          await editOriginalResponse(env, interaction.application_id, interaction.token, { content: errorText(err) }).catch(() => {});
+        }),
+    );
+    return json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE, data: { flags: MessageFlags.EPHEMERAL } });
+  }
 
   if (sub?.name === "setup") {
     if (!director) return json(ephemeral("`/dance setup` is for directors."));

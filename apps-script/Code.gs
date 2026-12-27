@@ -190,6 +190,10 @@ function doPost(e) {
         return reply_({ ok: true, data: readYouTube_(params) });
       case "writeDirectory":
         return reply_({ ok: true, data: writeDirectory_(params) });
+      case "readContent":
+        return reply_({ ok: true, data: readContent_(params) });
+      case "addContent":
+        return reply_({ ok: true, data: addContent_(params) });
       default:
         return reply_({ ok: false, error: "unknown action: " + body.action });
     }
@@ -1370,4 +1374,133 @@ function readYouTube_(params) {
 function authorizeYouTube() {
   var found = YouTube.Channels.list("snippet", { mine: true });
   Logger.log("YouTube channels this account owns: " + (found.items || []).map(function (c) { return c.snippet.title; }).join(", "));
+}
+
+
+// ------------------------------------------------------------ M&M content sheet
+
+/**
+ * M&M videos (flag mm_videos): the RISK Content Spreadsheet's "Project
+ * Management" tab, found by its "Project Name" and "Upload Date" headers, and
+ * the Submit a reel form's responses tab, found by "Timestamp" in A1. The
+ * RISK account needs edit access to the spreadsheet.
+ */
+var CONTENT_COLUMNS = {
+  name: "project name",
+  type: "project type",
+  priority: "priority",
+  lead: "project lead",
+  editor: "editor",
+  filmer: "filmer",
+  editStatus: "edit status",
+  filmDate: "film date",
+  uploadDate: "upload date",
+  notes: "notes",
+};
+var CONTENT_CHECKBOXES = ["youtube", "instagram", "tiktok"];
+var MAX_CONTENT_ROWS = 3000;
+
+function contentTabs_(spreadsheet) {
+  var id = spreadsheetIdFrom_(spreadsheet);
+  if (!id) fail_("no content spreadsheet given");
+  var sheets = SpreadsheetApp.openById(id).getSheets();
+  var projects = null;
+  var responses = null;
+  for (var i = 0; i < sheets.length; i++) {
+    var lastCol = sheets[i].getLastColumn();
+    if (lastCol < 1) continue;
+    var headers = sheets[i].getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(function (h) {
+      return String(h).trim().toLowerCase();
+    });
+    if (!projects && headers.indexOf("project name") !== -1 && headers.indexOf("upload date") !== -1) projects = { sheet: sheets[i], headers: headers };
+    else if (!responses && headers[0] === "timestamp") responses = { sheet: sheets[i], headers: headers };
+  }
+  if (!projects) fail_('No tab in the content spreadsheet has "Project Name" and "Upload Date" columns.');
+  return { projects: projects, responses: responses };
+}
+
+function contentRows_(found) {
+  var sheet = found.sheet;
+  var lastRow = Math.min(sheet.getLastRow(), MAX_CONTENT_ROWS);
+  var rows = [];
+  if (lastRow < 2) return rows;
+  var values = sheet.getRange(2, 1, lastRow - 1, found.headers.length).getDisplayValues();
+  for (var r = 0; r < values.length; r++) {
+    var out = { row: r + 2 };
+    for (var key in CONTENT_COLUMNS) {
+      var c = found.headers.indexOf(CONTENT_COLUMNS[key]);
+      out[key] = c === -1 ? "" : String(values[r][c]);
+    }
+    rows.push(out);
+  }
+  return rows;
+}
+
+/** Every project row, and the reel form's responses from `fromRow` on (headers + display values). */
+function readContent_(params) {
+  var tabs = contentTabs_(params.spreadsheet);
+  var out = { tab: tabs.projects.sheet.getName(), rows: contentRows_(tabs.projects).filter(function (r) { return r.name.trim(); }), responses: null };
+  if (tabs.responses) {
+    var sheet = tabs.responses.sheet;
+    var from = Math.max(2, Number(params.fromRow) || 2);
+    var last = Math.min(sheet.getLastRow(), from + 200);
+    var rows = [];
+    if (last >= from) {
+      var values = sheet.getRange(from, 1, last - from + 1, tabs.responses.headers.length).getDisplayValues();
+      for (var i = 0; i < values.length; i++) rows.push({ row: from + i, values: values[i].map(String) });
+    }
+    out.responses = { tab: sheet.getName(), headers: sheet.getRange(1, 1, 1, tabs.responses.headers.length).getDisplayValues()[0].map(String), rows: rows };
+  }
+  return out;
+}
+
+/**
+ * Adds project rows. Each carries a `key` (a link) that goes in its Notes; a
+ * row whose key is already in any Notes cell is skipped, so a retry never
+ * doubles a row. Fills the first row with a blank Project Name (the
+ * ready-made checkbox rows) before adding at the bottom. Writes only the
+ * columns it's given; never changes a row that has a name.
+ */
+function addContent_(params) {
+  var tabs = contentTabs_(params.spreadsheet);
+  var found = tabs.projects;
+  var sheet = found.sheet;
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) fail_("Another write to the content spreadsheet is running; try again in a minute.");
+  try {
+    var rows = contentRows_(found);
+    var notes = rows.map(function (r) { return r.notes; }).join("\n");
+    var free = rows.filter(function (r) { return !r.name.trim() && !r.notes.trim(); }).map(function (r) { return r.row; });
+    var next = Math.max(sheet.getLastRow(), 1) + 1;
+    var added = 0;
+    var skipped = 0;
+    var adds = params.rows || [];
+    for (var i = 0; i < adds.length; i++) {
+      var a = adds[i];
+      var key = String(a.key || "").trim();
+      if (!key || notes.indexOf(key) !== -1 || !String(a.name || "").trim()) { skipped++; continue; }
+      var row = free.length ? free.shift() : next++;
+      for (var field in CONTENT_COLUMNS) {
+        if (a[field] === undefined || a[field] === null || a[field] === "") continue;
+        var c = found.headers.indexOf(CONTENT_COLUMNS[field]);
+        if (c === -1) continue;
+        var cell = sheet.getRange(row, c + 1);
+        // Keep "12/26/2026" and names as typed, not turned into numbers.
+        if (field !== "filmDate") cell.setNumberFormat("@");
+        cell.setValue(String(a[field]));
+      }
+      // A new row at the bottom gets the platform checkboxes the ready-made rows have.
+      if (row > rows.length + 1) {
+        for (var k = 0; k < CONTENT_CHECKBOXES.length; k++) {
+          var cc = found.headers.indexOf(CONTENT_CHECKBOXES[k]);
+          if (cc !== -1) sheet.getRange(row, cc + 1).insertCheckboxes();
+        }
+      }
+      notes += "\n" + String(a.notes || "");
+      added++;
+    }
+    return { added: added, skipped: skipped };
+  } finally {
+    lock.releaseLock();
+  }
 }
