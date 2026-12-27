@@ -3441,6 +3441,79 @@ describe("sign-ups join the lineup (dance_signup_lineup)", () => {
   });
 });
 
+describe("Pick dancers: Add a dancer who didn't sign up (flag dance_pick_add)", () => {
+  async function ready(on = true) {
+    const env = makeEnv();
+    env.store.set("config:features.dance_lineup", "true");
+    if (on) env.store.set("config:features.dance_pick_add", "true");
+    await setUp(env);
+    const id = await startDance(env);
+    return { env, id, ...makeCtx() };
+  }
+  const pickIn = (id: string, who: ReturnType<typeof member>, userIds: string[]) =>
+    press(danceCustomId("pickaddsel", id), who, {
+      values: userIds,
+      resolved: { users: Object.fromEntries(userIds.map((u) => [u, { id: u, username: `user${u}`, ...(u === "999" ? { bot: true } : {}) }])), members: { "400": { nick: "Nina" } } },
+    } as never);
+
+  it("is hidden and refused while switched off", async () => {
+    const { env, id, ctx, settle } = await ready(false);
+    await routeDanceInteraction(env, press(danceCustomId("pick", id), member(LEADER)), ctx);
+    await settle();
+    expect(JSON.stringify(rest.originals.at(-1)!.components)).not.toContain("pickadd");
+    const res = await body((await routeDanceInteraction(env, press(danceCustomId("pickadd", id), member(LEADER)), ctx))!);
+    expect(res.data?.content).toContain("switched off");
+  });
+
+  it("picks and signs them up, tags them in the sign-up thread, and the AD approves the lineup again", async () => {
+    const { env, id, ctx, settle } = await ready();
+    await routeDanceInteraction(env, press(danceCustomId("pick", id), member(LEADER)), ctx);
+    await settle();
+    expect(JSON.stringify(rest.originals.at(-1)!.components)).toContain(`dance|pickadd|${id}`);
+    expect(rest.originals.at(-1)!.content).toContain("**Add a dancer** picks anyone in the server");
+    const opener = await body((await routeDanceInteraction(env, press(danceCustomId("pickadd", id), member(LEADER)), ctx))!);
+    expect(JSON.stringify(opener.data?.components)).toContain(`"type":5,"custom_id":"dance|pickaddsel|${id}"`);
+    // A dancer can't.
+    const no = await body((await routeDanceInteraction(env, pickIn(id, member("200"), ["400"]), ctx))!);
+    expect(no.data?.content).toContain("Only this dance's leaders");
+    expect((await body((await routeDanceInteraction(env, pickIn(id, member(LEADER), ["999"]), ctx))!)).data?.content).toContain("not a bot");
+
+    rest.posts.length = 0;
+    await routeDanceInteraction(env, pickIn(id, member(LEADER), ["400"]), ctx);
+    await settle();
+    expect(rest.originals.at(-1)!.content).toContain("✅ Added <@400> to the proposed lineup.");
+    const lineup = (await getLineup(env, id))!;
+    expect([lineup.picked, lineup.names["400"], lineup.updatedBy]).toEqual([["400"], "Nina", LEADER]);
+    expect((await getSignup(env, id, "400"))?.name).toBe("Nina");
+    const dance = (await getDance(env, id))!;
+    const tag = rest.posts.find((p) => p.channel === dance.signupPost!.threadId)!.payload;
+    expect(tag.content).toContain("🧪 Test dance, so nobody is pinged. ✨ <@400>: <@100> added you to the proposed lineup for **test-Genie**, so you're signed up.");
+    expect(tag.content).toContain("Press **Show my sign-up** to fill out when2dance and pay the $25 deposit.");
+    expect(JSON.stringify(tag.components)).toContain(`dance|signup|${id}`);
+    const panel = rest.edits.get(`${dance.panel!.channelId}/${dance.panel!.messageId}`) as { content?: string };
+    expect(panel.content).toContain("## 👯 Proposed lineup (1)");
+
+    // Approved, then someone added: the AD approves the new lineup.
+    const { isApproved } = await import("../src/dances/lineup");
+    env.store.set(`dance-lineup:${id}`, JSON.stringify({ ...lineup, sentToAdAt: "x", approved: { by: DIRECTOR, at: "x", picked: ["400"] } }));
+    rest.posts.length = 0;
+    await routeDanceInteraction(env, pickIn(id, member(LEADER), ["401", "400"]), ctx);
+    await settle();
+    const after = (await getLineup(env, id))!;
+    expect(after.picked).toEqual(["400", "401"]);
+    expect(isApproved(after)).toBe(false);
+    // Only the one who had no sign-up is tagged.
+    const again = rest.posts.find((p) => p.channel === dance.signupPost!.threadId)!.payload.content!;
+    expect(again).toContain("<@401>");
+    expect(again).not.toContain("<@400>");
+
+    // Once the lineup is posted, it's refused.
+    env.store.set(`dance-lineup:${id}`, JSON.stringify({ ...after, channel: { id: "c1", at: "x" } }));
+    const posted = await body((await routeDanceInteraction(env, pickIn(id, member(LEADER), ["402"]), ctx))!);
+    expect(posted.data?.content).toContain("The lineup is already posted");
+  });
+});
+
 describe("Edit dance (flag dance_deposit_edit)", () => {
   async function posted(on = true) {
     const env = makeEnv();

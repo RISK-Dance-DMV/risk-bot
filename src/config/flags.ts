@@ -38,6 +38,7 @@ export type Flag =
   | "dance_thread_directors"
   | "dance_stage_posts"
   | "dance_deposit_edit"
+  | "dance_pick_add"
   | "booking_sheet_auto"
   | "booking_sheet_paid"
   | "dance_loft_checkin"
@@ -256,6 +257,12 @@ const DEFAULTS: Record<Flag, boolean> = {
    * Named for the deposit, the first thing it could change.
    */
   dance_deposit_edit: false,
+  /**
+   * Pick dancers can add someone who never signed up (Alina, Dec 27): they're
+   * picked, signed up, and tagged in the sign-up thread to fill in when2dance
+   * and pay. `/director roles add_to_lineup`.
+   */
+  dance_pick_add: false,
   /** The activity clock, part 9a: watch only (fills the Member Directory, /activity list, /status). */
   activity_clock: false,
   /**

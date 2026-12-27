@@ -36,7 +36,7 @@ import {
   type DanceAction,
   type DanceRecord,
 } from "./dance";
-import { canApprove, canCreateChannel, canPick, canTalk, leaderIds, type LineupRole } from "./lineup";
+import { addPickPayload, canApprove, canCreateChannel, canPick, canTalk, leaderIds, type LineupRole } from "./lineup";
 import {
   addPickerPayload,
   adjustModal,
@@ -59,7 +59,7 @@ import { page1From, page1Modal, page2From, page2Modal } from "./startForm";
 import { buildDraft, checkDay, readPage1, readPage2 } from "./startFormFlow";
 import { localToday } from "./bookings";
 import { readSheet, redrawCosts, updateSnapshots } from "./bookingsFlow";
-import { approveLineup, createDanceChannel, loadPastDances, pickerFor, redrawOpenDances, savePicks, saveShownPicks, talkToAd } from "./lineupFlow";
+import { addToLineup, approveLineup, createDanceChannel, loadPastDances, pickerFor, redrawOpenDances, savePicks, saveShownPicks, talkToAd } from "./lineupFlow";
 import {
   claimForPosting,
   discardDraft,
@@ -819,7 +819,7 @@ async function handleLineup(
   env: Env,
   interaction: Interaction,
   ctx: ExecutionContext,
-  action: "pick" | "picksel" | "picksave" | "talk" | "approve" | "channel",
+  action: "pick" | "picksel" | "picksave" | "pickadd" | "pickaddsel" | "talk" | "approve" | "channel",
   dance: DanceRecord,
   who: { id: string; name: string },
 ): Promise<Response> {
@@ -832,7 +832,10 @@ async function handleLineup(
     leader: leaderIds(dance).includes(who.id),
   };
 
-  if (action === "pick" || action === "picksel" || action === "picksave") {
+  if (action === "pickadd" || action === "pickaddsel") {
+    if (!(await isEnabled(env, "dance_pick_add"))) return json(ephemeral("Adding a dancer who didn't sign up is switched off for now."));
+  }
+  if (action === "pick" || action === "picksel" || action === "picksave" || action === "pickadd" || action === "pickaddsel") {
     if (!canPick(role)) return json(ephemeral("Only this dance's leaders, the AD and directors can pick dancers."));
     const posted = (await getLineup(env, dance.id))?.channel;
     if (posted) return json(ephemeral(`The lineup is already posted in <#${posted.id}>. To change it now, ask a director.`));
@@ -859,6 +862,30 @@ async function handleLineup(
       })(),
     );
     return deferred();
+  }
+
+  // Add a dancer who didn't sign up: the person picker, then they're picked and signed up.
+  if (action === "pickadd") return json({ type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: addPickPayload(danceCustomId("pickaddsel", dance.id)) });
+  if (action === "pickaddsel") {
+    const ids = interaction.data?.values ?? [];
+    const users = interaction.data?.resolved?.users ?? {};
+    const members = interaction.data?.resolved?.members ?? {};
+    const people = ids.filter((id) => !users[id]?.bot).map((id) => ({ id, name: members[id]?.nick || users[id]?.global_name || users[id]?.username || id }));
+    if (people.length === 0) return json(ephemeral("Pick a person, not a bot."));
+    ctx.waitUntil(
+      (async () => {
+        try {
+          const { lineup, problems } = await addToLineup(env, dance, people, who.id);
+          const picker = await pickerFor(env, dance, lineup ?? undefined);
+          const done = lineup ? `✅ Added ${people.map((p) => `<@${p.id}>`).join(", ")} to the proposed lineup.` : "";
+          const top = [done, ...problems.map((p) => `⚠️ ${p}`)].filter(Boolean).join("\n");
+          await editOriginalResponse(env, interaction.application_id, interaction.token, asEdit({ ...picker, content: `${top}\n\n${picker.content ?? ""}`.slice(0, 2000) }));
+        } catch (err) {
+          await followUp(env, interaction.application_id, interaction.token, { content: `${errorText(err)} Press Pick dancers again.`, flags: MessageFlags.EPHEMERAL }).catch(() => {});
+        }
+      })(),
+    );
+    return json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
   }
 
   // Save this lineup: everyone shown ticked, saved as they are.
@@ -1336,7 +1363,7 @@ async function handle(
   if (action === "depedit" || action === "depsave") return handleDepositEdit(env, interaction, ctx, action, dance, who);
   if (action === "edit" || action === "edbasics" || action === "edextras" || action === "ed1" || action === "ed2") return handleDanceEdit(env, interaction, ctx, action, dance, who);
 
-  if (action === "pick" || action === "picksel" || action === "picksave" || action === "talk" || action === "approve" || action === "channel") {
+  if (action === "pick" || action === "picksel" || action === "picksave" || action === "pickadd" || action === "pickaddsel" || action === "talk" || action === "approve" || action === "channel") {
     return handleLineup(env, interaction, ctx, action, dance, who);
   }
   if (LOCK_ACTIONS.includes(action as LockAction)) {

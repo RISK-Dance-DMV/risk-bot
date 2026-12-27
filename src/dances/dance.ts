@@ -380,6 +380,8 @@ export type DanceAction =
   | "pick" // step 2: open the Pick dancers dropdowns
   | "picksel" // step 2: one dropdown's ticks (the user slot holds the dropdown's number)
   | "picksave" // step 2: Save this lineup, as Pick dancers shows it
+  | "pickadd" // step 2: Add a dancer who didn't sign up (flag dance_pick_add): the person picker
+  | "pickaddsel" // step 2: who was picked in it
   | "talk" // step 2: Talk lineup over with the AD
   | "approve" // step 2: Approve lineup (directors)
   | "channel" // step 2: Create channel & post lineup
@@ -412,6 +414,8 @@ const ACTIONS: readonly DanceAction[] = [
   "pick",
   "picksel",
   "picksave",
+  "pickadd",
+  "pickaddsel",
   "talk",
   "approve",
   "channel",
