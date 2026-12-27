@@ -3502,6 +3502,8 @@ describe("Pick dancers: Add a dancer who didn't sign up (flag dance_pick_add)", 
     const after = (await getLineup(env, id))!;
     expect(after.picked).toEqual(["400", "401"]);
     expect(isApproved(after)).toBe(false);
+    // Talk again, so the AD sees the new lineup before approving it.
+    expect(after.sentToAdAt).toBeUndefined();
     // Only the one who had no sign-up is tagged.
     const again = rest.posts.find((p) => p.channel === dance.signupPost!.threadId)!.payload.content!;
     expect(again).toContain("<@401>");

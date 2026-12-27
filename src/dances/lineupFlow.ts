@@ -190,11 +190,11 @@ export async function addToLineup(
   const join = (cur: LineupRecord) => (since ? (absorbSignups(cur, views.map((v) => v.signup), since, now) ?? cur) : cur);
   const ids = people.map((p) => p.id);
   const lineup = await updateLineup(env, dance.id, (cur) => {
-    if (cur.channel) return null;
+    if (cur.channel || (cur.creatingAt && now.getTime() - Date.parse(cur.creatingAt) < CREATING_HOLD_MS)) return null;
     const base = join(cur);
     const names = { ...base.names };
     for (const p of people) names[p.id] ??= p.name;
-    return {
+    const out: LineupRecord = {
       ...base,
       picked: [...new Set([...base.picked, ...ids])],
       names,
@@ -202,8 +202,14 @@ export async function addToLineup(
       updatedAt: now.toISOString(),
       updatedBy: by,
     };
+    // Someone new after Talk: Talk again, so the AD sees who they're approving.
+    if (ids.some((id) => !base.picked.includes(id))) {
+      delete out.sentToAdAt;
+      delete out.nudgedAt;
+    }
+    return out;
   });
-  if (!lineup) return { lineup: null, added: [], problems: ["The lineup is already posted, so Pick dancers can't change it."] };
+  if (!lineup) return { lineup: null, added: [], problems: ["The lineup is already posted (or being posted), so Pick dancers can't change it."] };
 
   // Signed up, so they're asked for when2dance and the deposit like everyone else.
   const joined: SignupRecord[] = [];
