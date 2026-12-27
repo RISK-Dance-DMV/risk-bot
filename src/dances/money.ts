@@ -112,7 +112,15 @@ function howPaid(v: SignupView): string {
 export function paidCents(v: SignupView | undefined, depositCents: number, creditCents = 0): number {
   if (!v?.receipt) return creditCents;
   const venmo = v.receipt.venmo?.cents ?? 0;
-  return Math.max(depositCents, creditCents + venmo);
+  // A deposit changed after this receipt: it counts for what was asked then (Edit dance).
+  const counted = v.receipt.depositCents ?? depositCents;
+  const topUps = (v.receipt.topUps ?? []).reduce((s, t) => s + t.cents, 0);
+  return Math.max(counted, creditCents + venmo) + topUps;
+}
+
+/** What a dancer was asked for when they paid: the deposit then, or now if it hasn't changed since. */
+export function askedCents(v: SignupView | undefined, depositCents: number): number {
+  return v?.receipt?.depositCents ?? v?.signup.paid?.depositCents ?? depositCents;
 }
 
 /** "paid $5 more than the deposit", for the row a director should notice. */
@@ -141,17 +149,21 @@ export function settleFinal(
   const fixed = cast.final.filter((id) => cast.pays[id] !== undefined);
   const even = cast.final.filter((id) => cast.pays[id] === undefined);
   const fixedTotal = fixed.reduce((s, id) => s + Math.round(cast.pays[id]! * 100), 0);
-  const evenShare = even.length ? Math.round(Math.max(0, costCents - fixedTotal) / even.length) : 0;
+  // A deposit Edit dance took to $0 after people paid (dance.paidBeforeFree): nobody owes a share, and
+  // whoever paid gets it all back, refund or credit (Alina, Dec 24). Only they are listed.
+  const free = deposit === 0;
+  const evenShare = even.length && !free ? Math.round(Math.max(0, costCents - fixedTotal) / even.length) : 0;
   const rows: SettleRow[] = [];
   const unconfirmed: Settlement["unconfirmed"] = [];
   for (const id of cast.final) {
     const v = byId.get(id);
     const name = cast.names[id] ?? v?.signup.name ?? id;
-    const share = cast.pays[id] !== undefined ? Math.round(cast.pays[id]! * 100) : evenShare;
+    const share = free ? 0 : cast.pays[id] !== undefined ? Math.round(cast.pays[id]! * 100) : evenShare;
     const paid = paidCents(v, deposit, creditUsed[id]);
+    if (free && !paid && !v?.signup.paid) continue;
     const pending = !v?.receipt && !!v?.signup.paid;
     if (pending) unconfirmed.push({ userId: id, name });
-    const extra = extraNote(paid, deposit);
+    const extra = extraNote(paid, Math.max(deposit, askedCents(v, deposit)));
     rows.push({
       userId: id,
       name,
@@ -212,7 +224,7 @@ export function settleWhole(
       .filter((v) => paidSoFar(v) > 0)
       .map((v) => {
         const paid = paidSoFar(v);
-        const extra = extraNote(paid, deposit);
+        const extra = extraNote(paid, Math.max(deposit, askedCents(v, deposit)));
         return { userId: v.signup.userId, name: v.signup.name, paidCents: paid, shareCents: 0, leftCents: paid, how: v.receipt ? howPaid(v) : "credit", ...(extra ? { note: extra } : {}) };
       }),
     unconfirmed: out.filter((v) => !v.receipt && v.signup.paid).map((v) => ({ userId: v.signup.userId, name: v.signup.name })),

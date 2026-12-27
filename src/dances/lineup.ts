@@ -231,13 +231,18 @@ export function absorbSignups(
 }
 
 /** The panel's list of people who reacted on the dump post but haven't pressed Sign up. */
-export function interestedLines(interested: string[], signedUp: string[], compact = false): string[] {
+export function interestedLines(interested: string[], signedUp: string[], compact = false, leaders: string[] = []): string[] {
   const signed = new Set(signedUp);
+  const reacted = new Set(interested);
   const waiting = interested.filter((id) => !signed.has(id));
+  // The other way round too (Alina, Dec 24): signed up without reacting. The leaders lead it, so they're left out.
+  const unreacted = signedUp.filter((id) => !reacted.has(id) && !leaders.includes(id));
+  // A long list gives way to the to-do lines, which leaders act on.
+  const list = (ids: string[], more: string) => (ids.length ? (compact || ids.length > 15 ? `${ids.length} people${more}` : ids.map((id) => `<@${id}>`).join(", ")) : "Nobody.");
   return [
     `🔥 **Reacted on the dump post, not signed up yet (${waiting.length})**`,
-    // A long list gives way to the to-do lines, which leaders act on.
-    waiting.length ? (compact || waiting.length > 15 ? `${waiting.length} people: see Pick dancers.` : waiting.map((id) => `<@${id}>`).join(", ")) : "Nobody.",
+    list(waiting, ": see Pick dancers."),
+    ...(unreacted.length ? [`🤍 **Signed up, didn't react on the dump post (${unreacted.length})**`, list(unreacted, ".")] : []),
   ];
 }
 

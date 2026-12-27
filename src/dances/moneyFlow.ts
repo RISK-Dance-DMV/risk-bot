@@ -20,6 +20,7 @@ import { InteractionResponseType, MessageFlags, type Interaction, type MessagePa
 import type { Env } from "../env";
 import { localToday } from "./bookings";
 import type { DanceRecord, ReceiptRecord, SignupView } from "./dance";
+import { holdsMoney } from "./dance";
 import { getBookings, getCast, getDance, getReceipt, listDances, listSignups, refreshDance } from "./danceFlow";
 import type { CastRecord } from "./lock";
 import {
@@ -211,7 +212,7 @@ async function usedBy(env: Env, danceId: string, views: SignupView[]): Promise<R
  * the table in #member-deposits. Returns a problem to report, if any.
  */
 export async function settleAtFinish(env: Env, dance: DanceRecord, now = new Date(), cancelledCast?: CastRecord): Promise<string | null> {
-  if (!dance.deposit || !(await moneyOn(env))) return null;
+  if (!holdsMoney(dance) || !(await moneyOn(env))) return null;
   const cancelled = !!cancelledCast;
   try {
     const s = await workOutFinal(env, dance, now, cancelledCast);
@@ -228,7 +229,7 @@ export async function settleAtFinish(env: Env, dance: DanceRecord, now = new Dat
 
 /** At Lock (not picked) and Cancel (everyone): the table, instead of step 3's list. */
 export async function settleWholeDeposits(env: Env, dance: DanceRecord, kind: "unpicked" | "cancelled", dancing: string[], now = new Date()): Promise<string[]> {
-  if (!dance.deposit) return [];
+  if (!holdsMoney(dance)) return [];
   try {
     const views = await listSignups(env, dance.id);
     const s = settleWhole(dance, kind, views, dancing, now, await usedBy(env, dance.id, views));
@@ -423,12 +424,12 @@ async function weeklyNumbers(env: Env, now: Date) {
   const since = now.getTime() - 7 * 24 * 3600e3;
   const depositsIn = { count: 0, cents: 0 };
   for (const dance of await listDances(env)) {
-    if (dance.stage !== "signups" || !dance.deposit || dance.test) continue;
+    if (dance.stage !== "signups" || !holdsMoney(dance) || dance.test) continue;
     for (const v of await listSignups(env, dance.id)) {
       if (v.receipt && v.receipt.by !== "credit" && Date.parse(v.receipt.at) >= since) {
         depositsIn.count++;
         // What actually came in: a Venmo payment's own amount (less after credit, more if they overpaid).
-        depositsIn.cents += v.receipt.venmo?.cents ?? dance.deposit * 100;
+        depositsIn.cents += (v.receipt.venmo?.cents ?? v.receipt.depositCents ?? dance.deposit * 100) + (v.receipt.topUps ?? []).reduce((s, t) => s + t.cents, 0);
       }
     }
   }

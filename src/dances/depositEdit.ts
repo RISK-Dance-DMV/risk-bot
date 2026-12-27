@@ -1,68 +1,28 @@
 /**
- * Change deposit, after a dance is posted (flag `dance_deposit_edit`,
- * `/director roles deposit_edit`). Pure: the rules and the messages.
+ * Edit dance > Deposit (flag `dance_deposit_edit`). Pure: the rules and the messages.
  *
- *   Change deposit     a button on the sign-up control panel (Majors and Clubs,
- *                      not Diamonds sets), until the lineup channel is made.
- *                      The dance's leaders and directors.
  *   The dropdown       the same amounts as Start a dance, the current one picked.
- *   Refused            once anyone has paid, says they paid, used credit, or a
- *                      Venmo payment for it waits in #member-deposits; and for
- *                      90 seconds after a change (KV reads can be a minute old):
- *                      nobody's money changes (Alina's call to make otherwise).
- *   After a change     the panel and every Sign up view show the new amount; a
- *                      note in the leader thread and one in #member-deposits,
- *                      so a payment of the old amount still on its way is caught.
- *                      Dancers aren't messaged: the leader is asked to tell them.
+ *   After people paid  allowed (Alina, Dec 24): every receipt and "said they paid"
+ *                      keeps the deposit it was for (danceFlow.keepAskedDeposit), so
+ *                      settling counts what they really paid. #member-deposits lists
+ *                      who owes more; their Sign up asks for the rest by Venmo, and a
+ *                      director ties that payment to them (a top-up). Lowered: the
+ *                      extra comes back when the dance is finished. $0 too (Alina,
+ *                      Dec 24): directors are told who paid, and each is asked
+ *                      refund or credit when it's finished (dance.paidBeforeFree).
+ *   Refused            as any edit (danceEdit.ts).
  */
 import { ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
 import { danceCustomId, DEPOSIT_MAX, type DanceRecord, type SignupView } from "./dance";
 import { depositOptions } from "./startForm";
+import { editRefusal, type EditRole, type EditState } from "./danceEdit";
 
-/** How long after a change another one waits: KV reads can be a minute old. */
-export const DEPOSIT_SETTLE_MS = 90_000;
-
-export type DepositEditRole = { leader: boolean; director: boolean };
+export type { EditRole as DepositEditRole } from "./danceEdit";
 
 /** Why the deposit can't change now, or null if it can. */
-export function depositEditRefusal(
-  dance: Pick<DanceRecord, "diamonds" | "stage">,
-  role: DepositEditRole,
-  state: {
-    /** The lineup channel exists (from then on the panel is the scheduling panel). */
-    channel: boolean;
-    locked: boolean;
-    cancelled: boolean;
-    views: SignupView[];
-    /** Credit each dancer put toward this deposit, in cents. */
-    creditUsed: Record<string, number>;
-    /** Venmo payments naming this dance, waiting for a director in #member-deposits. */
-    waitingVenmo?: number;
-    /** When the deposit was last changed: another change waits until reads have caught up. */
-    changedAt?: string;
-    now?: Date;
-  },
-): string | null {
-  if (!role.leader && !role.director) return "Only this dance's leaders and directors can change the deposit.";
-  if (dance.diamonds) return "A Diamonds set's deposit can't be changed here yet. Ask a director.";
-  if (dance.stage !== "signups") return "This dance hasn't been posted yet. Use **Edit details** on the preview.";
-  if (state.cancelled) return "This dance was cancelled, so its deposit can't change.";
-  if (state.locked || state.channel) return "The lineup is already posted, so the deposit can't change now. Ask a director.";
-  if (state.changedAt && state.now && state.now.getTime() - Date.parse(state.changedAt) < DEPOSIT_SETTLE_MS) {
-    return "The deposit was just changed. Wait a minute and press **Change deposit** again, so the bot sees the new amount first.";
-  }
-  const paid = whoPaid(state.views, state.creditUsed);
-  if (state.waitingVenmo) {
-    paid.push({ userId: "", how: `${state.waitingVenmo} Venmo payment${state.waitingVenmo === 1 ? "" : "s"} for this dance waiting for a director in #member-deposits` });
-  }
-  if (paid.length) {
-    return [
-      "**The deposit can't change now:** someone has already paid.",
-      ...paid.map((p) => (p.userId ? `• <@${p.userId}>: ${p.how}` : `• ${p.how}`)),
-      "-# Changing it would change what they owe or get back. Ask a director to sort it out.",
-    ].join("\n");
-  }
-  return null;
+export function depositEditRefusal(dance: Pick<DanceRecord, "diamonds" | "stage">, role: EditRole, state: EditState): string | null {
+  // It can change after people have paid (Alina, Dec 24): what they paid is kept, and directors are told who owes more.
+  return editRefusal(dance, role, state);
 }
 
 /** Everyone who has put money toward this deposit, confirmed or not. */
@@ -90,8 +50,8 @@ export function depositEditPayload(dance: Pick<DanceRecord, "id" | "name" | "dep
   return {
     content: [
       `**Change the deposit for ${dance.name}.** It's **${dance.deposit ? `$${dance.deposit}` : "$0"}** per dancer now.`,
-      `Under each amount is what it covers for your ${dance.castSize} paying dancer${dance.castSize === 1 ? "" : "s"}.`,
-      ...(signedUp ? [`-# ${signedUp} ${signedUp === 1 ? "person has" : "people have"} signed up. They aren't messaged, so tell them about the change.`] : []),
+      ...(dance.castSize ? [`Under each amount is what it covers for your ${dance.castSize} paying dancer${dance.castSize === 1 ? "" : "s"}.`] : []),
+      ...(signedUp ? [`-# ${signedUp} ${signedUp === 1 ? "person has" : "people have"} signed up. Anyone who already paid keeps what they paid; directors are told who owes more.`] : []),
     ].join("\n"),
     components: [
       row({
@@ -127,10 +87,33 @@ export function depositChangedThreadPayload(dance: Pick<DanceRecord, "name" | "t
   };
 }
 
-/** In #member-deposits: a payment of the old amount may still be on its way. */
-export function depositChangedDirectorsPayload(dance: Pick<DanceRecord, "name" | "test">, from: number, to: number, by: string): MessagePayload {
+/** In #member-deposits: who paid the old amount and owes more, so directors can tell them. */
+export function depositChangedDirectorsPayload(
+  dance: Pick<DanceRecord, "name" | "test">,
+  from: number,
+  to: number,
+  by: string,
+  paid: { owe: { userId: string; cents: number }[]; over: string[] } = { owe: [], over: [] },
+): MessagePayload {
+  const money = (c: number) => `$${(c / 100).toFixed(2).replace(/\.00$/, "")}`;
+  const who = (ids: string[]) => ids.map((id) => `<@${id}>`).join(", ");
   return {
-    content: `${dance.test ? "🧪 Test dance. " : ""}💸 The deposit for **${dance.name}** was changed from ${dollars(from)} to **${dollars(to)}** by <@${by}>. Nobody had paid that the bot could see. If a payment of the old amount comes in, check it against the new one.`,
+    content: [
+      `${dance.test ? "🧪 Test dance. " : ""}💸 The deposit for **${dance.name}** was changed from ${dollars(from)} to **${dollars(to)}** by <@${by}>.`,
+      ...(paid.owe.length
+        ? [
+            `**Paid the old amount and owe more (${paid.owe.length}):** let them know. Their Sign up shows what's left to Venmo, and a Venmo payment from them is asked about here: pick them and it's added.`,
+            ...paid.owe.map((o) => `• <@${o.userId}>: ${money(o.cents)} more`),
+          ]
+        : []),
+      ...(paid.over.length && to === 0
+        ? [`**Already paid (${paid.over.length}):** ${who(paid.over)}. With no deposit now, each is asked when the dance is finished whether they want it refunded or kept as credit.`]
+        : paid.over.length
+          ? [`**Paid the old, higher amount (${paid.over.length}):** ${who(paid.over)}. The extra comes back when the dance is finished.`]
+          : []),
+      ...(!paid.owe.length && !paid.over.length ? ["Nobody had paid that the bot could see. If a payment of the old amount comes in, check it against the new one."] : []),
+      "-# A Zelle payment of the difference: note it, and settle it by hand when the dance is finished.",
+    ].join("\n"),
     allowed_mentions: { parse: [] },
   };
 }

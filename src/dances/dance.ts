@@ -12,14 +12,14 @@
  * Until build steps 5 and 6 land, the when2dance and Venmo ticks are the
  * dancer saying so (a button), not the bot checking.
  */
-import { creditLine } from "./money";
+import { creditLine, paidCents } from "./money";
 import { readDate } from "../cycles/cycle";
 import { ButtonStyle, ComponentType, MessageFlags, type MessagePayload } from "../discord/types";
 import { localToday, panelCost, type BookingSnapshot } from "./bookings";
 import { DEFAULT_TIME_ZONE } from "../config/settings";
 import { castFromLineup, castStage, LEADER_RESOURCES_CHANNEL, schedulingPanel, type CastRecord, type LockAction } from "./lock";
 import { tabMenus, TAB_MENUS_MAX, TABS_PER_MENU, type When2danceView } from "./when2dance";
-import { interestedLines, lineupButtonRow, lineupButtons, lineupStage, panelLineupLines, pings, type LineupButton, type LineupRecord } from "./lineup";
+import { interestedLines, leaderIds, lineupButtonRow, lineupButtons, lineupStage, panelLineupLines, pings, type LineupButton, type LineupRecord } from "./lineup";
 import { mergeSignups, setCardPayload, setStage, SET_STAGE_EMOJI, setPanelPayload, startCast, SET_ACTIONS, type SetAction, type SetSetup, type SetView } from "./diamondSet";
 
 const TABS_SHOWN = TAB_MENUS_MAX * TABS_PER_MENU;
@@ -88,6 +88,18 @@ export interface DanceRecord {
    * one on screen (KV reads can lag). Absent: 0.
    */
   rev?: number;
+  /**
+   * Set once Edit dance has changed the deposit: from then on a short Venmo
+   * payment a director ties to someone counts for what it was, not the deposit.
+   */
+  depositEdited?: boolean;
+  /** Names the dance had before Edit dance renamed it: Venmo notes with them still match it. */
+  oldNames?: string[];
+  /**
+   * Edit dance took the deposit to $0 after people had paid: what they paid is
+   * still settled at Lock, Cancel and Finish (holdsMoney).
+   */
+  paidBeforeFree?: boolean;
   /** A Diamonds set (diamondSet.ts): no channel, no AD, the role straight from the sign-ups. Absent for Majors dances. */
   diamonds?: SetSetup;
 }
@@ -103,8 +115,11 @@ export interface SignupRecord {
   signedUpAt: string;
   /** When they said their when2dance is filled in. */
   datesAt?: string;
-  /** When they said they paid, and how. */
-  paid?: { method: "zelle" | "venmo"; at: string };
+  /**
+   * When they said they paid, and how. depositCents: the deposit they were
+   * asked for then, written when a posted dance's deposit changes (Edit dance).
+   */
+  paid?: { method: "zelle" | "venmo"; at: string; depositCents?: number };
 }
 
 /** A director confirming the money arrived. Only directors write this. */
@@ -116,6 +131,14 @@ export interface ReceiptRecord {
   at: string;
   /** Step 6: the Venmo payment it came from. */
   venmo?: { paymentId: string; cents: number; payer: string };
+  /**
+   * The deposit this receipt was for, in cents. Absent (older records, and
+   * every receipt until the dance's deposit is changed): the dance's deposit.
+   * Edit dance writes it on every receipt before the deposit changes.
+   */
+  depositCents?: number;
+  /** More Venmo payments a director tied to this dancer after the first: a raised deposit's difference. */
+  topUps?: { paymentId: string; cents: number }[];
 }
 
 export interface SignupView {
@@ -311,6 +334,11 @@ export function deadlinePassed(dance: Pick<DanceRecord, "deadline">, now: Date, 
   return isoToday(localToday(now, timeZone)) > dance.deadline;
 }
 
+/** Money to settle: a deposit, or one Edit dance took to $0 after people had paid. */
+export function holdsMoney(dance: Pick<DanceRecord, "deposit" | "paidBeforeFree">): boolean {
+  return dance.deposit > 0 || !!dance.paidBeforeFree;
+}
+
 /** The dance as its title reads: "Genie (SNSD)". */
 export function title(dance: Pick<DanceRecord, "name" | "artist">): string {
   return dance.artist ? `${dance.name} (${dance.artist})` : dance.name;
@@ -362,8 +390,13 @@ export type DanceAction =
   | "vmsim" // step 6, test dances: opens the Simulate Venmo payment form
   | "vmsimsave" // step 6: that form
   | "usecredit" // step 8, dancer: Use my credit toward the deposit
-  | "depedit" // leaders and directors: Change deposit on the sign-up panel (flag dance_deposit_edit)
-  | "depsave" // the deposit picked in Change deposit's dropdown
+  | "edit" // leaders and directors: Edit dance on the sign-up panel (flag dance_deposit_edit): asks which part
+  | "edbasics" // Edit dance > Dance basics: opens the form
+  | "edextras" // Edit dance > Extras: opens the form
+  | "ed1" // the Dance basics form, sent
+  | "ed2" // the Extras form, sent
+  | "depedit" // Edit dance > Deposit (and older panels' Change deposit): the dropdown
+  | "depsave" // the deposit picked in that dropdown
   | LockAction // step 3: see lock.ts
   | SetAction; // Diamonds sets: see diamondSet.ts
 
@@ -389,6 +422,11 @@ const ACTIONS: readonly DanceAction[] = [
   "vmsim",
   "vmsimsave",
   "usecredit",
+  "edit",
+  "edbasics",
+  "edextras",
+  "ed1",
+  "ed2",
   "depedit",
   "depsave",
   "lock",
@@ -660,10 +698,10 @@ export function panelPayload(
   views: SignupView[],
   now: Date,
   lineup?: LineupView,
-  /** depositEdit: Change deposit is switched on (flag dance_deposit_edit), shown until the lineup channel. */
+  /** depositEdit: Edit dance is switched on (flag dance_deposit_edit), shown until the lineup channel. */
   opts: { depositEdit?: boolean } = {},
 ): MessagePayload {
-  if (dance.diamonds) return setPanel(dance, views, now, lineup?.set);
+  if (dance.diamonds) return setPanel(dance, views, now, lineup?.set, !!opts.depositEdit);
   // Step 3: from the channel on, the panel is the scheduling panel.
   const channel = lineup?.lineup?.channel;
   if (channel && lineup?.lock) {
@@ -672,7 +710,7 @@ export function panelPayload(
     // A $0 dance with nothing booked for it has no money to show (a booked studio brings it back).
     const b = lineup.lock.bookings;
     // Rows the bot couldn't read count as booked, so a real cost is never hidden.
-    const free = !dance.deposit && !(b?.cost ?? 0) && !(b?.rehearsals?.length ?? 0) && !(b?.unreadable?.length ?? 0);
+    const free = !holdsMoney(dance) && !(b?.cost ?? 0) && !(b?.rehearsals?.length ?? 0) && !(b?.unreadable?.length ?? 0);
     const panel = (compact: boolean) => schedulingPanel(dance, cast, channel.id, lineup.lock!.bookingUrl, (a) => danceCustomId(a, dance.id), cost, compact, free);
     return { ...panel(false), content: withIntro(dance, lineup.lock.bookingUrl, (c) => panel(c).content ?? "", undefined, !!(cast.locked || cast.cancelled), lineup.when2danceUrl ?? null, !(cast.locked || cast.cancelled)) };
   }
@@ -697,7 +735,7 @@ export function panelPayload(
     ...(shown.length < todoLines.length ? [`• …and ${todoLines.length - shown.length} more with something left`] : []),
     ...(ready.length ? (doneCount ? [`• ${ready.length} done ✅${lineup ? " (see Pick dancers)" : ""}`] : readyLines) : []),
     "",
-    ...(lineup?.autoJoin?.interested && dance.dumpUrl ? [...interestedLines(lineup.autoJoin.interested, views.map((v) => v.signup.userId), compact), ""] : []),
+    ...(lineup?.autoJoin?.interested && dance.dumpUrl ? [...interestedLines(lineup.autoJoin.interested, views.map((v) => v.signup.userId), compact, leaderIds(dance)), ""] : []),
     ...(lineup ? [...panelLineupLines(lineup.lineup).slice(0, compact ? 2 : undefined), ""] : []),
     lineup
       ? "-# This panel updates by itself."
@@ -720,7 +758,7 @@ export function panelPayload(
   if (content.length > PANEL_LIMIT) content = build([], true);
   const buttons = lineup ? lineupButtons(lineup.lineup) : [];
   const locked = !!(lineup?.lock?.cast?.locked || lineup?.lock?.cast?.cancelled);
-  const depositRow = opts.depositEdit && !l?.channel && !locked ? [row(button("Change deposit", danceCustomId("depedit", dance.id)))] : [];
+  const depositRow = opts.depositEdit && !l?.channel && !locked ? [row(button("Edit dance", danceCustomId("edit", dance.id)))] : [];
   return {
     content: content.slice(0, 2000),
     // Always sent, even empty: an edit without it keeps old buttons forever.
@@ -753,10 +791,10 @@ function panelMissing(dance: Pick<DanceRecord, "deposit" | "noWhen2dance">, v: S
 }
 
 /** A Diamonds set's pinned panel: the cast as stored, with everyone who signed up since laid on. */
-function setPanel(dance: DanceRecord, views: SignupView[], now: Date, view: SetView | undefined): MessagePayload {
+function setPanel(dance: DanceRecord, views: SignupView[], now: Date, view: SetView | undefined, editOn = false): MessagePayload {
   const cast = mergeSignups(view?.cast ?? startCast(dance.id, now), views.map((v) => v.signup), now);
   const b = view?.bookings;
-  const free = !dance.deposit && !(b?.cost ?? 0) && !(b?.rehearsals?.length ?? 0) && !(b?.unreadable?.length ?? 0);
+  const free = !holdsMoney(dance) && !(b?.cost ?? 0) && !(b?.rehearsals?.length ?? 0) && !(b?.unreadable?.length ?? 0);
   return setPanelPayload(
     dance,
     cast,
@@ -774,6 +812,7 @@ function setPanel(dance: DanceRecord, views: SignupView[], now: Date, view: SetV
     panelCost(dance, cast, b),
     free,
     b ? { cost: b.cost, count: b.rehearsals.length } : null,
+    editOn ? danceCustomId("edit", dance.id) : undefined,
   );
 }
 
@@ -916,8 +955,13 @@ export function signupViewPayload(
     }
   }
   if (dance.deposit) {
+    // The deposit went up after they paid (Edit dance): what's still to pay, by Venmo.
+    const short = view.receipt ? dance.deposit * 100 - paidCents(view, dance.deposit * 100, opts.credit?.usedCents ?? 0) : 0;
     const depositState = view.receipt
-      ? [view.receipt.by === "credit" ? "Paid with your credit ✔" : "Received ✔"]
+      ? [
+          view.receipt.by === "credit" ? "Paid with your credit ✔" : "Received ✔",
+          ...(short > 0 ? [`The deposit went up after you paid. Venmo the other **$${(short / 100).toFixed(2).replace(/\.00$/, "")}** to ${VENMO_HANDLE} with the note **"${dance.name}"**.`] : []),
+        ]
       : s.paid
         ? [`You said you paid by ${s.paid.method === "zelle" ? "Zelle" : "Venmo"}; a director will confirm it soon.`]
         : [

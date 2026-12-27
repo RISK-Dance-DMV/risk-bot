@@ -304,6 +304,8 @@ export function setPanelPayload(
   cost: PanelCost | undefined,
   free: boolean,
   bookingsRead: { cost: number; count: number } | null,
+  /** Edit dance (flag dance_deposit_edit): shown until the role is made. */
+  editId?: string,
 ): MessagePayload {
   const { line: costLine, warning } = costLines(cost, free);
   const openTo = dance.diamonds?.openTo === "anyone" ? "open to anyone in the server" : "Diamonds only";
@@ -417,11 +419,16 @@ export function setPanelPayload(
       "🛠️ **Only if needed:**",
       "• **Add a dancer not on the list**: for someone who never signed up.",
       ...(free ? [] : ["• **Manually adjust payment**: for someone who pays less, or nothing."]),
+      ...(editId ? ["• **Edit dance**: the set's name, dates, deposit, who can sign up, co-leaders or when2dance."] : []),
       "• **Cancel dance**: if the set isn't happening.",
       ...(cast.pool.length > SET_LIST_MAX ? [`-# Only the first ${SET_LIST_MAX} fit in the Final dancers lists.`] : []),
     ];
     components = [
-      row(btn("Create dance role", customId("lock"), ButtonStyle.SUCCESS, cast.final.length === 0), ...sheetButton(bookingUrl)),
+      row(
+        btn("Create dance role", customId("lock"), ButtonStyle.SUCCESS, cast.final.length === 0),
+        ...(editId ? [{ type: ComponentType.BUTTON, style: ButtonStyle.SECONDARY, label: "Edit dance", custom_id: editId }] : []),
+        ...sheetButton(bookingUrl),
+      ),
       ...menu("Final dancers: untick anyone who isn't dancing"),
       changeRow,
       row(btn("Cancel dance", customId("cancel"), ButtonStyle.DANGER)),

@@ -254,14 +254,22 @@ function radio(id: string, labelText: string, options: { label: string; value: s
 }
 
 /** Page 1: only what every dance needs. */
-export function page1Modal(kind: StartKind, customId: string, today: Date, prefill?: Partial<Page1>): unknown {
+export function page1Modal(
+  kind: StartKind,
+  customId: string,
+  today: Date,
+  prefill?: Partial<Page1>,
+  title?: string,
+  /** A posted set's Edit dance: its sign-up post can't move, so there's no box for it. */
+  posted = false,
+): unknown {
   const diamonds = kind === "diamonds";
   const deposit = prefill?.deposit !== undefined && prefill.deposit !== "" ? Number(prefill.deposit) : undefined;
   return {
     type: InteractionResponseType.MODAL,
     data: {
       custom_id: customId,
-      title: diamonds ? "Start a Diamonds set" : "Start a dance",
+      title: title ?? (diamonds ? "Start a Diamonds set" : "Start a dance"),
       components: [
         text(FIELD.name, diamonds ? "Set name" : "Dance name", { placeholder: diamonds ? "INFINITE" : "Genie", value: prefill?.name, max: 60 }),
         select(FIELD.deadline, "Sign-up deadline", deadlineOptions(today, prefill?.deadline || undefined)),
@@ -276,12 +284,12 @@ export function page1Modal(kind: StartKind, customId: string, today: Date, prefi
         ...(diamonds
           ? [
               select(FIELD.deposit, "Deposit per dancer", depositOptions(Number.isInteger(deposit) ? deposit : undefined), "Studio costs are split evenly across everyone in the set."),
-              text(FIELD.post, "#perf-opportunities post", {
+              ...(posted ? [] : [text(FIELD.post, "#perf-opportunities post", {
                 description: "A link to the post the sign-ups go in.",
                 placeholder: "https://discord.com/channels/...",
                 value: prefill?.post,
                 max: 200,
-              }),
+              })]),
             ]
           : [
               text(FIELD.cast, "Dancers who split studio costs", {
@@ -297,7 +305,13 @@ export function page1Modal(kind: StartKind, customId: string, today: Date, prefi
 }
 
 /** Page 2: the optional answers. */
-export function page2Modal(kind: StartKind, draftId: string, prefill: Page2): unknown {
+export function page2Modal(
+  kind: StartKind,
+  draftId: string,
+  prefill: Page2,
+  /** A posted dance's Edit dance > Extras: its own form id and title; the dump post isn't tagged again. */
+  posted?: { customId: string },
+): unknown {
   const diamonds = kind === "diamonds";
   const w2d = radio(FIELD.when2dance, "Are dancers filling in when2dance?", [
     { label: "Yes", value: "yes", ...(prefill.usesWhen2dance ? { default: true } : {}) },
@@ -307,8 +321,8 @@ export function page2Modal(kind: StartKind, draftId: string, prefill: Page2): un
   return {
     type: InteractionResponseType.MODAL,
     data: {
-      custom_id: startCustomId("p2", draftId),
-      title: "Optional details",
+      custom_id: posted?.customId ?? startCustomId("p2", draftId),
+      title: posted ? "Edit dance: extras" : "Optional details",
       components: diamonds
         ? [
             radio(FIELD.openTo, "Who can sign up?", [
@@ -330,7 +344,9 @@ export function page2Modal(kind: StartKind, draftId: string, prefill: Page2): un
             ),
             w2d,
             text(FIELD.dump, "Dance dump post", {
-              description: "Optional. Your dance dump post's link, if you made one: everyone who reacted gets tagged.",
+              description: posted
+                ? "Optional. Your dance dump post's link: the panel lists who reacted but hasn't signed up."
+                : "Optional. Your dance dump post's link, if you made one: everyone who reacted gets tagged.",
               value: prefill.dump,
               required: false,
               max: 200,

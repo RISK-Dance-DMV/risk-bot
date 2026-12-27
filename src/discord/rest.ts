@@ -324,6 +324,11 @@ export async function archiveThread(env: Env, threadId: string): Promise<void> {
   });
 }
 
+/** Renames a channel or thread (Discord allows two renames per channel every 10 minutes). */
+export async function renameChannel(env: Env, channelId: string, name: string): Promise<void> {
+  await discordFetch(env, `/channels/${channelId}`, { method: "PATCH", body: JSON.stringify({ name: name.slice(0, 100) }) });
+}
+
 /** A member's current role ids, or null when they can't be read. */
 export async function memberRoles(
   env: Env,
@@ -506,6 +511,12 @@ export async function createPrivateThread(
   });
   if (!res.ok) throw new DiscordError(res.status, await res.text());
   return ((await res.json()) as { id: string }).id;
+}
+
+/** Takes someone off a thread (a private thread then stops showing for them). */
+export async function removeThreadMember(env: Env, threadId: string, userId: string): Promise<void> {
+  const res = await discordFetch(env, `/channels/${threadId}/thread-members/${userId}`, { method: "DELETE" });
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
 }
 
 /** Adds someone to a thread, so a private thread shows up for them. */
