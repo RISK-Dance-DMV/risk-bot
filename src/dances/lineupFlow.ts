@@ -28,10 +28,13 @@ import {
   putJobMarks,
   signupLineupSince,
   refreshDance,
+  signUp,
   updateLineup,
 } from "./danceFlow";
+import type { SignupRecord } from "./dance";
 import {
   absorbSignups,
+  addedToLineupPayload,
   applyMenu,
   emptyLineup,
   approvedPayload,
@@ -155,7 +158,82 @@ export async function pickerFor(env: Env, dance: DanceRecord, lineup?: LineupRec
   const cands = await loadCandidates(env, dance, current);
   // Ticked for them but never saved: offer a button, since leaving the dropdown as it is sends nothing.
   const unsaved = !isSavedByPerson(saved) && (current?.picked.length ?? 0) > 0 && !current?.sentToAdAt;
-  return pickerPayload(dance, cands, current, (page) => danceCustomId("picksel", dance.id, String(page)), unsaved ? danceCustomId("picksave", dance.id) : undefined);
+  const adding = await isEnabled(env, "dance_pick_add");
+  return pickerPayload(
+    dance,
+    cands,
+    current,
+    (page) => danceCustomId("picksel", dance.id, String(page)),
+    unsaved ? danceCustomId("picksave", dance.id) : undefined,
+    adding ? danceCustomId("pickadd", dance.id) : undefined,
+  );
+}
+
+/**
+ * Add a dancer who didn't sign up (Alina, Dec 27; flag dance_pick_add): picked
+ * for the lineup (so the AD approves them like anyone), and signed up, so the
+ * panel, deposits and Venmo matching treat them as everyone else. Whoever had
+ * no sign-up is tagged in the sign-up thread with their Sign up button: that's
+ * where when2dance and the deposit are asked. Sign-ups shown ticked are saved
+ * with it, as with any Pick dancers change.
+ */
+export async function addToLineup(
+  env: Env,
+  dance: DanceRecord,
+  people: { id: string; name: string }[],
+  by: string,
+  now = new Date(),
+): Promise<{ lineup: LineupRecord | null; added: string[]; problems: string[] }> {
+  const problems: string[] = [];
+  const since = await signupLineupSince(env);
+  const views = await listSignups(env, dance.id);
+  const join = (cur: LineupRecord) => (since ? (absorbSignups(cur, views.map((v) => v.signup), since, now) ?? cur) : cur);
+  const ids = people.map((p) => p.id);
+  const lineup = await updateLineup(env, dance.id, (cur) => {
+    if (cur.channel || (cur.creatingAt && now.getTime() - Date.parse(cur.creatingAt) < CREATING_HOLD_MS)) return null;
+    const base = join(cur);
+    const names = { ...base.names };
+    for (const p of people) names[p.id] ??= p.name;
+    const out: LineupRecord = {
+      ...base,
+      picked: [...new Set([...base.picked, ...ids])],
+      names,
+      ...(base.dropped ? { dropped: base.dropped.filter((id) => !ids.includes(id)) } : {}),
+      updatedAt: now.toISOString(),
+      updatedBy: by,
+    };
+    // Someone new after Talk: Talk again, so the AD sees who they're approving.
+    if (ids.some((id) => !base.picked.includes(id))) {
+      delete out.sentToAdAt;
+      delete out.nudgedAt;
+    }
+    return out;
+  });
+  if (!lineup) return { lineup: null, added: [], problems: ["The lineup is already posted (or being posted), so Pick dancers can't change it."] };
+
+  // Signed up, so they're asked for when2dance and the deposit like everyone else.
+  const joined: SignupRecord[] = [];
+  for (const p of people) {
+    try {
+      const { view, created } = await signUp(env, dance, p, now);
+      if (created) joined.push(view.signup);
+    } catch (err) {
+      problems.push(`Couldn't sign <@${p.id}> up (${err instanceof Error ? err.message : String(err)}). They can press **Sign up** on the post.`);
+    }
+  }
+  const where = dance.signupPost?.threadId ?? dance.signupPost?.channelId;
+  if (joined.length) {
+    if (!where) problems.push("The dance has no sign-up post to tag them in. Let them know yourself.");
+    else {
+      try {
+        await postMessage(env, where, addedToLineupPayload(dance, joined.map((j) => j.userId), by, danceCustomId("signup", dance.id)));
+      } catch (err) {
+        problems.push(`Couldn't tag them in the sign-up thread (${err instanceof Error ? err.message : String(err)}). Let them know yourself.`);
+      }
+    }
+  }
+  await refreshDance(env, dance, { lineup, ...(joined.length ? { signups: joined } : {}) }, now);
+  return { lineup, added: ids, problems };
 }
 
 /** Save this lineup: saves everyone Pick dancers shows ticked, as the leader saw them. */

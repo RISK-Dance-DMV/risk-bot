@@ -134,6 +134,7 @@ export async function handleDirectorRoles(
   const stages = get("stage_posts");
   // edit_dance (deposit_edit before Edit dance grew past the deposit): the same switch.
   const deposits = get("edit_dance") ?? get("deposit_edit");
+  const adding = get("add_to_lineup");
   ctx.waitUntil(
     (async () => {
       let text: string;
@@ -173,10 +174,15 @@ export async function handleDirectorRoles(
           for (const d of await listDances(env)) if (d.stage === "signups") await refreshDance(env, d, { depositEditOn: deposits });
           notes.push(deposits ? "✅ Edit dance now shows on each posted dance's sign-up panel. It can take a minute to answer." : "Edit dance is gone from dance panels.");
         }
+        if (adding === true || adding === false) {
+          await env.KV.put("config:features.dance_pick_add", adding ? "true" : "false");
+          notes.push(adding ? "✅ Pick dancers can now add someone who didn't sign up." : "Pick dancers lists only people who signed up, reacted or were picked.");
+        }
         // The values just written, since a read-back can be up to a minute stale.
         const threadsOn = typeof threads === "boolean" ? threads : await isEnabled(env, "dance_thread_directors");
         const stagesOn = typeof stages === "boolean" ? stages : await isEnabled(env, "dance_stage_posts");
         const depositsOn = typeof deposits === "boolean" ? deposits : await isEnabled(env, "dance_deposit_edit");
+        const addingOn = typeof adding === "boolean" ? adding : await isEnabled(env, "dance_pick_add");
         text = [
           ...notes,
           ...(notes.length ? [""] : []),
@@ -197,8 +203,11 @@ export async function handleDirectorRoles(
             ? "**Stage posts:** ✅ when a dance's card moves to another stage, the new stage and next step are posted in its leader thread, without a ping."
             : "**Stage posts:** off. Switch on with `stage_posts: True` to post each stage change in the leader thread.",
           depositsOn
-            ? "**Edit dance:** ✅ a posted dance's leaders and directors can change its details from the sign-up panel, until the lineup channel is made. The name and deposit lock once anyone has paid."
+            ? "**Edit dance:** ✅ a posted dance's leaders and directors can change its details from the sign-up panel or `/dance edit`, until the lineup channel is made."
             : "**Edit dance:** off. Switch on with `edit_dance: True` to let leaders change a posted dance's details from its sign-up panel.",
+          addingOn
+            ? "**Add to lineup:** ✅ Pick dancers can add someone who didn't sign up. They're signed up and tagged in the sign-up thread to finish."
+            : "**Add to lineup:** off. Switch on with `add_to_lineup: True` to let Pick dancers add someone who didn't sign up.",
         ].join("\n");
       } catch (err) {
         text = `That didn't go through: ${err instanceof Error ? err.message : String(err)}`;

@@ -257,10 +257,12 @@ export function pickerPayload(
    * dropdown closed without a change sends nothing to the bot. Takes one of the five rows.
    */
   saveId?: string,
+  /** Add a dancer who didn't sign up (flag dance_pick_add): shares the button row. */
+  addId?: string,
 ): MessagePayload {
   const picked = new Set(lineup?.picked ?? []);
   const pages: Candidate[][] = [];
-  const maxMenus = saveId ? MAX_MENUS - 1 : MAX_MENUS;
+  const maxMenus = saveId || addId ? MAX_MENUS - 1 : MAX_MENUS;
   for (let i = 0; i < cands.length && pages.length < maxMenus; i += PER_MENU) pages.push(cands.slice(i, i + PER_MENU));
   const left = cands.length - pages.flat().length;
   // Alina's wording and layout (Dec 23).
@@ -282,6 +284,11 @@ export function pickerPayload(
       : ["Nobody has signed up or reacted to the dump post yet."]),
     ...(left > 0 ? [`Only the first ${PER_MENU * maxMenus} fit here; ${left} more aren't shown.`] : []),
     ...(saveId ? ["", "Happy with who's ticked? Press **Save this lineup**."] : []),
+    ...(addId ? ["", "-# Someone who didn't sign up? **Add a dancer** picks anyone in the server: they're signed up and tagged in the sign-up thread to finish."] : []),
+  ];
+  const buttons = [
+    ...(saveId ? [{ type: ComponentType.BUTTON, style: ButtonStyle.SUCCESS, label: "Save this lineup", custom_id: saveId }] : []),
+    ...(addId ? [{ type: ComponentType.BUTTON, style: ButtonStyle.SECONDARY, label: "Add a dancer", custom_id: addId }] : []),
   ];
   return {
     content: lines.join("\n"),
@@ -303,9 +310,7 @@ export function pickerPayload(
         },
       ],
     })),
-    ...(saveId
-      ? [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: ButtonStyle.SUCCESS, label: "Save this lineup", custom_id: saveId }] }]
-      : [])],
+    ...(buttons.length ? [{ type: ComponentType.ACTION_ROW, components: buttons }] : [])],
     flags: MessageFlags.EPHEMERAL,
     allowed_mentions: { parse: [] },
   };
@@ -621,4 +626,39 @@ export function nudgePayload(dance: Pick<DanceRecord, "name" | "test">, lineup: 
 /** "🎛️ Go to your control panel": every tagging message points back to the pinned panel, where the buttons are. */
 export function panelLink(panelUrl: string): string[] {
   return panelUrl ? [`🎛️ [Go to the control panel](${panelUrl})`] : [];
+}
+
+/** Add a dancer who didn't sign up: the server-wide person picker, only for whoever pressed. */
+export function addPickPayload(customId: string): MessagePayload {
+  return {
+    content: [
+      "**Add a dancer who didn't sign up.** Start typing their name and pick them (up to 5).",
+      "-# They're picked for the lineup and signed up, and tagged in the sign-up thread to fill in when2dance and pay the deposit.",
+    ].join("\n"),
+    components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.USER_SELECT, custom_id: customId, placeholder: "Anyone in the server", min_values: 1, max_values: 5 }] }],
+    flags: MessageFlags.EPHEMERAL,
+    allowed_mentions: { parse: [] },
+  };
+}
+
+/**
+ * In the sign-up thread, for people a leader added who never pressed Sign up:
+ * what's left for them, with their Sign up button. A test dance pings nobody.
+ */
+export function addedToLineupPayload(
+  dance: Pick<DanceRecord, "name" | "artist" | "test" | "deposit" | "noWhen2dance">,
+  ids: string[],
+  by: string,
+  signupId: string,
+): MessagePayload {
+  const asks = [...(dance.noWhen2dance ? [] : ["fill out when2dance"]), ...(dance.deposit ? [`pay the $${dance.deposit} deposit`] : [])];
+  return {
+    content: [
+      `${dance.test ? "🧪 Test dance, so nobody is pinged. " : ""}✨ ${ids.map((id) => `<@${id}>`).join(" ")}: <@${by}> added you to the proposed lineup for **${dance.artist ? `${dance.name} (${dance.artist})` : dance.name}**, so you're signed up.`,
+      asks.length ? `Press **Show my sign-up** to ${asks.join(" and ")}.` : "There's nothing else to do.",
+      "-# Not dancing in it? Tell the leader.",
+    ].join("\n"),
+    components: asks.length ? [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: ButtonStyle.PRIMARY, label: "Show my sign-up", custom_id: signupId }] }] : [],
+    allowed_mentions: pings(dance, ids),
+  };
 }
