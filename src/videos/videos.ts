@@ -150,17 +150,16 @@ export function pickVideoChannels(
 }
 
 /**
- * Whether the sheet already has a row for this name (typed by hand): its
- * letters are the whole of, or the start of, a Project Name ("Hands Up" in
- * "Hands Up (MEOVV)"). Short names only match exactly.
+ * Whether a row for this name is already waiting in the sheet (typed by
+ * hand): the same Project Name, with or without an " (Artist)" after it
+ * ("Hands Up" and "Hands Up (MEOVV)"). Only rows not posted yet count, so a
+ * later cover of the same song still gets its own row.
  */
-export function inSheet(name: string, rows: Pick<ContentRow, "name">[]): boolean {
+export function inSheet(name: string, rows: ContentRow[]): boolean {
+  const bare = (s: string) => looseKey(s.replace(/\s*\([^)]*\)\s*$/, ""));
   const key = looseKey(name);
   if (!key) return false;
-  return rows.some((r) => {
-    const k = looseKey(r.name);
-    return k === key || (key.length >= 4 && k.startsWith(key));
-  });
+  return rows.some((r) => !isPosted(r) && (looseKey(r.name) === key || bare(r.name) === key || bare(r.name) === bare(name)));
 }
 
 export function channelUrl(guildId: string, channelId: string): string {
@@ -185,18 +184,23 @@ export function danceRow(ch: VideoChannel, guildId: string, today: string, found
 /* The Submit a reel form                                                      */
 /* -------------------------------------------------------------------------- */
 
-const DRIVE_LINK = /https:\/\/(drive|docs)\.google\.com\/\S+/;
+const DRIVE_LINK = /https:\/\/(drive|docs)\.google\.com\/[^\s,]+/g;
 
-/** Which form question is which, by its words. The first match wins; Timestamp is never a field. */
-function fieldOf(header: string): "name" | "lead" | "filmer" | "editor" | "filmDate" | "video" | "notes" | null {
+type Field = "name" | "lead" | "filmer" | "editor" | "filmDate" | "notes";
+
+/**
+ * Which form question is which, by its words ("Who edited the video?" is the
+ * editor). The video itself is found by its answer, a Drive link, not by its
+ * question. The submitter's own name and email are never fields.
+ */
+function fieldOf(header: string): Field | null {
   const h = header.trim().toLowerCase();
-  if (!h || h === "timestamp" || h.includes("email")) return null;
-  if (/upload|video|file/.test(h) && !/name|title/.test(h)) return "video";
-  if (/date|when/.test(h)) return "filmDate";
-  if (/name|title/.test(h) && !/lead|led|film|edit/.test(h)) return "name";
+  if (!h || h === "timestamp" || h.includes("email") || /\byour name\b/.test(h)) return null;
+  if (/\bdate\b|\bwhen\b/.test(h)) return "filmDate";
   if (/\blead|\bled\b/.test(h)) return "lead";
-  if (/film|camera|shot/.test(h)) return "filmer";
   if (/edit/.test(h)) return "editor";
+  if (/film|camera|shot/.test(h)) return "filmer";
+  if (/name|title|song|which (reel|dance)|what (reel|dance|song)/.test(h)) return "name";
   if (/note|anything|else|caption|idea/.test(h)) return "notes";
   return null;
 }
@@ -206,17 +210,23 @@ function fieldOf(header: string): "name" | "lead" | "filmer" | "editor" | "filmD
  * The video's Drive link is the key, and goes first in Notes.
  */
 export function reelRow(headers: string[], values: string[]): ContentAdd | null {
-  const got: Partial<Record<NonNullable<ReturnType<typeof fieldOf>>, string>> = {};
+  const got: Partial<Record<Field, string>> = {};
+  const links: string[] = [];
   headers.forEach((h, i) => {
-    const f = fieldOf(h);
     const v = (values[i] ?? "").trim();
+    const found = v.match(DRIVE_LINK);
+    // An upload answer is only links (several if more than one file).
+    if (found && v.replace(DRIVE_LINK, "").replace(/[\s,]/g, "") === "") {
+      links.push(...found);
+      return;
+    }
+    const f = fieldOf(h);
     if (f && v && !got[f]) got[f] = v;
   });
-  // An upload answer can hold several links; the first is the key.
-  const link = (got.video ?? values.find((v) => DRIVE_LINK.test(v)) ?? "").match(DRIVE_LINK)?.[0];
+  const link = links[0];
   const name = got.name ?? "";
   if (!link || !name) return null;
-  const extra = (got.video ?? "").split(/,\s*/).filter((l) => l.trim() && l.trim() !== link);
+  const extra = links.slice(1);
   return {
     key: link,
     name,

@@ -13,7 +13,7 @@ import {
   waitingRows,
   type ChannelInfo,
 } from "../src/videos/videos";
-import { REELS_NEXT_KEY, SEEN_KEY, runVideosTick, videosMorning, videosSetup } from "../src/videos/videosFlow";
+import { SEEN_KEY, runVideosTick, videosMorning, videosSetup } from "../src/videos/videosFlow";
 
 const row = (name: string, more: Partial<ContentRow> = {}): ContentRow => ({
   row: 2,
@@ -94,12 +94,14 @@ describe("which channels get a row", () => {
     expect(titleFromChannel("i-need-u")).toBe("I Need U");
   });
 
-  it("finds a row typed by hand under a longer name, but not a short name inside another", () => {
-    const rows = [row("Hands Up (MEOVV)"), row("Monologue")];
+  it("finds a waiting row typed by hand, with or without the artist, and nothing that only starts the same", () => {
+    const rows = [row("Hands Up (MEOVV)"), row("Lovesick Girls"), row("Genie (SNSD)", { uploadDate: "9/24/2025" })];
     expect(inSheet("Hands Up", rows)).toBe(true);
-    expect(inSheet("Mono", rows)).toBe(true);
+    expect(inSheet("hands up (meovv)", rows)).toBe(true);
+    expect(inSheet("Love", rows)).toBe(false);
     expect(inSheet("Up", rows)).toBe(false);
-    expect(inSheet("Rizz", rows)).toBe(false);
+    // Posted long ago: a new cover of the same song gets its own row.
+    expect(inSheet("Genie", rows)).toBe(false);
   });
 
   it("writes a dance row with the channel link as its key", () => {
@@ -131,6 +133,21 @@ describe("a reel from the form", () => {
       editStatus: "Completed",
       filmDate: "12/20/2026",
       notes: "Submitted through the form: https://drive.google.com/open?id=abc · post Friday",
+    });
+  });
+
+  it("reads questions that mention the video, and ignores the submitter's own name", () => {
+    const r = reelRow(
+      ["Timestamp", "Your name", "What song is it?", "Who edited the video?", "Who filmed the video?", "When was the video filmed?", "Upload your reel"],
+      ["t", "Sam", "Bad (Ateez)", "Lianna", "Huy", "12/1/2026", "https://drive.google.com/open?id=A, https://drive.google.com/open?id=B"],
+    );
+    expect(r).toMatchObject({
+      key: "https://drive.google.com/open?id=A",
+      name: "Bad (Ateez)",
+      editor: "Lianna",
+      filmer: "Huy",
+      filmDate: "12/1/2026",
+      notes: "Submitted through the form: https://drive.google.com/open?id=A · https://drive.google.com/open?id=B",
     });
   });
 
@@ -167,30 +184,31 @@ function fakeEnv(kv: Record<string, string>): { env: Env; store: Map<string, str
 function fakeWorld(channels: ChannelInfo[], sheet: { rows: ContentRow[]; responses: { headers: string[]; rows: { row: number; values: string[] }[] } | null }) {
   const added: any[] = [];
   const posted: any[] = [];
-  const reads: number[] = [];
+  const reads: any[] = [];
+  const refuse: string[] = [];
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     if (url === "https://script") {
       if (body.action === "readContent") {
-        reads.push(body.params.fromRow);
-        const from = body.params.fromRow;
-        const responses = sheet.responses ? { tab: "Form Responses 1", headers: sheet.responses.headers, rows: sheet.responses.rows.filter((r) => r.row >= from) } : null;
+        reads.push(body.params);
+        const responses = sheet.responses && !body.params.skipResponses ? { tab: "Form Responses 1", headers: sheet.responses.headers, rows: sheet.responses.rows } : null;
         return new Response(JSON.stringify({ ok: true, data: { tab: "Project Management ", rows: sheet.rows, responses } }));
       }
       if (body.action === "addContent") {
         added.push(...body.params.rows);
-        return new Response(JSON.stringify({ ok: true, data: { added: body.params.rows.length, skipped: 0 } }));
+        return new Response(JSON.stringify({ ok: true, data: { added: body.params.rows.length - refuse.length, skipped: 0, failed: refuse } }));
       }
     }
     if (url.includes("/guilds/G/channels")) return new Response(JSON.stringify(channels));
+    if (url.includes("/guilds/")) return new Response("[]");
     if (url.includes("/channels/") && url.endsWith("/messages")) {
       posted.push({ url, body });
       return new Response(JSON.stringify({ id: "m" }));
     }
     return new Response("{}");
   });
-  return { added, posted, reads };
+  return { added, posted, reads, refuse };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -231,8 +249,8 @@ describe("the 15-minute check", () => {
     expect(JSON.parse(store.get(SEEN_KEY)!)).toEqual(["1", "8"]);
   });
 
-  it("copies new form answers once, remembering where it got to", async () => {
-    const { env, store } = fakeEnv({ ...ON, [SEEN_KEY]: "[]" });
+  it("copies each form answer once: one already in the sheet's Notes is left", async () => {
+    const { env } = fakeEnv({ ...ON, [SEEN_KEY]: "[]" });
     const responses = {
       headers: FORM_HEADERS,
       rows: [
@@ -240,14 +258,22 @@ describe("the 15-minute check", () => {
         { row: 3, values: ["t", "", "", "", "", "", "", "", ""] },
       ],
     };
-    const world = fakeWorld(cats, { rows: [], responses });
+    const sheet = { rows: [] as ContentRow[], responses };
+    const world = fakeWorld(cats, sheet);
     expect(await runVideosTick(env)).toEqual({ dances: 0, reels: 1, noted: 0 });
-    expect(store.get(REELS_NEXT_KEY)).toBe("4");
+    sheet.rows.push(row("Crow", { notes: world.added[0].notes }));
     responses.rows.push({ row: 4, values: ["t", "", "Bad", "Huy", "", "", "", "https://drive.google.com/open?id=2", ""] });
     world.added.length = 0;
     expect(await runVideosTick(env)).toEqual({ dances: 0, reels: 1, noted: 0 });
     expect(world.added.map((r) => r.name)).toEqual(["Bad"]);
-    expect(world.reads).toEqual([2, 4]);
+  });
+
+  it("tells directors about a row the sheet refused", async () => {
+    const { env } = fakeEnv({ ...ON, [SEEN_KEY]: "[]", "config:directors": "D" });
+    const world = fakeWorld([...cats, ch("1", "hands-up", "P")], { rows: [], responses: null });
+    world.refuse.push("Hands Up: The data you entered in cell G9 violates the data validation rules");
+    const r = await runVideosTick(env);
+    expect(r.failed).toHaveLength(1);
   });
 });
 

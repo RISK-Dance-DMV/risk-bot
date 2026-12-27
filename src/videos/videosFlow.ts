@@ -8,7 +8,6 @@
  * - `config:videos` the settings (`/dance videos`).
  * - `videos:channels` every channel id already given a row or noted (the 15-minute check).
  *   Absent means the first run: channels already in Finished Dances are noted, not added.
- * - `videos:reels.next` the next form response row to copy (the 15-minute check).
  * - `videos:reminder.last` the day the Sunday list last went out (the morning job).
  *
  * A row is written to the sheet before KV notes it, and the sheet skips a row
@@ -19,7 +18,7 @@ import { addContent, readContent, type ContentAdd } from "../appsScript";
 import { isEnabled } from "../config/flags";
 import { getTimeZone } from "../config/settings";
 import { ensurePinned, removePinned, type PinnedSpec } from "../discord/pinnedPost";
-import { listGuildChannels, memberName, postMessage } from "../discord/rest";
+import { alertDirectors, listGuildChannels, memberName, postMessage } from "../discord/rest";
 import { splitContent } from "../discord/split";
 import type { Env } from "../env";
 import { localToday } from "../dances/bookings";
@@ -42,7 +41,6 @@ import {
 
 export const SETTINGS_KEY = "config:videos";
 export const SEEN_KEY = "videos:channels";
-export const REELS_NEXT_KEY = "videos:reels.next";
 export const REMINDER_LAST_KEY = "videos:reminder.last";
 const FLAG_KEY = "config:features.mm_videos";
 
@@ -67,6 +65,7 @@ export interface VideosTickResult {
   reels?: number;
   /** Channels a row was already typed for by hand, or noted on the first run. */
   noted?: number;
+  failed?: string[];
 }
 
 /** Title and leaders for channels the bot ran as a dance. */
@@ -93,8 +92,7 @@ export async function runVideosTick(env: Env, now = new Date()): Promise<VideosT
   const channels = await listGuildChannels(env, env.GUILD_DANCE_ID);
   const { add, note } = pickVideoChannels(channels, seen, seenRaw === null);
 
-  const from = Math.max(2, Number(await env.KV.get(REELS_NEXT_KEY)) || 2);
-  const content = await readContent(env, settings.sheetUrl, from);
+  const content = await readContent(env, settings.sheetUrl);
   const today = localToday(now, await getTimeZone(env)).toISOString().slice(0, 10);
 
   const rows: ContentAdd[] = [];
@@ -119,20 +117,24 @@ export async function runVideosTick(env: Env, now = new Date()): Promise<VideosT
     dances++;
   }
 
+  // Every answer, every time: one already copied has its link in a Notes cell.
   let reels = 0;
-  let next = from;
+  const notes = content.rows.map((r) => r.notes).join("\n");
   for (const r of content.responses?.rows ?? []) {
-    next = Math.max(next, r.row + 1);
     const row = reelRow(content.responses!.headers, r.values);
-    if (!row) continue;
+    if (!row || notes.includes(row.key)) continue;
     rows.push(row);
     reels++;
   }
 
-  if (rows.length) await addContent(env, settings.sheetUrl, rows);
+  let failed: string[] = [];
+  if (rows.length) failed = (await addContent(env, settings.sheetUrl, rows)).failed ?? [];
   if (handled.length || seenRaw === null) await env.KV.put(SEEN_KEY, JSON.stringify([...new Set([...seen, ...handled])]));
-  if (next !== from) await env.KV.put(REELS_NEXT_KEY, String(next));
-  return { dances, reels, noted };
+  if (failed.length) {
+    // Reels are tried again next time; a refused dance row isn't, so directors hear about both.
+    await alertDirectors(env, `🎬 The content spreadsheet refused ${failed.length} row(s) the bot tried to add:\n${failed.map((x) => `• ${x}`).join("\n")}\nCheck the dropdowns in Edit Status and Project Type, then add any missing dance by hand.`).catch(() => {});
+  }
+  return { dances, reels, noted, ...(failed.length ? { failed } : {}) };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -142,8 +144,7 @@ export async function runVideosTick(env: Env, now = new Date()): Promise<VideosT
 /** Posts the list of what's not posted yet. */
 export async function postReminder(env: Env, settings: VideoSettings): Promise<number> {
   if (!settings.reminderChannelId) throw new Error("No reminder channel is set: `/dance videos reminder_channel:`.");
-  // A row past the end: only the project rows are wanted.
-  const content = await readContent(env, settings.sheetUrl, 1_000_000);
+  const content = await readContent(env, settings.sheetUrl, { skipResponses: true });
   const waiting = waitingRows(content.rows);
   const parts = splitContent(reminderText(waiting, settings.sheetUrl, settings.posterId));
   for (const [i, part] of parts.entries()) {
@@ -164,8 +165,9 @@ export async function videosMorning(env: Env, now = new Date()): Promise<{ skipp
   if ((await env.KV.get(REMINDER_LAST_KEY)) === day) return { skipped: "already sent today" };
   const settings = await getVideoSettings(env);
   if (!settings.reminderChannelId) return { skipped: "no reminder channel set" };
+  const waiting = await postReminder(env, settings);
   await env.KV.put(REMINDER_LAST_KEY, day);
-  return { waiting: await postReminder(env, settings) };
+  return { waiting };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -230,9 +232,17 @@ export async function videosSetup(env: Env, input: VideosSetupInput): Promise<st
 
   // The pinned post: moved or re-linked means the old one goes first.
   const pinChanged = before.formUrl !== settings.formUrl || before.buttonChannelId !== settings.buttonChannelId;
-  if (!on || pinChanged) await removePinned(env, REEL_PIN_KEY).catch(() => {});
+  let oldPinStuck = false;
+  if (!on || pinChanged) {
+    try {
+      await removePinned(env, REEL_PIN_KEY);
+    } catch (err) {
+      oldPinStuck = true;
+      lines.push(`⚠️ Couldn't take down the old Submit a reel post (${errText(err)}). Delete it by hand, then run \`/dance videos\` again.`);
+    }
+  }
   const spec = reelPinSpec(env, settings);
-  if (on && spec) {
+  if (on && spec && !oldPinStuck) {
     try {
       const r = await ensurePinned(env, spec);
       lines.push(
@@ -243,13 +253,13 @@ export async function videosSetup(env: Env, input: VideosSetupInput): Promise<st
     } catch (err) {
       lines.push(`⚠️ Couldn't post the Submit a reel button in <#${spec.channelId}>: ${errText(err)}`);
     }
-  } else if (on) {
+  } else if (on && !spec) {
     lines.push(`⚠️ No Submit a reel button yet: set ${[!settings.formUrl && "`form_link`", !settings.buttonChannelId && "`button_channel`"].filter(Boolean).join(" and ")}.`);
   }
 
   // The sheet, read the way the 15-minute check will.
   try {
-    const content = await readContent(env, settings.sheetUrl, 1_000_000);
+    const content = await readContent(env, settings.sheetUrl, { skipResponses: true });
     const waiting = waitingRows(content.rows);
     const n = waiting.ready.length + waiting.making.length;
     lines.push(

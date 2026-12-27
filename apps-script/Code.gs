@@ -1436,14 +1436,14 @@ function contentRows_(found) {
   return rows;
 }
 
-/** Every project row, and the reel form's responses from `fromRow` on (headers + display values). */
+/** Every project row, and the reel form's responses (headers + display values), newest 1000. */
 function readContent_(params) {
   var tabs = contentTabs_(params.spreadsheet);
   var out = { tab: tabs.projects.sheet.getName(), rows: contentRows_(tabs.projects).filter(function (r) { return r.name.trim(); }), responses: null };
-  if (tabs.responses) {
+  if (tabs.responses && !params.skipResponses) {
     var sheet = tabs.responses.sheet;
-    var from = Math.max(2, Number(params.fromRow) || 2);
-    var last = Math.min(sheet.getLastRow(), from + 200);
+    var last = sheet.getLastRow();
+    var from = Math.max(2, last - 999);
     var rows = [];
     if (last >= from) {
       var values = sheet.getRange(from, 1, last - from + 1, tabs.responses.headers.length).getDisplayValues();
@@ -1455,51 +1455,72 @@ function readContent_(params) {
 }
 
 /**
- * Adds project rows. Each carries a `key` (a link) that goes in its Notes; a
- * row whose key is already in any Notes cell is skipped, so a retry never
- * doubles a row. Fills the first row with a blank Project Name (the
- * ready-made checkbox rows) before adding at the bottom. Writes only the
- * columns it's given; never changes a row that has a name.
+ * Adds project rows. Each carries a `key` (a link) that is also in its Notes;
+ * a row whose key is already in any Notes cell is skipped, so a retry never
+ * doubles a row. Fills the first empty row (every cell blank, no box ticked:
+ * the ready-made checkbox rows) before adding at the bottom. Each row is
+ * written in one go, so a refused value (a dropdown) leaves nothing half
+ * written, and one bad row doesn't stop the others.
  */
 function addContent_(params) {
   var tabs = contentTabs_(params.spreadsheet);
   var found = tabs.projects;
   var sheet = found.sheet;
+  var width = found.headers.length;
+  var boxes = CONTENT_CHECKBOXES.map(function (h) { return found.headers.indexOf(h); });
+  var notesCol = found.headers.indexOf(CONTENT_COLUMNS.notes);
+  if (notesCol === -1) fail_('The content spreadsheet has no "Notes" column, which the bot needs to tell its rows apart.');
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) fail_("Another write to the content spreadsheet is running; try again in a minute.");
   try {
-    var rows = contentRows_(found);
-    var notes = rows.map(function (r) { return r.notes; }).join("\n");
-    var free = rows.filter(function (r) { return !r.name.trim() && !r.notes.trim(); }).map(function (r) { return r.row; });
+    var lastRow = Math.min(sheet.getLastRow(), MAX_CONTENT_ROWS);
+    var grid = lastRow >= 2 ? sheet.getRange(2, 1, lastRow - 1, width).getValues() : [];
+    var notes = grid.map(function (r) { return String(r[notesCol]); }).join("\n");
+    var free = [];
+    for (var g = 0; g < grid.length; g++) {
+      var empty = true;
+      for (var c = 0; c < width && empty; c++) {
+        var v = grid[g][c];
+        if (boxes.indexOf(c) !== -1) empty = v !== true;
+        else empty = v === "" || v === null || v === false;
+      }
+      if (empty) free.push(g + 2);
+    }
     var next = Math.max(sheet.getLastRow(), 1) + 1;
     var added = 0;
     var skipped = 0;
+    var failed = [];
     var adds = params.rows || [];
     for (var i = 0; i < adds.length; i++) {
       var a = adds[i];
       var key = String(a.key || "").trim();
       if (!key || notes.indexOf(key) !== -1 || !String(a.name || "").trim()) { skipped++; continue; }
-      var row = free.length ? free.shift() : next++;
+      var appended = !free.length;
+      var row = appended ? next : free[0];
+      var range = sheet.getRange(row, 1, 1, width);
+      var values = range.getValues()[0];
       for (var field in CONTENT_COLUMNS) {
         if (a[field] === undefined || a[field] === null || a[field] === "") continue;
-        var c = found.headers.indexOf(CONTENT_COLUMNS[field]);
-        if (c === -1) continue;
-        var cell = sheet.getRange(row, c + 1);
-        // Keep "12/26/2026" and names as typed, not turned into numbers.
-        if (field !== "filmDate") cell.setNumberFormat("@");
-        cell.setValue(String(a[field]));
+        var col = found.headers.indexOf(CONTENT_COLUMNS[field]);
+        if (col !== -1) values[col] = String(a[field]);
       }
-      // A new row at the bottom gets the platform checkboxes the ready-made rows have.
-      if (row > rows.length + 1) {
-        for (var k = 0; k < CONTENT_CHECKBOXES.length; k++) {
-          var cc = found.headers.indexOf(CONTENT_CHECKBOXES[k]);
-          if (cc !== -1) sheet.getRange(row, cc + 1).insertCheckboxes();
-        }
+      try {
+        range.setValues([values]);
+      } catch (err) {
+        failed.push(String(a.name) + ": " + String(err && err.message ? err.message : err));
+        continue;
+      }
+      if (appended) {
+        next++;
+        // A new row at the bottom gets the platform checkboxes the ready-made rows have.
+        for (var k = 0; k < boxes.length; k++) if (boxes[k] !== -1) sheet.getRange(row, boxes[k] + 1).insertCheckboxes();
+      } else {
+        free.shift();
       }
       notes += "\n" + String(a.notes || "");
       added++;
     }
-    return { added: added, skipped: skipped };
+    return { added: added, skipped: skipped, failed: failed };
   } finally {
     lock.releaseLock();
   }

@@ -359,17 +359,19 @@ export interface ContentRead {
   tab: string;
   /** Rows with a Project Name. */
   rows: ContentRow[];
-  /** The Submit a reel form's responses tab ("Timestamp" in A1), from `fromRow` on; null if there's none yet. */
+  /** The Submit a reel form's responses tab ("Timestamp" in A1), its newest 1000 rows; null if there's none yet (or skipped). */
   responses: { tab: string; headers: string[]; rows: { row: number; values: string[] }[] } | null;
 }
 
-export function readContent(env: Env, spreadsheet: string, fromRow = 2): Promise<ContentRead> {
-  return call<ContentRead>(env, "readContent", { spreadsheet, fromRow });
+/** `skipResponses`: only the project rows (the Sunday list, setup). */
+export function readContent(env: Env, spreadsheet: string, opts: { skipResponses?: boolean } = {}): Promise<ContentRead> {
+  return call<ContentRead>(env, "readContent", { spreadsheet, ...opts });
 }
 
 /** A row to add. `key` is a link that is also in `notes`: a row whose key is already in the sheet is skipped. */
 export type ContentAdd = { key: string; name: string; notes: string } & Partial<Omit<ContentRow, "row" | "name" | "notes">>;
 
-export function addContent(env: Env, spreadsheet: string, rows: ContentAdd[]): Promise<{ added: number; skipped: number }> {
-  return call<{ added: number; skipped: number }>(env, "addContent", { spreadsheet, rows });
+/** `failed`: rows the sheet refused ("name: why"), e.g. a value its dropdown doesn't allow. Absent from an older script. */
+export function addContent(env: Env, spreadsheet: string, rows: ContentAdd[]): Promise<{ added: number; skipped: number; failed?: string[] }> {
+  return call<{ added: number; skipped: number; failed?: string[] }>(env, "addContent", { spreadsheet, rows });
 }
