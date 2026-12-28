@@ -146,6 +146,7 @@ import {
   nextSweepUnix,
   resendFeedback,
   fileFeedback,
+  setStartDate,
   reviewDeadlineMessage,
   calendarDaysBetween,
   feedbackMessage,
@@ -6233,3 +6234,44 @@ describe("the copies switch in /director diamonds config", () => {
     expect((await inspectDiamondsConfig(env)).copiesMessages).toBe(true);
   });
 });
+
+describe("setting someone's start date", () => {
+  const now = new Date("2026-12-28T15:00:00Z");
+  const inR2 = (extra: Partial<DiamondsRecord> = {}) =>
+    dancer({ cohort: "returning", registeredAt: "2026-12-01T13:40:00.000Z", reviewThreadId: "thread1", rounds: { 2: { assignedPiece: "https://p" } }, ...extra });
+
+  it("moves the 60 days to the real day, keeps extensions, and notes it in the thread", async () => {
+    const { env } = envWith(Object.fromEntries([seed(inR2({ runExtensions: [{ days: 3, reason: "r", by: "d1", at: "x" }], runWarnedAt: "x" }))]));
+    postMessage.mockClear();
+    sendDirectMessage.mockClear();
+    const r = await setStartDate(env, "100", "2026-11-14", "d1", POLICY, now);
+    expect(r.ok).toBe(true);
+    const after = (await getRecord(env, "100"))!;
+    expect(after.registeredAt).toBe("2026-11-14T12:00:00.000Z");
+    // 60 days plus the 3 already added.
+    expect(r.ok && r.ends!.slice(0, 10)).toBe("2027-01-16");
+    expect(after.runWarnedAt).toBeUndefined();
+    expect(after.changes?.at(-1)).toMatchObject({ action: "start date", reason: "2026-12-01 → 2026-11-14" });
+    expect(postMessage).toHaveBeenCalledWith(env, "thread1", expect.objectContaining({ content: expect.stringMatching(/start date to \*\*2026-11-14\*\*/) }));
+    // The dancer hears nothing from the bot.
+    expect(sendDirectMessage).not.toHaveBeenCalled();
+  });
+
+  it("refuses a date that would close their audition, a future date, and a bad date", async () => {
+    const { env } = envWith(Object.fromEntries([seed(inR2())]));
+    const closing = await setStartDate(env, "100", "2026-10-01", "d1", POLICY, now);
+    expect(!closing.ok && closing.reason).toMatch(/would close/);
+    expect((await getRecord(env, "100"))!.registeredAt).toBe("2026-12-01T13:40:00.000Z");
+    expect((await setStartDate(env, "100", "2027-01-05", "d1", POLICY, now)).ok).toBe(false);
+    expect((await setStartDate(env, "100", "11/14", "d1", POLICY, now)).ok).toBe(false);
+  });
+
+  it("refuses for a finished audition or someone who never registered", async () => {
+    const { env } = envWith(Object.fromEntries([seed(inR2({ withdrawnAt: "x" }))]));
+    expect((await setStartDate(env, "100", "2026-11-14", "d1", POLICY, now)).ok).toBe(false);
+    const { env: env2 } = envWith(Object.fromEntries([seed(dancer({ cohort: "returning", memberSince: "x" }))]));
+    const r = await setStartDate(env2, "100", "2026-11-14", "d1", POLICY, now);
+    expect(!r.ok && r.reason).toMatch(/hasn't registered/);
+  });
+});
+

@@ -94,6 +94,7 @@ import {
   scoreRound,
   NOT_A_JUDGE,
   extendRun,
+  setStartDate,
   extendWindow,
   lateWarning,
   readBackDigest,
@@ -192,6 +193,7 @@ const STATUS_MESSAGE = "status-message";
 const DIRECTOR_ONLY = [
   "resend",
   "extend",
+  "start-date",
   "grant",
   "assign",
   "assign-all",
@@ -741,6 +743,20 @@ async function runSubcommand(
         (result.warning?.startsWith("Couldn't DM")
           ? `⚠️ Couldn't DM them, so they haven't been told.`
           : `They've been told.` + (result.warning ? `\n⚠️ ${result.warning}` : "")),
+    };
+  }
+
+  if (sub === "start-date") {
+    const dancer = userOption(interaction, "start-date", "dancer");
+    if (!dancer) return { content: "❌ Pick whose start date." };
+    const result = await setStartDate(env, dancer, option(interaction, "start-date", "date"), userId, policy, now);
+    if (!result.ok) return { content: `❌ ${result.reason}` };
+    const unix = Math.floor(new Date(result.ends!).getTime() / 1000);
+    return {
+      content:
+        `📅 <@${dancer}>'s ${policy.runDays} days now count from **${option(interaction, "start-date", "date").trim()}** ` +
+        `(was ${result.was!.slice(0, 10)}), so their audition runs to <t:${unix}:D> (<t:${unix}:R>). ` +
+        `They haven't been told — let them know yourself.`,
     };
   }
 

@@ -1534,6 +1534,79 @@ export async function extendRun(
 }
 
 /**
+ * Sets the day someone's 60 days count from. For records whose date was filled
+ * in later than they really registered (a repair stamped the day it ran).
+ * Days added with extend stay on top. The dancer isn't told: a director does
+ * that, since it usually shortens their time.
+ */
+export async function setStartDate(
+  env: Env,
+  discordId: string,
+  date: string,
+  by: string,
+  policy: DiamondsPolicy,
+  now: Date,
+): Promise<FlowResult & { ends?: string; was?: string }> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date.trim())) {
+    return { ok: false, reason: "Give the date as YYYY-MM-DD, e.g. `2026-11-14`." };
+  }
+  // Noon UTC: the same calendar day wherever the crew is.
+  const at = new Date(`${date.trim()}T12:00:00.000Z`);
+  if (Number.isNaN(at.getTime())) return { ok: false, reason: "That date didn't parse. Give it as YYYY-MM-DD." };
+  if (at.getTime() > now.getTime()) return { ok: false, reason: "That date is in the future. Give the day they actually registered." };
+
+  const record = await getRecord(env, discordId);
+  if (!record) return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
+  if (auditionFinished(record)) {
+    return { ok: false, reason: `<@${discordId}>'s audition has finished, so there's no 60 days to move.` };
+  }
+  if (!record.registeredAt) {
+    return {
+      ok: false,
+      reason: `<@${discordId}> hasn't registered, so there's no ${policy.runDays}-day clock to move. It starts when they press *Register*.`,
+    };
+  }
+
+  const changed: DiamondsRecord = { ...record, registeredAt: at.toISOString(), runWarnedAt: undefined };
+  const ends = runEndsAt(changed, policy.runDays, now)!;
+  if (new Date(ends).getTime() <= now.getTime()) {
+    const unix = Math.floor(new Date(ends).getTime() / 1000);
+    return {
+      ok: false,
+      reason:
+        `From that date their ${policy.runDays} days would have ended <t:${unix}:D>, which would close ` +
+        `their audition. Nothing changed. Give them more time with \`/director diamonds extend what:Their 60 days\` ` +
+        `as well, or pick a later date.`,
+    };
+  }
+
+  const was = record.registeredAt;
+  const updated: DiamondsRecord = {
+    ...changed,
+    changes: [
+      ...(record.changes ?? []),
+      { by, at: now.toISOString(), action: "start date", reason: `${was.slice(0, 10)} → ${date.trim()}` },
+    ],
+  };
+  const saved = await putPatched(env, record, updated);
+  await refreshCurrentCard(env, saved, policy);
+  if (saved.reviewThreadId) {
+    try {
+      const unix = Math.floor(new Date(ends).getTime() / 1000);
+      await postMessage(env, saved.reviewThreadId, {
+        content:
+          `📅 <@${by}> set <@${discordId}>'s start date to **${date.trim()}** (was ${was.slice(0, 10)}). ` +
+          `Their ${policy.runDays} days now end <t:${unix}:D>.`,
+        allowed_mentions: { parse: [] },
+      });
+    } catch (err) {
+      console.error("diamonds start date: thread note", err);
+    }
+  }
+  return { ok: true, record: saved, ends, was };
+}
+
+/**
  * Said to the director when a "you're through" result reaches someone whose
  * 60 days are already up: they can't start the next round until someone
  * extends them.

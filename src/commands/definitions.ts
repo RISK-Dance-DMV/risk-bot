@@ -633,6 +633,25 @@ const DIAMONDS_SUBCOMMANDS = [
     },
     {
       type: ApplicationCommandOptionType.SUB_COMMAND,
+      name: "start-date",
+      description: "Directors: set the day someone's 60 days count from",
+      options: [
+        {
+          type: ApplicationCommandOptionType.USER,
+          name: "dancer",
+          description: "Whose 60 days",
+          required: true,
+        },
+        {
+          type: ApplicationCommandOptionType.STRING,
+          name: "date",
+          description: "The day they registered, as YYYY-MM-DD",
+          required: true,
+        },
+      ],
+    },
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND,
       name: "grant",
       description: "Directors: record an existing Diamond's membership, no audition",
       options: [
@@ -893,6 +912,7 @@ export const DIAMONDS_DIRECTOR_SUBCOMMANDS = [
   "add",
   "resend",
   "extend",
+  "start-date",
   "grant",
   "assign",
   "assign-all",
