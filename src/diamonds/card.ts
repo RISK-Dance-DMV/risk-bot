@@ -1005,7 +1005,7 @@ export function configReadout(readout: {
     }`,
     `${readout.intensiveReminder ? "✅" : "⬜"} Intensive reminder — ${
       readout.intensiveReminder
-        ? "**on**: on the 15th of every odd month, a ping here to book the intensive about 6 weeks out"
+        ? "**on**: on the 15th of every odd month, a post in #directors-bot-confirmation to book the intensive about 6 weeks out. It pings the Diamonds Director role's holders only while `/director roles switched_on:True`"
         : "off. Turn on with `/director diamonds config intensive_reminder_switched_on:True`"
     }`,
   ];
