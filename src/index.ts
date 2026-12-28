@@ -106,6 +106,7 @@ import {
 } from "./diamonds/handlers";
 import { runDiamondsDaily } from "./diamonds/flow";
 import { runPieceReview } from "./diamonds/pieceReview";
+import { runIntensiveReminder } from "./diamonds/intensives";
 import { CARD_COLUMNS } from "./config/columns";
 import { presumedPlacement } from "./config/subunits";
 import { cell } from "./applications/fields";
@@ -855,6 +856,8 @@ function diamondsJobs(env: Env): Job[] {
     // them to change the group piece, which is why it's a job of its own
     // rather than another counter on the sweep.
     ["piece review", () => runPieceReview(env)],
+    // Every other month: book the next intensive, about six weeks out.
+    ["intensive reminder", () => runIntensiveReminder(env)],
   ];
 }
 

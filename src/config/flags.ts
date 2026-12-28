@@ -22,6 +22,7 @@ export type Flag =
   | "diamonds"
   | "diamonds_dm_log"
   | "diamonds_register_post"
+  | "diamonds_intensive_reminder"
   | "dances"
   | "dance_lineup"
   | "dance_lock"
@@ -129,6 +130,13 @@ const DEFAULTS: Record<Flag, boolean> = {
    */
   diamonds_dm_log: false,
   diamonds_register_post: false,
+  /**
+   * On the 15th of every odd month, reminds the Diamonds directors in
+   * #directors-bot-confirmation to book the intensive about six weeks out
+   * (`src/diamonds/intensives.ts`). Switched with `/director diamonds config
+   * intensive_reminder_switched_on`.
+   */
+  diamonds_intensive_reminder: false,
   /**
    * Dance leader tools: `/dance`, the dance card and leader thread, sign-ups
    * and deposits. While off, every `/dance` subcommand and dance button
