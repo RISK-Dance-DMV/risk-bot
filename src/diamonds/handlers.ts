@@ -754,9 +754,17 @@ async function runSubcommand(
     const unix = Math.floor(new Date(result.ends!).getTime() / 1000);
     return {
       content:
-        `📅 <@${dancer}>'s ${policy.runDays} days now count from **${option(interaction, "start-date", "date").trim()}** ` +
-        `(was ${result.was!.slice(0, 10)}), so their audition runs to <t:${unix}:D> (<t:${unix}:R>). ` +
-        `They haven't been told — let them know yourself.`,
+        `📅 <@${dancer}>'s ${policy.runDays} days now count from **${result.record.registeredAt!.slice(0, 10)}** ` +
+        `(was ${result.was!.slice(0, 10)}), so their audition runs to <t:${unix}:D> (<t:${unix}:R>).` +
+        (result.clamped
+          ? `\nThat's just after their membership was recorded, not earlier: before it, the bot wouldn't count this as their renewal and their role could come off on their membership date.`
+          : "") +
+        (new Date(result.record.registeredAt!).getTime() > new Date(result.was!).getTime()
+          ? `\nThat's later than before, so it gives them more time.`
+          : "") +
+        (result.warnSoon
+          ? `\nThe bot hasn't messaged them. With ${policy.headsUpDays} days or fewer left, they'll get the usual days-left message tomorrow morning, so tell them first.`
+          : `\nThe bot hasn't messaged them — let them know yourself.`),
     };
   }
 

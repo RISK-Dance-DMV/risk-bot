@@ -70,6 +70,7 @@ import {
   retryBlockedUntil,
   runDaysLeft,
   runEndsAt,
+  daysUntil,
   runExpired,
   membershipLapsed,
   withLapse,
@@ -1546,14 +1547,20 @@ export async function setStartDate(
   by: string,
   policy: DiamondsPolicy,
   now: Date,
-): Promise<FlowResult & { ends?: string; was?: string }> {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date.trim())) {
+): Promise<FlowResult & { ends?: string; was?: string; warnSoon?: boolean; clamped?: boolean }> {
+  const day = date.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
     return { ok: false, reason: "Give the date as YYYY-MM-DD, e.g. `2026-11-14`." };
   }
   // Noon UTC: the same calendar day wherever the crew is.
-  const at = new Date(`${date.trim()}T12:00:00.000Z`);
-  if (Number.isNaN(at.getTime())) return { ok: false, reason: "That date didn't parse. Give it as YYYY-MM-DD." };
-  if (at.getTime() > now.getTime()) return { ok: false, reason: "That date is in the future. Give the day they actually registered." };
+  let at = new Date(`${day}T12:00:00.000Z`);
+  // A day that doesn't exist (Nov 31) would otherwise roll over quietly.
+  if (Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== day) {
+    return { ok: false, reason: `${day} isn't a real date. Give it as YYYY-MM-DD.` };
+  }
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: await getTimeZone(env) }).format(now);
+  if (day > today) return { ok: false, reason: "That date is in the future. Give the day they actually registered." };
+  if (at.getTime() > now.getTime()) at = now;
 
   const record = await getRecord(env, discordId);
   if (!record) return { ok: false, reason: `<@${discordId}> isn't registered for this audition.` };
@@ -1567,14 +1574,25 @@ export async function setStartDate(
     };
   }
 
+  // A member's renewal only counts as underway when they registered after
+  // their membership was recorded (\`renewalUnderway\`). A date before that
+  // would let their role come off on their membership date mid-audition, so
+  // it's moved to just after.
+  let clamped = false;
+  if (record.memberSince && at.toISOString() <= record.memberSince) {
+    at = new Date(new Date(record.memberSince).getTime() + 60_000);
+    clamped = true;
+  }
   const changed: DiamondsRecord = { ...record, registeredAt: at.toISOString(), runWarnedAt: undefined };
   const ends = runEndsAt(changed, policy.runDays, now)!;
-  if (new Date(ends).getTime() <= now.getTime()) {
+  // Refused if it would end before they'd have two days left: the morning job
+  // would otherwise close it with barely a warning.
+  if (new Date(ends).getTime() <= now.getTime() + 2 * 24 * 60 * 60 * 1000) {
     const unix = Math.floor(new Date(ends).getTime() / 1000);
     return {
       ok: false,
       reason:
-        `From that date their ${policy.runDays} days would have ended <t:${unix}:D>, which would close ` +
+        `From that date their ${policy.runDays} days would end <t:${unix}:D>, which would close ` +
         `their audition. Nothing changed. Give them more time with \`/director diamonds extend what:Their 60 days\` ` +
         `as well, or pick a later date.`,
     };
@@ -1585,7 +1603,7 @@ export async function setStartDate(
     ...changed,
     changes: [
       ...(record.changes ?? []),
-      { by, at: now.toISOString(), action: "start date", reason: `${was.slice(0, 10)} → ${date.trim()}` },
+      { by, at: now.toISOString(), action: "start date", reason: `${was.slice(0, 10)} → ${at.toISOString().slice(0, 10)}` },
     ],
   };
   const saved = await putPatched(env, record, updated);
@@ -1595,7 +1613,7 @@ export async function setStartDate(
       const unix = Math.floor(new Date(ends).getTime() / 1000);
       await postMessage(env, saved.reviewThreadId, {
         content:
-          `📅 <@${by}> set <@${discordId}>'s start date to **${date.trim()}** (was ${was.slice(0, 10)}). ` +
+          `📅 <@${by}> set <@${discordId}>'s start date to **${at.toISOString().slice(0, 10)}** (was ${was.slice(0, 10)}). ` +
           `Their ${policy.runDays} days now end <t:${unix}:D>.`,
         allowed_mentions: { parse: [] },
       });
@@ -1603,7 +1621,8 @@ export async function setStartDate(
       console.error("diamonds start date: thread note", err);
     }
   }
-  return { ok: true, record: saved, ends, was };
+  const warnSoon = daysUntil(ends, now) <= policy.headsUpDays;
+  return { ok: true, record: saved, ends, was, warnSoon, clamped };
 }
 
 /**

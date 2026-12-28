@@ -106,6 +106,7 @@ import {
   runDaysLeft,
   runEndsAt,
   renewalUnderway,
+  membershipLapsed,
   runExpired,
   settleRound,
   roundToScore,
@@ -6264,6 +6265,32 @@ describe("setting someone's start date", () => {
     expect((await getRecord(env, "100"))!.registeredAt).toBe("2026-12-01T13:40:00.000Z");
     expect((await setStartDate(env, "100", "2027-01-05", "d1", POLICY, now)).ok).toBe(false);
     expect((await setStartDate(env, "100", "11/14", "d1", POLICY, now)).ok).toBe(false);
+  });
+
+  it("keeps the date just after their membership was recorded, so their role isn't taken mid-audition", async () => {
+    const { env } = envWith(Object.fromEntries([seed(inR2({ memberSince: "2026-11-14T18:00:00.000Z", enforcedAt: "2027-01-01T23:59:00.000Z" }))]));
+    const r = await setStartDate(env, "100", "2026-11-14", "d1", POLICY, now);
+    expect(r.ok && r.clamped).toBe(true);
+    const after = (await getRecord(env, "100"))!;
+    expect(after.registeredAt! > after.memberSince!).toBe(true);
+    expect(renewalUnderway(after)).toBe(true);
+    expect(membershipLapsed(after, new Date("2027-01-02T15:00:00Z"))).toBe(false);
+  });
+
+  it("refuses a date that doesn't exist, and one leaving under two days", async () => {
+    const { env } = envWith(Object.fromEntries([seed(inR2())]));
+    const bad = await setStartDate(env, "100", "2026-11-31", "d1", POLICY, now);
+    expect(!bad.ok && bad.reason).toMatch(/isn't a real date/);
+    // 60 days from Oct 30 ends Dec 29 — tomorrow.
+    const close = await setStartDate(env, "100", "2026-10-30", "d1", POLICY, now);
+    expect(!close.ok && close.reason).toMatch(/would close/);
+  });
+
+  it("says when the days-left message will come", async () => {
+    const { env } = envWith(Object.fromEntries([seed(inR2())]));
+    // Ends Jan 4: seven days left, inside the heads-up.
+    const r = await setStartDate(env, "100", "2026-11-05", "d1", POLICY, now);
+    expect(r.ok && r.warnSoon).toBe(true);
   });
 
   it("refuses for a finished audition or someone who never registered", async () => {
