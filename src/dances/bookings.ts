@@ -420,9 +420,9 @@ export function wantedEvents(
   const out: WantedEvent[] = [];
   for (const r of rows) {
     if (r.date < from || (until && r.date >= until)) continue;
+    // The place isn't in the key: filling in Where renames the event rather than re-making it.
     const place = r.place?.trim() ?? "";
-    // The place is added to the key only when there is one, so events made before the Where column keep theirs.
-    const base = [danceKey(r.dance), r.date, r.start, r.end, r.studio.trim().toLowerCase(), ...(place ? [place.toLowerCase()] : [])].join("|");
+    const base = [danceKey(r.dance), r.date, r.start, r.end, r.studio.trim().toLowerCase()].join("|");
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
     const v = place ? { venue: place, room: "" } : venue(r.studio);

@@ -403,7 +403,7 @@ automatic when2dance and Venmo checks, money) build on it.
   unreadable, and a bot dance's unreadable rows are pointed out on its panel.
   Times with no AM/PM are PM unless that ends before it starts. A column whose header starts
   "Where" (next to Studio & Room, for free spaces) is used for the calendar title and location
-  when filled. Each bot
+  when filled (same event, renamed). Each bot
   dance's rows (by name, from a month before its dates) are kept in
   `dance-bookings:<id>`: the panel's first line shows "Cost $230 of $200 ⚠"
   (deposit × dancers who pay), and the leaders are tagged once in the thread

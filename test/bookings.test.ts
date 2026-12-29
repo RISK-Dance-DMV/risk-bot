@@ -255,13 +255,13 @@ describe("the Where column for free spaces", () => {
     expect(events[2]!.location).toBe("Dance Loft, Studio 3");
   });
 
-  it("keeps the event key of a row with no place, so events made before the column stay as they are", () => {
+  it("keeps the event key whether or not Where is filled in, so filling it renames the event", () => {
     const before = readBookingRows(tab(H.filter((h) => !h.startsWith("Where")), [["", "IRIS", "", "1/6", "7:00 PM", "9:30 PM", "Free space", "0"]]), TODAY_W).rows;
     const after = readBookingRows(tab(H, [["", "IRIS", "", "1/6", "7:00 PM", "9:30 PM", "Free space", "", "0"]]), TODAY_W).rows;
     const filled = readBookingRows(tab(H, [["", "IRIS", "", "1/6", "7:00 PM", "9:30 PM", "Free space", "Katzen", "0"]]), TODAY_W).rows;
     const key = (r: typeof before) => wantedEvents(r, {}, [], TODAY_W)[0]!.key;
     expect(key(after)).toBe(key(before));
-    expect(key(filled)).not.toBe(key(before));
+    expect(key(filled)).toBe(key(before));
   });
 });
 
