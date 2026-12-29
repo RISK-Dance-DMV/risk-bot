@@ -1525,6 +1525,66 @@ describe("membership running out", () => {
     expect(String(alertDirectors.mock.calls[0]?.[1])).toMatch(/has come off Diamonds/);
   });
 
+  /** Someone who never re-auditioned is told so, and that they can go again any time. */
+  it("says 'no re-audition' only when there wasn't one", async () => {
+    const { env } = envWith({ ...ROLE, ...Object.fromEntries([seed(member())]) });
+    await runDiamondsSweep(env, TIMELINE, POLICY, AFTER);
+    expect(String(alertDirectors.mock.calls[0]?.[1])).toMatch(/with no re-audition/);
+    expect(String(sendDirectMessage.mock.calls[0]?.[2]?.content)).toMatch(/whenever you like/);
+  });
+
+  /**
+   * A failed re-audition starts the wait, so "whenever you like" was wrong for
+   * exactly the people most likely to read it, and "no re-audition" was wrong
+   * for the directors.
+   */
+  it("says how a failed re-audition ended, and when they can go again", async () => {
+    const failed = member({
+      registeredAt: "2028-11-20T00:00:00.000Z",
+      rounds: {
+        0: { ...zeroPassed(), resultSentAt: "2028-11-22T00:00:00.000Z" },
+        1: { submittedAt: "2028-12-01T00:00:00.000Z", resultSentAt: "2028-12-05T00:00:00.000Z", outcome: "failed" },
+      },
+    });
+    const { env } = envWith({ ...ROLE, ...Object.fromEntries([seed(failed)]) });
+    const run = await runDiamondsSweep(env, TIMELINE, POLICY, AFTER);
+    expect(run.lapsed).toBe(1);
+    const dm = String(sendDirectMessage.mock.calls.at(-1)?.[2]?.content);
+    expect(dm).toMatch(/re-audition didn't pass/);
+    expect(dm).toMatch(/You can re-audition from <t:\d+:D>/);
+    expect(dm).not.toMatch(/whenever you like/);
+    const alert = String(alertDirectors.mock.calls.at(-1)?.[1]);
+    expect(alert).toMatch(/their re-audition didn't pass/);
+    expect(alert).not.toMatch(/no re-audition/);
+  });
+
+  it("names a withdrawn re-audition", async () => {
+    const dropped = member({ registeredAt: "2028-11-20T00:00:00.000Z", withdrawnAt: "2028-12-01T00:00:00.000Z", rounds: {} });
+    const { env } = envWith({ ...ROLE, ...Object.fromEntries([seed(dropped)]) });
+    await runDiamondsSweep(env, TIMELINE, POLICY, AFTER);
+    expect(String(alertDirectors.mock.calls.at(-1)?.[1])).toMatch(/withdrew from their re-audition/);
+    expect(String(sendDirectMessage.mock.calls.at(-1)?.[2]?.content)).not.toMatch(/whenever you like/);
+  });
+
+  /**
+   * The Jan 1 bug: a Diamond put on the books with `grant` after they had
+   * already registered had a membership that started after the registration,
+   * so their audition didn't count as a renewal and the role came off on the
+   * date in the middle of it.
+   */
+  it("keeps the role of someone granted after they registered, while they audition", async () => {
+    const granted = member({
+      registeredAt: "2028-12-01T00:00:00.000Z",
+      memberSince: "2028-12-10T00:00:00.000Z",
+      rounds: { 0: { ...zeroPassed(), resultSentAt: "2028-12-03T00:00:00.000Z" } },
+    });
+    const { env } = envWith({ ...ROLE, ...Object.fromEntries([seed(granted)]) });
+    const run = await runDiamondsSweep(env, TIMELINE, POLICY, AFTER);
+    expect(run.lapsed).toBe(0);
+    expect(removeRole).not.toHaveBeenCalled();
+    expect((await getRecord(env, "100"))!.enforcedAt).toBe("2029-01-01T05:00:00.000Z");
+  });
+
   it("does it once", async () => {
     const { env } = envWith({ ...ROLE, ...Object.fromEntries([seed(member())]) });
     await runDiamondsSweep(env, TIMELINE, POLICY, AFTER);

@@ -1690,7 +1690,35 @@ export function renewalUnderway(record: DiamondsRecord): boolean {
   if (([0, 1, 2] as Round[]).some((round) => roundOf(record, round).outcome === "failed")) {
     return false;
   }
-  return record.registeredAt > record.memberSince;
+  // Any open audition by somebody holding a membership is a renewal. This used
+  // to also ask that they registered *after* the membership began, to tell a
+  // re-audition from the audition they joined on — but that one is finished by
+  // its own Round 2 result, which `auditionFinished` already answers. All the
+  // date comparison still caught was a member put on the books with
+  // `/director diamonds grant` after they had registered, whose role then came
+  // off on their date in the middle of the audition.
+  return true;
+}
+
+/**
+ * How a member's re-audition ended without renewing them, or nothing if they
+ * never re-auditioned this term. Read when the membership runs out, so the
+ * goodbye says what actually happened rather than "you didn't re-audition" to
+ * someone who did.
+ *
+ * The audition they joined on is not a re-audition: its Round 2 pass is what
+ * gave them the membership, so a record still holding it ended in no renewal.
+ */
+export type RenewalEnding = "failed" | "withdrew" | "expired" | "practice";
+
+export function renewalEnding(record: DiamondsRecord): RenewalEnding | undefined {
+  if (!record.memberSince || !record.registeredAt) return undefined;
+  if (roundOf(record, 2).outcome === "passed") return undefined;
+  if (([0, 1, 2] as Round[]).some((round) => roundOf(record, round).outcome === "failed")) return "failed";
+  if (record.withdrawnAt) return "withdrew";
+  if (record.expiredAt) return "expired";
+  if (record.practiceFrom !== undefined) return "practice";
+  return undefined;
 }
 
 /* -------------------------------------------------------------------------- */
