@@ -275,7 +275,8 @@ export function isDanceLoft(studio: string): boolean {
 
 /** "Sat Jan 17 2-4:30pm": the rehearsal's day and time, without the studio. */
 export function checkinWhen(r: Pick<Rehearsal, "date" | "start" | "end" | "studio">): string {
-  return rehearsalLabel(r).slice(0, -(placeLabel(r.studio).length + 1));
+  const plain = { date: r.date, start: r.start, end: r.end, studio: r.studio };
+  return rehearsalLabel(plain).slice(0, -(placeLabel(r.studio).length + 1));
 }
 
 /**
@@ -294,9 +295,9 @@ export function checkinDue<R extends { date: string; studio: string; start: stri
 }
 
 /** The DM to the leaders: a line for them, then the message to paste to dancers (from the studio booking doc). */
-export function checkinText(danceName: string, when: string): string {
+export function checkinText(danceName: string, when: string, filming = false): string {
   return [
-    `Your **${danceName}** practice on ${when} is at Dance Loft. Every dancer has to check in there, so here's a message to paste in your dance channel:`,
+    `Your **${danceName}** ${filming ? "filming" : "practice"} on ${when} is at Dance Loft. Every dancer has to check in there, so here's a message to paste in your dance channel:`,
     "",
     "```",
     `Our practice on ${when} is at Dance Loft on 14, 4618 14th Street NW (Loft Level), DC. No parking lot, so please carpool.`,

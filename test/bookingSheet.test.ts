@@ -432,3 +432,12 @@ describe("morning run", () => {
     expect(fake.dms).toHaveLength(1);
   });
 });
+
+describe("Dance Loft check-in for a filming", () => {
+  it("says filming, and the time has no 'filming' in it", () => {
+    expect(checkinWhen({ date: "2027-01-16", start: "13:00", end: "15:00", studio: "DL - Studio 3", filming: true } as never)).toBe("Sat Jan 16 1-3pm");
+    expect(checkinText("IRIS", "Sat Jan 16 1-3pm", true)).toContain("Your **IRIS** filming on Sat Jan 16 1-3pm is at Dance Loft.");
+    expect(checkinText("IRIS", "Sat Jan 16 1-3pm")).toContain("Your **IRIS** practice on");
+  });
+});
+

@@ -15,6 +15,7 @@ import {
   rehearsalChanges,
   rehearsalLabel,
   rehearsalsFor,
+  firstRehearsal,
   totalCost,
   wantedEvents,
   type BookingTab,
@@ -262,6 +263,41 @@ describe("the Where column for free spaces", () => {
     const key = (r: typeof before) => wantedEvents(r, {}, [], TODAY_W)[0]!.key;
     expect(key(after)).toBe(key(before));
     expect(key(filled)).toBe(key(before));
+  });
+});
+
+describe("the Type column: Rehearsal or Filming", () => {
+  const TODAY_T = new Date("2027-01-01T12:00:00Z");
+  const H = ["Paid", "Dance", "Type", "Leader", "Date", "Start Time", "End Time", "Studio & Room", "Where (free space)", "Cost"];
+  const read = (header: string[], rows: string[][]) => readBookingRows([{ tab: "Studio Bookings - Winter 2027", rows: [header, ...rows] }], TODAY_T).rows;
+
+  it("Filming names the event; Rehearsal, blank or no column is a rehearsal; the key doesn't change", () => {
+    const rows = read(H, [
+      ["", "IRIS", "Filming", "", "1/24", "2:00 PM", "4:00 PM", "Free space", "Katzen", "0"],
+      ["", "IRIS", "Rehearsal", "", "1/6", "7:00 PM", "9:30 PM", "Free space", "Katzen", "0"],
+      ["", "IRIS", "", "", "1/7", "7:00 PM", "9:30 PM", "DL - Studio 4", "", "65"],
+    ]);
+    expect(rows.map((r) => !!r.filming)).toEqual([true, false, false]);
+    const events = wantedEvents(rows, {}, [], TODAY_T);
+    expect(events.map((e) => e.title)).toEqual(["IRIS filming · Katzen", "IRIS rehearsal · Katzen", "IRIS rehearsal · Dance Loft"]);
+    const old = read(H.filter((h) => h !== "Type"), [["", "IRIS", "", "1/24", "2:00 PM", "4:00 PM", "Free space", "Katzen", "0"]]);
+    expect(old[0]!.filming).toBeUndefined();
+    expect(wantedEvents(old, {}, [], TODAY_T)[0]!.key).toBe(events[0]!.key);
+  });
+
+  it("a filming's cost counts; it's labelled; it doesn't start rehearsals unless it's all there is", () => {
+    const rows = read(H, [
+      ["", "IRIS", "Filming", "", "1/2", "2:00 PM", "4:00 PM", "DL - Studio 4", "", "65"],
+      ["", "IRIS", "", "", "1/6", "7:00 PM", "9:00 PM", "DL - Studio 4", "", "65"],
+    ]);
+    const rehearsals = rehearsalsFor({ name: "IRIS", startsOn: "2027-01-01" }, rows);
+    expect(totalCost(rehearsals)).toBe(130);
+    expect(rehearsals[0]!.filming).toBe(true);
+    expect("filming" in rehearsals[1]!).toBe(false);
+    expect(rehearsalLabel(rehearsals[0]!)).toBe("Sat Jan 2 2-4pm filming Dance Loft Studio 4");
+    const snap = (r: typeof rehearsals) => ({ danceId: "x", rehearsals: r, cost: 0, readAt: "" });
+    expect(firstRehearsal(snap(rehearsals))).toBe("2027-01-06");
+    expect(firstRehearsal(snap(rehearsals.slice(0, 1)))).toBe("2027-01-02");
   });
 });
 

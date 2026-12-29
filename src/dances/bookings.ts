@@ -49,6 +49,8 @@ export interface BookingRow {
    * Older tabs have no such column.
    */
   place?: string;
+  /** The Type column says Filming (Alina, Dec 29). Blank, or no such column, is a rehearsal. */
+  filming?: true;
   cost: number;
 }
 
@@ -59,6 +61,8 @@ export interface Rehearsal {
   end: string;
   studio: string;
   cost: number;
+  /** A filming, not a rehearsal. Left out otherwise, so snapshots saved before it read the same. */
+  filming?: true;
 }
 
 /** What the bot last read from the booking sheet for one dance. */
@@ -97,6 +101,7 @@ interface Columns {
   end: number;
   studio: number;
   place: number;
+  type: number;
   cost: number;
 }
 
@@ -112,6 +117,7 @@ export function findColumns(headers: string[]): Columns | null {
     end: find((x) => x.startsWith("end")),
     studio: find((x) => x.startsWith("studio")),
     place: find((x) => x.startsWith("where")),
+    type: find((x) => x === "type"),
     cost: find((x) => x === "cost" || x.startsWith("cost ")),
   };
   if (cols.dance < 0 || cols.date < 0 || cols.start < 0 || cols.end < 0) return null;
@@ -266,6 +272,7 @@ export function readBookingRows(
         end: times.end,
         studio: cell(cols.studio),
         ...(cell(cols.place) ? { place: cell(cols.place) } : {}),
+        ...(/^film/i.test(cell(cols.type)) ? { filming: true as const } : {}),
         cost: readCost(cell(cols.cost)),
       });
     });
@@ -314,14 +321,14 @@ function clock12(t: string): { text: string; pm: boolean } {
   return { text: m ? `${h12}:${String(m).padStart(2, "0")}` : String(h12), pm: h >= 12 };
 }
 
-/** "Sat Jan 17 2-4:30pm Dance Loft Studio 4" */
-export function rehearsalLabel(r: Pick<Rehearsal, "date" | "start" | "end" | "studio">): string {
+/** "Sat Jan 17 2-4:30pm Dance Loft Studio 4", or "Sat Jan 24 2-4pm filming Dance Loft Studio 4" */
+export function rehearsalLabel(r: Pick<Rehearsal, "date" | "start" | "end" | "studio"> & { filming?: true }): string {
   const d = new Date(`${r.date}T12:00:00Z`);
   const day = d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }).replace(",", "");
   const a = clock12(r.start);
   const b = clock12(r.end);
   const time = a.pm === b.pm ? `${a.text}-${b.text}${b.pm ? "pm" : "am"}` : `${a.text}${a.pm ? "pm" : "am"}-${b.text}${b.pm ? "pm" : "am"}`;
-  return `${day} ${time} ${placeLabel(r.studio)}`;
+  return `${day} ${time}${r.filming ? " filming" : ""} ${placeLabel(r.studio)}`;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -430,7 +437,7 @@ export function wantedEvents(
     out.push({
       key: n === 1 ? base : `${base}#${n}`,
       dance: r.dance.trim(),
-      title: `${r.dance} rehearsal${v.venue ? ` · ${v.venue}` : ""}${test ? " (test)" : ""}`,
+      title: `${r.dance} ${r.filming ? "filming" : "rehearsal"}${v.venue ? ` · ${v.venue}` : ""}${test ? " (test)" : ""}`,
       date: r.date,
       start: r.start,
       end: r.end,
@@ -470,7 +477,7 @@ export function rehearsalsFor(dance: Pick<DanceRecord, "name" | "startsOn">, row
   const since = from.toISOString().slice(0, 10);
   return rows
     .filter((r) => danceKey(r.dance) === k && r.date >= since)
-    .map((r) => ({ date: r.date, start: r.start, end: r.end, studio: r.studio, cost: r.cost }))
+    .map((r) => ({ date: r.date, start: r.start, end: r.end, studio: r.studio, cost: r.cost, ...(r.filming ? { filming: true as const } : {}) }))
     .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
 }
 
@@ -482,8 +489,15 @@ export function sameRehearsals(a: Rehearsal[], b: Rehearsal[]): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+/**
+ * The first rehearsal's date: when rehearsals have started (the move to Active
+ * Dances, the lock nudges). A filming doesn't count, unless a dance has only
+ * filmings in the sheet.
+ */
 export function firstRehearsal(snapshot: BookingSnapshot | null | undefined): string | undefined {
-  return snapshot?.rehearsals.reduce<string | undefined>((min, r) => (!min || r.date < min ? r.date : min), undefined);
+  const all = snapshot?.rehearsals ?? [];
+  const practices = all.filter((r) => !r.filming);
+  return (practices.length ? practices : all).reduce<string | undefined>((min, r) => (!min || r.date < min ? r.date : min), undefined);
 }
 
 /**
