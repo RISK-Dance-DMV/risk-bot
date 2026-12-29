@@ -960,6 +960,7 @@ export const DIRECTOR_COMMAND = {
         { type: ApplicationCommandOptionType.BOOLEAN, name: "edit_dance", description: "Let leaders change a posted dance: Edit dance on its sign-up panel, and /dance edit", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "add_to_lineup", description: "Let Pick dancers add someone who didn't sign up: they're signed up and tagged to finish", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "early_reminder", description: "Also remind dancers about when2dance and the deposit 3 days before the sign-up deadline", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "schedule_posts", description: "Post rehearsal changes from the booking sheet in the dance channel each morning, tagging the cast", required: false },
       ],
     },
   ],

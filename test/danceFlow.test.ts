@@ -1224,9 +1224,10 @@ describe("step 3: scheduling and lock", () => {
     };
     const NOW = new Date("2099-01-05T13:40:00Z");
 
-    async function withSheet(test = true) {
+    async function withSheet(test = true, posts = true) {
       const s = await scheduled(test);
       s.env.store.set("config:features.dance_calendar", "true");
+      if (posts) s.env.store.set("config:features.dance_schedule_posts", "true");
       s.env.store.set("config:dances.booking_url", "https://docs.google.com/spreadsheets/d/abc/edit");
       return s;
     }
@@ -1309,6 +1310,7 @@ describe("step 3: scheduling and lock", () => {
       env.store.set("config:features.dance_lineup", "true");
       env.store.set("config:features.dance_lock", "true");
       env.store.set("config:features.dance_calendar", "true");
+      env.store.set("config:features.dance_schedule_posts", "true");
       env.store.set("config:dances.calendar_on_at", "2000-01-01T00:00:00.000Z");
       env.store.set("config:dances.booking_url", "https://docs.google.com/spreadsheets/d/abc/edit");
       await setUp(env, false);
@@ -1379,6 +1381,24 @@ describe("step 3: scheduling and lock", () => {
       expect(post.content).toContain("Rehearsal moved: Mon Jan 12 7-9pm Dance Loft Studio 4 → **Wed Jan 14 6-8:30pm Dance Exchange DX Lab 3**");
       expect(post.allowed_mentions).toEqual({ parse: [], users: ["200", "201"] });
       expect(await bookingsMorning(env, new Date("2099-01-08T13:40:00Z"))).toMatchObject({ posted: 0, baselines: 0 });
+    });
+
+    it("with schedule posts off (the default), the morning posts nothing, and switching them on later posts nothing old", async () => {
+      const { env, dance } = await withSheet(false, false);
+      const channel = (await getLineup(env, dance.id))!.channel!.id;
+      const inChannel = () => rest.posts.filter((p) => p.channel === channel);
+      rest.posts.length = 0;
+      sheet([["", dance.name, "Mia", "1/12/2099", "7:00 PM", "9:00 PM", "DL - Studio 4", "20"]]);
+      expect(await bookingsMorning(env, NOW)).toMatchObject({ posted: 0, baselines: 1 });
+      // A free space typed by hand, at the same time: a change, but not posted.
+      sheet([["", dance.name, "Mia", "1/12/2099", "7:00 PM", "9:00 PM", "Katzen", "0"]]);
+      await runBookingsTick(env, new Date("2099-01-06T01:00:00Z"));
+      expect(await bookingsMorning(env, new Date("2099-01-06T13:40:00Z"))).toMatchObject({ posted: 0 });
+      expect(inChannel()).toEqual([]);
+      // Switched on: the change already noted isn't posted.
+      env.store.set("config:features.dance_schedule_posts", "true");
+      expect(await bookingsMorning(env, new Date("2099-01-07T13:40:00Z"))).toMatchObject({ posted: 0 });
+      expect(inChannel()).toEqual([]);
     });
 
     it("after the lock, changes tag the dance role; the lock nudges start on the first booked rehearsal", async () => {
