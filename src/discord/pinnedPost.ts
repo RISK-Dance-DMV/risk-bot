@@ -21,6 +21,8 @@ export interface PinnedSpec {
   guildId: string;
   /** The channel's name, as resolveChannelId takes it. */
   channelName: string;
+  /** The channel itself, when a director picked it: wins over channelName. */
+  channelId?: string;
   /** The words until a director changes them. */
   defaultText: string;
   /** The buttons under the words. Never editable. */
@@ -73,7 +75,7 @@ export async function ensurePinned(env: Env, spec: PinnedSpec, opts: { repostOnl
   } else if (opts.repostOnly) {
     return { state: "not-recorded" };
   }
-  const channelId = await resolveChannelId(env, spec.guildId, spec.channelName);
+  const channelId = spec.channelId ?? (await resolveChannelId(env, spec.guildId, spec.channelName));
   // KV can be a minute behind, so the pins are the truth: a copy already
   // pinned is taken over rather than posted again, and any extra copies go.
   const pinned = await listPins(env, channelId).catch(() => [] as { id: string; components?: unknown[] }[]);

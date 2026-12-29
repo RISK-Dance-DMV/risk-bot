@@ -5511,6 +5511,32 @@ describe("passing Round 1 anyway", () => {
   });
 });
 
+describe("the piece we sent, on the review card", () => {
+  const opts = { minScores: 2, weights: DEFAULT_WEIGHTS, bar: 7.5, floor: 6, commandChannel: "diamonds-bot", windowDays: 3 };
+  const fields = (record: DiamondsRecord, round: 0 | 1 | 2) =>
+    (reviewCard(record, round, tally(roundOf(record, round), 2), undefined, opts).embeds![0] as {
+      fields: { name: string; value: string }[];
+    }).fields;
+
+  it("shows the assigned piece above their video in Rounds 1 and 2", () => {
+    for (const round of [1, 2] as const) {
+      const record = dancer({
+        rounds: { [round]: { assignedPiece: "https://piece", submittedAt: "2026-11-19T00:00:00.000Z", submissionUrl: "https://after" } },
+      } as Partial<DiamondsRecord>);
+      const names = fields(record, round).map((f) => f.name);
+      expect(fields(record, round).find((f) => f.name === "Piece we sent them")!.value).toBe("https://piece");
+      expect(names.indexOf("Piece we sent them")).toBe(names.indexOf("Their video") - 1);
+    }
+  });
+
+  it("leaves the line off for Round 0 and for older records with no piece saved", () => {
+    const zero = dancer({ rounds: { 0: { submissionUrl: "https://mine" } } } as Partial<DiamondsRecord>);
+    expect(fields(zero, 0).map((f) => f.name)).not.toContain("Piece we sent them");
+    const old = dancer({ rounds: { 1: { submissionUrl: "https://after" } } } as Partial<DiamondsRecord>);
+    expect(fields(old, 1).map((f) => f.name)).not.toContain("Piece we sent them");
+  });
+});
+
 describe("wording review fixes", () => {
   it("thanks a returning Diamond for their season, not for sending something", () => {
     // Feedback only for returning members: thanked, and no pass or fail wording.

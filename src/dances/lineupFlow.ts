@@ -49,6 +49,7 @@ import {
   nudgePayload,
   pickerPayload,
   reminderPayload,
+  EARLY_REMINDER_DAYS,
   talkPayload,
   type Candidate,
   type LineupRecord,
@@ -450,7 +451,8 @@ export async function runDancesDaily(env: Env, now = new Date()): Promise<Record
   const lineupOn = await isEnabled(env, "dance_lineup");
   const venmoOn = await isEnabled(env, "dance_venmo");
   const lockOn = lineupOn && (await isEnabled(env, "dance_lock"));
-  const counts = { reminders: 0, postsClosed: 0, deadlineTags: 0, nudges: 0, scheduleReminders: 0, lockNudges: 0 };
+  const earlyOn = await isEnabled(env, "dance_early_reminder");
+  const counts = { earlyReminders: 0, reminders: 0, postsClosed: 0, deadlineTags: 0, nudges: 0, scheduleReminders: 0, lockNudges: 0 };
   const failed: string[] = [];
   // Step 3's part runs after step 2's, and merges its own marks in.
   const lockPart = async (dance: DanceRecord) => {
@@ -464,24 +466,27 @@ export async function runDancesDaily(env: Env, now = new Date()): Promise<Record
     if (dance.stage !== "signups" || dance.diamonds) continue;
     try {
       const [lineup, marks] = await Promise.all([getLineup(env, dance.id), getJobMarks(env, dance.id)]);
-      const actions = morningActions(dance, lineup, marks, now, lineupOn);
+      const actions = morningActions(dance, lineup, marks, now, lineupOn, earlyOn);
       if (actions.length === 0) {
         await lockPart(dance);
         continue;
       }
       const nextMarks = { ...marks };
-      if (actions.includes("remind")) {
+      for (const kind of ["early", "remind"] as const) {
+        if (!actions.includes(kind)) continue;
         const views = await listSignups(env, dance.id);
         // Not anyone a leader dropped from the lineup (a leader not dancing in their own dance, say): they aren't owed a nudge.
         const dropped = new Set(lineup?.dropped ?? []);
         const todo = views.filter((v) => !isReady(dance, v) && !dropped.has(v.signup.userId)).map((v) => ({ id: v.signup.userId, missing: missing(dance, v) }));
-        const msg = reminderPayload(dance, todo, dayLabel(dance.deadline));
+        const msg = reminderPayload(dance, todo, dayLabel(dance.deadline), kind === "early" ? EARLY_REMINDER_DAYS : 1);
         const where = dance.signupPost?.threadId ?? dance.signupPost?.channelId;
         if (msg && where) {
           for (const part of splitPayload(msg)) await postMessage(env, where, part);
-          counts.reminders++;
+          if (kind === "early") counts.earlyReminders++;
+          else counts.reminders++;
         }
-        nextMarks.remindedAt = now.toISOString();
+        if (kind === "early") nextMarks.earlyRemindedAt = now.toISOString();
+        else nextMarks.remindedAt = now.toISOString();
       }
       if (actions.includes("closed")) {
         let done = !dance.signupPost;
@@ -510,7 +515,7 @@ export async function runDancesDaily(env: Env, now = new Date()): Promise<Record
         await updateLineup(env, dance.id, (cur) => ({ ...cur, nudgedAt: now.toISOString() }));
         counts.nudges++;
       }
-      if (nextMarks.remindedAt !== marks.remindedAt || nextMarks.deadlineTaggedAt !== marks.deadlineTaggedAt || nextMarks.postClosedAt !== marks.postClosedAt) {
+      if (nextMarks.earlyRemindedAt !== marks.earlyRemindedAt || nextMarks.remindedAt !== marks.remindedAt || nextMarks.deadlineTaggedAt !== marks.deadlineTaggedAt || nextMarks.postClosedAt !== marks.postClosedAt) {
         await putJobMarks(env, dance.id, nextMarks);
       }
       if (actions.includes("deadline")) await refreshDance(env, dance, { quietStage: true }, now);

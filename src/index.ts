@@ -80,6 +80,7 @@ import { runWhen2danceTick } from "./dances/when2danceFlow";
 import { routeClearTestsInteraction } from "./dances/clearTestsFlow";
 import { routeVenmoInteraction, runVenmoTick } from "./dances/venmoFlow";
 import { runFinishTick } from "./dances/finishFlow";
+import { runVideosTimer } from "./videos/videosFlow";
 import { routeStartInteraction } from "./dances/startFormFlow";
 import { keepPinnedPosts, routePinnedInteraction } from "./pinnedPosts";
 import { runLeaderWelcomeTick } from "./dances/leaderWelcomeFlow";
@@ -106,6 +107,7 @@ import {
 } from "./diamonds/handlers";
 import { runDiamondsDaily } from "./diamonds/flow";
 import { runPieceReview } from "./diamonds/pieceReview";
+import { runIntensiveReminder } from "./diamonds/intensives";
 import { CARD_COLUMNS } from "./config/columns";
 import { presumedPlacement } from "./config/subunits";
 import { cell } from "./applications/fields";
@@ -855,6 +857,8 @@ function diamondsJobs(env: Env): Job[] {
     // them to change the group piece, which is why it's a job of its own
     // rather than another counter on the sweep.
     ["piece review", () => runPieceReview(env)],
+    // Every other month: book the next intensive, about six weeks out.
+    ["intensive reminder", () => runIntensiveReminder(env)],
   ];
 }
 
@@ -1008,6 +1012,16 @@ export default {
           if (result.activated || result.checks || result.finished || result.bounced || result.failed) console.log("finish tick", result);
         },
         (err) => console.error("finish tick failed", err),
+      ),
+    );
+    // M&M videos: rows in the content sheet for new reels, Promoting dances and ♦ performances,
+    // the Sunday 6 PM list and the Friday Submit a reel reminder. Off while mm_videos is off.
+    ctx.waitUntil(
+      runVideosTimer(env).then(
+        (result) => {
+          if (result.dances || result.reels || result.failed) console.log("videos timer", result);
+        },
+        (err) => console.error("videos tick failed", err),
       ),
     );
   },

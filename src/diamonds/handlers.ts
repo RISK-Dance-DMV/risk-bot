@@ -880,6 +880,9 @@ async function runSubcommand(
         ? "\n\n💎 **Set hold is on.** Someone whose membership runs out while they're cast in a running Diamonds set keeps the role until it's finished."
         : "\n\n💎 **Set hold is off.** Memberships come off on their date, sets or not."
       : "";
+    // The intensive reminder: its own switch, since intensives run with the audition off too.
+    const intensive = option(interaction, "config", "intensive_reminder_switched_on");
+    if (intensive) await env.KV.put("config:features.diamonds_intensive_reminder", intensive === "true" ? "true" : "false");
     // The Diamond role: given on a pass, and read by Diamonds sets and the activity clock too.
     const role = option(interaction, "config", "diamond_role").trim();
     let roleChangedFrom: string | undefined;
@@ -890,7 +893,8 @@ async function runSubcommand(
     }
     // Read back from what was just written: KV can lag, so the role shown is the one picked.
     const readout = await inspectDiamondsConfig(env);
-    const shown = configReadout(/^\d{5,25}$/.test(role) ? { ...readout, roleConfigured: true, roleId: role, ...(roleChangedFrom ? { roleChangedFrom } : {}) } : readout);
+    const picked = intensive ? { ...readout, intensiveReminder: intensive === "true" } : readout;
+    const shown = configReadout(/^\d{5,25}$/.test(role) ? { ...picked, roleConfigured: true, roleId: role, ...(roleChangedFrom ? { roleChangedFrom } : {}) } : picked);
     // The pinned Register post: switched here, and its words editable by directors.
     const buttons = option(interaction, "config", "register_buttons_switched_on");
     if (!buttons) return holdLine ? { ...shown, content: `${shown.content ?? ""}${holdLine}` } : shown;

@@ -405,6 +405,18 @@ export async function authorsSince(env: Env, channelId: string, since: Date): Pr
 }
 
 /**
+ * The newest message people wrote or the bot posted in a channel (system
+ * notices such as "pinned a message" skipped), from the last 10, or null.
+ */
+export async function latestMessage(env: Env, channelId: string): Promise<{ id: string; components?: unknown[]; author?: { id: string; bot?: boolean } } | null> {
+  const res = await discordFetch(env, `/channels/${channelId}/messages?limit=10`);
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
+  const messages = (await res.json()) as { id: string; type?: number; components?: unknown[]; author?: { id: string; bot?: boolean } }[];
+  // 0 = a plain message, 19 = a reply.
+  return messages.find((m) => m.type === undefined || m.type === 0 || m.type === 19) ?? null;
+}
+
+/**
  * The bot's own polls in a channel since a moment, newest 100 messages: what
  * trainees can actually see, so a poll is never posted twice.
  */

@@ -23,6 +23,7 @@ export type Flag =
   | "diamonds_dm_log"
   | "diamonds_register_post"
   | "diamonds_set_hold"
+  | "diamonds_intensive_reminder"
   | "dances"
   | "dance_lineup"
   | "dance_lock"
@@ -40,6 +41,8 @@ export type Flag =
   | "dance_stage_posts"
   | "dance_deposit_edit"
   | "dance_pick_add"
+  | "dance_early_reminder"
+  | "dance_schedule_posts"
   | "booking_sheet_auto"
   | "booking_sheet_paid"
   | "dance_loft_checkin"
@@ -49,7 +52,8 @@ export type Flag =
   | "subunit_sync"
   | "activity_removal"
   | "clubs_forms"
-  | "director_roles";
+  | "director_roles"
+  | "mm_videos";
 
 const DEFAULTS: Record<Flag, boolean> = {
   applications: false,
@@ -137,6 +141,13 @@ const DEFAULTS: Record<Flag, boolean> = {
    */
   diamonds_set_hold: false,
   /**
+   * On the 15th of every odd month, reminds the Diamonds directors in
+   * #directors-bot-confirmation to book the intensive about six weeks out
+   * (`src/diamonds/intensives.ts`). Switched with `/director diamonds config
+   * intensive_reminder_switched_on`.
+   */
+  diamonds_intensive_reminder: false,
+  /**
    * Dance leader tools: `/dance`, the dance card and leader thread, sign-ups
    * and deposits. While off, every `/dance` subcommand and dance button
    * refuses, so nothing new appears for leaders or dancers.
@@ -158,7 +169,8 @@ const DEFAULTS: Record<Flag, boolean> = {
   /**
    * Dance tools build step 4: the booking sheet read every 15 minutes (by an
    * Apps Script timer), the RISK Dances calendar, the running cost on the
-   * panel and the over-budget tag, and rehearsal changes posted next morning.
+   * panel and the over-budget tag, and (with `dance_schedule_posts`) rehearsal
+   * changes posted next morning.
    * Needs `dances`.
    */
   dance_calendar: false,
@@ -270,6 +282,21 @@ const DEFAULTS: Record<Flag, boolean> = {
    * and pay. `/director roles add_to_lineup`.
    */
   dance_pick_add: false,
+  /**
+   * A second when2dance-and-deposit reminder in the sign-up thread, 3 days
+   * before the deadline, on top of the day-before one. Skipped for a dance up
+   * less than 2 days. `/director roles early_reminder`.
+   */
+  dance_early_reminder: false,
+  /**
+   * The morning post in the dance channel tagging the cast when a rehearsal in
+   * the booking sheet is added, moved or cancelled. Off (Alina, Dec 29): it
+   * cluttered the channel, and leaders tell their dancers themselves. The
+   * calendar, costs and reminders don't depend on it. Off, the bot still notes
+   * each morning's state, so switching it on later doesn't post old changes.
+   * `/director roles schedule_posts`.
+   */
+  dance_schedule_posts: false,
   /** The activity clock, part 9a: watch only (fills the Member Directory, /activity list, /status). */
   activity_clock: false,
   /**
@@ -307,6 +334,13 @@ const DEFAULTS: Record<Flag, boolean> = {
    * minutes (src/config/directorRoles.ts). Off: the typed list, as before.
    */
   director_roles: false,
+  /**
+   * M&M videos (src/videos/): rows in the RISK Content Spreadsheet for reels
+   * from the Submit a reel form, dances arriving in Promoting and ♦
+   * performances arriving in Finished, the pinned Submit a reel button, and
+   * the Sunday list of what's not posted yet. `/dance videos switched_on`.
+   */
+  mm_videos: false,
 };
 
 export async function isEnabled(env: Env, flag: Flag): Promise<boolean> {

@@ -190,6 +190,10 @@ function doPost(e) {
         return reply_({ ok: true, data: readYouTube_(params) });
       case "writeDirectory":
         return reply_({ ok: true, data: writeDirectory_(params) });
+      case "readContent":
+        return reply_({ ok: true, data: readContent_(params) });
+      case "addContent":
+        return reply_({ ok: true, data: addContent_(params) });
       default:
         return reply_({ ok: false, error: "unknown action: " + body.action });
     }
@@ -1370,4 +1374,262 @@ function readYouTube_(params) {
 function authorizeYouTube() {
   var found = YouTube.Channels.list("snippet", { mine: true });
   Logger.log("YouTube channels this account owns: " + (found.items || []).map(function (c) { return c.snippet.title; }).join(", "));
+}
+
+
+// ------------------------------------------------------------ M&M content sheet
+
+/**
+ * M&M videos (flag mm_videos): the RISK Content Spreadsheet's "Project
+ * Management" tab, found by its "Project Name" and "Upload Date" headers, and
+ * the Submit a reel form's responses tab, found by "Timestamp" in A1. The
+ * RISK account needs edit access to the spreadsheet.
+ */
+var CONTENT_COLUMNS = {
+  name: "project name",
+  type: "project type",
+  priority: "priority",
+  lead: "project lead",
+  cast: "who is in this",
+  editor: "editor",
+  filmer: "filmer",
+  editStatus: "edit status",
+  filmDate: "film date",
+  uploadDate: "upload date",
+  notes: "notes",
+  extraNotes: "additional notes",
+};
+var CONTENT_CHECKBOXES = ["youtube", "instagram", "tiktok"];
+var MAX_CONTENT_ROWS = 3000;
+
+/**
+ * The project tabs (every tab with "Project Name" and "Upload Date"), the one
+ * new rows go in, and the form's answers tab. New rows go in the tab named
+ * for `year` ("2027"); otherwise in the first project tab. With `newYear`,
+ * a missing year tab is made (makeYearTab_): callers hold the script lock.
+ */
+function contentTabs_(spreadsheet, year, newYear) {
+  var id = spreadsheetIdFrom_(spreadsheet);
+  if (!id) fail_("no content spreadsheet given");
+  var ss = SpreadsheetApp.openById(id);
+  var sheets = ss.getSheets();
+  var projects = [];
+  var responses = null;
+  for (var i = 0; i < sheets.length; i++) {
+    var lastCol = sheets[i].getLastColumn();
+    if (lastCol < 1) continue;
+    var headers = sheets[i].getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(function (h) {
+      // "Who Is In This?" reads the same as "who is in this", and "Raw/Edited" as "raw or edited".
+      return String(h).trim().toLowerCase().replace(/[?:]+$/, "").replace(/\s*\/\s*/g, " or ").trim();
+    });
+    if (headers.indexOf("project name") !== -1 && headers.indexOf("upload date") !== -1) projects.push({ sheet: sheets[i], headers: headers });
+    else if (!responses && headers[0] === "timestamp") responses = { sheet: sheets[i], headers: headers };
+  }
+  if (!projects.length) fail_('No tab in the content spreadsheet has "Project Name" and "Upload Date" columns.');
+  var name = String(year || "").trim();
+  var target = null;
+  for (var p = 0; p < projects.length; p++) if (name && projects[p].sheet.getName().trim() === name) target = projects[p];
+  var created = false;
+  if (!target && name && newYear) {
+    target = makeYearTab_(ss, projects, name);
+    projects.unshift(target);
+    created = true;
+  }
+  return { projects: projects, target: target || projects[0], responses: responses, created: created };
+}
+
+/**
+ * This year's tab: a copy of the newest project tab (the highest year in a
+ * tab name, else the first) with every typed value cleared, formulas,
+ * dropdowns, checkboxes and colours kept, placed first. A copy that can't be
+ * finished is deleted, so a failure never leaves a second full tab behind.
+ */
+function makeYearTab_(ss, projects, name) {
+  if (ss.getSheetByName(name)) fail_('There is already a tab called "' + name + '" without "Project Name" and "Upload Date" columns. Rename it, or give it those columns.');
+  var from = projects[0];
+  var best = -1;
+  for (var i = 0; i < projects.length; i++) {
+    var tabName = projects[i].sheet.getName().trim();
+    if (/^\d{4}$/.test(tabName) && Number(tabName) > best) { best = Number(tabName); from = projects[i]; }
+  }
+  var copy = from.sheet.copyTo(ss);
+  try {
+    copy.setName(name);
+    var rows = copy.getMaxRows() - 1;
+    var cols = copy.getMaxColumns();
+    if (rows > 0) {
+      var body = copy.getRange(2, 1, rows, cols);
+      var formulas = body.getFormulas();
+      body.clearContent();
+      for (var r = 0; r < formulas.length; r++) {
+        for (var c = 0; c < cols; c++) if (formulas[r][c]) copy.getRange(r + 2, c + 1).setFormula(formulas[r][c]);
+      }
+    }
+    ss.setActiveSheet(copy);
+    ss.moveActiveSheet(1);
+  } catch (err) {
+    ss.deleteSheet(copy);
+    throw err;
+  }
+  return { sheet: copy, headers: from.headers };
+}
+
+function contentRows_(found) {
+  var sheet = found.sheet;
+  var lastRow = Math.min(sheet.getLastRow(), MAX_CONTENT_ROWS);
+  var rows = [];
+  if (lastRow < 2) return rows;
+  var values = sheet.getRange(2, 1, lastRow - 1, found.headers.length).getDisplayValues();
+  for (var r = 0; r < values.length; r++) {
+    var out = { row: r + 2 };
+    for (var key in CONTENT_COLUMNS) {
+      var c = found.headers.indexOf(CONTENT_COLUMNS[key]);
+      out[key] = c === -1 ? "" : String(values[r][c]);
+    }
+    rows.push(out);
+  }
+  return rows;
+}
+
+/** Every project tab's rows (each with its tab), the tab new rows go in, and the reel form's responses (headers + display values), newest 1000. */
+function readContent_(params) {
+  var tabs = contentTabs_(params.spreadsheet, params.year, false);
+  if (params.newYear && tabs.target.sheet.getName().trim() !== String(params.year || "").trim()) {
+    var lock = LockService.getScriptLock();
+    if (!lock.tryLock(10000)) fail_("Another write to the content spreadsheet is running; try again in a minute.");
+    try {
+      tabs = contentTabs_(params.spreadsheet, params.year, true);
+    } finally {
+      lock.releaseLock();
+    }
+  }
+  var rows = [];
+  for (var t = 0; t < tabs.projects.length; t++) {
+    var tabName = tabs.projects[t].sheet.getName();
+    contentRows_(tabs.projects[t]).forEach(function (r) {
+      if (r.name.trim()) { r.tab = tabName; rows.push(r); }
+    });
+  }
+  var out = { tab: tabs.target.sheet.getName(), tabs: tabs.projects.map(function (x) { return x.sheet.getName(); }), created: tabs.created, rows: rows, responses: null };
+  if (tabs.responses && !params.skipResponses) {
+    var sheet = tabs.responses.sheet;
+    var last = sheet.getLastRow();
+    var from = Math.max(2, last - 999);
+    var rows = [];
+    if (last >= from) {
+      var values = sheet.getRange(from, 1, last - from + 1, tabs.responses.headers.length).getDisplayValues();
+      for (var i = 0; i < values.length; i++) rows.push({ row: from + i, values: values[i].map(String) });
+    }
+    out.responses = { tab: sheet.getName(), headers: sheet.getRange(1, 1, 1, tabs.responses.headers.length).getDisplayValues()[0].map(String), rows: rows };
+  }
+  return out;
+}
+
+/**
+ * Adds project rows. Each carries a `key` (a link) that is also in its Notes;
+ * a row whose key is already in any Notes cell is skipped, so a retry never
+ * doubles a row. Fills the first empty row (every cell blank, no box ticked:
+ * the ready-made checkbox rows) before adding at the bottom. Each row is
+ * written in one go, so a refused value (a dropdown) leaves nothing half
+ * written, and one bad row doesn't stop the others.
+ */
+function addContent_(params) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) fail_("Another write to the content spreadsheet is running; try again in a minute.");
+  try {
+    return addContentLocked_(params);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function addContentLocked_(params) {
+  var tabs = contentTabs_(params.spreadsheet, params.year, params.newYear);
+  var found = tabs.target;
+  var sheet = found.sheet;
+  // A link already in any project tab's Notes, this year's or an older one.
+  var older = [];
+  for (var t = 0; t < tabs.projects.length; t++) {
+    if (tabs.projects[t] !== found) contentRows_(tabs.projects[t]).forEach(function (r) { older.push(r.notes); });
+  }
+  var folder = null;
+  if (params.folder) {
+    try {
+      var fid = String(params.folder).match(/folders\/([\w-]+)/);
+      folder = DriveApp.getFolderById(fid ? fid[1] : String(params.folder));
+    } catch (err) {
+      folder = null;
+    }
+  }
+  var moveFailed = [];
+  var width = found.headers.length;
+  var boxes = CONTENT_CHECKBOXES.map(function (h) { return found.headers.indexOf(h); });
+  var notesCol = found.headers.indexOf(CONTENT_COLUMNS.notes);
+  if (notesCol === -1) fail_('The content spreadsheet has no "Notes" column, which the bot needs to tell its rows apart.');
+  {
+    var lastRow = Math.min(sheet.getLastRow(), MAX_CONTENT_ROWS);
+    var grid = lastRow >= 2 ? sheet.getRange(2, 1, lastRow - 1, width).getValues() : [];
+    var notes = grid.map(function (r) { return String(r[notesCol]); }).concat(older).join("\n");
+    var free = [];
+    for (var g = 0; g < grid.length; g++) {
+      var empty = true;
+      for (var c = 0; c < width && empty; c++) {
+        var v = grid[g][c];
+        if (boxes.indexOf(c) !== -1) empty = v !== true;
+        else empty = v === "" || v === null || v === false;
+      }
+      if (empty) free.push(g + 2);
+    }
+    var next = Math.max(sheet.getLastRow(), 1) + 1;
+    var added = 0;
+    var skipped = 0;
+    var failed = [];
+    var adds = params.rows || [];
+    for (var i = 0; i < adds.length; i++) {
+      var a = adds[i];
+      var key = String(a.key || "").trim();
+      if (!key || notes.indexOf(key) !== -1 || !String(a.name || "").trim()) { skipped++; continue; }
+      var appended = !free.length;
+      var row = appended ? next : free[0];
+      var range = sheet.getRange(row, 1, 1, width);
+      var values = range.getValues()[0];
+      for (var field in CONTENT_COLUMNS) {
+        if (a[field] === undefined || a[field] === null || a[field] === "") continue;
+        var col = found.headers.indexOf(CONTENT_COLUMNS[field]);
+        if (col !== -1) values[col] = String(a[field]);
+        // A tab without an Additional Notes column keeps the words in Notes, after the bot's link.
+        else if (field === "extraNotes" && notesCol !== -1) values[notesCol] = [String(values[notesCol] || ""), String(a[field])].filter(String).join(" · ");
+      }
+      try {
+        range.setValues([values]);
+      } catch (err) {
+        failed.push(String(a.name) + ": " + String(err && err.message ? err.message : err));
+        continue;
+      }
+      if (appended) {
+        next++;
+        // A new row at the bottom gets the platform checkboxes the ready-made rows have.
+        for (var k = 0; k < boxes.length; k++) if (boxes[k] !== -1) sheet.getRange(row, boxes[k] + 1).insertCheckboxes();
+      } else {
+        free.shift();
+      }
+      notes += "\n" + String(a.notes || "");
+      added++;
+      // A reel's upload goes into the M&M Drive folder, once its row is in.
+      if (a.moveFiles && a.moveFiles.length) {
+        if (!folder) moveFailed.push(String(a.name) + ": the M&M Drive folder couldn't be opened");
+        else {
+          for (var m = 0; m < a.moveFiles.length; m++) {
+            try {
+              var fileId = String(a.moveFiles[m]).match(/[?&]id=([\w-]+)|\/d\/([\w-]+)/);
+              DriveApp.getFileById(fileId ? fileId[1] || fileId[2] : "").moveTo(folder);
+            } catch (err) {
+              moveFailed.push(String(a.name) + ": " + String(err && err.message ? err.message : err));
+            }
+          }
+        }
+      }
+    }
+    return { added: added, skipped: skipped, failed: failed, moveFailed: moveFailed, tab: sheet.getName() };
+  }
 }

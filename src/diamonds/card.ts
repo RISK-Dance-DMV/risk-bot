@@ -953,6 +953,7 @@ export function configReadout(readout: {
   enabled: boolean;
   /** Optional, so a readout built by older callers still renders. */
   copiesMessages?: boolean;
+  intensiveReminder?: boolean;
 }): MessagePayload {
   const mark = (source: "set" | "default") => (source === "set" ? "✅" : "·");
   const { policy } = readout;
@@ -1001,6 +1002,11 @@ export function configReadout(readout: {
       readout.copiesMessages
         ? "**on**: each one goes into their thread in #audition-review"
         : "off. Turn on with `/director diamonds config copy_messages_switched_on:True`"
+    }`,
+    `${readout.intensiveReminder ? "✅" : "⬜"} Intensive reminder — ${
+      readout.intensiveReminder
+        ? "**on**: on the 15th of every odd month, a post in #directors-bot-confirmation to book the intensive about 6 weeks out. It pings the Diamonds Director role's holders only while `/director roles switched_on:True`"
+        : "off. Turn on with `/director diamonds config intensive_reminder_switched_on:True`"
     }`,
   ];
 
@@ -1309,7 +1315,19 @@ export function reviewCard(
     ...(nothingToSubmit
       ? [{ name: "Video", value: "None needed — judged on their season", inline: false }]
       : [
-          { name: "Video", value: entry.submissionUrl ?? "— not in yet", inline: false },
+          // Rounds 1 and 2: the piece the bot sent them to learn, right above
+          // what came back, so the two can be watched side by side without
+          // digging the link out of a DM. Round 0 is their own choice, so it
+          // has none; an older record without one just leaves the line off.
+          ...(round !== 0 && entry.assignedPiece
+            ? [{ name: "Piece we sent them", value: entry.assignedPiece.slice(0, 1024), inline: false }]
+            : []),
+          // The part of it they were told to learn, with the piece, so nobody
+          // watches the whole link when one section was the point.
+          ...(round !== 0 && entry.section
+            ? [{ name: "Section to learn", value: entry.section.slice(0, 1024), inline: false }]
+            : []),
+          { name: "Their video", value: entry.submissionUrl ?? "— not in yet", inline: false },
           { name: "Submitted", value: entry.submittedAt ? day(entry.submittedAt) : "—", inline: true },
         ]),
     {
@@ -1336,10 +1354,6 @@ export function reviewCard(
       return `Round ${one} · ${label} · sent ${day(sentAt(record, one)!)}`;
     });
   if (history.length) fields.unshift({ name: "Earlier rounds", value: history.join("\n"), inline: false });
-
-  if (round !== 0 && entry.section) {
-    fields.push({ name: "Section to learn", value: entry.section.slice(0, 1024), inline: false });
-  }
 
   // Round 1's two fixed facts, on the card because the round is unreadable
   // without them: a video of someone dancing means nothing until you know which
