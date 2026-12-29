@@ -355,6 +355,8 @@ export interface ContentRow {
   filmDate: string;
   uploadDate: string;
   notes: string;
+  /** "Additional Notes": what the person wrote on the form. Absent from an older script. */
+  extraNotes?: string;
   /** Which project tab it's in ("2027", "Project Management"). Absent from an older script. */
   tab?: string;
 }

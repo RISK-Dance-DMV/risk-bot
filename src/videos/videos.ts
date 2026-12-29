@@ -9,8 +9,10 @@
  * performance channel arriving in Finished Dances. One row per channel ever,
  * and none for a name the sheet already has (a row typed by hand).
  *
- * Done means Edit Status Completed or Dropped (Alina, Dec 29); everything
- * else is on the Sunday list, grouped by its Edit Status. Each year gets its
+ * Edit Status says whether it's edited: a raw reel starts at Editor Needed,
+ * an edited one at Completed (Alina, Dec 29, second round). Done means
+ * posted: Upload Date filled in, or Edit Status Dropped. Everything else is
+ * on the Sunday list, grouped by its Edit Status, ready-to-post first. Each year gets its
  * own tab ("2027"), made by the bot. The bot never changes a row once it's
  * there. Spec: Claude Docs "M&M videos: what's waiting to be posted" (Dec 26)
  * and "M&M videos: what PR 136 does" with Alina's notes (Dec 29).
@@ -44,14 +46,15 @@ export interface VideoSettings {
 
 const word = (s: string) => s.trim().toLowerCase();
 
-/** Done: Edit Status Completed or Dropped. Nothing else counts. */
-export function isPosted(row: Pick<ContentRow, "editStatus">): boolean {
-  const status = word(row.editStatus);
-  return status === "completed" || status === "dropped";
+/** Done: posted (Upload Date filled in) or dropped. Completed only means edited. */
+export function isPosted(row: Pick<ContentRow, "editStatus" | "uploadDate">): boolean {
+  return row.uploadDate.trim() !== "" || word(row.editStatus) === "dropped";
 }
 
-/** The usual statuses first, in the order work goes; any other after them; blank last. */
-const STATUS_ORDER = ["not started", "editor needed", "in progress"];
+/** Ready to post first, then back through the editing steps; any other after them; blank last. */
+const STATUS_ORDER = ["completed", "in progress", "not started", "editor needed"];
+/** What a status means for Tessie, next to its heading. */
+const STATUS_NOTE: Record<string, string> = { completed: "edited, ready to post" };
 
 export interface StatusGroup {
   /** As the sheet writes it ("Editor Needed"), or "No status". */
@@ -87,8 +90,11 @@ export function reminderText(groups: StatusGroup[], sheetUrl: string, posterId?:
   const total = waitingCount(groups);
   if (total === 0) return `🎬 ${who}Nothing is waiting to be posted this week. (${sheet})`;
   const out = [`🎬 ${who}**${total} video${total === 1 ? "" : "s"} not posted yet** (${sheet}).`];
-  for (const g of groups) out.push("", `**${g.status} (${g.rows.length})**`, ...g.rows.map(line));
-  out.push("", "Once one is posted, set its Edit Status to Completed or Dropped and it drops off this list.");
+  for (const g of groups) {
+    const note = STATUS_NOTE[word(g.status)];
+    out.push("", `**${g.status}${note ? `: ${note}` : ""} (${g.rows.length})**`, ...g.rows.map(line));
+  }
+  out.push("", "Once one is posted, fill in its Upload Date and it drops off this list. If it won't be posted, set its Edit Status to Dropped.");
   return out.join("\n");
 }
 
@@ -212,7 +218,7 @@ export function danceRow(ch: VideoChannel, guildId: string, today: string, found
 
 const DRIVE_LINK = /https:\/\/(drive|docs)\.google\.com\/[^\s,]+/g;
 
-type Field = "name" | "cast" | "lead" | "filmer" | "editor" | "filmDate" | "notes";
+type Field = "name" | "cast" | "lead" | "rawOrEdited" | "filmer" | "editor" | "filmDate" | "extraNotes";
 
 /**
  * Which form question is which, by its words ("Who edited the video?" is the
@@ -226,11 +232,32 @@ function fieldOf(header: string): Field | null {
   // "Who is in this?" before the leader, so "Who is in this (leader too)?" isn't read as the leader.
   if (/\bwho(['’]s| is| are)? in\b|^(the )?(dancers|cast|performers)\b/.test(h)) return "cast";
   if (/\blead|\bled\b/.test(h)) return "lead";
+  // "Is this raw or edited?" before the editor, which "edited" would match.
+  if (/\braw\b/.test(h)) return "rawOrEdited";
   if (/edit/.test(h)) return "editor";
   if (/film|camera|shot/.test(h)) return "filmer";
   if (/name|title|song|which (reel|dance)|what (reel|dance|song)/.test(h)) return "name";
-  if (/note|anything|else|caption|idea/.test(h)) return "notes";
+  if (/note|anything|else|caption|idea/.test(h)) return "extraNotes";
   return null;
+}
+
+/** "N/A", "n/a", "NA", "N/A.", "none", "-": the form's way of saying nobody edited it (raw footage). */
+export function isNoEditor(answer: string): boolean {
+  return /^(n\s*\/?\s*a|none|no one|nobody|-+)$/.test(word(answer).replace(/[.!]+$/, ""));
+}
+
+/**
+ * Where a reel starts. Raw needs an editor (Editor Needed), edited is done
+ * editing (Completed). An "Is this raw or edited?" answer wins if the form has
+ * one; otherwise "Who edited it?" decides: N/A means raw, a name means edited.
+ * A form with neither starts at Not started.
+ */
+export function startStatus(rawOrEdited: string | undefined, editor: string | undefined): string {
+  const a = word(rawOrEdited ?? "");
+  if (/\braw\b/.test(a)) return "Editor Needed";
+  if (/\bedited\b/.test(a)) return "Completed";
+  if (editor === undefined) return "Not started";
+  return isNoEditor(editor) ? "Editor Needed" : "Completed";
 }
 
 /**
@@ -255,17 +282,21 @@ export function reelRow(headers: string[], values: string[]): ContentAdd | null 
   const name = got.name ?? "";
   if (!link || !name) return null;
   const extra = links.slice(1);
+  // "N/A" in Who edited it? means raw footage: the Editor cell stays blank.
+  const editor = got.editor && !isNoEditor(got.editor) ? got.editor : undefined;
   return {
     key: link,
     name,
     type: "Reel/Short",
     ...(got.lead ? { lead: got.lead } : {}),
     ...(got.cast ? { cast: got.cast } : {}),
-    ...(got.editor ? { editor: got.editor } : {}),
+    ...(editor ? { editor } : {}),
     ...(got.filmer ? { filmer: got.filmer } : {}),
-    editStatus: "Not started",
+    editStatus: startStatus(got.rawOrEdited, got.editor),
     ...(got.filmDate ? { filmDate: got.filmDate } : {}),
-    notes: [`Submitted through the form: ${link}`, ...extra, got.notes ?? ""].filter(Boolean).join(" · "),
+    // Notes holds the bot's links (the key the bot looks for); what the person wrote goes in Additional Notes.
+    notes: [`Submitted through the form: ${link}`, ...extra].join(" · "),
+    ...(got.extraNotes ? { extraNotes: got.extraNotes } : {}),
     // Only what the form's upload question writes ("open?id="): a link pasted into a text answer is never moved.
     moveFiles: links.filter((l) => /^https:\/\/drive\.google\.com\/open\?id=/.test(l)),
   };

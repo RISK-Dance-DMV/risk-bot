@@ -31,27 +31,32 @@ const row = (name: string, more: Partial<ContentRow> = {}): ContentRow => ({
 });
 
 describe("done or waiting", () => {
-  it("counts a row as done only when Edit Status is Completed or Dropped", () => {
-    expect(isPosted(row("a", { editStatus: "Completed" }))).toBe(true);
+  it("counts a row as done once it has an Upload Date, or is Dropped; Completed only means edited", () => {
+    expect(isPosted(row("a", { editStatus: "Completed" }))).toBe(false);
+    expect(isPosted(row("a", { editStatus: "Completed", uploadDate: "6/20/2025" }))).toBe(true);
     expect(isPosted(row("a", { editStatus: " dropped " }))).toBe(true);
-    expect(isPosted(row("a", { uploadDate: "6/20/2025", priority: "Completed", editStatus: "In progress" }))).toBe(false);
+    expect(isPosted(row("a", { uploadDate: "6/20/2025", editStatus: "In progress" }))).toBe(true);
+    expect(isPosted(row("a", { priority: "Completed" }))).toBe(false);
     expect(isPosted(row("a"))).toBe(false);
   });
 
-  it("groups what's waiting by Edit Status, usual ones first, blank last", () => {
+  it("groups what's waiting by Edit Status, ready to post first, blank last", () => {
     const groups = waitingRows([
       row("Blank"),
       row("Busy", { editStatus: "In progress" }),
       row("Odd", { editStatus: "Filming" }),
       row("New", { editStatus: "Not started" }),
       row("Needs", { editStatus: "Editor Needed" }),
-      row("Done", { editStatus: "Completed" }),
+      row("Ready", { editStatus: "Completed" }),
+      row("Posted", { editStatus: "Completed", uploadDate: "12/1/2026" }),
+      row("Gone", { editStatus: "Dropped" }),
       row(""),
     ]);
     expect(groups.map((g) => [g.status, g.rows.map((r) => r.name)])).toEqual([
+      ["Completed", ["Ready"]],
+      ["In progress", ["Busy"]],
       ["Not started", ["New"]],
       ["Editor Needed", ["Needs"]],
-      ["In progress", ["Busy"]],
       ["Filming", ["Odd"]],
       ["No status", ["Blank"]],
     ]);
@@ -62,8 +67,9 @@ describe("done or waiting", () => {
     expect(text).toContain("<@T> **2 videos not posted yet**");
     expect(text).toContain("**Not started (1)**\n• Crow (Reel/Short)");
     expect(text).toContain("**Editor Needed (1)**\n• Killa (Kep1er) (Reel/Short)");
-    expect(text).toContain("set its Edit Status to Completed or Dropped and it drops off this list");
+    expect(text).toContain("fill in its Upload Date and it drops off this list");
     expect(reminderText([], "https://sheet")).toContain("Nothing is waiting");
+    expect(reminderText(waitingRows([row("Crow", { editStatus: "Completed" })]), "https://sheet")).toContain("**Completed: edited, ready to post (1)**\n• Crow (Reel/Short)");
   });
 });
 
@@ -101,7 +107,7 @@ describe("which channels get a row", () => {
   });
 
   it("finds a waiting row typed by hand, with or without the artist, and nothing that only starts the same", () => {
-    const rows = [row("Hands Up (MEOVV)"), row("Lovesick Girls"), row("Genie (SNSD)", { editStatus: "Completed" })];
+    const rows = [row("Hands Up (MEOVV)"), row("Lovesick Girls"), row("Genie (SNSD)", { editStatus: "Completed", uploadDate: "5/1/2025" })];
     expect(inSheet("Hands Up", rows)).toBe(true);
     expect(inSheet("hands up (meovv)", rows)).toBe(true);
     expect(inSheet("Love", rows)).toBe(false);
@@ -127,11 +133,11 @@ describe("which channels get a row", () => {
   });
 });
 
-const FORM_HEADERS = ["Timestamp", "Email Address", "Reel name", "Who is in this?", "Who led it?", "Who filmed it?", "Who edited it?", "Film date", "Upload the reel", "Anything else?"];
+const FORM_HEADERS = ["Timestamp", "Email Address", "Reel name", "Who is in this?", "Who led it?", "Who filmed it?", "Who edited it?", "Film date", "Is this raw or edited?", "Upload the reel", "Anything else?"];
 
 describe("a reel from the form", () => {
   it("becomes a Reel/Short row with the Drive link in Notes", () => {
-    const r = reelRow(FORM_HEADERS, ["12/26/2026 20:00:00", "a@b.c", "Crow (i-dle) Chorus", "Lianna, Bea, Cat", "Lianna", "Tess", "Jisoo", "12/20/2026", "https://drive.google.com/open?id=abc", "post Friday"]);
+    const r = reelRow(FORM_HEADERS, ["12/26/2026 20:00:00", "a@b.c", "Crow (i-dle) Chorus", "Lianna, Bea, Cat", "Lianna", "Tess", "Jisoo", "12/20/2026", "Raw", "https://drive.google.com/open?id=abc", "post Friday"]);
     expect(r).toEqual({
       key: "https://drive.google.com/open?id=abc",
       name: "Crow (i-dle) Chorus",
@@ -140,9 +146,10 @@ describe("a reel from the form", () => {
       cast: "Lianna, Bea, Cat",
       editor: "Jisoo",
       filmer: "Tess",
-      editStatus: "Not started",
+      editStatus: "Editor Needed",
       filmDate: "12/20/2026",
-      notes: "Submitted through the form: https://drive.google.com/open?id=abc · post Friday",
+      notes: "Submitted through the form: https://drive.google.com/open?id=abc",
+      extraNotes: "post Friday",
       moveFiles: ["https://drive.google.com/open?id=abc"],
     });
   });
@@ -172,9 +179,37 @@ describe("a reel from the form", () => {
     expect(reelRow(["Reel name", "Anything else for the dancers?", "Upload"], ["Crow", "thanks", "https://drive.google.com/open?id=z"])).not.toHaveProperty("cast");
   });
 
+  it("starts a raw reel at Editor Needed and an edited one at Completed, never reading the question as the editor", () => {
+    const link = "https://drive.google.com/open?id=z";
+    const headers = ["Reel name", "Is this raw or edited?", "Who edited it?", "Upload"];
+    expect(reelRow(headers, ["Crow", "Raw", "", link])).toMatchObject({ editStatus: "Editor Needed" });
+    expect(reelRow(headers, ["Crow", "Raw", "", link])).not.toHaveProperty("editor");
+    expect(reelRow(headers, ["Crow", "Edited", "Jisoo", link])).toMatchObject({ editStatus: "Completed", editor: "Jisoo" });
+    // Edited with no editor given: still Completed, Editor left blank.
+    const r = reelRow(headers, ["Crow", "Edited", "", link]);
+    expect(r).toMatchObject({ editStatus: "Completed" });
+    expect(r).not.toHaveProperty("editor");
+    expect(r).not.toHaveProperty("extraNotes");
+    // A form without either question: Not started, as before.
+    expect(reelRow(["Reel name", "Upload"], ["Crow", link])).toMatchObject({ editStatus: "Not started" });
+  });
+
+  it("with no raw-or-edited question, N/A in Who edited it? means raw", () => {
+    const link = "https://drive.google.com/open?id=z";
+    const headers = ["Reel name", "Who edited it?", "Upload"];
+    for (const na of ["N/A", "n/a", "NA", "N/A.", "none", "n / a"]) {
+      const r = reelRow(headers, ["Crow", na, link]);
+      expect(r, na).toMatchObject({ editStatus: "Editor Needed" });
+      expect(r, na).not.toHaveProperty("editor");
+    }
+    expect(reelRow(headers, ["Crow", "Jisoo", link])).toMatchObject({ editStatus: "Completed", editor: "Jisoo" });
+    // Names that only start like N/A are names.
+    expect(reelRow(headers, ["Crow", "Nathan", link])).toMatchObject({ editStatus: "Completed", editor: "Nathan" });
+  });
+
   it("skips an answer with no name or no video", () => {
-    expect(reelRow(FORM_HEADERS, ["t", "", "", "", "", "", "", "", "https://drive.google.com/open?id=abc", ""])).toBeNull();
-    expect(reelRow(FORM_HEADERS, ["t", "", "Crow", "", "", "", "", "", "", ""])).toBeNull();
+    expect(reelRow(FORM_HEADERS, ["t", "", "", "", "", "", "", "", "", "https://drive.google.com/open?id=abc", ""])).toBeNull();
+    expect(reelRow(FORM_HEADERS, ["t", "", "Crow", "", "", "", "", "", "", "", ""])).toBeNull();
   });
 });
 
@@ -329,7 +364,7 @@ describe("the Sunday list", () => {
 
   it("goes out on Sunday from 6 PM, once, tagging only Tessie", async () => {
     const { env } = fakeEnv({ ...ON, "config:videos": settings });
-    const world = fakeWorld(cats, { rows: [row("Crow", { editStatus: "Not started" }), row("Old", { editStatus: "Completed" })], responses: null });
+    const world = fakeWorld(cats, { rows: [row("Crow", { editStatus: "Not started" }), row("Old", { editStatus: "Completed", uploadDate: "5/1/2025" })], responses: null });
     expect(await videosSunday(env, new Date("2026-12-26T23:30:00Z"))).toEqual({ skipped: "not Sunday evening" });
     // 5:45 PM in New York.
     expect(await videosSunday(env, new Date("2026-12-27T22:45:00Z"))).toEqual({ skipped: "not Sunday evening" });

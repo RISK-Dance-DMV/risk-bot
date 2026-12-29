@@ -1397,6 +1397,7 @@ var CONTENT_COLUMNS = {
   filmDate: "film date",
   uploadDate: "upload date",
   notes: "notes",
+  extraNotes: "additional notes",
 };
 var CONTENT_CHECKBOXES = ["youtube", "instagram", "tiktok"];
 var MAX_CONTENT_ROWS = 3000;
@@ -1418,7 +1419,8 @@ function contentTabs_(spreadsheet, year, newYear) {
     var lastCol = sheets[i].getLastColumn();
     if (lastCol < 1) continue;
     var headers = sheets[i].getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(function (h) {
-      return String(h).trim().toLowerCase();
+      // "Who Is In This?" reads the same as "who is in this", and "Raw/Edited" as "raw or edited".
+      return String(h).trim().toLowerCase().replace(/[?:]+$/, "").replace(/\s*\/\s*/g, " or ").trim();
     });
     if (headers.indexOf("project name") !== -1 && headers.indexOf("upload date") !== -1) projects.push({ sheet: sheets[i], headers: headers });
     else if (!responses && headers[0] === "timestamp") responses = { sheet: sheets[i], headers: headers };
@@ -1595,6 +1597,8 @@ function addContentLocked_(params) {
         if (a[field] === undefined || a[field] === null || a[field] === "") continue;
         var col = found.headers.indexOf(CONTENT_COLUMNS[field]);
         if (col !== -1) values[col] = String(a[field]);
+        // A tab without an Additional Notes column keeps the words in Notes, after the bot's link.
+        else if (field === "extraNotes" && notesCol !== -1) values[notesCol] = [String(values[notesCol] || ""), String(a[field])].filter(String).join(" · ");
       }
       try {
         range.setValues([values]);
