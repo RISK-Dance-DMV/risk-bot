@@ -181,7 +181,8 @@ export async function runBookingsTick(env: Env, now = new Date()): Promise<Recor
 
 /**
  * The morning job's part: refresh the snapshots, then for each dance with a
- * channel, post what changed since the dancers were last told.
+ * channel, post what changed since the dancers were last told (only with
+ * `dance_schedule_posts` on; off, the new state is just noted).
  *
  * The first time a dance is seen: if its channel was made after step 4 was
  * switched on, the dancers have been told nothing, so its rehearsals so far
@@ -206,6 +207,7 @@ export async function bookingsMorning(env: Env, now = new Date()): Promise<{ pos
   // Used straight from here: a read right after the write could be stale.
   const { snapshots } = await updateSnapshots(env, sheet, now, dances);
   const onAt = await getCalendarOnAt(env);
+  const postsOn = await isEnabled(env, "dance_schedule_posts");
   const failed: string[] = [];
   for (const dance of dances) {
     if (dance.stage !== "signups") continue;
@@ -225,13 +227,20 @@ export async function bookingsMorning(env: Env, now = new Date()): Promise<{ pos
         before = [];
       }
       if (sameRehearsals(before, current)) continue;
-      // Overnight, as the spec says: an edit from the last 8 hours waits for tomorrow's
-      // run, so a leader still fixing the sheet isn't posted half-way (and an undo never is).
-      if (snapshot && now.getTime() - Date.parse(snapshot.readAt) < CHANGE_SETTLE_MS) {
+      if (snapshot?.unreadable?.length) {
         out.waiting++;
         continue;
       }
-      if (snapshot?.unreadable?.length) {
+      // Posts off (the default): only note where things stand, so switching them on later
+      // posts nothing old. Not while a row can't be read (just above), or that row would be
+      // posted as added once it reads again.
+      if (!postsOn) {
+        await putTold(env, dance.id, current, now);
+        continue;
+      }
+      // Overnight, as the spec says: an edit from the last 8 hours waits for tomorrow's
+      // run, so a leader still fixing the sheet isn't posted half-way (and an undo never is).
+      if (snapshot && now.getTime() - Date.parse(snapshot.readAt) < CHANGE_SETTLE_MS) {
         out.waiting++;
         continue;
       }

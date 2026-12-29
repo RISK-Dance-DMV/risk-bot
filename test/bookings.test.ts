@@ -232,3 +232,36 @@ describe("review fixes", () => {
     expect(placeLabel("DL Studio 4")).toBe("Dance Loft Studio 4");
   });
 });
+
+describe("the Where column for free spaces", () => {
+  const TODAY_W = new Date("2027-01-01T12:00:00Z");
+  const tab = (header: string[], rows: string[][]) => [{ tab: "Studio Bookings - Winter 2027", rows: [header, ...rows] }];
+  const H = ["Paid", "Dance", "Leader", "Date", "Start Time", "End Time", "Studio & Room", "Where (free space)", "Cost"];
+
+  it("shows the place in the calendar title and location; blank falls back to the studio", () => {
+    const { rows } = readBookingRows(
+      tab(H, [
+        ["N/A", "IRIS", "Aneesa", "Wednesday, 1/6", "7:00 PM", "9:30 PM", "Free space", "Katzen", "0"],
+        ["N/A", "IRIS", "Aneesa", "Thursday, 1/14", "6:30 PM", "8:30 PM", "Free space", "", "0"],
+        ["N/A", "Accendio", "Mimi", "Sunday, 1/10", "1:15 PM", "3:45 PM", "DL - Studio 3", "", "97.5"],
+      ]),
+      TODAY_W,
+    );
+    expect(rows[0]!.place).toBe("Katzen");
+    expect(rows[2]!.cost).toBe(97.5);
+    const events = wantedEvents(rows, {}, [], TODAY_W);
+    expect(events.map((e) => e.title)).toEqual(["IRIS rehearsal · Katzen", "IRIS rehearsal · Free space", "Accendio rehearsal · Dance Loft"]);
+    expect(events[0]!.location).toBe("Katzen");
+    expect(events[2]!.location).toBe("Dance Loft, Studio 3");
+  });
+
+  it("keeps the event key whether or not Where is filled in, so filling it renames the event", () => {
+    const before = readBookingRows(tab(H.filter((h) => !h.startsWith("Where")), [["", "IRIS", "", "1/6", "7:00 PM", "9:30 PM", "Free space", "0"]]), TODAY_W).rows;
+    const after = readBookingRows(tab(H, [["", "IRIS", "", "1/6", "7:00 PM", "9:30 PM", "Free space", "", "0"]]), TODAY_W).rows;
+    const filled = readBookingRows(tab(H, [["", "IRIS", "", "1/6", "7:00 PM", "9:30 PM", "Free space", "Katzen", "0"]]), TODAY_W).rows;
+    const key = (r: typeof before) => wantedEvents(r, {}, [], TODAY_W)[0]!.key;
+    expect(key(after)).toBe(key(before));
+    expect(key(filled)).toBe(key(before));
+  });
+});
+

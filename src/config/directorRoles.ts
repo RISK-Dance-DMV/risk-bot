@@ -136,6 +136,7 @@ export async function handleDirectorRoles(
   const deposits = get("edit_dance") ?? get("deposit_edit");
   const adding = get("add_to_lineup");
   const early = get("early_reminder");
+  const schedule = get("schedule_posts");
   ctx.waitUntil(
     (async () => {
       let text: string;
@@ -183,12 +184,17 @@ export async function handleDirectorRoles(
           await env.KV.put("config:features.dance_early_reminder", early ? "true" : "false");
           notes.push(early ? "✅ Dancers with something left get an extra reminder 3 days before the sign-up deadline." : "Only the day-before reminder goes out now.");
         }
+        if (schedule === true || schedule === false) {
+          await env.KV.put("config:features.dance_schedule_posts", schedule ? "true" : "false");
+          notes.push(schedule ? "✅ Rehearsal changes in the booking sheet will be posted in the dance channel each morning." : "Rehearsal changes won't be posted in dance channels. Leaders tell their dancers.");
+        }
         // The values just written, since a read-back can be up to a minute stale.
         const threadsOn = typeof threads === "boolean" ? threads : await isEnabled(env, "dance_thread_directors");
         const stagesOn = typeof stages === "boolean" ? stages : await isEnabled(env, "dance_stage_posts");
         const depositsOn = typeof deposits === "boolean" ? deposits : await isEnabled(env, "dance_deposit_edit");
         const addingOn = typeof adding === "boolean" ? adding : await isEnabled(env, "dance_pick_add");
         const earlyOn = typeof early === "boolean" ? early : await isEnabled(env, "dance_early_reminder");
+        const scheduleOn = typeof schedule === "boolean" ? schedule : await isEnabled(env, "dance_schedule_posts");
         text = [
           ...notes,
           ...(notes.length ? [""] : []),
@@ -217,6 +223,9 @@ export async function handleDirectorRoles(
           earlyOn
             ? "**Early reminder:** ✅ besides the day-before reminder, anyone with when2dance or the deposit left is tagged in the sign-up thread 3 days before the deadline (not on a dance up less than 2 days)."
             : "**Early reminder:** off. Switch on with `early_reminder: True` to also remind dancers 3 days before the sign-up deadline.",
+          scheduleOn
+            ? "**Schedule posts:** ✅ each morning, rehearsals added, moved or cancelled in the booking sheet are posted in the dance channel, tagging the cast."
+            : "**Schedule posts:** off. Leaders tell their dancers about rehearsal changes. Switch on with `schedule_posts: True` to post them each morning.",
         ].join("\n");
       } catch (err) {
         text = `That didn't go through: ${err instanceof Error ? err.message : String(err)}`;
