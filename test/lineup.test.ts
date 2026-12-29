@@ -152,6 +152,24 @@ describe("the morning job", () => {
     expect(reminderPayload({ ...dance, test: true }, [{ id: "a", missing: ["deposit"] }], "Sat Jan 9")!.allowed_mentions).toEqual({ parse: [] });
   });
 
+  it("the earlier reminder (flag on): 3 days before, once, not after the day-before one, and not for a dance just posted", () => {
+    const early = new Date("2027-01-06T13:40:00Z");
+    const posted = { ...dance, postedAt: "2027-01-01T00:00:00Z" };
+    expect(morningActions(posted, null, {}, early)).toEqual([]);
+    expect(morningActions(posted, null, {}, early, true, true)).toEqual(["early"]);
+    expect(morningActions(posted, null, {}, early, false, true)).toEqual(["early"]);
+    expect(morningActions(posted, null, { earlyRemindedAt: "x" }, early, true, true)).toEqual([]);
+    expect(morningActions(posted, null, { remindedAt: "x" }, early, true, true)).toEqual([]);
+    // Up less than 2 days: only the day-before one.
+    expect(morningActions({ ...dance, postedAt: "2027-01-05T09:00:00Z" }, null, {}, early, true, true)).toEqual([]);
+    expect(morningActions({ ...dance, createdAt: "2027-01-05T09:00:00Z" }, null, {}, early, true, true)).toEqual([]);
+    expect(morningActions({ ...dance, postedAt: "2027-01-04T13:00:00Z" }, null, {}, early, true, true)).toEqual(["early"]);
+    // The day before still goes out after an early one; not once the channel is made.
+    expect(morningActions(posted, null, { earlyRemindedAt: "x" }, new Date("2027-01-08T13:40:00Z"), true, true)).toEqual(["remind"]);
+    expect(morningActions(posted, { ...lineup({ picked: ["a"] }), channel: { id: "c", name: "g", at: "" } }, {}, early, true, true)).toEqual([]);
+    expect(reminderPayload(dance, [{ id: "a", missing: ["deposit"] }], "Sat Jan 9", 3)!.content).toContain("deadline is in 3 days (Sat Jan 9)");
+  });
+
   it("tags the leader after the deadline unless the lineup has gone to the AD, and never for long-past deadlines", () => {
     const after = new Date("2027-01-10T13:40:00Z");
     const closed = { postClosedAt: "x" };

@@ -520,6 +520,8 @@ export function channelNameFor(name: string, taken: string[], artist?: string): 
 /** What the morning job has already done for a dance, so it does each once. */
 export interface DanceJobMarks {
   remindedAt?: string;
+  /** The earlier reminder, EARLY_REMINDER_DAYS before the deadline (flag dance_early_reminder). */
+  earlyRemindedAt?: string;
   deadlineTaggedAt?: string;
   /** Step 3: the 2-day schedule reminder. */
   scheduleReminderAt?: string;
@@ -529,7 +531,16 @@ export interface DanceJobMarks {
   postClosedAt?: string;
 }
 
-export type MorningAction = "remind" | "closed" | "deadline" | "nudge";
+export type MorningAction = "early" | "remind" | "closed" | "deadline" | "nudge";
+
+/** The earlier reminder goes out this many days before the deadline (flag dance_early_reminder). */
+export const EARLY_REMINDER_DAYS = 3;
+/**
+ * No earlier reminder for a dance that has been up less than this many days:
+ * nobody is tagged about a dance they first saw yesterday, and a dance posted
+ * close to its deadline gets only the day-before one.
+ */
+export const EARLY_REMINDER_MIN_POSTED_DAYS = 2;
 
 /** How many days after the deadline the leaders may still be tagged to pick. */
 export const DEADLINE_TAG_DAYS = 3;
@@ -541,12 +552,14 @@ export function dayBefore(iso: string): string {
 }
 
 export function morningActions(
-  dance: Pick<DanceRecord, "deadline" | "stage">,
+  dance: Pick<DanceRecord, "deadline" | "stage"> & Partial<Pick<DanceRecord, "createdAt" | "postedAt">>,
   lineup: LineupRecord | null,
   marks: DanceJobMarks,
   now: Date,
   /** Step 2's parts (the deadline tag, the AD nudge) only while it's on; the reminder and the post change always. */
   lineupOn = true,
+  /** The earlier reminder (flag dance_early_reminder). */
+  earlyOn = false,
 ): MorningAction[] {
   if (dance.stage !== "signups") return [];
   const today = now.toISOString().slice(0, 10);
@@ -554,6 +567,11 @@ export function morningActions(
   // Only in the first days after the deadline, so switching this on doesn't edit long-finished dances' posts.
   if (today > dance.deadline && today <= addDays(dance.deadline, DEADLINE_TAG_DAYS) && !marks.postClosedAt) out.push("closed");
   if (lineup?.channel) return out;
+  if (earlyOn && today === addDays(dance.deadline, -EARLY_REMINDER_DAYS) && !marks.earlyRemindedAt && !marks.remindedAt) {
+    // Older records have no postedAt: when the draft was made stands in for it.
+    const posted = Date.parse(dance.postedAt ?? dance.createdAt ?? "");
+    if (!(now.getTime() - posted < EARLY_REMINDER_MIN_POSTED_DAYS * 24 * 3600_000)) out.push("early");
+  }
   if (today === dayBefore(dance.deadline) && !marks.remindedAt) out.push("remind");
   if (!lineupOn) return out;
   // Only in the first days after the deadline, so switching step 2 on never
@@ -573,17 +591,19 @@ export function morningActions(
   return out;
 }
 
-/** The day-before-deadline reminder, in the sign-up thread. */
+/** The day-before-deadline reminder, in the sign-up thread; with daysLeft, the earlier one. */
 export function reminderPayload(
   dance: Pick<DanceRecord, "name" | "test">,
   todo: { id: string; missing: string[] }[],
   deadlineLabel: string,
+  daysLeft = 1,
 ): MessagePayload | null {
   if (todo.length === 0) return null;
   const ids = todo.map((t) => t.id);
+  const when = daysLeft === 1 ? "tomorrow" : `in ${daysLeft} days`;
   return {
     content: [
-      `${dance.test ? "🧪 Test dance, so nobody is pinged.\n" : ""}The **${dance.name}** deadline is tomorrow (${deadlineLabel}). Still to do:`,
+      `${dance.test ? "🧪 Test dance, so nobody is pinged.\n" : ""}The **${dance.name}** deadline is ${when} (${deadlineLabel}). Still to do:`,
       ...todo.map((t) => `• <@${t.id}>: ${t.missing.join(", ")}`),
       "",
       "Press **Sign up** above to see what's left.",

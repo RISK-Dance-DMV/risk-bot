@@ -40,6 +40,7 @@ export type Flag =
   | "dance_stage_posts"
   | "dance_deposit_edit"
   | "dance_pick_add"
+  | "dance_early_reminder"
   | "booking_sheet_auto"
   | "booking_sheet_paid"
   | "dance_loft_checkin"
@@ -271,6 +272,12 @@ const DEFAULTS: Record<Flag, boolean> = {
    * and pay. `/director roles add_to_lineup`.
    */
   dance_pick_add: false,
+  /**
+   * A second when2dance-and-deposit reminder in the sign-up thread, 3 days
+   * before the deadline, on top of the day-before one. Skipped for a dance up
+   * less than 2 days. `/director roles early_reminder`.
+   */
+  dance_early_reminder: false,
   /** The activity clock, part 9a: watch only (fills the Member Directory, /activity list, /status). */
   activity_clock: false,
   /**

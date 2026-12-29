@@ -772,6 +772,26 @@ describe("step 2: the lineup", () => {
     expect(panel.components).toEqual([]);
   });
 
+  it("the morning job: the earlier reminder 3 days before, only with dance_early_reminder on", async () => {
+    const env = makeEnv();
+    lineupOn(env);
+    await setUp(env);
+    const id = await startDance(env);
+    await signUp(env, id, "200");
+    expect(await runDancesDaily(env, new Date("2099-01-06T13:40:00Z"))).toMatchObject({ earlyReminders: 0 });
+    env.store.set("config:features.dance_early_reminder", "true");
+    expect(await runDancesDaily(env, new Date("2099-01-06T13:40:00Z"))).toMatchObject({ earlyReminders: 1, reminders: 0 });
+    const early = rest.posts.filter((p) => p.channel === "signup-thread").at(-1)!;
+    expect(early.payload.content).toContain("deadline is in 3 days");
+    expect(early.payload.content).toContain("<@200>: when2dance, deposit");
+    expect(await runDancesDaily(env, new Date("2099-01-06T15:00:00Z"))).toMatchObject({ earlyReminders: 0 });
+    expect(await runDancesDaily(env, new Date("2099-01-07T13:40:00Z"))).toMatchObject({ earlyReminders: 0, reminders: 0 });
+    // The day-before one still goes out.
+    expect(await runDancesDaily(env, new Date("2099-01-08T13:40:00Z"))).toMatchObject({ earlyReminders: 0, reminders: 1 });
+    expect(rest.posts.filter((p) => p.channel === "signup-thread").at(-1)!.payload.content).toContain("deadline is tomorrow");
+    expect((await getDance(env, id))!.deadline).toBe("2099-01-09");
+  });
+
   it("the morning job: reminder the day before, the deadline tag, and the AD nudge after a day", async () => {
     const env = makeEnv();
     lineupOn(env);
