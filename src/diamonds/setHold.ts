@@ -92,9 +92,23 @@ export function holdLongMessage(discordId: string, names: readonly string[]): st
   return (
     `💎 **<@${discordId}> has kept the Diamonds role for ${SET_HOLD_FLAG_DAYS} days** past ` +
     `their membership, because ${listNames(names)} isn't finished yet. Nothing changes by ` +
-    `itself. If the set is over, press **Finish** on its panel; to end it for them only, ` +
-    `take them out of its final dancers. Either way the role comes off the next morning.`
+    `itself. If the set is over, finish it (the final check, then **Finish dance**) or ` +
+    `**Cancel** it; to end it for them only, take them out of its **Final dancers**. ` +
+    `Either way the role comes off the next morning.`
   );
+}
+
+/**
+ * Whether the record is held for a set *now*: a hold, on a membership that has
+ * actually run out. A pass moves the date on and a lapse marks it, so a hold
+ * left behind by a race with either reads as not held.
+ */
+export function heldForSetOnly(
+  record: { setHold?: SetHold; enforcedAt?: string; lapsedAt?: string } | null | undefined,
+  now: Date,
+): boolean {
+  if (!record?.setHold || !record.enforcedAt || record.lapsedAt) return false;
+  return new Date(record.enforcedAt).getTime() <= now.getTime();
 }
 
 /** Said to a held dancer who presses Sign up on a Diamonds-only set. */

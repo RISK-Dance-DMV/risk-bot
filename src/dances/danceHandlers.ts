@@ -86,7 +86,7 @@ import { checksVenmo, redrawSignupPosts, simulatePayment } from "./venmoFlow";
 import { guessTab } from "./when2dance";
 import { getDiamondsRoleId } from "../diamonds/config";
 import { getRecord } from "../diamonds/flow";
-import { HELD_SIGNUP_REFUSAL } from "../diamonds/setHold";
+import { HELD_SIGNUP_REFUSAL, heldForSetOnly } from "../diamonds/setHold";
 import { songChooserPayload, songModal, songPickerPayload, SONG_INPUT_ID, type SetAction, type SetSetup } from "./diamondSet";
 import { addSong, openFinalCheck, removeSong, saveSongDancers, setCast } from "./diamondSetFlow";
 import { checkSignupPost, findPerfForum, getCast, getSignup, getSongs, listDances, SIGNUP_LINEUP_SINCE } from "./danceFlow";
@@ -1141,7 +1141,7 @@ async function diamondsOnly(env: Env, interaction: Interaction, dance: DanceReco
   const hasRole = (interaction.member?.roles ?? []).includes(roleId);
   // Keeping the role only for a set they're already in (setHold.ts) isn't a
   // membership: it doesn't open new Diamonds-only sets.
-  const heldOnly = hasRole && !!(await getRecord(env, userId))?.setHold;
+  const heldOnly = hasRole && heldForSetOnly(await getRecord(env, userId), new Date());
   if (hasRole && !heldOnly) return null;
   if (isDirector(await getDirectorIds(env), userId)) return null;
   if (await getSignup(env, dance.id, userId)) return null;

@@ -2662,6 +2662,12 @@ export async function runDiamondsSweep(
     // Ahead of the notices and outside the `spoke` rule, because it isn't a
     // message — it's a fact, and someone whose membership ran out this morning
     // should not be told about their open window instead.
+    // A Diamond Director owes no renewal, so a hold left from before has nothing to hold.
+    if (current.setHold && (await judgesDiamonds(env, judgeRole, current.discordId))) {
+      current = { ...current, setHold: undefined };
+      current = await putPatched(env, saved, current);
+      saved = current;
+    }
     if (membershipLapsed(current, now) && !(await judgesDiamonds(env, judgeRole, current.discordId))) {
       // Cast in a Diamonds set that's still running: the role stays until it's
       // finished (setHold.ts). Checked every morning, so it comes off the
@@ -3383,6 +3389,7 @@ export async function undoResult(
         enforcedAt: change.before.enforcedAt,
         renewalNoticedAt: change.before.renewalNoticedAt as DiamondsRecord["renewalNoticedAt"],
         lapsedAt: change.before.lapsedAt,
+        setHold: change.before.setHold,
       };
     }
     if (change.roleAdded === "unknown") {
@@ -3983,7 +3990,9 @@ async function sendResultUnlocked(
           // Kept on for a set until now; the pass is a membership of its own.
           setHold: undefined,
         }
-      : record;
+      : passed
+        ? { ...record, setHold: undefined }
+        : record;
   // Their Round 2 piece, if the group piece is up: it goes with this result.
   const promoted = withGroupPiece(promotedBase, round, settled, group, at);
 
@@ -4037,6 +4046,7 @@ async function sendResultUnlocked(
               enforcedAt: record.enforcedAt,
               renewalNoticedAt: record.renewalNoticedAt,
               lapsedAt: record.lapsedAt,
+              setHold: record.setHold,
             },
           },
         }
