@@ -1309,7 +1309,14 @@ export function reviewCard(
     ...(nothingToSubmit
       ? [{ name: "Video", value: "None needed — judged on their season", inline: false }]
       : [
-          { name: "Video", value: entry.submissionUrl ?? "— not in yet", inline: false },
+          // Rounds 1 and 2: the piece the bot sent them to learn, right above
+          // what came back, so the two can be watched side by side without
+          // digging the link out of a DM. Round 0 is their own choice, so it
+          // has none; an older record without one just leaves the line off.
+          ...(round !== 0 && entry.assignedPiece
+            ? [{ name: "Piece we sent them", value: entry.assignedPiece.slice(0, 1024), inline: false }]
+            : []),
+          { name: "Their video", value: entry.submissionUrl ?? "— not in yet", inline: false },
           { name: "Submitted", value: entry.submittedAt ? day(entry.submittedAt) : "—", inline: true },
         ]),
     {
