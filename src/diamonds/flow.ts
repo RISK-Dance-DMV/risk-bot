@@ -73,6 +73,8 @@ import {
   runExpired,
   membershipLapsed,
   withLapse,
+  renewalEnding,
+  type RenewalEnding,
   composeFeedback,
   enforcementFor,
   noticeDue,
@@ -2661,6 +2663,15 @@ export async function runDiamondsSweep(
         // membership ran to, which may be weeks back if it passed while they
         // were mid-audition — and `withLapse` is what makes it unreadable.
         const ranTo = Math.floor(new Date(current.enforcedAt!).getTime() / 1000);
+        // Also read before: how their re-audition ended, if they had one, and
+        // the wait it started — so the goodbye doesn't tell someone who just
+        // failed that they can go again whenever they like.
+        const goodbye = lapseMessages(
+          current.discordId,
+          ranTo,
+          renewalEnding(current),
+          retryBlocked(current, policy.retryMonths, now),
+        );
 
         current = withLapse(current, now.toISOString());
         current = await putPatched(env, saved, current);
@@ -2670,22 +2681,11 @@ export async function runDiamondsSweep(
         // The DM is *after* the role comes off and cannot stop it. A membership
         // that could only end if the person were reachable would make closed
         // DMs a way to stay a Diamond for ever.
-        const told = await dmDancer(env, current, current.discordId, {
-          content:
-            `**Your Diamonds membership has ended.**\n\n` +
-            `It ran to <t:${ranTo}:D>, and membership is renewed by ` +
-            `re-auditioning — so the role has come off for now.\n\n` +
-            `**You can re-audition whenever you like.** Register and you go ` +
-            `through the three rounds like anyone else; passing puts you back on ` +
-            `with a new date. We'd be glad to see you go again.\n\n` +
-            `Any questions, just ask a director.`,
-        });
+        const told = await dmDancer(env, current, current.discordId, { content: goodbye.dancer });
 
         await alertDirectors(
           env,
-          `💎 **<@${current.discordId}> has come off Diamonds** — their membership ` +
-            `ran out <t:${ranTo}:D> with no re-audition.` +
-            (told ? "" : ` ⚠️ Couldn't DM them, so they've not been told.`),
+          goodbye.directors + (told ? "" : ` ⚠️ Couldn't DM them, so they've not been told.`),
         );
         continue;
       }
@@ -2757,6 +2757,47 @@ export async function runDiamondsSweep(
     lapsed,
     blocked,
   };
+}
+
+/**
+ * What the dancer and the directors are told when a membership runs out.
+ *
+ * Says how it ran out. "No re-audition" was the only version, and it was wrong
+ * for anyone whose re-audition failed, was withdrawn or ran out of time — and
+ * "re-audition whenever you like" was wrong for them too, since those endings
+ * start the wait before they can register again.
+ */
+export function lapseMessages(
+  discordId: string,
+  ranTo: number,
+  ending: RenewalEnding | undefined,
+  blockedUntil: string | undefined,
+): { dancer: string; directors: string } {
+  const date = `<t:${ranTo}:D>`;
+  const why: Record<RenewalEnding, { dancer: string; directors: string }> = {
+    failed: { dancer: "your re-audition didn't pass", directors: "their re-audition didn't pass" },
+    withdrew: { dancer: "you withdrew from your re-audition", directors: "they withdrew from their re-audition" },
+    expired: { dancer: "your re-audition ran out of time", directors: "their re-audition ran out of time" },
+    practice: { dancer: "a practice run doesn't renew membership", directors: "they were on a practice run, which doesn't renew" },
+  };
+  const again = blockedUntil
+    ? `**You can re-audition from <t:${Math.floor(new Date(blockedUntil).getTime() / 1000)}:D>.** ` +
+      `Register then and you go through the rounds again; passing puts you back on ` +
+      `with a new date. We'd be glad to see you go again.`
+    : `**You can re-audition whenever you like.** Register and you go through the ` +
+      `rounds again; passing puts you back on with a new date. We'd be glad to see ` +
+      `you go again.`;
+  const dancer = ending
+    ? `**Your Diamonds membership has ended.**\n\n` +
+      `It ran to ${date}, and ${why[ending].dancer}, so the role has come off for now.\n\n` +
+      `${again}\n\nAny questions, just ask a director.`
+    : `**Your Diamonds membership has ended.**\n\n` +
+      `It ran to ${date}, and membership is renewed by re-auditioning — so the ` +
+      `role has come off for now.\n\n${again}\n\nAny questions, just ask a director.`;
+  const directors =
+    `💎 **<@${discordId}> has come off Diamonds** — their membership ran out ${date}` +
+    (ending ? ` and ${why[ending].directors}.` : ` with no re-audition.`);
+  return { dancer, directors };
 }
 
 /**
