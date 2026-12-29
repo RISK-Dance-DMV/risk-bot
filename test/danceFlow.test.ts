@@ -2767,6 +2767,19 @@ describe("Diamonds sets", () => {
     expect(any.data?.content).not.toContain("for Diamonds");
   });
 
+  it("Diamonds-only: someone keeping the role only for a set they're in can't sign up for a new one", async () => {
+    const { env, id, ctx } = await started();
+    await env.KV.put("dia:rec:201", JSON.stringify({ discordId: "201", cohort: "returning", rounds: {}, enforcedAt: "2020-01-01T05:00:00.000Z", setHold: { at: "2020-01-01T13:40:00.000Z", sets: ["Wings"] } }));
+    // A hold left on a membership that has since moved on (a pass) holds nothing back.
+    await env.KV.put("dia:rec:202", JSON.stringify({ discordId: "202", cohort: "returning", rounds: {}, enforcedAt: "2099-01-01T05:00:00.000Z", setHold: { at: "2020-01-01T13:40:00.000Z", sets: ["Wings"] } }));
+    const moved = await body((await routeDanceInteraction(env, press(danceCustomId("signup", id), diamond("202")), ctx))!);
+    expect(moved.data?.content).not.toContain("keeping the role only");
+    const held = await body((await routeDanceInteraction(env, press(danceCustomId("signup", id), diamond("201")), ctx))!);
+    expect(held.data?.content).toContain("keeping the role only until your current set is finished");
+    const member_ = await body((await routeDanceInteraction(env, press(danceCustomId("signup", id), diamond("200")), ctx))!);
+    expect(member_.data?.content).not.toContain("keeping the role only");
+  });
+
   it("untick, Create dance role, a late sign-up, songs, a drop-out, final check and finish", async () => {
     const { env, id, ctx, settle } = await started();
     for (const d of ["200", "201", "202"]) await routeDanceInteraction(env, press(danceCustomId("signup", d === "202" ? id : id), diamond(d)), ctx);

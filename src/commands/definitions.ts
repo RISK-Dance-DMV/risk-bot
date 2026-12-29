@@ -528,6 +528,12 @@ const DIAMONDS_SUBCOMMANDS = [
         },
         {
           type: ApplicationCommandOptionType.BOOLEAN,
+          name: "set_hold_switched_on",
+          description: "Keep the Diamond role until the end of a Diamonds set they're cast in (on or off)",
+          required: false,
+        },
+        {
+          type: ApplicationCommandOptionType.BOOLEAN,
           name: "intensive_reminder_switched_on",
           description: "Remind directors to book each intensive, about 6 weeks ahead (on or off)",
           required: false,

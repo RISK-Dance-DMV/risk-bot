@@ -335,6 +335,7 @@ const quiet = {
   renewals: 0,
   lapsed: 0,
   blocked: 0,
+  setHolds: 0,
 };
 /** A Round 0 cover, since registering is sending one. */
 const COVER = "https://cover.example/ada";
@@ -1610,6 +1611,69 @@ describe("membership running out", () => {
     expect(run.lapsed).toBe(0);
     expect(removeRole).not.toHaveBeenCalled();
     expect((await getRecord(env, "100"))!.enforcedAt).toBe("2029-01-01T05:00:00.000Z");
+  });
+
+  describe("kept on for a Diamonds set", () => {
+    const HOLD = { "config:features.diamonds_set_hold": "true" };
+    const set = (over: Record<string, unknown> = {}, cast: Record<string, unknown> = {}) => ({
+      "dance:s1": JSON.stringify({ id: "s1", name: "Wings", test: false, diamonds: { openTo: "diamonds" }, ...over }),
+      "dance-cast:s1": JSON.stringify({
+        danceId: "s1", pool: ["100"], final: ["100"], names: {}, pays: {},
+        locked: { by: "d", at: "2028-12-01T00:00:00.000Z" }, updatedAt: "x", ...cast,
+      }),
+    });
+
+    it("keeps the role while they're cast in a running set, and says so once", async () => {
+      const { env } = envWith({ ...ROLE, ...HOLD, ...set(), ...Object.fromEntries([seed(member())]) });
+      const run = await runDiamondsSweep(env, TIMELINE, POLICY, AFTER);
+      expect(run.lapsed).toBe(0);
+      expect(run.setHolds).toBe(1);
+      expect(removeRole).not.toHaveBeenCalled();
+      expect(String(sendDirectMessage.mock.calls.at(-1)?.[2]?.content)).toMatch(/keep the Diamonds role until it's\s+finished/);
+      expect(String(alertDirectors.mock.calls.at(-1)?.[1])).toMatch(/cast in \*\*Wings\*\*/);
+      const stored = (await getRecord(env, "100"))!;
+      expect(stored.setHold?.sets).toEqual(["Wings"]);
+      expect(stored.enforcedAt).toBe("2029-01-01T05:00:00.000Z");
+
+      const dms = sendDirectMessage.mock.calls.length;
+      await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2029-01-02T12:00:00Z"));
+      expect(sendDirectMessage.mock.calls.length).toBe(dms);
+    });
+
+    it("takes it off the morning after the set is finished", async () => {
+      const { env, store } = envWith({ ...ROLE, ...HOLD, ...set(), ...Object.fromEntries([seed(member())]) });
+      await runDiamondsSweep(env, TIMELINE, POLICY, AFTER);
+      const cast = JSON.parse(store.get("dance-cast:s1")!);
+      store.set("dance-cast:s1", JSON.stringify({ ...cast, finished: { by: "d", at: "2029-02-01T00:00:00.000Z" } }));
+      const run = await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2029-02-02T12:00:00Z"));
+      expect(run.lapsed).toBe(1);
+      expect(removeRole).toHaveBeenCalled();
+      expect((await getRecord(env, "100"))!.setHold).toBeUndefined();
+    });
+
+    it("tells directors once at 90 days, and takes nothing off", async () => {
+      const { env } = envWith({ ...ROLE, ...HOLD, ...set(), ...Object.fromEntries([seed(member())]) });
+      await runDiamondsSweep(env, TIMELINE, POLICY, AFTER);
+      alertDirectors.mockClear();
+      await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2029-04-01T12:00:00Z"));
+      expect(String(alertDirectors.mock.calls.at(-1)?.[1])).toMatch(/kept the Diamonds role for 90 days/);
+      await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2029-04-02T12:00:00Z"));
+      expect(alertDirectors).toHaveBeenCalledTimes(1);
+      expect(removeRole).not.toHaveBeenCalled();
+    });
+
+    it("does nothing different while the switch is off", async () => {
+      const { env } = envWith({ ...ROLE, ...set(), ...Object.fromEntries([seed(member())]) });
+      expect((await runDiamondsSweep(env, TIMELINE, POLICY, AFTER)).lapsed).toBe(1);
+    });
+
+    it("doesn't count a sign-up before the role is made, a test set, or someone not in the final cast", async () => {
+      for (const kv of [set({}, { locked: undefined }), set({ test: true }), set({}, { final: ["200"] }), set({}, { cancelled: { by: "d", at: "x" } })]) {
+        removeRole.mockClear();
+        const { env } = envWith({ ...ROLE, ...HOLD, ...kv, ...Object.fromEntries([seed(member())]) });
+        expect((await runDiamondsSweep(env, TIMELINE, POLICY, AFTER)).lapsed).toBe(1);
+      }
+    });
   });
 
   it("does it once", async () => {

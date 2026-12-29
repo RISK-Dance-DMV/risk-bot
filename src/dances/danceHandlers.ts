@@ -85,6 +85,8 @@ import { SIM_AMOUNT, SIM_NOTE, SIM_PAYER, simulatedPayment, simulateModal, VENMO
 import { checksVenmo, redrawSignupPosts, simulatePayment } from "./venmoFlow";
 import { guessTab } from "./when2dance";
 import { getDiamondsRoleId } from "../diamonds/config";
+import { getRecord } from "../diamonds/flow";
+import { HELD_SIGNUP_REFUSAL, heldForSetOnly } from "../diamonds/setHold";
 import { songChooserPayload, songModal, songPickerPayload, SONG_INPUT_ID, type SetAction, type SetSetup } from "./diamondSet";
 import { addSong, openFinalCheck, removeSong, saveSongDancers, setCast } from "./diamondSetFlow";
 import { checkSignupPost, findPerfForum, getCast, getSignup, getSongs, listDances, SIGNUP_LINEUP_SINCE } from "./danceFlow";
@@ -1161,9 +1163,15 @@ const SET_ACTION_LIST: readonly SetAction[] = ["fcheck", "songadd", "songnew", "
 async function diamondsOnly(env: Env, interaction: Interaction, dance: DanceRecord, userId: string): Promise<string | null> {
   const roleId = await getDiamondsRoleId(env);
   // No Diamond role set: /dance new refuses Diamonds-only sets then, so this is a set from before; let them in.
-  if (!roleId || (interaction.member?.roles ?? []).includes(roleId)) return null;
+  if (!roleId) return null;
+  const hasRole = (interaction.member?.roles ?? []).includes(roleId);
+  // Keeping the role only for a set they're already in (setHold.ts) isn't a
+  // membership: it doesn't open new Diamonds-only sets.
+  const heldOnly = hasRole && heldForSetOnly(await getRecord(env, userId), new Date());
+  if (hasRole && !heldOnly) return null;
   if (isDirector(await getDirectorIds(env), userId)) return null;
   if (await getSignup(env, dance.id, userId)) return null;
+  if (heldOnly) return HELD_SIGNUP_REFUSAL;
   return `**${dance.name}** sign-ups are for Diamonds. If you think you should be in it, ask a director to add you.`;
 }
 

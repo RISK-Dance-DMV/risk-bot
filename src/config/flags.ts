@@ -22,6 +22,7 @@ export type Flag =
   | "diamonds"
   | "diamonds_dm_log"
   | "diamonds_register_post"
+  | "diamonds_set_hold"
   | "diamonds_intensive_reminder"
   | "dances"
   | "dance_lineup"
@@ -133,6 +134,12 @@ const DEFAULTS: Record<Flag, boolean> = {
    */
   diamonds_dm_log: false,
   diamonds_register_post: false,
+  /**
+   * A Diamond whose membership runs out while they're cast in a running
+   * Diamonds set keeps the role until it's finished (src/diamonds/setHold.ts).
+   * `/director diamonds config set_hold_switched_on`.
+   */
+  diamonds_set_hold: false,
   /**
    * On the 15th of every odd month, reminds the Diamonds directors in
    * #directors-bot-confirmation to book the intensive about six weeks out

@@ -41,6 +41,7 @@
  * Order is load-bearing wherever the four are read as a list — the card, the
  * ballot, `weightedScore` — so a readout never depends on object key order.
  */
+import type { SetHold } from "./setHold";
 import { askOpen, type TimeAsk } from "../auditions/extensions";
 
 export const DIMENSIONS = [
@@ -256,7 +257,7 @@ export interface RoundRecord {
     /** Did this send put the Diamonds role on? "unknown" if their roles couldn't be read. */
     roleAdded: boolean | "unknown";
     /** What the record said before, to put back. */
-    before: { memberSince?: string; enforcedAt?: string; renewalNoticedAt?: unknown; lapsedAt?: string };
+    before: { memberSince?: string; enforcedAt?: string; renewalNoticedAt?: unknown; lapsedAt?: string; setHold?: SetHold };
   };
   /**
    * One director's note on this round, keyed by their id. Rounds 1 and 2.
@@ -464,6 +465,12 @@ export interface DiamondsRecord {
    * to; this field is what remains as the fact that it happened.
    */
   lapsedAt?: string;
+  /**
+   * The membership has run out but the role is kept while they're cast in a
+   * running Diamonds set (`setHold.ts`, flag `diamonds_set_hold`). Cleared when
+   * it comes off, on a pass, and on a grant.
+   */
+  setHold?: SetHold;
   /**
    * The first round that isn't judged — see `isPractice`.
    *
@@ -1605,6 +1612,7 @@ export function withLapse(record: DiamondsRecord, at: string): DiamondsRecord {
     memberSince: undefined,
     enforcedAt: undefined,
     renewalNoticedAt: undefined,
+    setHold: undefined,
   };
 }
 
