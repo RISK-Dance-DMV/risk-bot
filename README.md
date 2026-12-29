@@ -405,9 +405,10 @@ automatic when2dance and Venmo checks, money) build on it.
   dance's rows (by name, from a month before its dates) are kept in
   `dance-bookings:<id>`: the panel's first line shows "Cost $230 of $200 ⚠"
   (deposit × dancers who pay), and the leaders are tagged once in the thread
-  the first time it goes over (`dance-overbudget:<id>`). With `dance_schedule_posts` on (off by
-  default since Dec 29: leaders tell their dancers; `/director roles schedule_posts`; off, each
-  morning's state is still noted), the morning job posts rehearsals that moved,
+  the first time it goes over (`dance-overbudget:<id>`). Since Dec 29 leaders tell their dancers
+  about changes, so the posts below are off (flag `dance_schedule_posts`, `/director roles
+  schedule_posts`). Off, each morning's schedule is still noted, so switching on posts only
+  changes since the last morning. With it on, the morning job posts rehearsals that moved,
   were added or were cancelled since the dancers were last told in the dance
   channel (`dance-told:<id>`), tagging the role once locked and the final
   dancers before. A dance that was already scheduling when step 4 came on

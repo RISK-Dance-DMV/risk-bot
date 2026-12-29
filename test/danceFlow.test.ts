@@ -1399,6 +1399,11 @@ describe("step 3: scheduling and lock", () => {
       env.store.set("config:features.dance_schedule_posts", "true");
       expect(await bookingsMorning(env, new Date("2099-01-07T13:40:00Z"))).toMatchObject({ posted: 0 });
       expect(inChannel()).toEqual([]);
+      // A new change after that is posted.
+      sheet([["", dance.name, "Mia", "1/13/2099", "7:00 PM", "9:00 PM", "Katzen", "0"]]);
+      await runBookingsTick(env, new Date("2099-01-08T01:00:00Z"));
+      expect(await bookingsMorning(env, new Date("2099-01-08T13:40:00Z"))).toMatchObject({ posted: 1 });
+      expect(inChannel().at(-1)!.payload.content).toContain("Rehearsal moved: Mon Jan 12 7-9pm Katzen → **Tue Jan 13 7-9pm Katzen**");
     });
 
     it("after the lock, changes tag the dance role; the lock nudges start on the first booked rehearsal", async () => {

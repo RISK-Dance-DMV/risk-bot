@@ -10,8 +10,9 @@
  *   colour per dance that no other ongoing dance is using;
  * - shows the running studio cost on the dance's panel, "Cost $230 of $200 ⚠",
  *   and tags the leaders once in the thread the first time it goes over;
- * - the next morning, posts rehearsals that moved, were added or were
- *   cancelled in the dance channel, tagging the dancers. A change undone
+ * - with `dance_schedule_posts` on (off by default), the next morning posts
+ *   rehearsals that moved, were added or were cancelled in the dance
+ *   channel, tagging the dancers. A change undone
  *   before then is never posted, because only the morning's state is compared.
  *
  * The sheet is typed by hand, so dates come without a year ("Friday, 6/5",

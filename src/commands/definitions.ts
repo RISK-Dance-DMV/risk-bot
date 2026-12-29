@@ -1085,7 +1085,7 @@ export const DANCE_COMMAND = {
         { type: ApplicationCommandOptionType.BOOLEAN, name: "lineup_switched_on", description: "Turn picking the lineup with the AD on or off (build step 2)", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "lock_switched_on", description: "Turn locking the lineup and the dance role on or off (build step 3)", required: false },
         { type: ApplicationCommandOptionType.STRING, name: "booking_sheet_link", description: "Link to the studio booking sheet, shown on the scheduling panel", required: false },
-        { type: ApplicationCommandOptionType.BOOLEAN, name: "calendar_switched_on", description: "Turn the booking sheet to calendar, running cost and rehearsal-change posts on or off (step 4)", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "calendar_switched_on", description: "Turn the booking sheet to calendar and the running cost on or off (step 4)", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "when2dance_switched_on", description: "Turn the automatic when2dance check on or off (step 5)", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "when2dance_any_highlight", description: "On: any highlight in a dance's dates ticks when2dance, old or new (no \"already up to date\" button)", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "signups_join_lineup", description: "On: Sign up ticks the dancer in the lineup until it goes to the AD; panel lists dump-post reactions", required: false },

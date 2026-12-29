@@ -335,7 +335,7 @@ export function schedulingPanel(
         ...castLines(cast),
         "",
         "👉 **What to do now**",
-        "• Enjoy rehearsals! Log any new studio bookings as shown above. If a rehearsal changes, tell your dancers in the dance channel.",
+        `• Enjoy rehearsals! Log any new studio bookings as shown above. If a rehearsal changes, tell your dancers in <#${channelId}>.`,
         "• Questions or changes? Ask the Artistic Director (AD) here.",
         "",
         "🛠️ **Only if the lineup needs to change** (the role follows right away):",
