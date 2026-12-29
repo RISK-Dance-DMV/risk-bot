@@ -13,7 +13,7 @@ import {
   waitingRows,
   type ChannelInfo,
 } from "../src/videos/videos";
-import { FRIDAY_LAST_KEY, SEEN_KEY, runVideosTick, videosFriday, videosSunday, videosSetup } from "../src/videos/videosFlow";
+import { FRIDAY_LAST_KEY, NOTED_FIX_KEY, NOTED_KEY, SEEN_KEY, runVideosTick, videosFriday, videosSunday, videosSetup } from "../src/videos/videosFlow";
 
 const row = (name: string, more: Partial<ContentRow> = {}): ContentRow => ({
   row: 2,
@@ -97,8 +97,13 @@ describe("which channels get a row", () => {
     expect(note).toEqual(["2", "3"]);
   });
 
-  it("never adds a Finished channel twice; Promoting is always looked at (the caller checks Notes)", () => {
-    expect(pickVideoChannels(channels, new Set(["1", "2", "5", "6"]), false).add.map((c) => c.id)).toEqual(["1", "5", "6"]);
+  it("never adds a channel twice: a ♦ performance that went through Promoting is done", () => {
+    expect(pickVideoChannels(channels, new Set(["1", "2", "5", "6"]), false).add).toEqual([]);
+  });
+
+  it("skips a channel noted at switch-on in Finished, but not once it's in Promoting", () => {
+    const noted = new Set(["2", "1"]);
+    expect(pickVideoChannels(channels, new Set(), false, noted).add.map((c) => c.id)).toEqual(["1", "5", "6"]);
   });
 
   it("names a channel the bot didn't run from its words", () => {
@@ -313,7 +318,8 @@ describe("the 15-minute check", () => {
     // Genie is in the sheet already (typed by hand): noted, not added.
     expect(first).toEqual({ dances: 1, reels: 0, noted: 2 });
     expect(world.added.map((r) => r.name)).toEqual(["Hands Up"]);
-    expect(JSON.parse(store.get(SEEN_KEY)!).sort()).toEqual(["1", "2", "7"]);
+    expect(JSON.parse(store.get(SEEN_KEY)!).sort()).toEqual(["1", "7"]);
+    expect(JSON.parse(store.get(NOTED_KEY)!)).toEqual(["2"]);
 
     channels.push(ch("8", "♦・winter-show", "F"));
     world.added.length = 0;
@@ -329,9 +335,28 @@ describe("the 15-minute check", () => {
     channels[channels.length - 2] = ch("3", "meow", "P");
     expect(await runVideosTick(env)).toEqual({ dances: 1, reels: 0, noted: 0 });
     expect(world.added.map((r) => r.name)).toEqual(["Meow"]);
-    // Its link is in Notes now, and Genie matched a hand-typed row: nothing again, even once Genie is posted.
+    // Genie matched a hand-typed row: nothing for it again, even once that row is posted.
     world.added.length = 0;
     world.sheet.rows[0]!.uploadDate = "12/30/2026";
+    expect(await runVideosTick(env)).toEqual({ dances: 0, reels: 0, noted: 0 });
+    expect(world.added).toEqual([]);
+  });
+
+  it("catches up once on a channel the older code noted in one list with the rest", async () => {
+    // Written by the older code: Meow (noted in Finished, now in Promoting), Hands Up (has its row),
+    // Genie (matched a hand row, since posted) and Crow (deleted by hand, then this runs once).
+    const { env, store } = fakeEnv({ ...ON, [SEEN_KEY]: JSON.stringify(["3", "1", "7"]) });
+    const channels = [...cats, ch("3", "meow", "P"), ch("1", "hands-up", "P"), ch("7", "genie", "P")];
+    const world = fakeWorld(channels, {
+      rows: [row("Hands Up", { notes: "· https://discord.com/channels/G/1" }), row("Genie", { uploadDate: "12/1/2026" })],
+      responses: null,
+    });
+    expect(await runVideosTick(env)).toEqual({ dances: 1, reels: 0, noted: 0 });
+    expect(world.added.map((r) => r.name)).toEqual(["Meow"]);
+    expect(store.get(NOTED_FIX_KEY)).toBeTruthy();
+    world.added.length = 0;
+    world.sheet.rows.length = 0;
+    // Only once: rows gone from the sheet don't come back.
     expect(await runVideosTick(env)).toEqual({ dances: 0, reels: 0, noted: 0 });
     expect(world.added).toEqual([]);
   });

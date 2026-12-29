@@ -142,14 +142,17 @@ export function titleFromChannel(channelName: string): string {
 
 /**
  * Which channels need a row now. Promoting Dances: every text channel there.
- * Finished Dances: only ♦ performances. Channels already seen are skipped. On
- * the first run (`baseline`) channels already in Finished are only noted, so
- * old dances don't flood the sheet; ones in Promoting still get a row.
+ * Finished Dances: only ♦ performances. Channels already given a row (or
+ * matched to one) are in `seen` and skipped. On the first run (`baseline`)
+ * channels already in Finished are only noted, so old dances don't flood the
+ * sheet; ones in Promoting still get a row. A noted channel (`noted`) is
+ * skipped in Finished but still gets a row if it's later moved to Promoting.
  */
 export function pickVideoChannels(
   channels: ChannelInfo[],
   seen: ReadonlySet<string>,
   baseline: boolean,
+  noted: ReadonlySet<string> = new Set(),
 ): { add: VideoChannel[]; note: string[] } {
   const catWhere = new Map(channels.filter((c) => c.type === 4).map((c) => [c.id, whereIs(c.name)]));
   const add: VideoChannel[] = [];
@@ -157,19 +160,17 @@ export function pickVideoChannels(
   for (const c of channels) {
     if (c.type !== 0 && c.type !== 5) continue;
     // Test channels count too (Alina, Dec 29), so a test dance can try it.
+    if (seen.has(c.id)) continue;
     const where = c.parent_id ? catWhere.get(c.parent_id) : undefined;
-    // Promoting is checked every time, seen or not: the caller skips one whose link is already in Notes.
-    // So a channel noted in Finished at switch-on and then moved to Promoting still gets its row.
     if (where === "promoting") {
       add.push({ id: c.id, name: c.name, kind: isPerformance(c.name) ? "performance" : "dance" });
-    } else if (seen.has(c.id)) {
+    } else if (where !== "finished" || noted.has(c.id)) {
       continue;
-    } else if (where === "finished" && isPerformance(c.name)) {
-      if (baseline) note.push(c.id);
-      else add.push({ id: c.id, name: c.name, kind: "performance" });
-    } else if (where === "finished" && baseline) {
+    } else if (baseline) {
       // Noted so a later ♦ rename of an old channel doesn't add it either.
       note.push(c.id);
+    } else if (isPerformance(c.name)) {
+      add.push({ id: c.id, name: c.name, kind: "performance" });
     }
   }
   return { add, note };
@@ -181,11 +182,11 @@ export function pickVideoChannels(
  * ("Hands Up" and "Hands Up (MEOVV)"). Only rows not posted yet count, so a
  * later cover of the same song still gets its own row.
  */
-export function inSheet(name: string, rows: ContentRow[]): boolean {
+export function inSheet(name: string, rows: ContentRow[], evenPosted = false): boolean {
   const bare = (s: string) => looseKey(s.replace(/\s*\([^)]*\)\s*$/, ""));
   const key = looseKey(name);
   if (!key) return false;
-  return rows.some((r) => !isPosted(r) && (looseKey(r.name) === key || bare(r.name) === key || bare(r.name) === bare(name)));
+  return rows.some((r) => (evenPosted || !isPosted(r)) && (looseKey(r.name) === key || bare(r.name) === key || bare(r.name) === bare(name)));
 }
 
 export function channelUrl(guildId: string, channelId: string): string {

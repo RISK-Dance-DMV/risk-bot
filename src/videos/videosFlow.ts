@@ -6,8 +6,9 @@
  *
  * KV, each written by one thing only so nothing has to merge:
  * - `config:videos` the settings (`/dance videos`).
- * - `videos:channels` every channel id already given a row or noted (the 15-minute check).
- * - `videos:matched` Promoting channels that matched a row typed by hand (so none is added for them later).
+ * - `videos:channels` every channel id already given a row or matched to one (the 15-minute check).
+ * - `videos:noted` channels already in Finished at switch-on: no row unless later moved to Promoting.
+ * - `videos:noted.fix` set once the one-time catch-up below has run.
  *   Absent means the first run: channels already in Finished Dances are noted, not added.
  *   `/dance videos sheet_link:` with a different sheet clears it, so that sheet starts afresh.
  * - `videos:reminder.last` the day the Sunday list last went out (the 15-minute check).
@@ -25,6 +26,7 @@ import { alertDirectors, latestMessage, listGuildChannels, memberName, postMessa
 import { splitContent } from "../discord/split";
 import type { Env } from "../env";
 import { localToday } from "../dances/bookings";
+import { whereIs } from "../dances/finish";
 import { getCast, getLineup, listDances } from "../dances/danceFlow";
 import { leaderIds } from "../dances/lineup";
 import {
@@ -39,6 +41,8 @@ import {
   REEL_PIN_TEXT,
   channelUrl,
   danceRow,
+  isPerformance,
+  titleFromChannel,
   inSheet,
   pickVideoChannels,
   reelPinComponents,
@@ -52,7 +56,8 @@ import {
 
 export const SETTINGS_KEY = "config:videos";
 export const SEEN_KEY = "videos:channels";
-export const MATCHED_KEY = "videos:matched";
+export const NOTED_KEY = "videos:noted";
+export const NOTED_FIX_KEY = "videos:noted.fix";
 export const REMINDER_LAST_KEY = "videos:reminder.last";
 export const FRIDAY_LAST_KEY = "videos:friday.last";
 /** The first year with its own tab (Alina, Dec 29: "every year, a new tab"). */
@@ -141,23 +146,33 @@ export async function runVideosTick(env: Env, now = new Date()): Promise<VideosT
   const seenRaw = (await env.KV.get(SEEN_KEY, "json")) as string[] | null;
   const seen = new Set(seenRaw ?? []);
   const channels = await listGuildChannels(env, env.GUILD_DANCE_ID);
-  const { add, note } = pickVideoChannels(channels, seen, seenRaw === null);
+  const notedSet = new Set(((await env.KV.get(NOTED_KEY, "json")) as string[] | null) ?? []);
+  const { add, note } = pickVideoChannels(channels, seen, seenRaw === null, notedSet);
 
   const content = await readContent(env, settings.sheetUrl, tabs);
+  // Once: before Dec 29 evening, channels noted at switch-on went into the seen list with
+  // the rest, so one later moved to Promoting (Meow) got no row. Give each such channel
+  // its row now, unless its link is in Notes or a row of its name exists (even posted).
+  const fix = seenRaw !== null && !(await env.KV.get(NOTED_FIX_KEY));
+  if (fix) {
+    const allNotes = content.rows.map((r) => r.notes).join("\n");
+    const catWhere = new Map(channels.filter((c) => c.type === 4).map((c) => [c.id, whereIs(c.name)]));
+    for (const c of channels) {
+      if ((c.type !== 0 && c.type !== 5) || !seen.has(c.id) || !c.parent_id || catWhere.get(c.parent_id) !== "promoting") continue;
+      if (allNotes.includes(channelUrl(env.GUILD_DANCE_ID, c.id)) || inSheet(titleFromChannel(c.name), content.rows, true)) continue;
+      seen.delete(c.id);
+      add.push({ id: c.id, name: c.name, kind: isPerformance(c.name) ? "performance" : "dance" });
+    }
+  }
   const today = localToday(now, await getTimeZone(env)).toISOString().slice(0, 10);
 
   const rows: ContentAdd[] = [];
-  const handled: string[] = [...note];
+  const handled: string[] = [];
   let noted = note.length;
   let dances = 0;
   const fresh: VideoChannel[] = [];
-  // Every Notes cell, every tab: a channel whose link is there already has its row.
-  const allNotes = content.rows.map((r) => r.notes).join("\n");
-  const matched = new Set(((await env.KV.get(MATCHED_KEY, "json")) as string[] | null) ?? []);
-  const newlyMatched: string[] = [];
   for (const ch of add) {
     handled.push(ch.id);
-    if (matched.has(ch.id) || allNotes.includes(channelUrl(env.GUILD_DANCE_ID, ch.id))) continue;
     fresh.push(ch);
   }
   const known = fresh.length ? await botDances(env, new Set(fresh.map((c) => c.id))) : new Map();
@@ -167,7 +182,6 @@ export async function runVideosTick(env: Env, now = new Date()): Promise<VideosT
     // Typed by hand already (under the dance's or the channel's name).
     if (inSheet(row.name, content.rows) || (found && inSheet(ch.name, content.rows))) {
       noted++;
-      newlyMatched.push(ch.id);
       continue;
     }
     rows.push(row);
@@ -177,7 +191,7 @@ export async function runVideosTick(env: Env, now = new Date()): Promise<VideosT
   // Every answer, every time: one already copied has its link in a Notes cell.
   // At most REELS_PER_RUN a run, so moving their files stays well inside Apps Script's time.
   let reels = 0;
-  const notes = allNotes;
+  const notes = content.rows.map((r) => r.notes).join("\n");
   for (const r of content.responses?.rows ?? []) {
     if (reels >= REELS_PER_RUN) break;
     const row = reelRow(content.responses!.headers, r.values);
@@ -193,9 +207,10 @@ export async function runVideosTick(env: Env, now = new Date()): Promise<VideosT
     failed = done.failed ?? [];
     moveFailed = done.moveFailed ?? [];
   }
-  const newSeen = handled.filter((id) => !seen.has(id));
-  if (newSeen.length || seenRaw === null) await env.KV.put(SEEN_KEY, JSON.stringify([...new Set([...seen, ...handled])]));
-  if (newlyMatched.length) await env.KV.put(MATCHED_KEY, JSON.stringify([...new Set([...matched, ...newlyMatched])]));
+  if (handled.length || seenRaw === null || fix) await env.KV.put(SEEN_KEY, JSON.stringify([...new Set([...seen, ...handled])]));
+  if (note.length) await env.KV.put(NOTED_KEY, JSON.stringify([...new Set([...notedSet, ...note])]));
+  // A first run keeps noted channels apart already, so it never needs the catch-up.
+  if (fix || seenRaw === null) await env.KV.put(NOTED_FIX_KEY, now.toISOString());
   if (failed.length) {
     // Reels are tried again next time; a refused dance row isn't, so directors hear about both.
     await alertDirectors(env, `🎬 The content spreadsheet refused ${failed.length} row(s) the bot tried to add:\n${failed.map((x) => `• ${x}`).join("\n")}\nCheck the dropdowns in Edit Status and Project Type, then add any missing dance by hand.`).catch(() => {});
@@ -352,7 +367,7 @@ export async function videosSetup(env: Env, input: VideosSetupInput): Promise<st
   const newSheet = before.sheetUrl !== settings.sheetUrl;
   if (newSheet) {
     await env.KV.delete(SEEN_KEY);
-    await env.KV.delete(MATCHED_KEY);
+    await env.KV.delete(NOTED_KEY);
   }
   if (input.switchedOn !== undefined) await env.KV.put(FLAG_KEY, input.switchedOn ? "true" : "false");
   const on = input.switchedOn ?? (await videosOn(env));
