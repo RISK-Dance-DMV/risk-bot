@@ -209,7 +209,7 @@ export function schedulingSteps(dance: Pick<DanceRecord, "name" | "noWhen2dance"
     "2️⃣ **Find a space** in the sheet's Spaces tab (free ones too, with prices and where to book).",
     "3️⃣ **Book it and log it** in the sheet the same day.",
     `4️⃣ **Post it** in <#${channelId}> (date, time, studio) and ask dancers to confirm.`,
-    "5️⃣ **Plans change?** Cancel in time, then fix or delete its row.",
+    `5️⃣ **Plans change?** Cancel in time, fix or delete its row, and tell your dancers in <#${channelId}>.`,
     // The when2dance guide, booking how-tos and logins all live in #dance-leader-resources (Alina, Dec 23): said once.
     `-# How-tos and logins: <#${LEADER_RESOURCES_CHANNEL}>`,
     "• **When every dancer has confirmed**, press **Lock lineup & create dance role**.",
@@ -335,7 +335,7 @@ export function schedulingPanel(
         ...castLines(cast),
         "",
         "👉 **What to do now**",
-        "• Enjoy rehearsals! Log any new studio bookings as shown above.",
+        `• Enjoy rehearsals! Log any new studio bookings as shown above. If a rehearsal changes, tell your dancers in <#${channelId}>.`,
         "• Questions or changes? Ask the Artistic Director (AD) here.",
         "",
         "🛠️ **Only if the lineup needs to change** (the role follows right away):",

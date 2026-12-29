@@ -41,6 +41,7 @@ export type Flag =
   | "dance_deposit_edit"
   | "dance_pick_add"
   | "dance_early_reminder"
+  | "dance_schedule_posts"
   | "booking_sheet_auto"
   | "booking_sheet_paid"
   | "dance_loft_checkin"
@@ -161,7 +162,8 @@ const DEFAULTS: Record<Flag, boolean> = {
   /**
    * Dance tools build step 4: the booking sheet read every 15 minutes (by an
    * Apps Script timer), the RISK Dances calendar, the running cost on the
-   * panel and the over-budget tag, and rehearsal changes posted next morning.
+   * panel and the over-budget tag, and (with `dance_schedule_posts`) rehearsal
+   * changes posted next morning.
    * Needs `dances`.
    */
   dance_calendar: false,
@@ -279,6 +281,15 @@ const DEFAULTS: Record<Flag, boolean> = {
    * less than 2 days. `/director roles early_reminder`.
    */
   dance_early_reminder: false,
+  /**
+   * The morning post in the dance channel tagging the cast when a rehearsal in
+   * the booking sheet is added, moved or cancelled. Off (Alina, Dec 29): it
+   * cluttered the channel, and leaders tell their dancers themselves. The
+   * calendar, costs and reminders don't depend on it. Off, the bot still notes
+   * each morning's state, so switching it on later doesn't post old changes.
+   * `/director roles schedule_posts`.
+   */
+  dance_schedule_posts: false,
   /** The activity clock, part 9a: watch only (fills the Member Directory, /activity list, /status). */
   activity_clock: false,
   /**

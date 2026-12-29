@@ -401,11 +401,19 @@ automatic when2dance and Venmo checks, money) build on it.
   Only events the bot made are touched, never older than 3 months. Dates with
   no year take the tab's year; a weekday that doesn't fit makes the row
   unreadable, and a bot dance's unreadable rows are pointed out on its panel.
-  Times with no AM/PM are PM unless that ends before it starts. Each bot
+  Times with no AM/PM are PM unless that ends before it starts. A column whose header starts
+  "Where" (next to Studio & Room, for free spaces) is used for the calendar title and location
+  when filled (same event, renamed). A "Type" column (after Dance) saying Filming makes the
+  event "IRIS filming · Katzen"; blank or Rehearsal is a rehearsal. A filming still counts
+  toward cost and the final check, but not as the first rehearsal (Active Dances, lock nudges)
+  unless it is the only row. Each bot
   dance's rows (by name, from a month before its dates) are kept in
   `dance-bookings:<id>`: the panel's first line shows "Cost $230 of $200 ⚠"
   (deposit × dancers who pay), and the leaders are tagged once in the thread
-  the first time it goes over (`dance-overbudget:<id>`). The morning job posts rehearsals that moved,
+  the first time it goes over (`dance-overbudget:<id>`). Since Dec 29 leaders tell their dancers
+  about changes, so the posts below are off (flag `dance_schedule_posts`, `/director roles
+  schedule_posts`). Off, each morning's schedule is still noted, so switching on posts only
+  changes since the last morning. With it on, the morning job posts rehearsals that moved,
   were added or were cancelled since the dancers were last told in the dance
   channel (`dance-told:<id>`), tagging the role once locked and the final
   dancers before. A dance that was already scheduling when step 4 came on

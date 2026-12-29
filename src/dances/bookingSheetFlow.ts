@@ -103,7 +103,7 @@ export async function runBookingSheetMorning(env: Env, now = new Date()): Promis
       if (!due) continue;
       // Marked first: a DM that half went out is never sent again tomorrow.
       await env.KV.put(checkinKey(d.id), JSON.stringify({ at: now.toISOString(), date: due.date }));
-      const failed = await sendCheckin(env, d, checkinWhen(due)).catch((e: unknown) => [e instanceof Error ? e.message : String(e)]);
+      const failed = await sendCheckin(env, d, checkinWhen(due), !!due.filming).catch((e: unknown) => [e instanceof Error ? e.message : String(e)]);
       problems.push(...failed);
       report.checkins.push(d.name);
     }
@@ -184,8 +184,8 @@ async function moneySettled(env: Env, danceId: string): Promise<boolean> {
  * DMs the leader and co-leaders; anyone who can't be reached is tagged in the
  * leader thread instead. Returns what went wrong, for directors.
  */
-async function sendCheckin(env: Env, dance: DanceRecord, when: string): Promise<string[]> {
-  const content = checkinText(dance.name, when);
+async function sendCheckin(env: Env, dance: DanceRecord, when: string, filming = false): Promise<string[]> {
+  const content = checkinText(dance.name, when, filming);
   const failed: string[] = [];
   for (const id of [...new Set([dance.leaderId, ...dance.coLeaderIds])]) {
     const ok = await sendDirectMessage(env, id, { content, allowed_mentions: { parse: [] } }).catch(() => false);

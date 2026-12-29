@@ -7,11 +7,13 @@
  *
  * - puts every row (skipping rows more than 3 months old) on the shared
  *   RISK Dances Google Calendar, titled "Genie rehearsal · Dance Loft", with a
- *   colour per dance that no other ongoing dance is using;
+ *   colour per dance that no other ongoing dance is using (a free space shows
+ *   the Where column instead: "IRIS rehearsal · Katzen");
  * - shows the running studio cost on the dance's panel, "Cost $230 of $200 ⚠",
  *   and tags the leaders once in the thread the first time it goes over;
- * - the next morning, posts rehearsals that moved, were added or were
- *   cancelled in the dance channel, tagging the dancers. A change undone
+ * - with `dance_schedule_posts` on (off by default), the next morning posts
+ *   rehearsals that moved, were added or were cancelled in the dance
+ *   channel, tagging the dancers. A change undone
  *   before then is never posted, because only the morning's state is compared.
  *
  * The sheet is typed by hand, so dates come without a year ("Friday, 6/5",
@@ -41,6 +43,14 @@ export interface BookingRow {
   start: string;
   end: string;
   studio: string;
+  /**
+   * Where a free space is (Alina, Dec 29): the "Where" column next to Studio &
+   * Room, which says "Free space". Filled in, the calendar shows it instead.
+   * Older tabs have no such column.
+   */
+  place?: string;
+  /** The Type column says Filming (Alina, Dec 29). Blank, or no such column, is a rehearsal. */
+  filming?: true;
   cost: number;
 }
 
@@ -51,6 +61,8 @@ export interface Rehearsal {
   end: string;
   studio: string;
   cost: number;
+  /** A filming, not a rehearsal. Left out otherwise, so snapshots saved before it read the same. */
+  filming?: true;
 }
 
 /** What the bot last read from the booking sheet for one dance. */
@@ -88,6 +100,8 @@ interface Columns {
   start: number;
   end: number;
   studio: number;
+  place: number;
+  type: number;
   cost: number;
 }
 
@@ -102,6 +116,8 @@ export function findColumns(headers: string[]): Columns | null {
     start: find((x) => x.startsWith("start")),
     end: find((x) => x.startsWith("end")),
     studio: find((x) => x.startsWith("studio")),
+    place: find((x) => x.startsWith("where")),
+    type: find((x) => x.startsWith("type")),
     cost: find((x) => x === "cost" || x.startsWith("cost ")),
   };
   if (cols.dance < 0 || cols.date < 0 || cols.start < 0 || cols.end < 0) return null;
@@ -255,6 +271,8 @@ export function readBookingRows(
         start: times.start,
         end: times.end,
         studio: cell(cols.studio),
+        ...(cell(cols.place) ? { place: cell(cols.place) } : {}),
+        ...(/^film/i.test(cell(cols.type)) ? { filming: true as const } : {}),
         cost: readCost(cell(cols.cost)),
       });
     });
@@ -303,14 +321,14 @@ function clock12(t: string): { text: string; pm: boolean } {
   return { text: m ? `${h12}:${String(m).padStart(2, "0")}` : String(h12), pm: h >= 12 };
 }
 
-/** "Sat Jan 17 2-4:30pm Dance Loft Studio 4" */
-export function rehearsalLabel(r: Pick<Rehearsal, "date" | "start" | "end" | "studio">): string {
+/** "Sat Jan 17 2-4:30pm Dance Loft Studio 4", or "Sat Jan 24 2-4pm filming Dance Loft Studio 4" */
+export function rehearsalLabel(r: Pick<Rehearsal, "date" | "start" | "end" | "studio"> & { filming?: true }): string {
   const d = new Date(`${r.date}T12:00:00Z`);
   const day = d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }).replace(",", "");
   const a = clock12(r.start);
   const b = clock12(r.end);
   const time = a.pm === b.pm ? `${a.text}-${b.text}${b.pm ? "pm" : "am"}` : `${a.text}${a.pm ? "pm" : "am"}-${b.text}${b.pm ? "pm" : "am"}`;
-  return `${day} ${time} ${placeLabel(r.studio)}`;
+  return `${day} ${time}${r.filming ? " filming" : ""} ${placeLabel(r.studio)}`;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -409,15 +427,17 @@ export function wantedEvents(
   const out: WantedEvent[] = [];
   for (const r of rows) {
     if (r.date < from || (until && r.date >= until)) continue;
+    // The place isn't in the key: filling in Where renames the event rather than re-making it.
+    const place = r.place?.trim() ?? "";
     const base = [danceKey(r.dance), r.date, r.start, r.end, r.studio.trim().toLowerCase()].join("|");
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
-    const v = venue(r.studio);
+    const v = place ? { venue: place, room: "" } : venue(r.studio);
     const test = isTestName(r.dance, known);
     out.push({
       key: n === 1 ? base : `${base}#${n}`,
       dance: r.dance.trim(),
-      title: `${r.dance} rehearsal${v.venue ? ` · ${v.venue}` : ""}${test ? " (test)" : ""}`,
+      title: `${r.dance} ${r.filming ? "filming" : "rehearsal"}${v.venue ? ` · ${v.venue}` : ""}${test ? " (test)" : ""}`,
       date: r.date,
       start: r.start,
       end: r.end,
@@ -457,7 +477,7 @@ export function rehearsalsFor(dance: Pick<DanceRecord, "name" | "startsOn">, row
   const since = from.toISOString().slice(0, 10);
   return rows
     .filter((r) => danceKey(r.dance) === k && r.date >= since)
-    .map((r) => ({ date: r.date, start: r.start, end: r.end, studio: r.studio, cost: r.cost }))
+    .map((r) => ({ date: r.date, start: r.start, end: r.end, studio: r.studio, cost: r.cost, ...(r.filming ? { filming: true as const } : {}) }))
     .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
 }
 
@@ -469,8 +489,15 @@ export function sameRehearsals(a: Rehearsal[], b: Rehearsal[]): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+/**
+ * The first rehearsal's date: when rehearsals have started (the move to Active
+ * Dances, the lock nudges). A filming doesn't count, unless a dance has only
+ * filmings in the sheet.
+ */
 export function firstRehearsal(snapshot: BookingSnapshot | null | undefined): string | undefined {
-  return snapshot?.rehearsals.reduce<string | undefined>((min, r) => (!min || r.date < min ? r.date : min), undefined);
+  const all = snapshot?.rehearsals ?? [];
+  const practices = all.filter((r) => !r.filming);
+  return (practices.length ? practices : all).reduce<string | undefined>((min, r) => (!min || r.date < min ? r.date : min), undefined);
 }
 
 /**
@@ -581,9 +608,9 @@ export function changesPayload(
 ): MessagePayload {
   const tag = who.roleId ? `<@&${who.roleId}>` : who.userIds.map((id) => `<@${id}>`).join(" ");
   const all = [
-    ...changes.moved.map(([from, to]) => `• Rehearsal moved: ${rehearsalLabel(from)} → **${rehearsalLabel(to)}**`),
-    ...changes.added.map((r) => `• New rehearsal: **${rehearsalLabel(r)}**`),
-    ...changes.cancelled.map((r) => `• Rehearsal cancelled: ~~${rehearsalLabel(r)}~~`),
+    ...changes.moved.map(([from, to]) => `• ${from.filming && to.filming ? "Filming" : "Rehearsal"} moved: ${rehearsalLabel(from)} → **${rehearsalLabel(to)}**`),
+    ...changes.added.map((r) => `• New ${r.filming ? "filming" : "rehearsal"}: **${rehearsalLabel(r)}**`),
+    ...changes.cancelled.map((r) => `• ${r.filming ? "Filming" : "Rehearsal"} cancelled: ~~${rehearsalLabel(r)}~~`),
   ];
   const lines = all.length > CHANGE_LINES_MAX ? [...all.slice(0, CHANGE_LINES_MAX - 1), `• …and ${all.length - CHANGE_LINES_MAX + 1} more changes. The calendar has them all.`] : all;
   return {
