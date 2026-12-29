@@ -154,14 +154,22 @@ export async function runVideosTick(env: Env, now = new Date()): Promise<VideosT
   // the rest, so one later moved to Promoting (Meow) got no row. Give each such channel
   // its row now, unless its link is in Notes or a row of its name exists (even posted).
   const fix = seenRaw !== null && !(await env.KV.get(NOTED_FIX_KEY));
+  const moved: string[] = [];
   if (fix) {
     const allNotes = content.rows.map((r) => r.notes).join("\n");
     const catWhere = new Map(channels.filter((c) => c.type === 4).map((c) => [c.id, whereIs(c.name)]));
     for (const c of channels) {
-      if ((c.type !== 0 && c.type !== 5) || !seen.has(c.id) || !c.parent_id || catWhere.get(c.parent_id) !== "promoting") continue;
-      if (allNotes.includes(channelUrl(env.GUILD_DANCE_ID, c.id)) || inSheet(titleFromChannel(c.name), content.rows, true)) continue;
-      seen.delete(c.id);
-      add.push({ id: c.id, name: c.name, kind: isPerformance(c.name) ? "performance" : "dance" });
+      if ((c.type !== 0 && c.type !== 5) || !seen.has(c.id) || !c.parent_id) continue;
+      if (allNotes.includes(channelUrl(env.GUILD_DANCE_ID, c.id))) continue;
+      const where = catWhere.get(c.parent_id);
+      if (where === "finished") {
+        // Still in Finished with no row: noted, so a later move to Promoting gives it one.
+        seen.delete(c.id);
+        moved.push(c.id);
+      } else if (where === "promoting" && !inSheet(titleFromChannel(c.name), content.rows, true)) {
+        seen.delete(c.id);
+        add.push({ id: c.id, name: c.name, kind: isPerformance(c.name) ? "performance" : "dance" });
+      }
     }
   }
   const today = localToday(now, await getTimeZone(env)).toISOString().slice(0, 10);
@@ -207,8 +215,9 @@ export async function runVideosTick(env: Env, now = new Date()): Promise<VideosT
     failed = done.failed ?? [];
     moveFailed = done.moveFailed ?? [];
   }
+  // Noted first: if the seen list were written and this failed, the next run would add every ♦ in Finished.
+  if (note.length || moved.length) await env.KV.put(NOTED_KEY, JSON.stringify([...new Set([...notedSet, ...note, ...moved])]));
   if (handled.length || seenRaw === null || fix) await env.KV.put(SEEN_KEY, JSON.stringify([...new Set([...seen, ...handled])]));
-  if (note.length) await env.KV.put(NOTED_KEY, JSON.stringify([...new Set([...notedSet, ...note])]));
   // A first run keeps noted channels apart already, so it never needs the catch-up.
   if (fix || seenRaw === null) await env.KV.put(NOTED_FIX_KEY, now.toISOString());
   if (failed.length) {

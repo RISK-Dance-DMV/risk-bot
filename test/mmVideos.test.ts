@@ -340,13 +340,17 @@ describe("the 15-minute check", () => {
     world.sheet.rows[0]!.uploadDate = "12/30/2026";
     expect(await runVideosTick(env)).toEqual({ dances: 0, reels: 0, noted: 0 });
     expect(world.added).toEqual([]);
+    // Moved to Promoting later: it gets its row.
+    channels[channels.length - 1] = ch("9", "old-one", "P");
+    expect(await runVideosTick(env)).toEqual({ dances: 1, reels: 0, noted: 0 });
+    expect(world.added.map((r) => r.name)).toEqual(["Old One"]);
   });
 
   it("catches up once on a channel the older code noted in one list with the rest", async () => {
     // Written by the older code: Meow (noted in Finished, now in Promoting), Hands Up (has its row),
     // Genie (matched a hand row, since posted) and Crow (deleted by hand, then this runs once).
-    const { env, store } = fakeEnv({ ...ON, [SEEN_KEY]: JSON.stringify(["3", "1", "7"]) });
-    const channels = [...cats, ch("3", "meow", "P"), ch("1", "hands-up", "P"), ch("7", "genie", "P")];
+    const { env, store } = fakeEnv({ ...ON, [SEEN_KEY]: JSON.stringify(["3", "1", "7", "9"]) });
+    const channels = [...cats, ch("3", "meow", "P"), ch("1", "hands-up", "P"), ch("7", "genie", "P"), ch("9", "old-one", "F")];
     const world = fakeWorld(channels, {
       rows: [row("Hands Up", { notes: "· https://discord.com/channels/G/1" }), row("Genie", { uploadDate: "12/1/2026" })],
       responses: null,
@@ -354,6 +358,8 @@ describe("the 15-minute check", () => {
     expect(await runVideosTick(env)).toEqual({ dances: 1, reels: 0, noted: 0 });
     expect(world.added.map((r) => r.name)).toEqual(["Meow"]);
     expect(store.get(NOTED_FIX_KEY)).toBeTruthy();
+    // Old One, still in Finished with no row, is noted rather than seen.
+    expect(JSON.parse(store.get(NOTED_KEY)!)).toEqual(["9"]);
     world.added.length = 0;
     world.sheet.rows.length = 0;
     // Only once: rows gone from the sheet don't come back.
@@ -392,7 +398,9 @@ describe("the 15-minute check", () => {
     world.added.length = 0;
     await runVideosTick(env);
     expect(world.added).toEqual([]);
-    expect(JSON.parse(store.get(SEEN_KEY)!)).toEqual(["1", "8"]);
+    // Hands Up, seen by older code in Finished with no row, is moved to the noted list once.
+    expect(JSON.parse(store.get(SEEN_KEY)!)).toEqual(["8"]);
+    expect(JSON.parse(store.get(NOTED_KEY)!)).toEqual(["1"]);
   });
 
   it("copies each form answer once: one already in the sheet's Notes is left", async () => {
