@@ -401,7 +401,9 @@ automatic when2dance and Venmo checks, money) build on it.
   Only events the bot made are touched, never older than 3 months. Dates with
   no year take the tab's year; a weekday that doesn't fit makes the row
   unreadable, and a bot dance's unreadable rows are pointed out on its panel.
-  Times with no AM/PM are PM unless that ends before it starts. Each bot
+  Times with no AM/PM are PM unless that ends before it starts. A column whose header starts
+  "Where" (next to Studio & Room, for free spaces) is used for the calendar title and location
+  when filled. Each bot
   dance's rows (by name, from a month before its dates) are kept in
   `dance-bookings:<id>`: the panel's first line shows "Cost $230 of $200 ⚠"
   (deposit × dancers who pay), and the leaders are tagged once in the thread

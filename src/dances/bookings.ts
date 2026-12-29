@@ -7,7 +7,8 @@
  *
  * - puts every row (skipping rows more than 3 months old) on the shared
  *   RISK Dances Google Calendar, titled "Genie rehearsal · Dance Loft", with a
- *   colour per dance that no other ongoing dance is using;
+ *   colour per dance that no other ongoing dance is using (a free space shows
+ *   the Where column instead: "IRIS rehearsal · Katzen");
  * - shows the running studio cost on the dance's panel, "Cost $230 of $200 ⚠",
  *   and tags the leaders once in the thread the first time it goes over;
  * - with `dance_schedule_posts` on (off by default), the next morning posts
@@ -42,6 +43,12 @@ export interface BookingRow {
   start: string;
   end: string;
   studio: string;
+  /**
+   * Where a free space is (Alina, Dec 29): the "Where" column next to Studio &
+   * Room, which says "Free space". Filled in, the calendar shows it instead.
+   * Older tabs have no such column.
+   */
+  place?: string;
   cost: number;
 }
 
@@ -89,6 +96,7 @@ interface Columns {
   start: number;
   end: number;
   studio: number;
+  place: number;
   cost: number;
 }
 
@@ -103,6 +111,7 @@ export function findColumns(headers: string[]): Columns | null {
     start: find((x) => x.startsWith("start")),
     end: find((x) => x.startsWith("end")),
     studio: find((x) => x.startsWith("studio")),
+    place: find((x) => x.startsWith("where")),
     cost: find((x) => x === "cost" || x.startsWith("cost ")),
   };
   if (cols.dance < 0 || cols.date < 0 || cols.start < 0 || cols.end < 0) return null;
@@ -256,6 +265,7 @@ export function readBookingRows(
         start: times.start,
         end: times.end,
         studio: cell(cols.studio),
+        ...(cell(cols.place) ? { place: cell(cols.place) } : {}),
         cost: readCost(cell(cols.cost)),
       });
     });
@@ -410,10 +420,12 @@ export function wantedEvents(
   const out: WantedEvent[] = [];
   for (const r of rows) {
     if (r.date < from || (until && r.date >= until)) continue;
-    const base = [danceKey(r.dance), r.date, r.start, r.end, r.studio.trim().toLowerCase()].join("|");
+    const place = r.place?.trim() ?? "";
+    // The place is added to the key only when there is one, so events made before the Where column keep theirs.
+    const base = [danceKey(r.dance), r.date, r.start, r.end, r.studio.trim().toLowerCase(), ...(place ? [place.toLowerCase()] : [])].join("|");
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
-    const v = venue(r.studio);
+    const v = place ? { venue: place, room: "" } : venue(r.studio);
     const test = isTestName(r.dance, known);
     out.push({
       key: n === 1 ? base : `${base}#${n}`,
