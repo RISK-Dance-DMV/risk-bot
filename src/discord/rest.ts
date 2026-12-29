@@ -404,6 +404,14 @@ export async function authorsSince(env: Env, channelId: string, since: Date): Pr
   return new Set(messages.filter((m) => m.author && !m.author.bot).map((m) => m.author!.id));
 }
 
+/** The newest message in a channel, or null if it has none. */
+export async function latestMessage(env: Env, channelId: string): Promise<{ id: string; components?: unknown[]; author?: { id: string; bot?: boolean } } | null> {
+  const res = await discordFetch(env, `/channels/${channelId}/messages?limit=1`);
+  if (!res.ok) throw new DiscordError(res.status, await res.text());
+  const messages = (await res.json()) as { id: string; components?: unknown[]; author?: { id: string; bot?: boolean } }[];
+  return messages[0] ?? null;
+}
+
 /**
  * The bot's own polls in a channel since a moment, newest 100 messages: what
  * trainees can actually see, so a poll is never posted twice.

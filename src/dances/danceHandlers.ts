@@ -149,6 +149,7 @@ export async function handleDanceCommand(
       buttonChannelId: o.get("button_channel"),
       reminderChannelId: o.get("reminder_channel"),
       posterId: o.get("tessie"),
+      driveFolderUrl: o.get("drive_folder"),
       remindNow: bool("send_list_now"),
     };
     ctx.waitUntil(

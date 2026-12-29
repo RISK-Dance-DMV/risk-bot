@@ -80,7 +80,7 @@ import { runWhen2danceTick } from "./dances/when2danceFlow";
 import { routeClearTestsInteraction } from "./dances/clearTestsFlow";
 import { routeVenmoInteraction, runVenmoTick } from "./dances/venmoFlow";
 import { runFinishTick } from "./dances/finishFlow";
-import { runVideosTick, videosMorning } from "./videos/videosFlow";
+import { runVideosTimer } from "./videos/videosFlow";
 import { routeStartInteraction } from "./dances/startFormFlow";
 import { keepPinnedPosts, routePinnedInteraction } from "./pinnedPosts";
 import { runLeaderWelcomeTick } from "./dances/leaderWelcomeFlow";
@@ -872,8 +872,6 @@ function dancesJobs(env: Env): Job[] {
     // The booking sheet: new season tab and hiding old ones (booking_sheet_auto), the Paid column
     // (booking_sheet_paid), the Dance Loft check-in DM (dance_loft_checkin). Each off by default.
     ["booking sheet", () => runBookingSheetMorning(env)],
-    // M&M videos: on Sundays, the list of what's not posted yet. Off while mm_videos is off.
-    ["m&m videos", () => videosMorning(env)],
   ];
 }
 
@@ -1016,11 +1014,12 @@ export default {
         (err) => console.error("finish tick failed", err),
       ),
     );
-    // M&M videos: rows in the content sheet for new reels, Promoting dances and ♦ performances. Off while mm_videos is off.
+    // M&M videos: rows in the content sheet for new reels, Promoting dances and ♦ performances,
+    // the Sunday 6 PM list and the Friday Submit a reel reminder. Off while mm_videos is off.
     ctx.waitUntil(
-      runVideosTick(env).then(
+      runVideosTimer(env).then(
         (result) => {
-          if (result.dances || result.reels) console.log("videos tick", result);
+          if (result.dances || result.reels || result.failed) console.log("videos timer", result);
         },
         (err) => console.error("videos tick failed", err),
       ),

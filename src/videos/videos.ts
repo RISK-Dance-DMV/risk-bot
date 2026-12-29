@@ -9,10 +9,11 @@
  * performance channel arriving in Finished Dances. One row per channel ever,
  * and none for a name the sheet already has (a row typed by hand).
  *
- * "Posted" is what Tessie already does by hand: Upload Date filled in, or
- * Priority Completed (Dropped means it won't be posted). The bot never
- * changes a row once it's there. Spec: Claude Doc "M&M videos: what's
- * waiting to be posted" (Alina, Dec 26).
+ * Done means Edit Status Completed or Dropped (Alina, Dec 29); everything
+ * else is on the Sunday list, grouped by its Edit Status. Each year gets its
+ * own tab ("2027"), made by the bot. The bot never changes a row once it's
+ * there. Spec: Claude Docs "M&M videos: what's waiting to be posted" (Dec 26)
+ * and "M&M videos: what PR 136 does" with Alina's notes (Dec 29).
  */
 import type { ContentAdd, ContentRow } from "../appsScript";
 import { looseKey } from "../names";
@@ -20,6 +21,8 @@ import { whereIs } from "../dances/finish";
 
 /** The RISK Content Spreadsheet, until a director points the bot somewhere else. */
 export const DEFAULT_CONTENT_SHEET = "https://docs.google.com/spreadsheets/d/1XbUcWEXhvfnFa7F3EvUatJrO39Lm888JHe45f8hFEa0/edit";
+/** The M&M Drive folder reels are moved into (Alina, Dec 29). */
+export const DEFAULT_DRIVE_FOLDER = "https://drive.google.com/drive/folders/1-68WM7MFPmHFwyxxx02KwohcGIpBEO7i";
 
 export interface VideoSettings {
   sheetUrl: string;
@@ -31,6 +34,10 @@ export interface VideoSettings {
   reminderChannelId?: string;
   /** Who it tags (Tessie). */
   posterId?: string;
+  /** Where reel uploads are moved to. */
+  driveFolderUrl: string;
+  /** The year the bot first ran: a new year's tab is made only after it. */
+  startYear?: number;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -39,45 +46,60 @@ export interface VideoSettings {
 
 const word = (s: string) => s.trim().toLowerCase();
 
-export function isPosted(row: Pick<ContentRow, "uploadDate" | "priority" | "editStatus">): boolean {
-  if (row.uploadDate.trim()) return true;
-  const priority = word(row.priority);
-  return priority === "completed" || priority === "dropped" || word(row.editStatus) === "dropped";
+/** Done: Edit Status Completed or Dropped. Nothing else counts. */
+export function isPosted(row: Pick<ContentRow, "editStatus">): boolean {
+  const status = word(row.editStatus);
+  return status === "completed" || status === "dropped";
 }
 
-export interface Waiting {
-  /** Edit Status Completed: only posting is left. */
-  ready: ContentRow[];
-  /** Everything else not posted yet. */
-  making: ContentRow[];
+/** The usual statuses first, in the order work goes; any other after them; blank last. */
+const STATUS_ORDER = ["not started", "editor needed", "in progress"];
+
+export interface StatusGroup {
+  /** As the sheet writes it ("Editor Needed"), or "No status". */
+  status: string;
+  rows: ContentRow[];
 }
 
-export function waitingRows(rows: ContentRow[]): Waiting {
-  const out: Waiting = { ready: [], making: [] };
+/** Rows not done yet, grouped by Edit Status. */
+export function waitingRows(rows: ContentRow[]): StatusGroup[] {
+  const groups = new Map<string, StatusGroup>();
   for (const r of rows) {
     if (!r.name.trim() || isPosted(r)) continue;
-    (word(r.editStatus) === "completed" ? out.ready : out.making).push(r);
+    const key = word(r.editStatus);
+    const g = groups.get(key) ?? { status: r.editStatus.trim() || "No status", rows: [] };
+    g.rows.push(r);
+    groups.set(key, g);
   }
-  return out;
+  const rank = (k: string) => (k === "" ? 1000 : STATUS_ORDER.indexOf(k) === -1 ? 100 : STATUS_ORDER.indexOf(k));
+  return [...groups.entries()].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b)).map(([, g]) => g);
 }
 
-function line(r: ContentRow, withStatus: boolean): string {
+export const waitingCount = (groups: StatusGroup[]) => groups.reduce((n, g) => n + g.rows.length, 0);
+
+function line(r: ContentRow): string {
   const type = r.type.trim() ? ` (${r.type.trim()})` : "";
-  const status = withStatus ? ` · ${r.editStatus.trim() || "no status"}` : "";
-  return `• ${r.name.trim()}${type}${status}`;
+  return `• ${r.name.trim()}${type}`;
 }
 
 /** The Sunday list. Long lists are split by the caller (splitContent). */
-export function reminderText(waiting: Waiting, sheetUrl: string, posterId?: string): string {
+export function reminderText(groups: StatusGroup[], sheetUrl: string, posterId?: string): string {
   const who = posterId ? `<@${posterId}> ` : "";
   const sheet = `[RISK Content Spreadsheet](${sheetUrl})`;
-  const total = waiting.ready.length + waiting.making.length;
+  const total = waitingCount(groups);
   if (total === 0) return `🎬 ${who}Nothing is waiting to be posted this week. (${sheet})`;
   const out = [`🎬 ${who}**${total} video${total === 1 ? "" : "s"} not posted yet** (${sheet}).`];
-  if (waiting.ready.length) out.push("", `**Edited, ready to post (${waiting.ready.length})**`, ...waiting.ready.map((r) => line(r, false)));
-  if (waiting.making.length) out.push("", `**Still being made (${waiting.making.length})**`, ...waiting.making.map((r) => line(r, true)));
-  out.push("", "Once one is posted, fill in its Upload Date (or set Priority to Completed) and it drops off this list.");
+  for (const g of groups) out.push("", `**${g.status} (${g.rows.length})**`, ...g.rows.map(line));
+  out.push("", "Once one is posted, set its Edit Status to Completed or Dropped and it drops off this list.");
   return out.join("\n");
+}
+
+/** The Sunday list goes out at 6 PM, the group's time (Alina, Dec 29). */
+export const REMINDER_HOUR = 18;
+
+/** The hour of the day in a time zone, 0-23. */
+export function localHour(now: Date, timeZone: string): number {
+  return Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", hourCycle: "h23" }).format(now)) % 24;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -102,10 +124,6 @@ export interface VideoChannel {
 /** A ♦ in the name marks a performance (Diamonds). */
 export function isPerformance(channelName: string): boolean {
   return channelName.includes("\u2666");
-}
-
-export function isTestChannel(channelName: string): boolean {
-  return looseKey(channelName).startsWith("test");
 }
 
 /** "♦・hands-up" → "Hands Up": what goes in Project Name for a channel the bot didn't run. */
@@ -134,7 +152,8 @@ export function pickVideoChannels(
   const note: string[] = [];
   for (const c of channels) {
     if (c.type !== 0 && c.type !== 5) continue;
-    if (seen.has(c.id) || isTestChannel(c.name)) continue;
+    // Test channels count too (Alina, Dec 29), so a test dance can try it.
+    if (seen.has(c.id)) continue;
     const where = c.parent_id ? catWhere.get(c.parent_id) : undefined;
     if (where === "promoting") {
       add.push({ id: c.id, name: c.name, kind: isPerformance(c.name) ? "performance" : "dance" });
@@ -234,9 +253,10 @@ export function reelRow(headers: string[], values: string[]): ContentAdd | null 
     ...(got.lead ? { lead: got.lead } : {}),
     ...(got.editor ? { editor: got.editor } : {}),
     ...(got.filmer ? { filmer: got.filmer } : {}),
-    editStatus: "Completed",
+    editStatus: "Not started",
     ...(got.filmDate ? { filmDate: got.filmDate } : {}),
     notes: [`Submitted through the form: ${link}`, ...extra, got.notes ?? ""].filter(Boolean).join(" · "),
+    moveFiles: links,
   };
 }
 
@@ -250,6 +270,14 @@ export const REEL_PIN_TEXT = [
   "🎬 **Made a reel for RISK?**",
   "Press **Submit a reel** to send it to M&M. The form asks who's in it, who filmed and edited it, and for the video itself, which goes straight into the M&M Drive.",
 ].join("\n");
+
+/** The Friday reminder in the button's channel (Alina's words, Dec 29). */
+export const REEL_FRIDAY_TEXT = "To upload content for shorts/reels/TikTok, please click on this button:";
+
+/** Whether a message carries the Submit a reel button: then Friday's reminder isn't needed. */
+export function hasReelButton(message: { components?: unknown[] } | null, formUrl: string): boolean {
+  return !!message && JSON.stringify(message.components ?? []).includes(JSON.stringify(formUrl));
+}
 
 export function reelPinComponents(formUrl: string): unknown[] {
   return [{ type: 1, components: [{ type: 2, style: 5, label: "Submit a reel", url: formUrl }] }];

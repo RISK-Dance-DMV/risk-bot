@@ -353,25 +353,50 @@ export interface ContentRow {
   filmDate: string;
   uploadDate: string;
   notes: string;
+  /** Which project tab it's in ("2027", "Project Management"). Absent from an older script. */
+  tab?: string;
 }
 
 export interface ContentRead {
+  /** The tab new rows go in. */
   tab: string;
-  /** Rows with a Project Name. */
+  /** Every project tab, newest first. Absent from an older script. */
+  tabs?: string[];
+  /** True when this read made this year's tab. */
+  created?: boolean;
+  /** Rows with a Project Name, from every project tab. */
   rows: ContentRow[];
   /** The Submit a reel form's responses tab ("Timestamp" in A1), its newest 1000 rows; null if there's none yet (or skipped). */
   responses: { tab: string; headers: string[]; rows: { row: number; values: string[] }[] } | null;
 }
 
-/** `skipResponses`: only the project rows (the Sunday list, setup). */
-export function readContent(env: Env, spreadsheet: string, opts: { skipResponses?: boolean } = {}): Promise<ContentRead> {
+/**
+ * `skipResponses`: only the project rows (the Sunday list, setup). `year`:
+ * new rows go in the tab of that name; `newYear` makes it if it's missing.
+ */
+export interface ContentTabs {
+  year?: string;
+  newYear?: boolean;
+}
+
+export function readContent(env: Env, spreadsheet: string, opts: { skipResponses?: boolean } & ContentTabs = {}): Promise<ContentRead> {
   return call<ContentRead>(env, "readContent", { spreadsheet, ...opts });
 }
 
 /** A row to add. `key` is a link that is also in `notes`: a row whose key is already in the sheet is skipped. */
-export type ContentAdd = { key: string; name: string; notes: string } & Partial<Omit<ContentRow, "row" | "name" | "notes">>;
+export type ContentAdd = { key: string; name: string; notes: string; /** Drive files to move into the M&M folder once the row is in. */ moveFiles?: string[] } & Partial<Omit<ContentRow, "row" | "name" | "notes" | "tab">>;
 
-/** `failed`: rows the sheet refused ("name: why"), e.g. a value its dropdown doesn't allow. Absent from an older script. */
-export function addContent(env: Env, spreadsheet: string, rows: ContentAdd[]): Promise<{ added: number; skipped: number; failed?: string[] }> {
-  return call<{ added: number; skipped: number; failed?: string[] }>(env, "addContent", { spreadsheet, rows });
+export interface ContentAdded {
+  added: number;
+  skipped: number;
+  /** Rows the sheet refused ("name: why"), e.g. a value its dropdown doesn't allow. */
+  failed?: string[];
+  /** Uploads that couldn't be moved into the M&M folder ("name: why"). */
+  moveFailed?: string[];
+  tab?: string;
+}
+
+/** `folder`: the M&M Drive folder each row's `moveFiles` go into. */
+export function addContent(env: Env, spreadsheet: string, rows: ContentAdd[], opts: ContentTabs & { folder?: string } = {}): Promise<ContentAdded> {
+  return call<ContentAdded>(env, "addContent", { spreadsheet, rows, ...opts });
 }
