@@ -293,6 +293,7 @@ export function reelPinSpec(env: Env, settings: VideoSettings): PinnedSpec | nul
     components: reelPinComponents(settings.formUrl),
     // A link button has no custom id; its link marks it among the pins.
     marker: settings.formUrl,
+    syncText: true,
   };
 }
 
@@ -374,7 +375,7 @@ export async function videosSetup(env: Env, input: VideosSetupInput): Promise<st
 
   // The sheet, read the way the 15-minute check will.
   try {
-    const content = await readContent(env, settings.sheetUrl, { skipResponses: true, ...(await yearTab(env, new Date(), true)) });
+    const content = await readContent(env, settings.sheetUrl, { ...(await yearTab(env, new Date(), true)) });
     const n = waitingCount(waitingRows(content.rows));
     lines.push(
       `✅ The bot can read the ${sheetLink(settings.sheetUrl)}: new rows go in tab "${content.tab.trim()}", and ${n === 1 ? "1 video isn't" : `${n} videos aren't`} posted (no Upload Date) or Dropped yet.`,

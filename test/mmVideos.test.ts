@@ -7,13 +7,14 @@ import {
   inSheet,
   isPosted,
   pickVideoChannels,
+  REEL_PIN_TEXT,
   reelRow,
   reminderText,
   titleFromChannel,
   waitingRows,
   type ChannelInfo,
 } from "../src/videos/videos";
-import { FRIDAY_LAST_KEY, SEEN_KEY, runVideosTick, videosFriday, videosSunday, videosSetup } from "../src/videos/videosFlow";
+import { FRIDAY_LAST_KEY, SEEN_KEY, keepReelPin, runVideosTick, videosFriday, videosSunday, videosSetup } from "../src/videos/videosFlow";
 
 const row = (name: string, more: Partial<ContentRow> = {}): ContentRow => ({
   row: 2,
@@ -190,6 +191,13 @@ describe("a reel from the form", () => {
     expect(r).not.toHaveProperty("editor");
     // A form without either question: Not started, as before.
     expect(reelRow(["Reel name", "Upload"], ["Crow", link])).toMatchObject({ editStatus: "Not started" });
+  });
+
+  it("reads a question asked twice from the first answer that isn't blank", () => {
+    const headers = ["Reel name", "Who edited it?", "Who edited it?", "Upload"];
+    const link = "https://drive.google.com/open?id=z";
+    expect(reelRow(headers, ["Crow", "", "Jisoo", link])).toMatchObject({ editStatus: "Completed", editor: "Jisoo" });
+    expect(reelRow(headers, ["Crow", "N/A", "Jisoo", link])).toMatchObject({ editStatus: "Editor Needed" });
   });
 
   it("reads a question titled just Notes into Notes, before the link", () => {
@@ -425,6 +433,32 @@ describe("Friday's Submit a reel reminder", () => {
   });
 });
 
+describe("the pinned Submit a reel post", () => {
+  it("puts new words on the post already up, without pinging Tessie, and leaves it once they match", async () => {
+    const { env } = fakeEnv({ ...ON, "config:videos": JSON.stringify({ formUrl: "https://forms.gle/x", buttonChannelId: "B" }), "pinned:reel-submit": JSON.stringify({ channelId: "B", messageId: "M" }) });
+    let content = "🎬 **Made a reel for RISK?**\nold words";
+    const edits: any[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/channels/B/messages/M") && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        edits.push(body);
+        content = body.content;
+        return new Response(JSON.stringify({ id: "M", content }));
+      }
+      if (url.endsWith("/channels/B/messages/M")) return new Response(JSON.stringify({ id: "M", content }));
+      return new Response("{}");
+    });
+    await keepReelPin(env);
+    expect(edits).toHaveLength(1);
+    expect(edits[0].content).toBe(REEL_PIN_TEXT);
+    expect(edits[0].content).toContain("If your project is time-critical, please also DM Tessie directly!");
+    expect(edits[0].allowed_mentions).toEqual({ parse: [] });
+    await keepReelPin(env);
+    expect(edits).toHaveLength(1);
+  });
+});
+
 describe("a tab for each year", () => {
   it("writes to the first tab in 2026, and to each year's own tab from 2027", async () => {
     const { env } = fakeEnv({ ...ON, [SEEN_KEY]: "[]" });
@@ -453,6 +487,14 @@ describe("/dance videos", () => {
     expect(text).toContain("1 video isn't posted (no Upload Date) or Dropped yet");
     expect(text).toContain("No form answers tab yet");
     expect(text).toContain("No Submit a reel button yet");
+  });
+
+  it("finds the form answers tab once the form is linked", async () => {
+    const { env } = fakeEnv({});
+    fakeWorld(cats, { rows: [], responses: { headers: FORM_HEADERS, rows: [] } });
+    const text = await videosSetup(env, { switchedOn: true });
+    expect(text).toContain('The reel form\'s answers are in tab "Form Responses 1"');
+    expect(text).not.toContain("No form answers tab yet");
   });
 
   it("starts afresh when pointed at a different sheet", async () => {
