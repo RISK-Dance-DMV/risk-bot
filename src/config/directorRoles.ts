@@ -135,6 +135,7 @@ export async function handleDirectorRoles(
   // edit_dance (deposit_edit before Edit dance grew past the deposit): the same switch.
   const deposits = get("edit_dance") ?? get("deposit_edit");
   const adding = get("add_to_lineup");
+  const early = get("early_reminder");
   ctx.waitUntil(
     (async () => {
       let text: string;
@@ -178,11 +179,16 @@ export async function handleDirectorRoles(
           await env.KV.put("config:features.dance_pick_add", adding ? "true" : "false");
           notes.push(adding ? "✅ Pick dancers can now add someone who didn't sign up." : "Pick dancers lists only people who signed up, reacted or were picked.");
         }
+        if (early === true || early === false) {
+          await env.KV.put("config:features.dance_early_reminder", early ? "true" : "false");
+          notes.push(early ? "✅ Dancers with something left get an extra reminder 3 days before the sign-up deadline." : "Only the day-before reminder goes out now.");
+        }
         // The values just written, since a read-back can be up to a minute stale.
         const threadsOn = typeof threads === "boolean" ? threads : await isEnabled(env, "dance_thread_directors");
         const stagesOn = typeof stages === "boolean" ? stages : await isEnabled(env, "dance_stage_posts");
         const depositsOn = typeof deposits === "boolean" ? deposits : await isEnabled(env, "dance_deposit_edit");
         const addingOn = typeof adding === "boolean" ? adding : await isEnabled(env, "dance_pick_add");
+        const earlyOn = typeof early === "boolean" ? early : await isEnabled(env, "dance_early_reminder");
         text = [
           ...notes,
           ...(notes.length ? [""] : []),
@@ -208,6 +214,9 @@ export async function handleDirectorRoles(
           addingOn
             ? "**Add to lineup:** ✅ Pick dancers can add someone who didn't sign up. They're signed up and tagged in the sign-up thread to finish."
             : "**Add to lineup:** off. Switch on with `add_to_lineup: True` to let Pick dancers add someone who didn't sign up.",
+          earlyOn
+            ? "**Early reminder:** ✅ besides the day-before reminder, anyone with when2dance or the deposit left is tagged in the sign-up thread 3 days before the deadline (not on a dance up less than 2 days)."
+            : "**Early reminder:** off. Switch on with `early_reminder: True` to also remind dancers 3 days before the sign-up deadline.",
         ].join("\n");
       } catch (err) {
         text = `That didn't go through: ${err instanceof Error ? err.message : String(err)}`;

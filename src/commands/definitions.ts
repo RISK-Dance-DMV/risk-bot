@@ -527,6 +527,12 @@ const DIAMONDS_SUBCOMMANDS = [
           required: false,
         },
         {
+          type: ApplicationCommandOptionType.BOOLEAN,
+          name: "intensive_reminder_switched_on",
+          description: "Remind directors to book each intensive, about 6 weeks ahead (on or off)",
+          required: false,
+        },
+        {
           type: ApplicationCommandOptionType.ROLE,
           name: "diamond_role",
           description: "The Diamond role, given on a pass (also used by Diamonds sets and the activity clock)",
@@ -953,6 +959,7 @@ export const DIRECTOR_COMMAND = {
         { type: ApplicationCommandOptionType.BOOLEAN, name: "stage_posts", description: "Post the new stage and next step in the leader thread whenever a dance's card moves on", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "edit_dance", description: "Let leaders change a posted dance: Edit dance on its sign-up panel, and /dance edit", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "add_to_lineup", description: "Let Pick dancers add someone who didn't sign up: they're signed up and tagged to finish", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "early_reminder", description: "Also remind dancers about when2dance and the deposit 3 days before the sign-up deadline", required: false },
       ],
     },
   ],
