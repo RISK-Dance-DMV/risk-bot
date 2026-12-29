@@ -51,7 +51,8 @@ export type Flag =
   | "subunit_sync"
   | "activity_removal"
   | "clubs_forms"
-  | "director_roles";
+  | "director_roles"
+  | "mm_videos";
 
 const DEFAULTS: Record<Flag, boolean> = {
   applications: false,
@@ -326,6 +327,13 @@ const DEFAULTS: Record<Flag, boolean> = {
    * minutes (src/config/directorRoles.ts). Off: the typed list, as before.
    */
   director_roles: false,
+  /**
+   * M&M videos (src/videos/): rows in the RISK Content Spreadsheet for reels
+   * from the Submit a reel form, dances arriving in Promoting and ♦
+   * performances arriving in Finished, the pinned Submit a reel button, and
+   * the Sunday list of what's not posted yet. `/dance videos switched_on`.
+   */
+  mm_videos: false,
 };
 
 export async function isEnabled(env: Env, flag: Flag): Promise<boolean> {

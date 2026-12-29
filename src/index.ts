@@ -80,6 +80,7 @@ import { runWhen2danceTick } from "./dances/when2danceFlow";
 import { routeClearTestsInteraction } from "./dances/clearTestsFlow";
 import { routeVenmoInteraction, runVenmoTick } from "./dances/venmoFlow";
 import { runFinishTick } from "./dances/finishFlow";
+import { runVideosTimer } from "./videos/videosFlow";
 import { routeStartInteraction } from "./dances/startFormFlow";
 import { keepPinnedPosts, routePinnedInteraction } from "./pinnedPosts";
 import { runLeaderWelcomeTick } from "./dances/leaderWelcomeFlow";
@@ -1011,6 +1012,16 @@ export default {
           if (result.activated || result.checks || result.finished || result.bounced || result.failed) console.log("finish tick", result);
         },
         (err) => console.error("finish tick failed", err),
+      ),
+    );
+    // M&M videos: rows in the content sheet for new reels, Promoting dances and ♦ performances,
+    // the Sunday 6 PM list and the Friday Submit a reel reminder. Off while mm_videos is off.
+    ctx.waitUntil(
+      runVideosTimer(env).then(
+        (result) => {
+          if (result.dances || result.reels || result.failed) console.log("videos timer", result);
+        },
+        (err) => console.error("videos tick failed", err),
       ),
     );
   },

@@ -1,0 +1,379 @@
+/** M&M videos: rows in the content sheet, and the Sunday list of what's not posted. */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ContentRow } from "../src/appsScript";
+import type { Env } from "../src/env";
+import {
+  danceRow,
+  inSheet,
+  isPosted,
+  pickVideoChannels,
+  reelRow,
+  reminderText,
+  titleFromChannel,
+  waitingRows,
+  type ChannelInfo,
+} from "../src/videos/videos";
+import { FRIDAY_LAST_KEY, SEEN_KEY, runVideosTick, videosFriday, videosSunday, videosSetup } from "../src/videos/videosFlow";
+
+const row = (name: string, more: Partial<ContentRow> = {}): ContentRow => ({
+  row: 2,
+  name,
+  type: "Reel/Short",
+  priority: "",
+  lead: "",
+  editor: "",
+  filmer: "",
+  editStatus: "",
+  filmDate: "",
+  uploadDate: "",
+  notes: "",
+  ...more,
+});
+
+describe("done or waiting", () => {
+  it("counts a row as done only when Edit Status is Completed or Dropped", () => {
+    expect(isPosted(row("a", { editStatus: "Completed" }))).toBe(true);
+    expect(isPosted(row("a", { editStatus: " dropped " }))).toBe(true);
+    expect(isPosted(row("a", { uploadDate: "6/20/2025", priority: "Completed", editStatus: "In progress" }))).toBe(false);
+    expect(isPosted(row("a"))).toBe(false);
+  });
+
+  it("groups what's waiting by Edit Status, usual ones first, blank last", () => {
+    const groups = waitingRows([
+      row("Blank"),
+      row("Busy", { editStatus: "In progress" }),
+      row("Odd", { editStatus: "Filming" }),
+      row("New", { editStatus: "Not started" }),
+      row("Needs", { editStatus: "Editor Needed" }),
+      row("Done", { editStatus: "Completed" }),
+      row(""),
+    ]);
+    expect(groups.map((g) => [g.status, g.rows.map((r) => r.name)])).toEqual([
+      ["Not started", ["New"]],
+      ["Editor Needed", ["Needs"]],
+      ["In progress", ["Busy"]],
+      ["Filming", ["Odd"]],
+      ["No status", ["Blank"]],
+    ]);
+  });
+
+  it("writes the list, tagging Tessie, and says so when nothing is waiting", () => {
+    const text = reminderText(waitingRows([row("Killa (Kep1er)", { editStatus: "Editor Needed" }), row("Crow", { editStatus: "Not started" })]), "https://sheet", "T");
+    expect(text).toContain("<@T> **2 videos not posted yet**");
+    expect(text).toContain("**Not started (1)**\n• Crow (Reel/Short)");
+    expect(text).toContain("**Editor Needed (1)**\n• Killa (Kep1er) (Reel/Short)");
+    expect(text).toContain("set its Edit Status to Completed or Dropped and it drops off this list");
+    expect(reminderText([], "https://sheet")).toContain("Nothing is waiting");
+  });
+});
+
+const cats: ChannelInfo[] = [
+  { id: "P", name: "📣・Promoting Dances", type: 4 },
+  { id: "F", name: "🎬・Finished Dances", type: 4 },
+  { id: "A", name: "Active Dances", type: 4 },
+];
+const ch = (id: string, name: string, parent: string): ChannelInfo => ({ id, name, type: 0, parent_id: parent });
+
+describe("which channels get a row", () => {
+  const channels = [...cats, ch("1", "hands-up", "P"), ch("2", "♦・gala", "F"), ch("3", "old-dance", "F"), ch("4", "active-one", "A"), ch("5", "test-danger", "P"), ch("6", "♦・showcase", "P")];
+
+  it("adds every dance in Promoting and ♦ performances in Finished", () => {
+    const { add, note } = pickVideoChannels(channels, new Set(), false);
+    // Order follows the channel list; test channels count too.
+    expect(add.map((c) => c.id).sort()).toEqual(["1", "2", "5", "6"]);
+    expect(add.find((c) => c.id === "2")?.kind).toBe("performance");
+    expect(note).toEqual([]);
+  });
+
+  it("on the first run, notes everything already in Finished instead of adding it", () => {
+    const { add, note } = pickVideoChannels(channels, new Set(), true);
+    expect(add.map((c) => c.id)).toEqual(["1", "5", "6"]);
+    expect(note).toEqual(["2", "3"]);
+  });
+
+  it("never adds a channel twice: a ♦ performance that went through Promoting is done", () => {
+    expect(pickVideoChannels(channels, new Set(["1", "2", "5", "6"]), false).add).toEqual([]);
+  });
+
+  it("names a channel the bot didn't run from its words", () => {
+    expect(titleFromChannel("♦・hands-up")).toBe("Hands Up");
+    expect(titleFromChannel("i-need-u")).toBe("I Need U");
+  });
+
+  it("finds a waiting row typed by hand, with or without the artist, and nothing that only starts the same", () => {
+    const rows = [row("Hands Up (MEOVV)"), row("Lovesick Girls"), row("Genie (SNSD)", { editStatus: "Completed" })];
+    expect(inSheet("Hands Up", rows)).toBe(true);
+    expect(inSheet("hands up (meovv)", rows)).toBe(true);
+    expect(inSheet("Love", rows)).toBe(false);
+    expect(inSheet("Up", rows)).toBe(false);
+    // Posted long ago: a new cover of the same song gets its own row.
+    expect(inSheet("Genie", rows)).toBe(false);
+  });
+
+  it("writes a dance row with the channel link as its key", () => {
+    const r = danceRow({ id: "1", name: "hands-up", kind: "dance" }, "G", "2026-12-27", { title: "Hands Up (MEOVV)", lead: "Avi" });
+    expect(r).toEqual({
+      key: "https://discord.com/channels/G/1",
+      name: "Hands Up (MEOVV)",
+      type: "YT Cover",
+      lead: "Avi",
+      editStatus: "Not started",
+      notes: "Full dance video, added by the bot on 2026-12-27 · https://discord.com/channels/G/1",
+    });
+    expect(danceRow({ id: "2", name: "♦・gala", kind: "performance" }, "G", "2026-12-27").notes).toMatch(/^Performance \(♦\)/);
+  });
+});
+
+const FORM_HEADERS = ["Timestamp", "Email Address", "Reel name", "Who led it?", "Who filmed it?", "Who edited it?", "Film date", "Upload the reel", "Anything else?"];
+
+describe("a reel from the form", () => {
+  it("becomes a Reel/Short row with the Drive link in Notes", () => {
+    const r = reelRow(FORM_HEADERS, ["12/26/2026 20:00:00", "a@b.c", "Crow (i-dle) Chorus", "Lianna", "Tess", "Jisoo", "12/20/2026", "https://drive.google.com/open?id=abc", "post Friday"]);
+    expect(r).toEqual({
+      key: "https://drive.google.com/open?id=abc",
+      name: "Crow (i-dle) Chorus",
+      type: "Reel/Short",
+      lead: "Lianna",
+      editor: "Jisoo",
+      filmer: "Tess",
+      editStatus: "Not started",
+      filmDate: "12/20/2026",
+      notes: "Submitted through the form: https://drive.google.com/open?id=abc · post Friday",
+      moveFiles: ["https://drive.google.com/open?id=abc"],
+    });
+  });
+
+  it("reads questions that mention the video, and ignores the submitter's own name", () => {
+    const r = reelRow(
+      ["Timestamp", "Your name", "What song is it?", "Who edited the video?", "Who filmed the video?", "When was the video filmed?", "Upload your reel"],
+      ["t", "Sam", "Bad (Ateez)", "Lianna", "Huy", "12/1/2026", "https://drive.google.com/open?id=A, https://drive.google.com/open?id=B"],
+    );
+    expect(r).toMatchObject({
+      key: "https://drive.google.com/open?id=A",
+      name: "Bad (Ateez)",
+      editor: "Lianna",
+      filmer: "Huy",
+      filmDate: "12/1/2026",
+      notes: "Submitted through the form: https://drive.google.com/open?id=A · https://drive.google.com/open?id=B",
+    });
+  });
+
+  it("skips an answer with no name or no video", () => {
+    expect(reelRow(FORM_HEADERS, ["t", "", "", "", "", "", "", "https://drive.google.com/open?id=abc", ""])).toBeNull();
+    expect(reelRow(FORM_HEADERS, ["t", "", "Crow", "", "", "", "", "", ""])).toBeNull();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* The flow, with Discord and Apps Script faked                                */
+/* -------------------------------------------------------------------------- */
+
+function fakeEnv(kv: Record<string, string>): { env: Env; store: Map<string, string> } {
+  const store = new Map(Object.entries(kv));
+  const env = {
+    GUILD_DANCE_ID: "G",
+    DISCORD_BOT_TOKEN: "x",
+    APPS_SCRIPT_URL: "https://script",
+    APPS_SCRIPT_SECRET: "s",
+    KV: {
+      get: async (k: string, opts?: unknown) => {
+        const v = store.get(k) ?? null;
+        return opts === "json" && v ? JSON.parse(v) : v;
+      },
+      put: async (k: string, v: string) => void store.set(k, v),
+      delete: async (k: string) => void store.delete(k),
+      list: async () => ({ keys: [], list_complete: true }),
+    },
+  } as unknown as Env;
+  return { env, store };
+}
+
+function fakeWorld(channels: ChannelInfo[], sheet: { rows: ContentRow[]; responses: { headers: string[]; rows: { row: number; values: string[] }[] } | null }) {
+  const added: any[] = [];
+  const posted: any[] = [];
+  const reads: any[] = [];
+  const refuse: string[] = [];
+  const latest: unknown[] = [];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    if (url === "https://script") {
+      if (body.action === "readContent") {
+        reads.push(body.params);
+        const responses = sheet.responses && !body.params.skipResponses ? { tab: "Form Responses 1", headers: sheet.responses.headers, rows: sheet.responses.rows } : null;
+        return new Response(JSON.stringify({ ok: true, data: { tab: "Project Management ", rows: sheet.rows, responses } }));
+      }
+      if (body.action === "addContent") {
+        added.push(...body.params.rows);
+        return new Response(JSON.stringify({ ok: true, data: { added: body.params.rows.length - refuse.length, skipped: 0, failed: refuse } }));
+      }
+    }
+    if (url.includes("/guilds/G/channels")) return new Response(JSON.stringify(channels));
+    if (url.includes("/guilds/")) return new Response("[]");
+    if (url.includes("/messages?limit=10")) return new Response(JSON.stringify(latest));
+    if (url.includes("/channels/") && url.endsWith("/messages")) {
+      posted.push({ url, body });
+      return new Response(JSON.stringify({ id: "m" }));
+    }
+    return new Response("{}");
+  });
+  return { added, posted, reads, refuse, latest };
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+const ON = { "config:features.mm_videos": "true" };
+
+describe("the 15-minute check", () => {
+  it("does nothing while switched off", async () => {
+    const { env } = fakeEnv({});
+    expect(await runVideosTick(env)).toEqual({ skipped: "switched off" });
+  });
+
+  it("first run: rows for Promoting, nothing for what's already Finished; then a ♦ arriving gets one", async () => {
+    const { env, store } = fakeEnv(ON);
+    const channels = [...cats, ch("1", "hands-up", "P"), ch("2", "♦・gala", "F"), ch("7", "genie", "P")];
+    const world = fakeWorld(channels, { rows: [row("Genie (Girls Generation)", { type: "YT Cover" })], responses: null });
+    const first = await runVideosTick(env, new Date("2026-12-27T15:00:00Z"));
+    // Genie is in the sheet already (typed by hand): noted, not added.
+    expect(first).toEqual({ dances: 1, reels: 0, noted: 2 });
+    expect(world.added.map((r) => r.name)).toEqual(["Hands Up"]);
+    expect(JSON.parse(store.get(SEEN_KEY)!).sort()).toEqual(["1", "2", "7"]);
+
+    channels.push(ch("8", "♦・winter-show", "F"));
+    world.added.length = 0;
+    expect(await runVideosTick(env)).toEqual({ dances: 1, reels: 0, noted: 0 });
+    expect(world.added.map((r) => r.name)).toEqual(["Winter Show"]);
+  });
+
+  it("adds a ♦ performance that arrives in Finished after the first run, once", async () => {
+    const { env, store } = fakeEnv({ ...ON, [SEEN_KEY]: JSON.stringify(["1"]) });
+    const channels = [...cats, ch("1", "hands-up", "F"), ch("8", "♦・winter-show", "F")];
+    const world = fakeWorld(channels, { rows: [], responses: null });
+    expect(await runVideosTick(env)).toEqual({ dances: 1, reels: 0, noted: 0 });
+    expect(world.added).toEqual([expect.objectContaining({ name: "Winter Show", type: "YT Cover", notes: expect.stringMatching(/^Performance/) })]);
+    world.added.length = 0;
+    await runVideosTick(env);
+    expect(world.added).toEqual([]);
+    expect(JSON.parse(store.get(SEEN_KEY)!)).toEqual(["1", "8"]);
+  });
+
+  it("copies each form answer once: one already in the sheet's Notes is left", async () => {
+    const { env } = fakeEnv({ ...ON, [SEEN_KEY]: "[]" });
+    const responses = {
+      headers: FORM_HEADERS,
+      rows: [
+        { row: 2, values: ["t", "", "Crow", "Lianna", "", "", "", "https://drive.google.com/open?id=1", ""] },
+        { row: 3, values: ["t", "", "", "", "", "", "", "", ""] },
+      ],
+    };
+    const sheet = { rows: [] as ContentRow[], responses };
+    const world = fakeWorld(cats, sheet);
+    expect(await runVideosTick(env)).toEqual({ dances: 0, reels: 1, noted: 0 });
+    sheet.rows.push(row("Crow", { notes: world.added[0].notes }));
+    responses.rows.push({ row: 4, values: ["t", "", "Bad", "Huy", "", "", "", "https://drive.google.com/open?id=2", ""] });
+    world.added.length = 0;
+    expect(await runVideosTick(env)).toEqual({ dances: 0, reels: 1, noted: 0 });
+    expect(world.added.map((r) => r.name)).toEqual(["Bad"]);
+  });
+
+  it("tells directors about a row the sheet refused", async () => {
+    const { env } = fakeEnv({ ...ON, [SEEN_KEY]: "[]", "config:directors": "D" });
+    const world = fakeWorld([...cats, ch("1", "hands-up", "P")], { rows: [], responses: null });
+    world.refuse.push("Hands Up: The data you entered in cell G9 violates the data validation rules");
+    const r = await runVideosTick(env);
+    expect(r.failed).toHaveLength(1);
+  });
+});
+
+describe("the Sunday list", () => {
+  const settings = JSON.stringify({ sheetUrl: "https://sheet", reminderChannelId: "R", posterId: "T" });
+
+  it("goes out on Sunday from 6 PM, once, tagging only Tessie", async () => {
+    const { env } = fakeEnv({ ...ON, "config:videos": settings });
+    const world = fakeWorld(cats, { rows: [row("Crow", { editStatus: "Not started" }), row("Old", { editStatus: "Completed" })], responses: null });
+    expect(await videosSunday(env, new Date("2026-12-26T23:30:00Z"))).toEqual({ skipped: "not Sunday evening" });
+    // 5:45 PM in New York.
+    expect(await videosSunday(env, new Date("2026-12-27T22:45:00Z"))).toEqual({ skipped: "not Sunday evening" });
+    expect(await videosSunday(env, new Date("2026-12-27T23:00:00Z"))).toEqual({ waiting: 1 });
+    expect(await videosSunday(env, new Date("2026-12-27T23:15:00Z"))).toEqual({ skipped: "already sent today" });
+    expect(world.posted).toHaveLength(1);
+    expect(world.posted[0].url).toContain("/channels/R/messages");
+    expect(world.posted[0].body.allowed_mentions).toEqual({ parse: [], users: ["T"] });
+  });
+
+  it("is skipped while off, or with no channel set", async () => {
+    expect(await videosSunday(fakeEnv({}).env, new Date("2026-12-27T23:00:00Z"))).toEqual({ skipped: "switched off" });
+    fakeWorld(cats, { rows: [], responses: null });
+    expect(await videosSunday(fakeEnv(ON).env, new Date("2026-12-27T23:00:00Z"))).toEqual({ skipped: "no reminder channel set" });
+  });
+});
+
+describe("Friday's Submit a reel reminder", () => {
+  const settings = JSON.stringify({ formUrl: "https://forms.gle/x", buttonChannelId: "B" });
+  // Friday Jan 1 2027, 12:15 PM in New York.
+  const friday = new Date("2027-01-01T17:15:00Z");
+
+  it("posts the button again when the newest message isn't it", async () => {
+    const { env, store } = fakeEnv({ ...ON, "config:videos": settings });
+    const world = fakeWorld(cats, { rows: [], responses: null });
+    world.latest.push({ id: "1", content: "anyone free saturday?", author: { id: "u" } });
+    expect(await videosFriday(env, new Date("2027-01-01T16:45:00Z"))).toEqual({ skipped: "not Friday" });
+    expect(await videosFriday(env, friday)).toEqual({ posted: true });
+    expect(world.posted[0].url).toContain("/channels/B/messages");
+    expect(world.posted[0].body.content).toBe("To upload content for shorts/reels/TikTok, please click on this button:");
+    expect(JSON.stringify(world.posted[0].body.components)).toContain("https://forms.gle/x");
+    expect(store.get(FRIDAY_LAST_KEY)).toBe("2027-01-01");
+    expect(await videosFriday(env, friday)).toEqual({ skipped: "already checked today" });
+  });
+
+  it("leaves it when the newest message already has the button", async () => {
+    const { env } = fakeEnv({ ...ON, "config:videos": settings });
+    const world = fakeWorld(cats, { rows: [], responses: null });
+    // Pinning it made Discord post "pinned a message" (type 6) under it: that doesn't count.
+    world.latest.push({ id: "2", type: 6 }, { id: "1", type: 0, components: [{ type: 1, components: [{ type: 2, style: 5, url: "https://forms.gle/x" }] }] });
+    expect(await videosFriday(env, friday)).toEqual({ posted: false });
+    expect(world.posted).toEqual([]);
+  });
+});
+
+describe("a tab for each year", () => {
+  it("writes to the first tab in 2026, and to each year's own tab from 2027", async () => {
+    const { env } = fakeEnv({ ...ON, [SEEN_KEY]: "[]" });
+    const world = fakeWorld([...cats, ch("1", "hands-up", "P")], { rows: [], responses: null });
+    await runVideosTick(env, new Date("2026-12-29T15:00:00Z"));
+    expect(world.reads[0]).toMatchObject({ year: "2026", newYear: false });
+    await runVideosTick(env, new Date("2027-01-01T15:00:00Z"));
+    expect(world.reads[1]).toMatchObject({ year: "2027", newYear: true });
+  });
+});
+
+describe("/dance videos", () => {
+  it("refuses a link that isn't https, changing nothing", async () => {
+    const { env, store } = fakeEnv({});
+    expect(await videosSetup(env, { formUrl: "forms.gle/x", switchedOn: true })).toMatch(/should start with https/);
+    expect(store.size).toBe(0);
+  });
+
+  it("saves the settings, switches on, and reports the sheet", async () => {
+    const { env, store } = fakeEnv({});
+    fakeWorld(cats, { rows: [row("Crow", { editStatus: "Not started" })], responses: null });
+    const text = await videosSetup(env, { switchedOn: true, reminderChannelId: "R", posterId: "T" });
+    expect(store.get("config:features.mm_videos")).toBe("true");
+    expect(JSON.parse(store.get("config:videos")!)).toMatchObject({ reminderChannelId: "R", posterId: "T" });
+    expect(text).toContain("M&M videos are on");
+    expect(text).toContain("1 video isn't Completed or Dropped yet");
+    expect(text).toContain("No form answers tab yet");
+    expect(text).toContain("No Submit a reel button yet");
+  });
+
+  it("starts afresh when pointed at a different sheet", async () => {
+    const { env, store } = fakeEnv({ [SEEN_KEY]: '["1"]', "config:videos": JSON.stringify({ sheetUrl: "https://copy" }) });
+    fakeWorld(cats, { rows: [], responses: null });
+    await videosSetup(env, { reminderChannelId: "R" });
+    expect(store.get(SEEN_KEY)).toBe('["1"]');
+    const text = await videosSetup(env, { sheetUrl: "https://real" });
+    expect(store.has(SEEN_KEY)).toBe(false);
+    expect(text).toContain("starts afresh");
+  });
+});

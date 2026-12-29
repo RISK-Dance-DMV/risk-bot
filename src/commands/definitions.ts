@@ -1102,6 +1102,21 @@ export const DANCE_COMMAND = {
         { type: ApplicationCommandOptionType.BOOLEAN, name: "dance_loft_checkin_switched_on", description: "DM leaders the Dance Loft check-in message 3 days before their first Dance Loft rehearsal", required: false },
       ],
     },
+    {
+      type: ApplicationCommandOptionType.SUB_COMMAND,
+      name: "videos",
+      description: "Directors: M&M videos (content sheet rows, Submit a reel, Sunday list): check or set",
+      options: [
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "switched_on", description: "Turn M&M videos on or off", required: false },
+        { type: ApplicationCommandOptionType.STRING, name: "form_link", description: "The Submit a reel Google Form link", required: false },
+        { type: ApplicationCommandOptionType.CHANNEL, name: "button_channel", description: "Where to pin the Submit a reel button", required: false, channel_types: [0, 5] },
+        { type: ApplicationCommandOptionType.CHANNEL, name: "reminder_channel", description: "Where the Sunday 6 PM list of unposted videos goes", required: false, channel_types: [0, 5] },
+        { type: ApplicationCommandOptionType.USER, name: "tessie", description: "Who the Sunday list tags", required: false },
+        { type: ApplicationCommandOptionType.STRING, name: "sheet_link", description: "The content spreadsheet (default: RISK Content Spreadsheet)", required: false },
+        { type: ApplicationCommandOptionType.STRING, name: "drive_folder", description: "The Drive folder reel uploads are moved into (default: the M&M folder)", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "send_list_now", description: "Post the list of unposted videos now, to check it", required: false },
+      ],
+    },
   ],
 };
 
