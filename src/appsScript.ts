@@ -373,7 +373,7 @@ export interface ContentRead {
 }
 
 /**
- * `skipResponses`: only the project rows (the Sunday list, setup). `year`:
+ * `skipResponses`: only the project rows (the Sunday list). `year`:
  * new rows go in the tab of that name; `newYear` makes it if it's missing.
  */
 export interface ContentTabs {
