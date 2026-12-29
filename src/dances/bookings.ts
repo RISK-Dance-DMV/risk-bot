@@ -117,7 +117,7 @@ export function findColumns(headers: string[]): Columns | null {
     end: find((x) => x.startsWith("end")),
     studio: find((x) => x.startsWith("studio")),
     place: find((x) => x.startsWith("where")),
-    type: find((x) => x === "type"),
+    type: find((x) => x.startsWith("type")),
     cost: find((x) => x === "cost" || x.startsWith("cost ")),
   };
   if (cols.dance < 0 || cols.date < 0 || cols.start < 0 || cols.end < 0) return null;
@@ -608,9 +608,9 @@ export function changesPayload(
 ): MessagePayload {
   const tag = who.roleId ? `<@&${who.roleId}>` : who.userIds.map((id) => `<@${id}>`).join(" ");
   const all = [
-    ...changes.moved.map(([from, to]) => `• Rehearsal moved: ${rehearsalLabel(from)} → **${rehearsalLabel(to)}**`),
-    ...changes.added.map((r) => `• New rehearsal: **${rehearsalLabel(r)}**`),
-    ...changes.cancelled.map((r) => `• Rehearsal cancelled: ~~${rehearsalLabel(r)}~~`),
+    ...changes.moved.map(([from, to]) => `• ${from.filming && to.filming ? "Filming" : "Rehearsal"} moved: ${rehearsalLabel(from)} → **${rehearsalLabel(to)}**`),
+    ...changes.added.map((r) => `• New ${r.filming ? "filming" : "rehearsal"}: **${rehearsalLabel(r)}**`),
+    ...changes.cancelled.map((r) => `• ${r.filming ? "Filming" : "Rehearsal"} cancelled: ~~${rehearsalLabel(r)}~~`),
   ];
   const lines = all.length > CHANGE_LINES_MAX ? [...all.slice(0, CHANGE_LINES_MAX - 1), `• …and ${all.length - CHANGE_LINES_MAX + 1} more changes. The calendar has them all.`] : all;
   return {

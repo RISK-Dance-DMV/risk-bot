@@ -298,6 +298,10 @@ describe("the Type column: Rehearsal or Filming", () => {
     const snap = (r: typeof rehearsals) => ({ danceId: "x", rehearsals: r, cost: 0, readAt: "" });
     expect(firstRehearsal(snap(rehearsals))).toBe("2027-01-06");
     expect(firstRehearsal(snap(rehearsals.slice(0, 1)))).toBe("2027-01-02");
+    // A snapshot saved before the column reads the same as a blank row now.
+    expect(JSON.stringify(rehearsals[1])).toBe(JSON.stringify({ date: "2027-01-06", start: "19:00", end: "21:00", studio: "DL - Studio 4", cost: 65 }));
+    const post = changesPayload({ name: "IRIS", test: false }, { moved: [], added: [rehearsals[0]!], cancelled: [] }, { userIds: [] });
+    expect(post.content).toContain("• New filming: **Sat Jan 2 2-4pm filming Dance Loft Studio 4**");
   });
 });
 
