@@ -1566,6 +1566,33 @@ describe("membership running out", () => {
     expect(String(sendDirectMessage.mock.calls.at(-1)?.[2]?.content)).not.toMatch(/whenever you like/);
   });
 
+  /** A grant on top of an audition that had already failed: that wasn't a re-audition. */
+  it("doesn't call an audition from before the membership a re-audition", async () => {
+    const old = member({
+      registeredAt: "2027-06-01T00:00:00.000Z",
+      memberSince: "2027-11-15T00:00:00.000Z",
+      rounds: { 0: { ...zeroPassed(), resultSentAt: "2027-06-03T00:00:00.000Z" }, 1: { resultSentAt: "2027-07-01T00:00:00.000Z", outcome: "failed" } },
+    });
+    const { env } = envWith({ ...ROLE, ...Object.fromEntries([seed(old)]) });
+    await runDiamondsSweep(env, TIMELINE, POLICY, AFTER);
+    expect(String(alertDirectors.mock.calls.at(-1)?.[1])).toMatch(/with no re-audition/);
+  });
+
+  /** And the hold that grant now gets still ends with their 60 days. */
+  it("takes the role off once a granted member's own 60 days run out", async () => {
+    const granted = member({
+      registeredAt: "2028-10-20T00:00:00.000Z",
+      memberSince: "2028-10-25T00:00:00.000Z",
+      rounds: { 0: { ...zeroPassed(), resultSentAt: "2028-10-22T00:00:00.000Z" } },
+    });
+    const { env } = envWith({ ...ROLE, ...Object.fromEntries([seed(granted)]) });
+    const first = await runDiamondsSweep(env, TIMELINE, POLICY, AFTER);
+    expect(first.expired).toBe(1);
+    const next = await runDiamondsSweep(env, TIMELINE, POLICY, new Date("2029-01-02T12:00:00Z"));
+    expect(next.lapsed).toBe(1);
+    expect(String(alertDirectors.mock.calls.at(-1)?.[1])).toMatch(/ran out of time/);
+  });
+
   /**
    * The Jan 1 bug: a Diamond put on the books with `grant` after they had
    * already registered had a membership that started after the registration,

@@ -1714,7 +1714,16 @@ export type RenewalEnding = "failed" | "withdrew" | "expired" | "practice";
 export function renewalEnding(record: DiamondsRecord): RenewalEnding | undefined {
   if (!record.memberSince || !record.registeredAt) return undefined;
   if (roundOf(record, 2).outcome === "passed") return undefined;
-  if (([0, 1, 2] as Round[]).some((round) => roundOf(record, round).outcome === "failed")) return "failed";
+  const fails = ([0, 1, 2] as Round[]).map((round) => roundOf(record, round)).filter((entry) => entry.outcome === "failed");
+  // An audition that ended before the membership began isn't a re-audition:
+  // `grant` on top of a finished failed run keeps those rounds on the record.
+  const endedAt = [record.withdrawnAt, record.expiredAt, ...fails.map((entry) => entry.resultSentAt)]
+    .filter((at): at is string => !!at)
+    .sort()
+    .at(-1);
+  if (record.registeredAt <= record.memberSince && (!endedAt || endedAt < record.memberSince)) return undefined;
+  if (record.practiceFrom === 0) return "practice";
+  if (fails.length > 0) return "failed";
   if (record.withdrawnAt) return "withdrew";
   if (record.expiredAt) return "expired";
   if (record.practiceFrom !== undefined) return "practice";
