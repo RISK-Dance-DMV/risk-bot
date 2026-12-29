@@ -357,8 +357,6 @@ export interface ContentRow {
   notes: string;
   /** "Additional Notes": what the person wrote on the form. Absent from an older script. */
   extraNotes?: string;
-  /** "Raw or Edited": whether the upload is raw footage or already edited. Absent from an older script. */
-  rawOrEdited?: string;
   /** Which project tab it's in ("2027", "Project Management"). Absent from an older script. */
   tab?: string;
 }

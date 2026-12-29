@@ -9,8 +9,10 @@
  * performance channel arriving in Finished Dances. One row per channel ever,
  * and none for a name the sheet already has (a row typed by hand).
  *
- * Done means Edit Status Completed or Dropped (Alina, Dec 29); everything
- * else is on the Sunday list, grouped by its Edit Status. Each year gets its
+ * Edit Status says whether it's edited: a raw reel starts at Editor Needed,
+ * an edited one at Completed (Alina, Dec 29, second round). Done means
+ * posted: Upload Date filled in, or Edit Status Dropped. Everything else is
+ * on the Sunday list, grouped by its Edit Status, ready-to-post first. Each year gets its
  * own tab ("2027"), made by the bot. The bot never changes a row once it's
  * there. Spec: Claude Docs "M&M videos: what's waiting to be posted" (Dec 26)
  * and "M&M videos: what PR 136 does" with Alina's notes (Dec 29).
@@ -44,14 +46,15 @@ export interface VideoSettings {
 
 const word = (s: string) => s.trim().toLowerCase();
 
-/** Done: Edit Status Completed or Dropped. Nothing else counts. */
-export function isPosted(row: Pick<ContentRow, "editStatus">): boolean {
-  const status = word(row.editStatus);
-  return status === "completed" || status === "dropped";
+/** Done: posted (Upload Date filled in) or dropped. Completed only means edited. */
+export function isPosted(row: Pick<ContentRow, "editStatus" | "uploadDate">): boolean {
+  return row.uploadDate.trim() !== "" || word(row.editStatus) === "dropped";
 }
 
-/** The usual statuses first, in the order work goes; any other after them; blank last. */
-const STATUS_ORDER = ["not started", "editor needed", "in progress"];
+/** Ready to post first, then back through the editing steps; any other after them; blank last. */
+const STATUS_ORDER = ["completed", "in progress", "not started", "editor needed"];
+/** What a status means for Tessie, next to its heading. */
+const STATUS_NOTE: Record<string, string> = { completed: "edited, ready to post" };
 
 export interface StatusGroup {
   /** As the sheet writes it ("Editor Needed"), or "No status". */
@@ -76,8 +79,7 @@ export function waitingRows(rows: ContentRow[]): StatusGroup[] {
 export const waitingCount = (groups: StatusGroup[]) => groups.reduce((n, g) => n + g.rows.length, 0);
 
 function line(r: ContentRow): string {
-  const what = [r.type.trim(), (r.rawOrEdited ?? "").trim()].filter(Boolean).join(", ");
-  const type = what ? ` (${what})` : "";
+  const type = r.type.trim() ? ` (${r.type.trim()})` : "";
   return `• ${r.name.trim()}${type}`;
 }
 
@@ -88,8 +90,11 @@ export function reminderText(groups: StatusGroup[], sheetUrl: string, posterId?:
   const total = waitingCount(groups);
   if (total === 0) return `🎬 ${who}Nothing is waiting to be posted this week. (${sheet})`;
   const out = [`🎬 ${who}**${total} video${total === 1 ? "" : "s"} not posted yet** (${sheet}).`];
-  for (const g of groups) out.push("", `**${g.status} (${g.rows.length})**`, ...g.rows.map(line));
-  out.push("", "Once one is posted, set its Edit Status to Completed or Dropped and it drops off this list.");
+  for (const g of groups) {
+    const note = STATUS_NOTE[word(g.status)];
+    out.push("", `**${g.status}${note ? `: ${note}` : ""} (${g.rows.length})**`, ...g.rows.map(line));
+  }
+  out.push("", "Once one is posted, fill in its Upload Date and it drops off this list. If it won't be posted, set its Edit Status to Dropped.");
   return out.join("\n");
 }
 
@@ -236,6 +241,25 @@ function fieldOf(header: string): Field | null {
   return null;
 }
 
+/** "N/A", "n/a", "NA", "N/A.", "none", "-": the form's way of saying nobody edited it (raw footage). */
+export function isNoEditor(answer: string): boolean {
+  return /^(n\s*\/?\s*a|none|no one|nobody|-+)$/.test(word(answer).replace(/[.!]+$/, ""));
+}
+
+/**
+ * Where a reel starts. Raw needs an editor (Editor Needed), edited is done
+ * editing (Completed). An "Is this raw or edited?" answer wins if the form has
+ * one; otherwise "Who edited it?" decides: N/A means raw, a name means edited.
+ * A form with neither starts at Not started.
+ */
+export function startStatus(rawOrEdited: string | undefined, editor: string | undefined): string {
+  const a = word(rawOrEdited ?? "");
+  if (/\braw\b/.test(a)) return "Editor Needed";
+  if (/\bedited\b/.test(a)) return "Completed";
+  if (editor === undefined) return "Not started";
+  return isNoEditor(editor) ? "Editor Needed" : "Completed";
+}
+
 /**
  * A form response as a project row, or null if it has no name or no video.
  * The video's Drive link is the key, and goes first in Notes.
@@ -258,17 +282,18 @@ export function reelRow(headers: string[], values: string[]): ContentAdd | null 
   const name = got.name ?? "";
   if (!link || !name) return null;
   const extra = links.slice(1);
+  // "N/A" in Who edited it? means raw footage: the Editor cell stays blank.
+  const editor = got.editor && !isNoEditor(got.editor) ? got.editor : undefined;
   return {
     key: link,
     name,
     type: "Reel/Short",
     ...(got.lead ? { lead: got.lead } : {}),
     ...(got.cast ? { cast: got.cast } : {}),
-    ...(got.editor ? { editor: got.editor } : {}),
+    ...(editor ? { editor } : {}),
     ...(got.filmer ? { filmer: got.filmer } : {}),
-    editStatus: "Not started",
+    editStatus: startStatus(got.rawOrEdited, got.editor),
     ...(got.filmDate ? { filmDate: got.filmDate } : {}),
-    ...(got.rawOrEdited ? { rawOrEdited: got.rawOrEdited } : {}),
     // Notes holds the bot's links (the key the bot looks for); what the person wrote goes in Additional Notes.
     notes: [`Submitted through the form: ${link}`, ...extra].join(" · "),
     ...(got.extraNotes ? { extraNotes: got.extraNotes } : {}),

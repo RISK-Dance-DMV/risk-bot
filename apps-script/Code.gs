@@ -1398,7 +1398,6 @@ var CONTENT_COLUMNS = {
   uploadDate: "upload date",
   notes: "notes",
   extraNotes: "additional notes",
-  rawOrEdited: "raw or edited",
 };
 var CONTENT_CHECKBOXES = ["youtube", "instagram", "tiktok"];
 var MAX_CONTENT_ROWS = 3000;
@@ -1420,7 +1419,7 @@ function contentTabs_(spreadsheet, year, newYear) {
     var lastCol = sheets[i].getLastColumn();
     if (lastCol < 1) continue;
     var headers = sheets[i].getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(function (h) {
-      // "Who Is In This?" and "Raw/Edited" read the same as "who is in this" and "raw or edited".
+      // "Who Is In This?" reads the same as "who is in this", and "Raw/Edited" as "raw or edited".
       return String(h).trim().toLowerCase().replace(/[?:]+$/, "").replace(/\s*\/\s*/g, " or ").trim();
     });
     if (headers.indexOf("project name") !== -1 && headers.indexOf("upload date") !== -1) projects.push({ sheet: sheets[i], headers: headers });
