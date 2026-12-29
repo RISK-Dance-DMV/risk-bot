@@ -7,6 +7,7 @@
  * KV, each written by one thing only so nothing has to merge:
  * - `config:videos` the settings (`/dance videos`).
  * - `videos:channels` every channel id already given a row or noted (the 15-minute check).
+ * - `videos:matched` Promoting channels that matched a row typed by hand (so none is added for them later).
  *   Absent means the first run: channels already in Finished Dances are noted, not added.
  *   `/dance videos sheet_link:` with a different sheet clears it, so that sheet starts afresh.
  * - `videos:reminder.last` the day the Sunday list last went out (the 15-minute check).
@@ -36,6 +37,7 @@ import {
   waitingCount,
   REEL_PIN_KEY,
   REEL_PIN_TEXT,
+  channelUrl,
   danceRow,
   inSheet,
   pickVideoChannels,
@@ -50,6 +52,7 @@ import {
 
 export const SETTINGS_KEY = "config:videos";
 export const SEEN_KEY = "videos:channels";
+export const MATCHED_KEY = "videos:matched";
 export const REMINDER_LAST_KEY = "videos:reminder.last";
 export const FRIDAY_LAST_KEY = "videos:friday.last";
 /** The first year with its own tab (Alina, Dec 29: "every year, a new tab"). */
@@ -148,8 +151,13 @@ export async function runVideosTick(env: Env, now = new Date()): Promise<VideosT
   let noted = note.length;
   let dances = 0;
   const fresh: VideoChannel[] = [];
+  // Every Notes cell, every tab: a channel whose link is there already has its row.
+  const allNotes = content.rows.map((r) => r.notes).join("\n");
+  const matched = new Set(((await env.KV.get(MATCHED_KEY, "json")) as string[] | null) ?? []);
+  const newlyMatched: string[] = [];
   for (const ch of add) {
     handled.push(ch.id);
+    if (matched.has(ch.id) || allNotes.includes(channelUrl(env.GUILD_DANCE_ID, ch.id))) continue;
     fresh.push(ch);
   }
   const known = fresh.length ? await botDances(env, new Set(fresh.map((c) => c.id))) : new Map();
@@ -159,6 +167,7 @@ export async function runVideosTick(env: Env, now = new Date()): Promise<VideosT
     // Typed by hand already (under the dance's or the channel's name).
     if (inSheet(row.name, content.rows) || (found && inSheet(ch.name, content.rows))) {
       noted++;
+      newlyMatched.push(ch.id);
       continue;
     }
     rows.push(row);
@@ -168,7 +177,7 @@ export async function runVideosTick(env: Env, now = new Date()): Promise<VideosT
   // Every answer, every time: one already copied has its link in a Notes cell.
   // At most REELS_PER_RUN a run, so moving their files stays well inside Apps Script's time.
   let reels = 0;
-  const notes = content.rows.map((r) => r.notes).join("\n");
+  const notes = allNotes;
   for (const r of content.responses?.rows ?? []) {
     if (reels >= REELS_PER_RUN) break;
     const row = reelRow(content.responses!.headers, r.values);
@@ -184,7 +193,9 @@ export async function runVideosTick(env: Env, now = new Date()): Promise<VideosT
     failed = done.failed ?? [];
     moveFailed = done.moveFailed ?? [];
   }
-  if (handled.length || seenRaw === null) await env.KV.put(SEEN_KEY, JSON.stringify([...new Set([...seen, ...handled])]));
+  const newSeen = handled.filter((id) => !seen.has(id));
+  if (newSeen.length || seenRaw === null) await env.KV.put(SEEN_KEY, JSON.stringify([...new Set([...seen, ...handled])]));
+  if (newlyMatched.length) await env.KV.put(MATCHED_KEY, JSON.stringify([...new Set([...matched, ...newlyMatched])]));
   if (failed.length) {
     // Reels are tried again next time; a refused dance row isn't, so directors hear about both.
     await alertDirectors(env, `🎬 The content spreadsheet refused ${failed.length} row(s) the bot tried to add:\n${failed.map((x) => `• ${x}`).join("\n")}\nCheck the dropdowns in Edit Status and Project Type, then add any missing dance by hand.`).catch(() => {});
@@ -339,7 +350,10 @@ export async function videosSetup(env: Env, input: VideosSetupInput): Promise<st
   // A different sheet starts afresh: what's in Promoting now gets a row there
   // too, so trying it on a copy first doesn't leave the real sheet without them.
   const newSheet = before.sheetUrl !== settings.sheetUrl;
-  if (newSheet) await env.KV.delete(SEEN_KEY);
+  if (newSheet) {
+    await env.KV.delete(SEEN_KEY);
+    await env.KV.delete(MATCHED_KEY);
+  }
   if (input.switchedOn !== undefined) await env.KV.put(FLAG_KEY, input.switchedOn ? "true" : "false");
   const on = input.switchedOn ?? (await videosOn(env));
   const lines: string[] = [];

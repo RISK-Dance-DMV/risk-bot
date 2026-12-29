@@ -97,8 +97,8 @@ describe("which channels get a row", () => {
     expect(note).toEqual(["2", "3"]);
   });
 
-  it("never adds a channel twice: a ♦ performance that went through Promoting is done", () => {
-    expect(pickVideoChannels(channels, new Set(["1", "2", "5", "6"]), false).add).toEqual([]);
+  it("never adds a Finished channel twice; Promoting is always looked at (the caller checks Notes)", () => {
+    expect(pickVideoChannels(channels, new Set(["1", "2", "5", "6"]), false).add.map((c) => c.id)).toEqual(["1", "5", "6"]);
   });
 
   it("names a channel the bot didn't run from its words", () => {
@@ -276,6 +276,8 @@ function fakeWorld(channels: ChannelInfo[], sheet: { rows: ContentRow[]; respons
       }
       if (body.action === "addContent") {
         added.push(...body.params.rows);
+        // The sheet keeps what it took, as the real one does.
+        for (const a of body.params.rows) if (!refuse.length) sheet.rows.push(row(a.name, { notes: a.notes, editStatus: a.editStatus ?? "" }));
         return new Response(JSON.stringify({ ok: true, data: { added: body.params.rows.length - refuse.length, skipped: 0, failed: refuse } }));
       }
     }
@@ -290,7 +292,7 @@ function fakeWorld(channels: ChannelInfo[], sheet: { rows: ContentRow[]; respons
     }
     return new Response("{}");
   });
-  return { added, posted, reads, refuse, latest };
+  return { added, posted, reads, refuse, latest, sheet };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -317,6 +319,21 @@ describe("the 15-minute check", () => {
     world.added.length = 0;
     expect(await runVideosTick(env)).toEqual({ dances: 1, reels: 0, noted: 0 });
     expect(world.added.map((r) => r.name)).toEqual(["Winter Show"]);
+  });
+
+  it("adds a channel that was noted in Finished at switch-on once it's in Promoting, and only once", async () => {
+    const { env } = fakeEnv(ON);
+    const channels = [...cats, ch("3", "meow", "F"), ch("7", "genie", "P")];
+    const world = fakeWorld(channels, { rows: [row("Genie", { type: "YT Cover" })], responses: null });
+    expect(await runVideosTick(env)).toEqual({ dances: 0, reels: 0, noted: 2 });
+    channels[channels.length - 2] = ch("3", "meow", "P");
+    expect(await runVideosTick(env)).toEqual({ dances: 1, reels: 0, noted: 0 });
+    expect(world.added.map((r) => r.name)).toEqual(["Meow"]);
+    // Its link is in Notes now, and Genie matched a hand-typed row: nothing again, even once Genie is posted.
+    world.added.length = 0;
+    world.sheet.rows[0]!.uploadDate = "12/30/2026";
+    expect(await runVideosTick(env)).toEqual({ dances: 0, reels: 0, noted: 0 });
+    expect(world.added).toEqual([]);
   });
 
   it("fills Who is in this with a bot-run dance's final dancers", async () => {

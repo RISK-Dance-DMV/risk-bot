@@ -157,10 +157,13 @@ export function pickVideoChannels(
   for (const c of channels) {
     if (c.type !== 0 && c.type !== 5) continue;
     // Test channels count too (Alina, Dec 29), so a test dance can try it.
-    if (seen.has(c.id)) continue;
     const where = c.parent_id ? catWhere.get(c.parent_id) : undefined;
+    // Promoting is checked every time, seen or not: the caller skips one whose link is already in Notes.
+    // So a channel noted in Finished at switch-on and then moved to Promoting still gets its row.
     if (where === "promoting") {
       add.push({ id: c.id, name: c.name, kind: isPerformance(c.name) ? "performance" : "dance" });
+    } else if (seen.has(c.id)) {
+      continue;
     } else if (where === "finished" && isPerformance(c.name)) {
       if (baseline) note.push(c.id);
       else add.push({ id: c.id, name: c.name, kind: "performance" });
