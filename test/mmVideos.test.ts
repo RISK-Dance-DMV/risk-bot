@@ -148,8 +148,7 @@ describe("a reel from the form", () => {
       filmer: "Tess",
       editStatus: "Editor Needed",
       filmDate: "12/20/2026",
-      notes: "Submitted through the form: https://drive.google.com/open?id=abc",
-      extraNotes: "post Friday",
+      notes: "post Friday · Submitted through the form: https://drive.google.com/open?id=abc",
       moveFiles: ["https://drive.google.com/open?id=abc"],
     });
   });
@@ -189,22 +188,38 @@ describe("a reel from the form", () => {
     const r = reelRow(headers, ["Crow", "Edited", "", link]);
     expect(r).toMatchObject({ editStatus: "Completed" });
     expect(r).not.toHaveProperty("editor");
-    expect(r).not.toHaveProperty("extraNotes");
     // A form without either question: Not started, as before.
     expect(reelRow(["Reel name", "Upload"], ["Crow", link])).toMatchObject({ editStatus: "Not started" });
+  });
+
+  it("reads a question titled just Notes into Notes, before the link", () => {
+    const r = reelRow(["Reel name", "Who edited it?", "Upload", "Notes"], ["Crow", "N/A", "https://drive.google.com/open?id=z", "post Friday please"]);
+    expect(r?.notes).toBe("post Friday please · Submitted through the form: https://drive.google.com/open?id=z");
+  });
+
+  it("keeps a note that starts like a formula from hiding the link", () => {
+    const r = reelRow(["Reel name", "Upload", "Notes"], ["=Crow", "https://drive.google.com/open?id=z", "- needs captions\n- post Friday"]);
+    expect(r?.name).toBe("Crow");
+    expect(r?.notes).toBe("needs captions\n- post Friday · Submitted through the form: https://drive.google.com/open?id=z");
+  });
+
+  it("doesn't take an editor question that mentions raw for the raw-or-edited one", () => {
+    const r = reelRow(["Reel name", "Who edited it? (N/A if raw)", "Upload"], ["Crow", "Jane", "https://drive.google.com/open?id=z"]);
+    expect(r).toMatchObject({ editStatus: "Completed", editor: "Jane" });
+    expect(reelRow(["Reel name", "Is this raw or edited?", "Upload"], ["Crow", "Not edited", "https://drive.google.com/open?id=z"])).toMatchObject({ editStatus: "Editor Needed" });
   });
 
   it("with no raw-or-edited question, N/A in Who edited it? means raw", () => {
     const link = "https://drive.google.com/open?id=z";
     const headers = ["Reel name", "Who edited it?", "Upload"];
-    for (const na of ["N/A", "n/a", "NA", "N/A.", "none", "n / a"]) {
+    for (const na of ["N/A", "n/a", "NA", "N/A.", "n.a.", "none", "n / a", "raw", "No", "not edited", "—", "N/A - raw", "n/a (raw)", "none – raw", "no editor", "not applicable", "No, raw"]) {
       const r = reelRow(headers, ["Crow", na, link]);
       expect(r, na).toMatchObject({ editStatus: "Editor Needed" });
       expect(r, na).not.toHaveProperty("editor");
     }
     expect(reelRow(headers, ["Crow", "Jisoo", link])).toMatchObject({ editStatus: "Completed", editor: "Jisoo" });
     // Names that only start like N/A are names.
-    expect(reelRow(headers, ["Crow", "Nathan", link])).toMatchObject({ editStatus: "Completed", editor: "Nathan" });
+    for (const name of ["Nathan", "Nora", "Na Yeon", "Noah"]) expect(reelRow(headers, ["Crow", name, link]), name).toMatchObject({ editStatus: "Completed", editor: name });
   });
 
   it("skips an answer with no name or no video", () => {
@@ -435,7 +450,7 @@ describe("/dance videos", () => {
     expect(store.get("config:features.mm_videos")).toBe("true");
     expect(JSON.parse(store.get("config:videos")!)).toMatchObject({ reminderChannelId: "R", posterId: "T" });
     expect(text).toContain("M&M videos are on");
-    expect(text).toContain("1 video isn't Completed or Dropped yet");
+    expect(text).toContain("1 video isn't posted (no Upload Date) or Dropped yet");
     expect(text).toContain("No form answers tab yet");
     expect(text).toContain("No Submit a reel button yet");
   });

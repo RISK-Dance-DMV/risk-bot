@@ -218,7 +218,7 @@ export function danceRow(ch: VideoChannel, guildId: string, today: string, found
 
 const DRIVE_LINK = /https:\/\/(drive|docs)\.google\.com\/[^\s,]+/g;
 
-type Field = "name" | "cast" | "lead" | "rawOrEdited" | "filmer" | "editor" | "filmDate" | "extraNotes";
+type Field = "name" | "cast" | "lead" | "rawOrEdited" | "filmer" | "editor" | "filmDate" | "notes";
 
 /**
  * Which form question is which, by its words ("Who edited the video?" is the
@@ -233,17 +233,26 @@ function fieldOf(header: string): Field | null {
   if (/\bwho(['’]s| is| are)? in\b|^(the )?(dancers|cast|performers)\b/.test(h)) return "cast";
   if (/\blead|\bled\b/.test(h)) return "lead";
   // "Is this raw or edited?" before the editor, which "edited" would match.
-  if (/\braw\b/.test(h)) return "rawOrEdited";
+  if (/\braw\b.*\bedit|\bedit.*\braw\b/.test(h) && !/\bwho\b/.test(h)) return "rawOrEdited";
   if (/edit/.test(h)) return "editor";
   if (/film|camera|shot/.test(h)) return "filmer";
   if (/name|title|song|which (reel|dance)|what (reel|dance|song)/.test(h)) return "name";
-  if (/note|anything|else|caption|idea/.test(h)) return "extraNotes";
+  if (/note|anything|else|caption|idea/.test(h)) return "notes";
   return null;
 }
 
 /** "N/A", "n/a", "NA", "N/A.", "none", "-": the form's way of saying nobody edited it (raw footage). */
 export function isNoEditor(answer: string): boolean {
-  return /^(n\s*\/?\s*a|none|no one|nobody|-+)$/.test(word(answer).replace(/[.!]+$/, ""));
+  const a = word(answer).replace(/[.!]+$/, "");
+  if (/^(na|no|n\.a|[-–—]+)$/.test(a)) return true;
+  // "N/A - raw", "none (raw)", "not applicable": a no-editor word, then nothing or more words. Not "Nathan", "Nora" or "Na Yeon".
+  if (/^(n\s*\/\s*a|none|none yet|nope|no one|nobody|no editor|not applicable|raw|raw footage|not edited|unedited|tbd)(?=$|[\s,.;:()\-–—!])/.test(a)) return true;
+  return /^(na|no)(?=\s*[,;:(\-–—])/.test(a);
+}
+
+/** Sheets reads text starting with = + - @ as a formula, which could hide the bot's link in Notes: drop those from the front. */
+export function plain(answer: string): string {
+  return answer.replace(/^[\s=+\-@]+/, "").trim();
 }
 
 /**
@@ -254,7 +263,7 @@ export function isNoEditor(answer: string): boolean {
  */
 export function startStatus(rawOrEdited: string | undefined, editor: string | undefined): string {
   const a = word(rawOrEdited ?? "");
-  if (/\braw\b/.test(a)) return "Editor Needed";
+  if (/\braw\b|\bnot edited\b|\bunedited\b/.test(a)) return "Editor Needed";
   if (/\bedited\b/.test(a)) return "Completed";
   if (editor === undefined) return "Not started";
   return isNoEditor(editor) ? "Editor Needed" : "Completed";
@@ -276,14 +285,14 @@ export function reelRow(headers: string[], values: string[]): ContentAdd | null 
       return;
     }
     const f = fieldOf(h);
-    if (f && v && !got[f]) got[f] = v;
+    if (f && v && !got[f]) got[f] = f === "editor" ? v : plain(v);
   });
   const link = links[0];
   const name = got.name ?? "";
   if (!link || !name) return null;
   const extra = links.slice(1);
   // "N/A" in Who edited it? means raw footage: the Editor cell stays blank.
-  const editor = got.editor && !isNoEditor(got.editor) ? got.editor : undefined;
+  const editor = got.editor && !isNoEditor(got.editor) ? plain(got.editor) || undefined : undefined;
   return {
     key: link,
     name,
@@ -294,9 +303,8 @@ export function reelRow(headers: string[], values: string[]): ContentAdd | null 
     ...(got.filmer ? { filmer: got.filmer } : {}),
     editStatus: startStatus(got.rawOrEdited, got.editor),
     ...(got.filmDate ? { filmDate: got.filmDate } : {}),
-    // Notes holds the bot's links (the key the bot looks for); what the person wrote goes in Additional Notes.
-    notes: [`Submitted through the form: ${link}`, ...extra].join(" · "),
-    ...(got.extraNotes ? { extraNotes: got.extraNotes } : {}),
+    // What the person wrote in the form's Notes question first, then the bot's links (the key it looks for).
+    notes: [got.notes ?? "", `Submitted through the form: ${link}`, ...extra].filter(Boolean).join(" · "),
     // Only what the form's upload question writes ("open?id="): a link pasted into a text answer is never moved.
     moveFiles: links.filter((l) => /^https:\/\/drive\.google\.com\/open\?id=/.test(l)),
   };
