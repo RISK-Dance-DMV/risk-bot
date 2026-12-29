@@ -8,6 +8,7 @@
  * - `config:videos` the settings (`/dance videos`).
  * - `videos:channels` every channel id already given a row or noted (the 15-minute check).
  *   Absent means the first run: channels already in Finished Dances are noted, not added.
+ *   `/dance videos sheet_link:` with a different sheet clears it, so that sheet starts afresh.
  * - `videos:reminder.last` the day the Sunday list last went out (the morning job).
  *
  * A row is written to the sheet before KV notes it, and the sheet skips a row
@@ -226,9 +227,14 @@ export async function videosSetup(env: Env, input: VideosSetupInput): Promise<st
     ...(input.posterId ? { posterId: input.posterId } : {}),
   };
   await env.KV.put(SETTINGS_KEY, JSON.stringify(settings));
+  // A different sheet starts afresh: what's in Promoting now gets a row there
+  // too, so trying it on a copy first doesn't leave the real sheet without them.
+  const newSheet = before.sheetUrl !== settings.sheetUrl;
+  if (newSheet) await env.KV.delete(SEEN_KEY);
   if (input.switchedOn !== undefined) await env.KV.put(FLAG_KEY, input.switchedOn ? "true" : "false");
   const on = input.switchedOn ?? (await videosOn(env));
   const lines: string[] = [];
+  if (newSheet) lines.push("🔁 The sheet changed, so the bot starts afresh with it: dances in Promoting now get a row in the new sheet too.");
 
   // The pinned post: moved or re-linked means the old one goes first.
   const pinChanged = before.formUrl !== settings.formUrl || before.buttonChannelId !== settings.buttonChannelId;

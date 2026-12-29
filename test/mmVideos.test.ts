@@ -316,4 +316,14 @@ describe("/dance videos", () => {
     expect(text).toContain("No form answers tab yet");
     expect(text).toContain("No Submit a reel button yet");
   });
+
+  it("starts afresh when pointed at a different sheet", async () => {
+    const { env, store } = fakeEnv({ [SEEN_KEY]: '["1"]', "config:videos": JSON.stringify({ sheetUrl: "https://copy" }) });
+    fakeWorld(cats, { rows: [], responses: null });
+    await videosSetup(env, { reminderChannelId: "R" });
+    expect(store.get(SEEN_KEY)).toBe('["1"]');
+    const text = await videosSetup(env, { sheetUrl: "https://real" });
+    expect(store.has(SEEN_KEY)).toBe(false);
+    expect(text).toContain("starts afresh");
+  });
 });
