@@ -192,6 +192,13 @@ describe("a reel from the form", () => {
     expect(reelRow(["Reel name", "Upload"], ["Crow", link])).toMatchObject({ editStatus: "Not started" });
   });
 
+  it("reads a question asked twice from the first answer that isn't blank", () => {
+    const headers = ["Reel name", "Who edited it?", "Who edited it?", "Upload"];
+    const link = "https://drive.google.com/open?id=z";
+    expect(reelRow(headers, ["Crow", "", "Jisoo", link])).toMatchObject({ editStatus: "Completed", editor: "Jisoo" });
+    expect(reelRow(headers, ["Crow", "N/A", "Jisoo", link])).toMatchObject({ editStatus: "Editor Needed" });
+  });
+
   it("reads a question titled just Notes into Notes, before the link", () => {
     const r = reelRow(["Reel name", "Who edited it?", "Upload", "Notes"], ["Crow", "N/A", "https://drive.google.com/open?id=z", "post Friday please"]);
     expect(r?.notes).toBe("post Friday please · Submitted through the form: https://drive.google.com/open?id=z");
@@ -453,6 +460,14 @@ describe("/dance videos", () => {
     expect(text).toContain("1 video isn't posted (no Upload Date) or Dropped yet");
     expect(text).toContain("No form answers tab yet");
     expect(text).toContain("No Submit a reel button yet");
+  });
+
+  it("finds the form answers tab once the form is linked", async () => {
+    const { env } = fakeEnv({});
+    fakeWorld(cats, { rows: [], responses: { headers: FORM_HEADERS, rows: [] } });
+    const text = await videosSetup(env, { switchedOn: true });
+    expect(text).toContain('The reel form\'s answers are in tab "Form Responses 1"');
+    expect(text).not.toContain("No form answers tab yet");
   });
 
   it("starts afresh when pointed at a different sheet", async () => {
