@@ -1316,6 +1316,11 @@ export function reviewCard(
           ...(round !== 0 && entry.assignedPiece
             ? [{ name: "Piece we sent them", value: entry.assignedPiece.slice(0, 1024), inline: false }]
             : []),
+          // The part of it they were told to learn, with the piece, so nobody
+          // watches the whole link when one section was the point.
+          ...(round !== 0 && entry.section
+            ? [{ name: "Section to learn", value: entry.section.slice(0, 1024), inline: false }]
+            : []),
           { name: "Their video", value: entry.submissionUrl ?? "— not in yet", inline: false },
           { name: "Submitted", value: entry.submittedAt ? day(entry.submittedAt) : "—", inline: true },
         ]),
@@ -1343,10 +1348,6 @@ export function reviewCard(
       return `Round ${one} · ${label} · sent ${day(sentAt(record, one)!)}`;
     });
   if (history.length) fields.unshift({ name: "Earlier rounds", value: history.join("\n"), inline: false });
-
-  if (round !== 0 && entry.section) {
-    fields.push({ name: "Section to learn", value: entry.section.slice(0, 1024), inline: false });
-  }
 
   // Round 1's two fixed facts, on the card because the round is unreadable
   // without them: a video of someone dancing means nothing until you know which
