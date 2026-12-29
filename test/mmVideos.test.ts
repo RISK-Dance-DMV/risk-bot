@@ -164,10 +164,12 @@ describe("a reel from the form", () => {
 
   it("tells Who is in this apart from Who led it, however it's worded", () => {
     const link = "https://drive.google.com/open?id=z";
-    for (const q of ["Who is in this?", "Who's in it?", "Who are in this reel? (leader too)", "Dancers", "Cast"]) {
+    for (const q of ["Who is in this?", "Who's in it?", "Who’s in the reel?", "Who are in this reel? (leader too)", "Dancers", "Cast"]) {
       const r = reelRow(["Reel name", "Who led it?", q, "Upload"], ["Crow", "Lia", "Lia, Bea", link]);
       expect(r, q).toMatchObject({ lead: "Lia", cast: "Lia, Bea" });
     }
+    // Other questions that mention the dancers stay where they were.
+    expect(reelRow(["Reel name", "Anything else for the dancers?", "Upload"], ["Crow", "thanks", "https://drive.google.com/open?id=z"])).not.toHaveProperty("cast");
   });
 
   it("skips an answer with no name or no video", () => {

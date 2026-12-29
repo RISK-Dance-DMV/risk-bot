@@ -187,7 +187,7 @@ export function channelUrl(guildId: string, channelId: string): string {
 export interface BotDance {
   title: string;
   lead: string;
-  /** The final dancers' names, comma separated; blank if the lineup was never locked. */
+  /** The final dancers' names, comma separated; blank for a dance cancelled or with no cast yet. */
   cast?: string;
 }
 
@@ -224,7 +224,7 @@ function fieldOf(header: string): Field | null {
   if (!h || h === "timestamp" || h.includes("email") || /\byour name\b/.test(h)) return null;
   if (/\bdate\b|\bwhen\b/.test(h)) return "filmDate";
   // "Who is in this?" before the leader, so "Who is in this (leader too)?" isn't read as the leader.
-  if (/\bwho('?s| is| are)? in\b|\bin (this|it)\b|\bcast\b|\bdancers\b|\bperformers\b/.test(h)) return "cast";
+  if (/\bwho(['’]s| is| are)? in\b|^(the )?(dancers|cast|performers)\b/.test(h)) return "cast";
   if (/\blead|\bled\b/.test(h)) return "lead";
   if (/edit/.test(h)) return "editor";
   if (/film|camera|shot/.test(h)) return "filmer";
