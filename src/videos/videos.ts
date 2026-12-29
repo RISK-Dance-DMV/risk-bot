@@ -183,8 +183,16 @@ export function channelUrl(guildId: string, channelId: string): string {
   return `https://discord.com/channels/${guildId}/${channelId}`;
 }
 
-/** The row for a dance channel's full video. `title` and `lead` come from the bot's dance record when it ran the dance. */
-export function danceRow(ch: VideoChannel, guildId: string, today: string, found?: { title: string; lead: string }): ContentAdd {
+/** What the bot knows about a dance it ran: its title, leaders and final dancers. */
+export interface BotDance {
+  title: string;
+  lead: string;
+  /** The final dancers' names, comma separated; blank for a dance cancelled or with no cast yet. */
+  cast?: string;
+}
+
+/** The row for a dance channel's full video. `found` comes from the bot's dance record when it ran the dance. */
+export function danceRow(ch: VideoChannel, guildId: string, today: string, found?: BotDance): ContentAdd {
   const url = channelUrl(guildId, ch.id);
   const why = ch.kind === "performance" ? "Performance (♦)" : "Full dance video";
   return {
@@ -192,6 +200,7 @@ export function danceRow(ch: VideoChannel, guildId: string, today: string, found
     name: found?.title || titleFromChannel(ch.name),
     type: "YT Cover",
     ...(found?.lead ? { lead: found.lead } : {}),
+    ...(found?.cast ? { cast: found.cast } : {}),
     editStatus: "Not started",
     notes: `${why}, added by the bot on ${today} · ${url}`,
   };
@@ -203,7 +212,7 @@ export function danceRow(ch: VideoChannel, guildId: string, today: string, found
 
 const DRIVE_LINK = /https:\/\/(drive|docs)\.google\.com\/[^\s,]+/g;
 
-type Field = "name" | "lead" | "filmer" | "editor" | "filmDate" | "notes";
+type Field = "name" | "cast" | "lead" | "filmer" | "editor" | "filmDate" | "notes";
 
 /**
  * Which form question is which, by its words ("Who edited the video?" is the
@@ -214,6 +223,8 @@ function fieldOf(header: string): Field | null {
   const h = header.trim().toLowerCase();
   if (!h || h === "timestamp" || h.includes("email") || /\byour name\b/.test(h)) return null;
   if (/\bdate\b|\bwhen\b/.test(h)) return "filmDate";
+  // "Who is in this?" before the leader, so "Who is in this (leader too)?" isn't read as the leader.
+  if (/\bwho(['’]s| is| are)? in\b|^(the )?(dancers|cast|performers)\b/.test(h)) return "cast";
   if (/\blead|\bled\b/.test(h)) return "lead";
   if (/edit/.test(h)) return "editor";
   if (/film|camera|shot/.test(h)) return "filmer";
@@ -249,6 +260,7 @@ export function reelRow(headers: string[], values: string[]): ContentAdd | null 
     name,
     type: "Reel/Short",
     ...(got.lead ? { lead: got.lead } : {}),
+    ...(got.cast ? { cast: got.cast } : {}),
     ...(got.editor ? { editor: got.editor } : {}),
     ...(got.filmer ? { filmer: got.filmer } : {}),
     editStatus: "Not started",

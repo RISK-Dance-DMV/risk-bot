@@ -1390,6 +1390,7 @@ var CONTENT_COLUMNS = {
   type: "project type",
   priority: "priority",
   lead: "project lead",
+  cast: "who is in this",
   editor: "editor",
   filmer: "filmer",
   editStatus: "edit status",

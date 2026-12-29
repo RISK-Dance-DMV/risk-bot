@@ -121,19 +121,23 @@ describe("which channels get a row", () => {
       notes: "Full dance video, added by the bot on 2026-12-27 · https://discord.com/channels/G/1",
     });
     expect(danceRow({ id: "2", name: "♦・gala", kind: "performance" }, "G", "2026-12-27").notes).toMatch(/^Performance \(♦\)/);
+    // Who is in it: the final dancers when the bot ran the dance, otherwise left blank.
+    expect(danceRow({ id: "1", name: "hands-up", kind: "dance" }, "G", "2026-12-27", { title: "Hands Up", lead: "Avi", cast: "Avi, Bea" }).cast).toBe("Avi, Bea");
+    expect(danceRow({ id: "1", name: "hands-up", kind: "dance" }, "G", "2026-12-27")).not.toHaveProperty("cast");
   });
 });
 
-const FORM_HEADERS = ["Timestamp", "Email Address", "Reel name", "Who led it?", "Who filmed it?", "Who edited it?", "Film date", "Upload the reel", "Anything else?"];
+const FORM_HEADERS = ["Timestamp", "Email Address", "Reel name", "Who is in this?", "Who led it?", "Who filmed it?", "Who edited it?", "Film date", "Upload the reel", "Anything else?"];
 
 describe("a reel from the form", () => {
   it("becomes a Reel/Short row with the Drive link in Notes", () => {
-    const r = reelRow(FORM_HEADERS, ["12/26/2026 20:00:00", "a@b.c", "Crow (i-dle) Chorus", "Lianna", "Tess", "Jisoo", "12/20/2026", "https://drive.google.com/open?id=abc", "post Friday"]);
+    const r = reelRow(FORM_HEADERS, ["12/26/2026 20:00:00", "a@b.c", "Crow (i-dle) Chorus", "Lianna, Bea, Cat", "Lianna", "Tess", "Jisoo", "12/20/2026", "https://drive.google.com/open?id=abc", "post Friday"]);
     expect(r).toEqual({
       key: "https://drive.google.com/open?id=abc",
       name: "Crow (i-dle) Chorus",
       type: "Reel/Short",
       lead: "Lianna",
+      cast: "Lianna, Bea, Cat",
       editor: "Jisoo",
       filmer: "Tess",
       editStatus: "Not started",
@@ -158,9 +162,19 @@ describe("a reel from the form", () => {
     });
   });
 
+  it("tells Who is in this apart from Who led it, however it's worded", () => {
+    const link = "https://drive.google.com/open?id=z";
+    for (const q of ["Who is in this?", "Who's in it?", "Who’s in the reel?", "Who are in this reel? (leader too)", "Dancers", "Cast"]) {
+      const r = reelRow(["Reel name", "Who led it?", q, "Upload"], ["Crow", "Lia", "Lia, Bea", link]);
+      expect(r, q).toMatchObject({ lead: "Lia", cast: "Lia, Bea" });
+    }
+    // Other questions that mention the dancers stay where they were.
+    expect(reelRow(["Reel name", "Anything else for the dancers?", "Upload"], ["Crow", "thanks", "https://drive.google.com/open?id=z"])).not.toHaveProperty("cast");
+  });
+
   it("skips an answer with no name or no video", () => {
-    expect(reelRow(FORM_HEADERS, ["t", "", "", "", "", "", "", "https://drive.google.com/open?id=abc", ""])).toBeNull();
-    expect(reelRow(FORM_HEADERS, ["t", "", "Crow", "", "", "", "", "", ""])).toBeNull();
+    expect(reelRow(FORM_HEADERS, ["t", "", "", "", "", "", "", "", "https://drive.google.com/open?id=abc", ""])).toBeNull();
+    expect(reelRow(FORM_HEADERS, ["t", "", "Crow", "", "", "", "", "", "", ""])).toBeNull();
   });
 });
 
@@ -182,7 +196,7 @@ function fakeEnv(kv: Record<string, string>): { env: Env; store: Map<string, str
       },
       put: async (k: string, v: string) => void store.set(k, v),
       delete: async (k: string) => void store.delete(k),
-      list: async () => ({ keys: [], list_complete: true }),
+      list: async (o?: { prefix?: string }) => ({ keys: [...store.keys()].filter((k) => k.startsWith(o?.prefix ?? "")).map((name) => ({ name })), list_complete: true }),
     },
   } as unknown as Env;
   return { env, store };
@@ -209,6 +223,8 @@ function fakeWorld(channels: ChannelInfo[], sheet: { rows: ContentRow[]; respons
       }
     }
     if (url.includes("/guilds/G/channels")) return new Response(JSON.stringify(channels));
+    const member = url.match(/\/guilds\/G\/members\/(\w+)$/);
+    if (member) return member[1]!.startsWith("gone") ? new Response("{}", { status: 404 }) : new Response(JSON.stringify({ nick: `Nick ${member[1]}` }));
     if (url.includes("/guilds/")) return new Response("[]");
     if (url.includes("/messages?limit=10")) return new Response(JSON.stringify(latest));
     if (url.includes("/channels/") && url.endsWith("/messages")) {
@@ -244,6 +260,28 @@ describe("the 15-minute check", () => {
     world.added.length = 0;
     expect(await runVideosTick(env)).toEqual({ dances: 1, reels: 0, noted: 0 });
     expect(world.added.map((r) => r.name)).toEqual(["Winter Show"]);
+  });
+
+  it("fills Who is in this with a bot-run dance's final dancers", async () => {
+    const lock = { danceId: "d1", pool: ["u1", "gone2", "u3"], final: ["u1", "gone2"], names: { gone2: "Bea" }, pays: {}, updatedAt: "" };
+    const { env } = fakeEnv({
+      ...ON,
+      [SEEN_KEY]: JSON.stringify([]),
+      "dance:d1": JSON.stringify({ id: "d1", name: "Hands Up", artist: "MEOVV", leaderId: "u1", coLeaderIds: [] }),
+      "dance-lineup:d1": JSON.stringify({ danceId: "d1", channel: { id: "1" } }),
+      "dance-cast:d1": JSON.stringify(lock),
+      "dance:d2": JSON.stringify({ id: "d2", name: "Genie", leaderId: "u3", coLeaderIds: [] }),
+      "dance-lineup:d2": JSON.stringify({ danceId: "d2", channel: { id: "7" } }),
+    });
+    const world = fakeWorld([...cats, ch("1", "hands-up", "P"), ch("7", "genie", "P"), ch("9", "by-hand", "P")], { rows: [], responses: null });
+    await runVideosTick(env, new Date("2026-12-27T15:00:00Z"));
+    const by = Object.fromEntries(world.added.map((r) => [r.name, r]));
+    // A member who left falls back to the name saved at lineup time.
+    expect(by["Hands Up (MEOVV)"]).toMatchObject({ lead: "Nick u1", cast: "Nick u1, Bea" });
+    // No lineup locked yet, or not the bot's dance: blank.
+    expect(by["Genie"]).toMatchObject({ lead: "Nick u3" });
+    expect(by["Genie"]).not.toHaveProperty("cast");
+    expect(by["By Hand"]).not.toHaveProperty("cast");
   });
 
   it("adds a ♦ performance that arrives in Finished after the first run, once", async () => {
