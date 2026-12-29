@@ -449,10 +449,10 @@ export async function getMessage(
   env: Env,
   channelId: string,
   messageId: string,
-): Promise<{ id: string; poll?: FetchedPoll }> {
+): Promise<{ id: string; content?: string; poll?: FetchedPoll }> {
   const res = await discordFetch(env, `/channels/${channelId}/messages/${messageId}`);
   if (!res.ok) throw new DiscordError(res.status, await res.text());
-  return (await res.json()) as { id: string; poll?: FetchedPoll };
+  return (await res.json()) as { id: string; content?: string; poll?: FetchedPoll };
 }
 
 /**

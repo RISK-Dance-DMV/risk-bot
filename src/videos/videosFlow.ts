@@ -328,6 +328,7 @@ export function reelPinSpec(env: Env, settings: VideoSettings): PinnedSpec | nul
     components: reelPinComponents(settings.formUrl),
     // A link button has no custom id; its link marks it among the pins.
     marker: settings.formUrl,
+    syncText: true,
   };
 }
 

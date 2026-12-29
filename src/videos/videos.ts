@@ -320,9 +320,12 @@ export function reelRow(headers: string[], values: string[]): ContentAdd | null 
 
 export const REEL_PIN_KEY = "reel-submit";
 
+/** Alina's words (Dec 29). */
 export const REEL_PIN_TEXT = [
   "🎬 **Made a reel for RISK?**",
-  "Press **Submit a reel** to send it to M&M. The form asks who's in it, who filmed and edited it, and for the video itself, which goes straight into the M&M Drive.",
+  "Press **Submit a reel** to send it to M&M. The form asks for the upload and additional information, which goes straight into the M&M Drive.",
+  // Tessie by name, not a mention: the post goes up again whenever it's deleted.
+  "If your project is time-critical, please also DM Tessie directly!",
 ].join("\n");
 
 /** The Friday reminder in the button's channel (Alina's words, Dec 29). */
