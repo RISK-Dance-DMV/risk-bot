@@ -24,7 +24,7 @@ import { alertDirectors, latestMessage, listGuildChannels, memberName, postMessa
 import { splitContent } from "../discord/split";
 import type { Env } from "../env";
 import { localToday } from "../dances/bookings";
-import { getLineup, listDances } from "../dances/danceFlow";
+import { getCast, getLineup, listDances } from "../dances/danceFlow";
 import { leaderIds } from "../dances/lineup";
 import {
   DEFAULT_CONTENT_SHEET,
@@ -43,6 +43,7 @@ import {
   reelRow,
   reminderText,
   waitingRows,
+  type BotDance,
   type VideoChannel,
   type VideoSettings,
 } from "./videos";
@@ -85,17 +86,24 @@ export interface VideosTickResult {
   moveFailed?: string[];
 }
 
-/** Title and leaders for channels the bot ran as a dance. */
-async function botDances(env: Env, want: Set<string>): Promise<Map<string, { title: string; lead: string }>> {
-  const out = new Map<string, { title: string; lead: string }>();
+/** Title, leaders and final dancers for channels the bot ran as a dance. */
+async function botDances(env: Env, want: Set<string>): Promise<Map<string, BotDance>> {
+  const out = new Map<string, BotDance>();
+  const nameOf = (u: string) => memberName(env, env.GUILD_DANCE_ID, u).catch(() => null);
+  const named = (ns: (string | null)[]) => ns.filter((n): n is string => !!n);
   for (const dance of await listDances(env)) {
     const lineup = await getLineup(env, dance.id);
     const id = lineup?.channel?.id;
     if (!id || !want.has(id)) continue;
-    const names = await Promise.all(leaderIds(dance).map((u) => memberName(env, env.GUILD_DANCE_ID, u).catch(() => null)));
+    const names = await Promise.all(leaderIds(dance).map(nameOf));
+    // The leader's confirmed dancers if they've confirmed, else Final dancers as they stand.
+    const rec = await getCast(env, dance.id);
+    const final = rec && !rec.cancelled ? rec.confirmed?.final ?? rec.final : [];
+    const cast = named(await Promise.all(final.map(async (u) => (await nameOf(u)) ?? rec?.names[u] ?? null))).join(", ");
     out.set(id, {
       title: dance.artist ? `${dance.name} (${dance.artist})` : dance.name,
-      lead: names.filter((n): n is string => !!n).join("/"),
+      lead: named(names).join("/"),
+      ...(cast ? { cast } : {}),
     });
   }
   return out;

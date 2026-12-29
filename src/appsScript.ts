@@ -347,6 +347,8 @@ export interface ContentRow {
   type: string;
   priority: string;
   lead: string;
+  /** "Who Is In This": the dancers. Blank from a sheet or script without the column. */
+  cast?: string;
   editor: string;
   filmer: string;
   editStatus: string;
