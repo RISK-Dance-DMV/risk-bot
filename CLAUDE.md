@@ -74,7 +74,7 @@ the process works.
 | Shared by trainees and Diamonds: asking for time, read-back digest and one-send-at-a-time, the Review & send form | `src/auditions/extensions.ts`, `send.ts`, `sendForm.ts` |
 | A card with a thread under it | `src/discord/cards.ts` |
 | Long messages split for Discord | `src/discord/split.ts` |
-| M&M videos (flag `mm_videos`, `/dance videos`): rows in the RISK Content Spreadsheet for Submit a reel form answers, dances arriving in Promoting and ♦ performances arriving in Finished; a tab per year; the pinned Submit a reel button, re-posted on Fridays; uploads moved into the M&M Drive folder; the Sunday 6 PM list of what's not Completed or Dropped. Apps Script `readContent`, `addContent` | `src/videos/videos.ts` (rules) · `videosFlow.ts` |
+| M&M videos (flag `mm_videos`, `/dance videos`): rows in the RISK Content Spreadsheet for Submit a reel form answers, dances arriving in Promoting and ♦ performances arriving in Finished; a tab per year; the pinned Submit a reel button, re-posted on Fridays; uploads moved into the M&M Drive folder; the Sunday 6 PM list of what has no Upload Date and isn't Dropped (Edit Status means edited: raw reels start at Editor Needed, edited ones at Completed). Apps Script `readContent`, `addContent` | `src/videos/videos.ts` (rules) · `videosFlow.ts` |
 | Feature flags, directors, settings · who's a director by role (`/director roles`, flag `director_roles`: Director role = directors, Diamonds Director role = who scores Diamonds) | `src/config/` · `directorRoles.ts` |
 
 ## Hard constraints

@@ -377,7 +377,7 @@ export async function videosSetup(env: Env, input: VideosSetupInput): Promise<st
     const content = await readContent(env, settings.sheetUrl, { skipResponses: true, ...(await yearTab(env, new Date(), true)) });
     const n = waitingCount(waitingRows(content.rows));
     lines.push(
-      `✅ The bot can read the ${sheetLink(settings.sheetUrl)}: new rows go in tab "${content.tab.trim()}", and ${n === 1 ? "1 video isn't" : `${n} videos aren't`} Completed or Dropped yet.`,
+      `✅ The bot can read the ${sheetLink(settings.sheetUrl)}: new rows go in tab "${content.tab.trim()}", and ${n === 1 ? "1 video isn't" : `${n} videos aren't`} posted (no Upload Date) or Dropped yet.`,
       content.responses
         ? `✅ The reel form's answers are in tab "${content.responses.tab}".`
         : "⚠️ No form answers tab yet. In the form: Responses, Link to Sheets, pick the RISK Content Spreadsheet.",
