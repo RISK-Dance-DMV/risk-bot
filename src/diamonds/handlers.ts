@@ -872,6 +872,14 @@ async function runSubcommand(
     // The one switch here, so turning the copies on needs no trip to KV.
     const copy = option(interaction, "config", "copy_messages_switched_on");
     if (copy) await env.KV.put("config:features.diamonds_dm_log", copy === "true" ? "true" : "false");
+    // Keeping the role until the end of a set (setHold.ts).
+    const hold = option(interaction, "config", "set_hold_switched_on");
+    if (hold) await env.KV.put("config:features.diamonds_set_hold", hold === "true" ? "true" : "false");
+    const holdLine = hold
+      ? hold === "true"
+        ? "\n\n💎 **Set hold is on.** Someone whose membership runs out while they're cast in a running Diamonds set keeps the role until it's finished."
+        : "\n\n💎 **Set hold is off.** Memberships come off on their date, sets or not."
+      : "";
     // The Diamond role: given on a pass, and read by Diamonds sets and the activity clock too.
     const role = option(interaction, "config", "diamond_role").trim();
     let roleChangedFrom: string | undefined;
@@ -885,11 +893,11 @@ async function runSubcommand(
     const shown = configReadout(/^\d{5,25}$/.test(role) ? { ...readout, roleConfigured: true, roleId: role, ...(roleChangedFrom ? { roleChangedFrom } : {}) } : readout);
     // The pinned Register post: switched here, and its words editable by directors.
     const buttons = option(interaction, "config", "register_buttons_switched_on");
-    if (!buttons) return shown;
+    if (!buttons) return holdLine ? { ...shown, content: `${shown.content ?? ""}${holdLine}` } : shown;
     const line = await switchRegisterPost(env, buttons === "true");
     return {
       ...shown,
-      content: `${shown.content ?? ""}\n\n${line}`,
+      content: `${shown.content ?? ""}\n\n${line}${holdLine}`,
       ...(buttons === "true" ? { components: [{ type: ComponentType.ACTION_ROW, components: [editPinnedButton(REGISTER_PIN_KEY, "Edit the Register post")] }] } : {}),
     };
   }

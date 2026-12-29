@@ -2722,6 +2722,15 @@ describe("Diamonds sets", () => {
     expect(any.data?.content).not.toContain("for Diamonds");
   });
 
+  it("Diamonds-only: someone keeping the role only for a set they're in can't sign up for a new one", async () => {
+    const { env, id, ctx } = await started();
+    await env.KV.put("dia:rec:201", JSON.stringify({ discordId: "201", cohort: "returning", rounds: {}, setHold: { at: "2027-01-01T13:40:00.000Z", sets: ["Wings"] } }));
+    const held = await body((await routeDanceInteraction(env, press(danceCustomId("signup", id), diamond("201")), ctx))!);
+    expect(held.data?.content).toContain("keeping the role only until your current set is finished");
+    const member_ = await body((await routeDanceInteraction(env, press(danceCustomId("signup", id), diamond("200")), ctx))!);
+    expect(member_.data?.content).not.toContain("keeping the role only");
+  });
+
   it("untick, Create dance role, a late sign-up, songs, a drop-out, final check and finish", async () => {
     const { env, id, ctx, settle } = await started();
     for (const d of ["200", "201", "202"]) await routeDanceInteraction(env, press(danceCustomId("signup", d === "202" ? id : id), diamond(d)), ctx);

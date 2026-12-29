@@ -22,6 +22,7 @@ export type Flag =
   | "diamonds"
   | "diamonds_dm_log"
   | "diamonds_register_post"
+  | "diamonds_set_hold"
   | "dances"
   | "dance_lineup"
   | "dance_lock"
@@ -129,6 +130,12 @@ const DEFAULTS: Record<Flag, boolean> = {
    */
   diamonds_dm_log: false,
   diamonds_register_post: false,
+  /**
+   * A Diamond whose membership runs out while they're cast in a running
+   * Diamonds set keeps the role until it's finished (src/diamonds/setHold.ts).
+   * `/director diamonds config set_hold_switched_on`.
+   */
+  diamonds_set_hold: false,
   /**
    * Dance leader tools: `/dance`, the dance card and leader thread, sign-ups
    * and deposits. While off, every `/dance` subcommand and dance button

@@ -53,6 +53,10 @@ import type { Env } from "../env";
 import { splitPayload } from "../discord/split";
 import { dmCopy, logThreadStarter, type CopyKind } from "./dmLog";
 import { getTimeZone } from "../config/settings";
+import { getCast, listDances } from "../dances/danceFlow";
+import type { DanceRecord } from "../dances/dance";
+import type { CastRecord } from "../dances/lock";
+import { holdLongMessage, holdRunningLong, holdStartMessages, setsHolding } from "./setHold";
 import {
   MAX_ASK_DAYS,
   ROUND_REVEAL,
@@ -696,6 +700,7 @@ export async function grantMembership(
     // A new date is a new ladder, exactly as on a pass.
     renewalNoticedAt: undefined,
     lapsedAt: undefined,
+    setHold: undefined,
   };
   await putRecord(env, record);
 
@@ -2337,6 +2342,12 @@ export function needsRenewalDate(record: DiamondsRecord): boolean {
   );
 }
 
+/** Every Diamonds set with its cast, for `setsHolding`. Test sets are left to it. */
+async function loadDiamondSets(env: Env): Promise<{ dance: DanceRecord; cast: CastRecord | null }[]> {
+  const sets = (await listDances(env)).filter((dance) => !!dance.diamonds);
+  return Promise.all(sets.map(async (dance) => ({ dance, cast: await getCast(env, dance.id) })));
+}
+
 /**
  * The daily pass. Everything in it is keyed to one person's own dates, because
  * after the close date went there are no shared ones left.
@@ -2389,6 +2400,8 @@ export async function runDiamondsSweep(
   lapsed: number;
   /** Memberships that have run out but could not be revoked, and why. */
   blocked: number;
+  /** Memberships run out but kept on for a running Diamonds set. */
+  setHolds: number;
 }> {
   let reminded = 0;
   let nudged = 0;
@@ -2403,6 +2416,10 @@ export async function runDiamondsSweep(
   let renewals = 0;
   let lapsed = 0;
   let blocked = 0;
+  /** Memberships run out but kept on for a running Diamonds set. */
+  let setHolds = 0;
+  // Read once, and only if somebody's membership has run out today.
+  let diamondSets: Promise<{ dance: DanceRecord; cast: CastRecord | null }[]> | undefined;
 
   // Read once rather than per record, and `null` is a real answer: with no role
   // configured there is nothing to take off anybody, so the lapse pass counts
@@ -2646,6 +2663,32 @@ export async function runDiamondsSweep(
     // message — it's a fact, and someone whose membership ran out this morning
     // should not be told about their open window instead.
     if (membershipLapsed(current, now) && !(await judgesDiamonds(env, judgeRole, current.discordId))) {
+      // Cast in a Diamonds set that's still running: the role stays until it's
+      // finished (setHold.ts). Checked every morning, so it comes off the
+      // morning after the last set ends or they're taken out of it.
+      const held = roleId && (await isEnabled(env, "diamonds_set_hold"))
+        ? setsHolding(await (diamondSets ??= loadDiamondSets(env)), current.discordId)
+        : [];
+      if (held.length > 0) {
+        const names = held.map((set) => set.name);
+        if (!current.setHold) {
+          const ranTo = Math.floor(new Date(current.enforcedAt!).getTime() / 1000);
+          current = { ...current, setHold: { at: now.toISOString(), sets: names } };
+          current = await putPatched(env, saved, current);
+          saved = current;
+          const said = holdStartMessages(current.discordId, ranTo, names);
+          const told = await dmDancer(env, current, current.discordId, { content: said.dancer });
+          await alertDirectors(env, said.directors + (told ? "" : ` ⚠️ Couldn't DM them, so they've not been told.`));
+        } else if (holdRunningLong(current.setHold, now)) {
+          current = { ...current, setHold: { ...current.setHold, flaggedAt: now.toISOString() } };
+          current = await putPatched(env, saved, current);
+          saved = current;
+          await alertDirectors(env, holdLongMessage(current.discordId, names));
+        }
+        setHolds += 1;
+        continue;
+      }
+
       if (!roleId) {
         // Fail closed. Marking somebody as revoked while the role stayed on is
         // the one failure here nobody would ever notice.
@@ -2756,6 +2799,7 @@ export async function runDiamondsSweep(
     renewals,
     lapsed,
     blocked,
+    setHolds,
   };
 }
 
@@ -2892,6 +2936,7 @@ export async function runDiamondsDaily(
       renewals: number;
       lapsed: number;
       blocked: number;
+      setHolds: number;
     }
   | { skipped: "flag off" }
 > {
@@ -3935,6 +3980,8 @@ async function sendResultUnlocked(
           // would never be warned about or enforced. Found by the
           // random-sequence test.
           lapsedAt: undefined,
+          // Kept on for a set until now; the pass is a membership of its own.
+          setHold: undefined,
         }
       : record;
   // Their Round 2 piece, if the group piece is up: it goes with this result.

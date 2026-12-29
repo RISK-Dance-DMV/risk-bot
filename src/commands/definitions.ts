@@ -527,6 +527,12 @@ const DIAMONDS_SUBCOMMANDS = [
           required: false,
         },
         {
+          type: ApplicationCommandOptionType.BOOLEAN,
+          name: "set_hold_switched_on",
+          description: "Keep the Diamond role until the end of a Diamonds set they're cast in (on or off)",
+          required: false,
+        },
+        {
           type: ApplicationCommandOptionType.ROLE,
           name: "diamond_role",
           description: "The Diamond role, given on a pass (also used by Diamonds sets and the activity clock)",
