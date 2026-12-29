@@ -64,6 +64,8 @@ describe("done or waiting", () => {
     expect(text).toContain("**Editor Needed (1)**\n• Killa (Kep1er) (Reel/Short)");
     expect(text).toContain("set its Edit Status to Completed or Dropped and it drops off this list");
     expect(reminderText([], "https://sheet")).toContain("Nothing is waiting");
+    // Raw or Edited shows next to a reel when the sheet has it.
+    expect(reminderText(waitingRows([row("Crow", { editStatus: "Not started", rawOrEdited: "Raw" })]), "https://sheet")).toContain("• Crow (Reel/Short, Raw)");
   });
 });
 
@@ -127,11 +129,11 @@ describe("which channels get a row", () => {
   });
 });
 
-const FORM_HEADERS = ["Timestamp", "Email Address", "Reel name", "Who is in this?", "Who led it?", "Who filmed it?", "Who edited it?", "Film date", "Upload the reel", "Anything else?"];
+const FORM_HEADERS = ["Timestamp", "Email Address", "Reel name", "Who is in this?", "Who led it?", "Who filmed it?", "Who edited it?", "Film date", "Is this raw or edited?", "Upload the reel", "Anything else?"];
 
 describe("a reel from the form", () => {
   it("becomes a Reel/Short row with the Drive link in Notes", () => {
-    const r = reelRow(FORM_HEADERS, ["12/26/2026 20:00:00", "a@b.c", "Crow (i-dle) Chorus", "Lianna, Bea, Cat", "Lianna", "Tess", "Jisoo", "12/20/2026", "https://drive.google.com/open?id=abc", "post Friday"]);
+    const r = reelRow(FORM_HEADERS, ["12/26/2026 20:00:00", "a@b.c", "Crow (i-dle) Chorus", "Lianna, Bea, Cat", "Lianna", "Tess", "Jisoo", "12/20/2026", "Raw", "https://drive.google.com/open?id=abc", "post Friday"]);
     expect(r).toEqual({
       key: "https://drive.google.com/open?id=abc",
       name: "Crow (i-dle) Chorus",
@@ -142,7 +144,9 @@ describe("a reel from the form", () => {
       filmer: "Tess",
       editStatus: "Not started",
       filmDate: "12/20/2026",
-      notes: "Submitted through the form: https://drive.google.com/open?id=abc · post Friday",
+      rawOrEdited: "Raw",
+      notes: "Submitted through the form: https://drive.google.com/open?id=abc",
+      extraNotes: "post Friday",
       moveFiles: ["https://drive.google.com/open?id=abc"],
     });
   });
@@ -172,9 +176,17 @@ describe("a reel from the form", () => {
     expect(reelRow(["Reel name", "Anything else for the dancers?", "Upload"], ["Crow", "thanks", "https://drive.google.com/open?id=z"])).not.toHaveProperty("cast");
   });
 
+  it("reads Raw or Edited without taking it for the editor, and works with no editor", () => {
+    const link = "https://drive.google.com/open?id=z";
+    const r = reelRow(["Reel name", "Is this raw or edited?", "Who edited it?", "Upload"], ["Crow", "Edited", "", link]);
+    expect(r).toMatchObject({ rawOrEdited: "Edited" });
+    expect(r).not.toHaveProperty("editor");
+    expect(r).not.toHaveProperty("extraNotes");
+  });
+
   it("skips an answer with no name or no video", () => {
-    expect(reelRow(FORM_HEADERS, ["t", "", "", "", "", "", "", "", "https://drive.google.com/open?id=abc", ""])).toBeNull();
-    expect(reelRow(FORM_HEADERS, ["t", "", "Crow", "", "", "", "", "", "", ""])).toBeNull();
+    expect(reelRow(FORM_HEADERS, ["t", "", "", "", "", "", "", "", "", "https://drive.google.com/open?id=abc", ""])).toBeNull();
+    expect(reelRow(FORM_HEADERS, ["t", "", "Crow", "", "", "", "", "", "", "", ""])).toBeNull();
   });
 });
 

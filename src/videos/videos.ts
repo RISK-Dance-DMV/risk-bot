@@ -76,7 +76,8 @@ export function waitingRows(rows: ContentRow[]): StatusGroup[] {
 export const waitingCount = (groups: StatusGroup[]) => groups.reduce((n, g) => n + g.rows.length, 0);
 
 function line(r: ContentRow): string {
-  const type = r.type.trim() ? ` (${r.type.trim()})` : "";
+  const what = [r.type.trim(), (r.rawOrEdited ?? "").trim()].filter(Boolean).join(", ");
+  const type = what ? ` (${what})` : "";
   return `• ${r.name.trim()}${type}`;
 }
 
@@ -212,7 +213,7 @@ export function danceRow(ch: VideoChannel, guildId: string, today: string, found
 
 const DRIVE_LINK = /https:\/\/(drive|docs)\.google\.com\/[^\s,]+/g;
 
-type Field = "name" | "cast" | "lead" | "filmer" | "editor" | "filmDate" | "notes";
+type Field = "name" | "cast" | "lead" | "rawOrEdited" | "filmer" | "editor" | "filmDate" | "extraNotes";
 
 /**
  * Which form question is which, by its words ("Who edited the video?" is the
@@ -226,10 +227,12 @@ function fieldOf(header: string): Field | null {
   // "Who is in this?" before the leader, so "Who is in this (leader too)?" isn't read as the leader.
   if (/\bwho(['’]s| is| are)? in\b|^(the )?(dancers|cast|performers)\b/.test(h)) return "cast";
   if (/\blead|\bled\b/.test(h)) return "lead";
+  // "Is this raw or edited?" before the editor, which "edited" would match.
+  if (/\braw\b/.test(h)) return "rawOrEdited";
   if (/edit/.test(h)) return "editor";
   if (/film|camera|shot/.test(h)) return "filmer";
   if (/name|title|song|which (reel|dance)|what (reel|dance|song)/.test(h)) return "name";
-  if (/note|anything|else|caption|idea/.test(h)) return "notes";
+  if (/note|anything|else|caption|idea/.test(h)) return "extraNotes";
   return null;
 }
 
@@ -265,7 +268,10 @@ export function reelRow(headers: string[], values: string[]): ContentAdd | null 
     ...(got.filmer ? { filmer: got.filmer } : {}),
     editStatus: "Not started",
     ...(got.filmDate ? { filmDate: got.filmDate } : {}),
-    notes: [`Submitted through the form: ${link}`, ...extra, got.notes ?? ""].filter(Boolean).join(" · "),
+    ...(got.rawOrEdited ? { rawOrEdited: got.rawOrEdited } : {}),
+    // Notes holds the bot's links (the key the bot looks for); what the person wrote goes in Additional Notes.
+    notes: [`Submitted through the form: ${link}`, ...extra].join(" · "),
+    ...(got.extraNotes ? { extraNotes: got.extraNotes } : {}),
     // Only what the form's upload question writes ("open?id="): a link pasted into a text answer is never moved.
     moveFiles: links.filter((l) => /^https:\/\/drive\.google\.com\/open\?id=/.test(l)),
   };

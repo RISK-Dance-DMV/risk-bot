@@ -1397,6 +1397,8 @@ var CONTENT_COLUMNS = {
   filmDate: "film date",
   uploadDate: "upload date",
   notes: "notes",
+  extraNotes: "additional notes",
+  rawOrEdited: "raw or edited",
 };
 var CONTENT_CHECKBOXES = ["youtube", "instagram", "tiktok"];
 var MAX_CONTENT_ROWS = 3000;
@@ -1595,6 +1597,8 @@ function addContentLocked_(params) {
         if (a[field] === undefined || a[field] === null || a[field] === "") continue;
         var col = found.headers.indexOf(CONTENT_COLUMNS[field]);
         if (col !== -1) values[col] = String(a[field]);
+        // A tab without an Additional Notes column keeps the words in Notes, after the bot's link.
+        else if (field === "extraNotes" && notesCol !== -1) values[notesCol] = [String(values[notesCol] || ""), String(a[field])].filter(String).join(" · ");
       }
       try {
         range.setValues([values]);
