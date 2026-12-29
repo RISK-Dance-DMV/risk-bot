@@ -527,6 +527,12 @@ const DIAMONDS_SUBCOMMANDS = [
           required: false,
         },
         {
+          type: ApplicationCommandOptionType.BOOLEAN,
+          name: "intensive_reminder_switched_on",
+          description: "Remind directors to book each intensive, about 6 weeks ahead (on or off)",
+          required: false,
+        },
+        {
           type: ApplicationCommandOptionType.ROLE,
           name: "diamond_role",
           description: "The Diamond role, given on a pass (also used by Diamonds sets and the activity clock)",

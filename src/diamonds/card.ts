@@ -953,6 +953,7 @@ export function configReadout(readout: {
   enabled: boolean;
   /** Optional, so a readout built by older callers still renders. */
   copiesMessages?: boolean;
+  intensiveReminder?: boolean;
 }): MessagePayload {
   const mark = (source: "set" | "default") => (source === "set" ? "✅" : "·");
   const { policy } = readout;
@@ -1001,6 +1002,11 @@ export function configReadout(readout: {
       readout.copiesMessages
         ? "**on**: each one goes into their thread in #audition-review"
         : "off. Turn on with `/director diamonds config copy_messages_switched_on:True`"
+    }`,
+    `${readout.intensiveReminder ? "✅" : "⬜"} Intensive reminder — ${
+      readout.intensiveReminder
+        ? "**on**: on the 15th of every odd month, a post in #directors-bot-confirmation to book the intensive about 6 weeks out. It pings the Diamonds Director role's holders only while `/director roles switched_on:True`"
+        : "off. Turn on with `/director diamonds config intensive_reminder_switched_on:True`"
     }`,
   ];
 
