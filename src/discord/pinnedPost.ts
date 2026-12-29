@@ -29,6 +29,8 @@ export interface PinnedSpec {
   components: unknown[];
   /** A custom id only this post's buttons carry: how an untracked copy is recognised among the pins. */
   marker: string;
+  /** The timer also puts the current words on a post that shows older ones (after a wording change in code). */
+  syncText?: boolean;
 }
 
 interface PinnedRecord {
@@ -65,7 +67,13 @@ export async function ensurePinned(env: Env, spec: PinnedSpec, opts: { repostOnl
   const rec = (await env.KV.get(recordKey(spec.key), "json")) as PinnedRecord | null;
   if (rec) {
     try {
-      await getMessage(env, rec.channelId, rec.messageId);
+      const msg = await getMessage(env, rec.channelId, rec.messageId);
+      if (spec.syncText) {
+        const want = await pinnedText(env, spec);
+        if (typeof msg.content === "string" && msg.content !== want) {
+          await editMessage(env, rec.channelId, rec.messageId, { content: want, components: spec.components, allowed_mentions: { parse: [] } }).catch(() => {});
+        }
+      }
       return { state: "there" };
     } catch (err) {
       // Only a deleted message is re-posted. Anything else (no access, Discord

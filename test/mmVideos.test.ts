@@ -7,13 +7,14 @@ import {
   inSheet,
   isPosted,
   pickVideoChannels,
+  REEL_PIN_TEXT,
   reelRow,
   reminderText,
   titleFromChannel,
   waitingRows,
   type ChannelInfo,
 } from "../src/videos/videos";
-import { FRIDAY_LAST_KEY, SEEN_KEY, runVideosTick, videosFriday, videosSunday, videosSetup } from "../src/videos/videosFlow";
+import { FRIDAY_LAST_KEY, SEEN_KEY, keepReelPin, runVideosTick, videosFriday, videosSunday, videosSetup } from "../src/videos/videosFlow";
 
 const row = (name: string, more: Partial<ContentRow> = {}): ContentRow => ({
   row: 2,
@@ -429,6 +430,32 @@ describe("Friday's Submit a reel reminder", () => {
     world.latest.push({ id: "2", type: 6 }, { id: "1", type: 0, components: [{ type: 1, components: [{ type: 2, style: 5, url: "https://forms.gle/x" }] }] });
     expect(await videosFriday(env, friday)).toEqual({ posted: false });
     expect(world.posted).toEqual([]);
+  });
+});
+
+describe("the pinned Submit a reel post", () => {
+  it("puts new words on the post already up, without pinging Tessie, and leaves it once they match", async () => {
+    const { env } = fakeEnv({ ...ON, "config:videos": JSON.stringify({ formUrl: "https://forms.gle/x", buttonChannelId: "B" }), "pinned:reel-submit": JSON.stringify({ channelId: "B", messageId: "M" }) });
+    let content = "🎬 **Made a reel for RISK?**\nold words";
+    const edits: any[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/channels/B/messages/M") && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        edits.push(body);
+        content = body.content;
+        return new Response(JSON.stringify({ id: "M", content }));
+      }
+      if (url.endsWith("/channels/B/messages/M")) return new Response(JSON.stringify({ id: "M", content }));
+      return new Response("{}");
+    });
+    await keepReelPin(env);
+    expect(edits).toHaveLength(1);
+    expect(edits[0].content).toBe(REEL_PIN_TEXT);
+    expect(edits[0].content).toContain("If your project is time-critical, please also DM Tessie directly!");
+    expect(edits[0].allowed_mentions).toEqual({ parse: [] });
+    await keepReelPin(env);
+    expect(edits).toHaveLength(1);
   });
 });
 
