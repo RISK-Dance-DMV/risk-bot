@@ -11,7 +11,6 @@
  *   `/dance videos sheet_link:` with a different sheet clears it, so that sheet starts afresh.
  * - `videos:reminder.last` the day the Sunday list last went out (the 15-minute check).
  * - `videos:friday.last` the day the Friday Submit a reel reminder was last checked (the 15-minute check).
- * - `videos:start-year` the year of the first check: from the next year on, each year gets its own tab.
  *
  * A row is written to the sheet before KV notes it, and the sheet skips a row
  * whose link is already in its Notes, so a run that fails halfway never
@@ -52,9 +51,13 @@ export const SETTINGS_KEY = "config:videos";
 export const SEEN_KEY = "videos:channels";
 export const REMINDER_LAST_KEY = "videos:reminder.last";
 export const FRIDAY_LAST_KEY = "videos:friday.last";
-export const START_YEAR_KEY = "videos:start-year";
+/** The first year with its own tab (Alina, Dec 29: "every year, a new tab"). */
+export const FIRST_YEAR_TAB = 2027;
 /** Friday's Submit a reel reminder: noon, the group's time. */
 export const FRIDAY_HOUR = 12;
+const REELS_PER_RUN = 20;
+/** The day directors were last told the Sunday list or Friday reminder failed, so it's once a day. */
+const ALERT_KEY = (what: string) => `videos:alerted.${what}`;
 const FLAG_KEY = "config:features.mm_videos";
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -79,6 +82,7 @@ export interface VideosTickResult {
   /** Channels a row was already typed for by hand, or noted on the first run. */
   noted?: number;
   failed?: string[];
+  moveFailed?: string[];
 }
 
 /** Title and leaders for channels the bot ran as a dance. */
@@ -97,15 +101,14 @@ async function botDances(env: Env, want: Set<string>): Promise<Map<string, { tit
   return out;
 }
 
-/** This year's tab: named for the year, made by the bot once the year after its first run starts. */
-async function yearTab(env: Env, now: Date): Promise<{ year: string; newYear: boolean }> {
+/**
+ * This year's tab: named for the year. 2026's rows are in the first tab
+ * ("Project Management"); from 2027 on, the bot makes each year's tab when
+ * it's missing. `peek` only looks (setup): it never asks for a tab.
+ */
+async function yearTab(env: Env, now: Date, peek = false): Promise<{ year: string; newYear: boolean }> {
   const year = Number(localToday(now, await getTimeZone(env)).toISOString().slice(0, 4));
-  let start = Number(await env.KV.get(START_YEAR_KEY));
-  if (!start) {
-    start = year;
-    await env.KV.put(START_YEAR_KEY, String(year));
-  }
-  return { year: String(year), newYear: year > start };
+  return { year: String(year), newYear: !peek && year >= FIRST_YEAR_TAB };
 }
 
 /** The 15-minute timer: new rows, then the Sunday list and Friday's reminder when it's time. Each on its own, so one failing doesn't stop the others. */
@@ -155,9 +158,11 @@ export async function runVideosTick(env: Env, now = new Date()): Promise<VideosT
   }
 
   // Every answer, every time: one already copied has its link in a Notes cell.
+  // At most REELS_PER_RUN a run, so moving their files stays well inside Apps Script's time.
   let reels = 0;
   const notes = content.rows.map((r) => r.notes).join("\n");
   for (const r of content.responses?.rows ?? []) {
+    if (reels >= REELS_PER_RUN) break;
     const row = reelRow(content.responses!.headers, r.values);
     if (!row || notes.includes(row.key)) continue;
     rows.push(row);
@@ -179,7 +184,7 @@ export async function runVideosTick(env: Env, now = new Date()): Promise<VideosT
   if (moveFailed.length) {
     await alertDirectors(env, `🎬 The bot added these reels to the content spreadsheet but couldn't move their uploads into the [M&M Drive folder](${settings.driveFolderUrl}):\n${moveFailed.map((x) => `• ${x}`).join("\n")}\nMove them by hand. The RISK Google account needs to own the form and be able to edit the folder.`).catch(() => {});
   }
-  return { dances, reels, noted, ...(failed.length ? { failed } : {}) };
+  return { dances, reels, noted, ...(failed.length ? { failed } : {}), ...(moveFailed.length ? { moveFailed } : {}) };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -208,7 +213,18 @@ async function localNow(env: Env, now: Date): Promise<{ day: string; weekday: nu
   return { day: local.toISOString().slice(0, 10), weekday: local.getUTCDay(), hour: localHour(now, tz) };
 }
 
-/** Sundays from 6 PM (the 15-minute timer): the list. Once a day at most. */
+/** Tells directors once a day that the Sunday list or Friday reminder failed. */
+async function alertOnce(env: Env, what: string, day: string, text: string): Promise<void> {
+  if ((await env.KV.get(ALERT_KEY(what))) === day) return;
+  await env.KV.put(ALERT_KEY(what), day);
+  await alertDirectors(env, text).catch((err) => console.error("videos alert failed", err));
+}
+
+/**
+ * Sundays from 6 PM (the 15-minute timer): the list. Once a day at most:
+ * marked sent before posting, so a long list that fails halfway isn't posted
+ * again every 15 minutes; directors are told instead.
+ */
 export async function videosSunday(env: Env, now = new Date()): Promise<{ skipped?: string; waiting?: number }> {
   if (!(await videosOn(env))) return { skipped: "switched off" };
   const t = await localNow(env, now);
@@ -216,16 +232,21 @@ export async function videosSunday(env: Env, now = new Date()): Promise<{ skippe
   if ((await env.KV.get(REMINDER_LAST_KEY)) === t.day) return { skipped: "already sent today" };
   const settings = await getVideoSettings(env);
   if (!settings.reminderChannelId) return { skipped: "no reminder channel set" };
-  const waiting = await postReminder(env, settings);
   await env.KV.put(REMINDER_LAST_KEY, t.day);
-  return { waiting };
+  try {
+    return { waiting: await postReminder(env, settings) };
+  } catch (err) {
+    await alertOnce(env, "sunday", t.day, `🎬 The Sunday list of unposted videos didn't go out: ${errText(err)}. \`/dance videos send_list_now:True\` sends it once it's fixed.`);
+    throw err;
+  }
 }
 
 /**
  * Fridays from noon (the 15-minute timer): if the newest message in the
  * button's channel isn't one with the Submit a reel button, post a reminder
  * with it, so the button surfaces again under the chat. The pinned post
- * stays as it is. Once a Friday at most.
+ * stays as it is. Once a Friday at most; a failed check is tried again at the
+ * next run, and directors are told once.
  */
 export async function videosFriday(env: Env, now = new Date()): Promise<{ skipped?: string; posted?: boolean }> {
   if (!(await videosOn(env))) return { skipped: "switched off" };
@@ -234,10 +255,19 @@ export async function videosFriday(env: Env, now = new Date()): Promise<{ skippe
   if ((await env.KV.get(FRIDAY_LAST_KEY)) === t.day) return { skipped: "already checked today" };
   const settings = await getVideoSettings(env);
   if (!settings.formUrl || !settings.buttonChannelId) return { skipped: "no button set up" };
-  await env.KV.put(FRIDAY_LAST_KEY, t.day);
-  if (hasReelButton(await latestMessage(env, settings.buttonChannelId), settings.formUrl)) return { posted: false };
-  await postMessage(env, settings.buttonChannelId, { content: REEL_FRIDAY_TEXT, components: reelPinComponents(settings.formUrl), allowed_mentions: { parse: [] } });
-  return { posted: true };
+  try {
+    if (hasReelButton(await latestMessage(env, settings.buttonChannelId), settings.formUrl)) {
+      await env.KV.put(FRIDAY_LAST_KEY, t.day);
+      return { posted: false };
+    }
+    // Noted before posting: a second run can't post it twice.
+    await env.KV.put(FRIDAY_LAST_KEY, t.day);
+    await postMessage(env, settings.buttonChannelId, { content: REEL_FRIDAY_TEXT, components: reelPinComponents(settings.formUrl), allowed_mentions: { parse: [] } });
+    return { posted: true };
+  } catch (err) {
+    await alertOnce(env, "friday", t.day, `🎬 The Friday Submit a reel reminder in <#${settings.buttonChannelId}> failed: ${errText(err)}. The bot needs to see the channel, read its history and post there.`);
+    throw err;
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -336,7 +366,7 @@ export async function videosSetup(env: Env, input: VideosSetupInput): Promise<st
 
   // The sheet, read the way the 15-minute check will.
   try {
-    const content = await readContent(env, settings.sheetUrl, { skipResponses: true });
+    const content = await readContent(env, settings.sheetUrl, { skipResponses: true, ...(await yearTab(env, new Date(), true)) });
     const n = waitingCount(waitingRows(content.rows));
     lines.push(
       `✅ The bot can read the ${sheetLink(settings.sheetUrl)}: new rows go in tab "${content.tab.trim()}", and ${n === 1 ? "1 video isn't" : `${n} videos aren't`} Completed or Dropped yet.`,

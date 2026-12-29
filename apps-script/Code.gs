@@ -1403,10 +1403,8 @@ var MAX_CONTENT_ROWS = 3000;
 /**
  * The project tabs (every tab with "Project Name" and "Upload Date"), the one
  * new rows go in, and the form's answers tab. New rows go in the tab named
- * for `year` ("2027"). When there's none and `newYear` is set, it's made
- * first: a copy of the newest project tab with every typed value cleared and
- * its boxes unticked (headers, dropdowns, checkboxes and colours kept).
- * Otherwise they go in the first project tab.
+ * for `year` ("2027"); otherwise in the first project tab. With `newYear`,
+ * a missing year tab is made (makeYearTab_): callers hold the script lock.
  */
 function contentTabs_(spreadsheet, year, newYear) {
   var id = spreadsheetIdFrom_(spreadsheet);
@@ -1430,24 +1428,47 @@ function contentTabs_(spreadsheet, year, newYear) {
   for (var p = 0; p < projects.length; p++) if (name && projects[p].sheet.getName().trim() === name) target = projects[p];
   var created = false;
   if (!target && name && newYear) {
-    var from = projects[0];
-    var copy = from.sheet.copyTo(ss).setName(name);
-    ss.setActiveSheet(copy);
-    ss.moveActiveSheet(1);
-    var rows = copy.getMaxRows() - 1;
-    if (rows > 0) {
-      var body = copy.getRange(2, 1, rows, copy.getMaxColumns());
-      body.clearContent();
-      for (var k = 0; k < CONTENT_CHECKBOXES.length; k++) {
-        var cc = from.headers.indexOf(CONTENT_CHECKBOXES[k]);
-        if (cc !== -1) copy.getRange(2, cc + 1, rows, 1).uncheck();
-      }
-    }
-    target = { sheet: copy, headers: from.headers };
+    target = makeYearTab_(ss, projects, name);
     projects.unshift(target);
     created = true;
   }
   return { projects: projects, target: target || projects[0], responses: responses, created: created };
+}
+
+/**
+ * This year's tab: a copy of the newest project tab (the highest year in a
+ * tab name, else the first) with every typed value cleared, formulas,
+ * dropdowns, checkboxes and colours kept, placed first. A copy that can't be
+ * finished is deleted, so a failure never leaves a second full tab behind.
+ */
+function makeYearTab_(ss, projects, name) {
+  if (ss.getSheetByName(name)) fail_('There is already a tab called "' + name + '" without "Project Name" and "Upload Date" columns. Rename it, or give it those columns.');
+  var from = projects[0];
+  var best = -1;
+  for (var i = 0; i < projects.length; i++) {
+    var tabName = projects[i].sheet.getName().trim();
+    if (/^\d{4}$/.test(tabName) && Number(tabName) > best) { best = Number(tabName); from = projects[i]; }
+  }
+  var copy = from.sheet.copyTo(ss);
+  try {
+    copy.setName(name);
+    var rows = copy.getMaxRows() - 1;
+    var cols = copy.getMaxColumns();
+    if (rows > 0) {
+      var body = copy.getRange(2, 1, rows, cols);
+      var formulas = body.getFormulas();
+      body.clearContent();
+      for (var r = 0; r < formulas.length; r++) {
+        for (var c = 0; c < cols; c++) if (formulas[r][c]) copy.getRange(r + 2, c + 1).setFormula(formulas[r][c]);
+      }
+    }
+    ss.setActiveSheet(copy);
+    ss.moveActiveSheet(1);
+  } catch (err) {
+    ss.deleteSheet(copy);
+    throw err;
+  }
+  return { sheet: copy, headers: from.headers };
 }
 
 function contentRows_(found) {
@@ -1469,7 +1490,16 @@ function contentRows_(found) {
 
 /** Every project tab's rows (each with its tab), the tab new rows go in, and the reel form's responses (headers + display values), newest 1000. */
 function readContent_(params) {
-  var tabs = contentTabs_(params.spreadsheet, params.year, params.newYear);
+  var tabs = contentTabs_(params.spreadsheet, params.year, false);
+  if (params.newYear && tabs.target.sheet.getName().trim() !== String(params.year || "").trim()) {
+    var lock = LockService.getScriptLock();
+    if (!lock.tryLock(10000)) fail_("Another write to the content spreadsheet is running; try again in a minute.");
+    try {
+      tabs = contentTabs_(params.spreadsheet, params.year, true);
+    } finally {
+      lock.releaseLock();
+    }
+  }
   var rows = [];
   for (var t = 0; t < tabs.projects.length; t++) {
     var tabName = tabs.projects[t].sheet.getName();
@@ -1501,6 +1531,16 @@ function readContent_(params) {
  * written, and one bad row doesn't stop the others.
  */
 function addContent_(params) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) fail_("Another write to the content spreadsheet is running; try again in a minute.");
+  try {
+    return addContentLocked_(params);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function addContentLocked_(params) {
   var tabs = contentTabs_(params.spreadsheet, params.year, params.newYear);
   var found = tabs.target;
   var sheet = found.sheet;
@@ -1523,9 +1563,7 @@ function addContent_(params) {
   var boxes = CONTENT_CHECKBOXES.map(function (h) { return found.headers.indexOf(h); });
   var notesCol = found.headers.indexOf(CONTENT_COLUMNS.notes);
   if (notesCol === -1) fail_('The content spreadsheet has no "Notes" column, which the bot needs to tell its rows apart.');
-  var lock = LockService.getScriptLock();
-  if (!lock.tryLock(10000)) fail_("Another write to the content spreadsheet is running; try again in a minute.");
-  try {
+  {
     var lastRow = Math.min(sheet.getLastRow(), MAX_CONTENT_ROWS);
     var grid = lastRow >= 2 ? sheet.getRange(2, 1, lastRow - 1, width).getValues() : [];
     var notes = grid.map(function (r) { return String(r[notesCol]); }).concat(older).join("\n");
@@ -1588,7 +1626,5 @@ function addContent_(params) {
       }
     }
     return { added: added, skipped: skipped, failed: failed, moveFailed: moveFailed, tab: sheet.getName() };
-  } finally {
-    lock.releaseLock();
   }
 }

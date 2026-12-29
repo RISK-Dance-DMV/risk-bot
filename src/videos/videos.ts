@@ -36,8 +36,6 @@ export interface VideoSettings {
   posterId?: string;
   /** Where reel uploads are moved to. */
   driveFolderUrl: string;
-  /** The year the bot first ran: a new year's tab is made only after it. */
-  startYear?: number;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -256,7 +254,8 @@ export function reelRow(headers: string[], values: string[]): ContentAdd | null 
     editStatus: "Not started",
     ...(got.filmDate ? { filmDate: got.filmDate } : {}),
     notes: [`Submitted through the form: ${link}`, ...extra, got.notes ?? ""].filter(Boolean).join(" · "),
-    moveFiles: links,
+    // Only what the form's upload question writes ("open?id="): a link pasted into a text answer is never moved.
+    moveFiles: links.filter((l) => /^https:\/\/drive\.google\.com\/open\?id=/.test(l)),
   };
 }
 

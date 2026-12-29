@@ -404,12 +404,16 @@ export async function authorsSince(env: Env, channelId: string, since: Date): Pr
   return new Set(messages.filter((m) => m.author && !m.author.bot).map((m) => m.author!.id));
 }
 
-/** The newest message in a channel, or null if it has none. */
+/**
+ * The newest message people wrote or the bot posted in a channel (system
+ * notices such as "pinned a message" skipped), from the last 10, or null.
+ */
 export async function latestMessage(env: Env, channelId: string): Promise<{ id: string; components?: unknown[]; author?: { id: string; bot?: boolean } } | null> {
-  const res = await discordFetch(env, `/channels/${channelId}/messages?limit=1`);
+  const res = await discordFetch(env, `/channels/${channelId}/messages?limit=10`);
   if (!res.ok) throw new DiscordError(res.status, await res.text());
-  const messages = (await res.json()) as { id: string; components?: unknown[]; author?: { id: string; bot?: boolean } }[];
-  return messages[0] ?? null;
+  const messages = (await res.json()) as { id: string; type?: number; components?: unknown[]; author?: { id: string; bot?: boolean } }[];
+  // 0 = a plain message, 19 = a reply.
+  return messages.find((m) => m.type === undefined || m.type === 0 || m.type === 19) ?? null;
 }
 
 /**

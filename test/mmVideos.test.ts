@@ -13,7 +13,7 @@ import {
   waitingRows,
   type ChannelInfo,
 } from "../src/videos/videos";
-import { FRIDAY_LAST_KEY, SEEN_KEY, START_YEAR_KEY, runVideosTick, videosFriday, videosSunday, videosSetup } from "../src/videos/videosFlow";
+import { FRIDAY_LAST_KEY, SEEN_KEY, runVideosTick, videosFriday, videosSunday, videosSetup } from "../src/videos/videosFlow";
 
 const row = (name: string, more: Partial<ContentRow> = {}): ContentRow => ({
   row: 2,
@@ -210,7 +210,7 @@ function fakeWorld(channels: ChannelInfo[], sheet: { rows: ContentRow[]; respons
     }
     if (url.includes("/guilds/G/channels")) return new Response(JSON.stringify(channels));
     if (url.includes("/guilds/")) return new Response("[]");
-    if (url.includes("/messages?limit=1")) return new Response(JSON.stringify(latest));
+    if (url.includes("/messages?limit=10")) return new Response(JSON.stringify(latest));
     if (url.includes("/channels/") && url.endsWith("/messages")) {
       posted.push({ url, body });
       return new Response(JSON.stringify({ id: "m" }));
@@ -330,18 +330,18 @@ describe("Friday's Submit a reel reminder", () => {
   it("leaves it when the newest message already has the button", async () => {
     const { env } = fakeEnv({ ...ON, "config:videos": settings });
     const world = fakeWorld(cats, { rows: [], responses: null });
-    world.latest.push({ id: "1", components: [{ type: 1, components: [{ type: 2, style: 5, url: "https://forms.gle/x" }] }] });
+    // Pinning it made Discord post "pinned a message" (type 6) under it: that doesn't count.
+    world.latest.push({ id: "2", type: 6 }, { id: "1", type: 0, components: [{ type: 1, components: [{ type: 2, style: 5, url: "https://forms.gle/x" }] }] });
     expect(await videosFriday(env, friday)).toEqual({ posted: false });
     expect(world.posted).toEqual([]);
   });
 });
 
 describe("a tab for each year", () => {
-  it("writes to the first tab in the year it's switched on, and asks for a new year's tab after that", async () => {
-    const { env, store } = fakeEnv({ ...ON, [SEEN_KEY]: "[]" });
+  it("writes to the first tab in 2026, and to each year's own tab from 2027", async () => {
+    const { env } = fakeEnv({ ...ON, [SEEN_KEY]: "[]" });
     const world = fakeWorld([...cats, ch("1", "hands-up", "P")], { rows: [], responses: null });
     await runVideosTick(env, new Date("2026-12-29T15:00:00Z"));
-    expect(store.get(START_YEAR_KEY)).toBe("2026");
     expect(world.reads[0]).toMatchObject({ year: "2026", newYear: false });
     await runVideosTick(env, new Date("2027-01-01T15:00:00Z"));
     expect(world.reads[1]).toMatchObject({ year: "2027", newYear: true });
