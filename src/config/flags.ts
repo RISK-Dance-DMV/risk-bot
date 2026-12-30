@@ -53,7 +53,8 @@ export type Flag =
   | "activity_removal"
   | "clubs_forms"
   | "director_roles"
-  | "mm_videos";
+  | "mm_videos"
+  | "member_reminder";
 
 const DEFAULTS: Record<Flag, boolean> = {
   applications: false,
@@ -341,6 +342,8 @@ const DEFAULTS: Record<Flag, boolean> = {
    * the Sunday list of what's not posted yet. `/dance videos switched_on`.
    */
   mm_videos: false,
+  /** The quarterly reminder to members: a draft for directors on the 1st of Jan/Apr/Jul/Oct (src/reminders/, `/director reminder`). */
+  member_reminder: false,
 };
 
 export async function isEnabled(env: Env, flag: Flag): Promise<boolean> {
