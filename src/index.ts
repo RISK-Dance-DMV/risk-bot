@@ -83,6 +83,7 @@ import { runFinishTick } from "./dances/finishFlow";
 import { runVideosTimer } from "./videos/videosFlow";
 import { routeStartInteraction } from "./dances/startFormFlow";
 import { keepPinnedPosts, routePinnedInteraction } from "./pinnedPosts";
+import { handleDirectorReminder, routeReminderInteraction, runMemberReminder } from "./reminders/quarterlyFlow";
 import { runLeaderWelcomeTick } from "./dances/leaderWelcomeFlow";
 import { handleDirectorRoles, syncDirectorRoles } from "./config/directorRoles";
 import { routeClubsForm } from "./trainees/clubsForms";
@@ -268,6 +269,9 @@ async function handleCommand(
     }
     if (group?.name === "roles") {
       return handleDirectorRoles(env, interaction, ctx, (group.options ?? []) as { name: string; value?: unknown }[]);
+    }
+    if (group?.name === "reminder") {
+      return handleDirectorReminder(env, interaction, ctx, (group.options ?? []) as { name: string; value?: unknown }[]);
     }
   }
 
@@ -689,6 +693,9 @@ async function handleInteraction(
     const start = routeStartInteraction(env, interaction) ?? routePinnedInteraction(env, interaction);
     if (start) return start;
 
+    const memberReminder = routeReminderInteraction(env, interaction, ctx);
+    if (memberReminder) return memberReminder;
+
     const clearTests = routeClearTestsInteraction(env, interaction, ctx);
     if (clearTests) return clearTests;
 
@@ -757,6 +764,9 @@ async function handleInteraction(
 
     const start = routeStartInteraction(env, interaction) ?? routePinnedInteraction(env, interaction);
     if (start) return start;
+
+    const memberReminder = routeReminderInteraction(env, interaction, ctx);
+    if (memberReminder) return memberReminder;
 
     const clearTests = routeClearTestsInteraction(env, interaction, ctx);
     if (clearTests) return clearTests;
@@ -877,7 +887,11 @@ function dancesJobs(env: Env): Job[] {
 
 /** Step 9: the activity clock, inactive steps and removal. Its own job, so its report isn't mixed with the dances'. */
 function activityJobs(env: Env): Job[] {
-  return [["activity clock", () => runClockMorning(env)]];
+  return [
+    ["activity clock", () => runClockMorning(env)],
+    // The 1st of each quarter: the members' reminder, as a draft for directors.
+    ["member reminder", () => runMemberReminder(env)],
+  ];
 }
 
 function draftsJobs(env: Env): Job[] {

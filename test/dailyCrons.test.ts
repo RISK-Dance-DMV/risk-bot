@@ -22,7 +22,7 @@ describe("daily jobs on Cloudflare's timer", () => {
     const batches = Object.values(DAILY_BATCHES);
     expect(batches.map((b) => b.name).sort()).toEqual(["activity", "applications", "dances", "diamonds", "drafts", "trainees"]);
     expect(batches.find((b) => b.name === "dances")!.jobs(env).map(([n]) => n)).not.toContain("activity clock");
-    expect(batches.find((b) => b.name === "activity")!.jobs(env).map(([n]) => n)).toEqual(["activity clock"]);
+    expect(batches.find((b) => b.name === "activity")!.jobs(env).map(([n]) => n)).toEqual(["activity clock", "member reminder"]);
   });
 
   it("the Diamonds warning names the minute the Diamonds sweep really runs", () => {

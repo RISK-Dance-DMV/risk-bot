@@ -34,7 +34,7 @@ the process works.
   Cloudflare's timer (`DAILY_BATCHES` in `src/index.ts`, `[triggers]` in
   `wrangler.toml`), one batch a minute: applications 13:20, trainees 13:21,
   Diamonds 13:40, drafts 13:41, dances 13:42, activity (clock, steps,
-  removal) 13:43 UTC. A failure is posted to directors. The GitHub workflows
+  removal, and the quarterly member reminder) 13:43 UTC. A failure is posted to directors. The GitHub workflows
   for them are by-hand only. Another Cloudflare timer runs every 15 minutes (`[triggers]` in
   `wrangler.toml`, `scheduled` in `src/index.ts`): the attendance checklist,
   which must follow a session's end closely, the dance when2dance check, the dance Venmo check, the dance category check (step 7), putting back any pinned button post someone deleted (`src/pinnedPosts.ts`), the welcome DM for new Dance Leaders and Trial Leaders (`src/dances/leaderWelcomeFlow.ts`, flag `dance_leader_welcome`), copying the Director and Diamonds Director roles' holders (`src/config/directorRoles.ts`, flag `director_roles`), and the M&M videos check with its Sunday list and Friday reminder (`src/videos/videosFlow.ts`, flag `mm_videos`). The dance booking
@@ -75,6 +75,7 @@ the process works.
 | A card with a thread under it | `src/discord/cards.ts` |
 | Long messages split for Discord | `src/discord/split.ts` |
 | M&M videos (flag `mm_videos`, `/dance videos`): rows in the RISK Content Spreadsheet for Submit a reel form answers, dances arriving in Promoting and ♦ performances arriving in Finished; a tab per year; the pinned Submit a reel button, re-posted on Fridays; uploads moved into the M&M Drive folder; the Sunday 6 PM list of what has no Upload Date and isn't Dropped (Edit Status means edited: raw reels start at Editor Needed, edited ones at Completed). Apps Script `readContent`, `addContent` | `src/videos/videos.ts` (rules) · `videosFlow.ts` |
+| Quarterly reminder to members (lead a dance, Diamonds, M&M): a draft in #directors-bot-confirmation on the 1st of Jan/Apr/Jul/Oct with Post it and Edit the words, nudge after 3 days, never posts by itself (flag `member_reminder`, `/director reminder`) | `src/reminders/quarterly.ts` (rules, words) · `quarterlyFlow.ts` |
 | Feature flags, directors, settings · who's a director by role (`/director roles`, flag `director_roles`: Director role = directors, Diamonds Director role = who scores Diamonds) | `src/config/` · `directorRoles.ts` |
 
 ## Hard constraints
