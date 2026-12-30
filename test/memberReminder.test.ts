@@ -60,6 +60,12 @@ function press(customId: string, userId = "900000001", extra: Partial<Interactio
   return { id: "i", type: 3, token: "t", application_id: "app", member: { user: { id: userId } }, data: { custom_id: customId }, ...extra } as unknown as Interaction;
 }
 
+/** The draft the job posted, as Discord hands it back on a button press. */
+function draftMessage(): Partial<Interaction> {
+  const payload = rest.postToChannelByName.mock.calls.at(-1)![3] as { content: string; components: unknown[] };
+  return { channel_id: "dirs", message: { id: "draft1", content: payload.content, components: payload.components as never } };
+}
+
 beforeEach(() => {
   for (const f of Object.values(rest)) f.mockClear();
 });
@@ -75,8 +81,18 @@ describe("the words", () => {
     expect(DEFAULT_REMINDER_TEXT).toMatch(/\[Dance Leader Guidelines\]\(https:\/\/docs\.google\.com\/document\//);
   });
 
-  it("finds #channel-names, but not headings or existing links", () => {
+  it("finds #channel-names, but not headings, existing links, URL fragments or code", () => {
     expect(channelNames("## Hi\nIn #diamonds-bot and #m-and-m-chat, again #diamonds-bot, not <#123>")).toEqual(["diamonds-bot", "m-and-m-chat"]);
+    expect(channelNames("https://x.com/#foo edit#gid=1 ?#q `#code` #1st")).toEqual([]);
+  });
+
+  it("a nudge still comes for a draft made late in the week", async () => {
+    const { env } = envWith(ON);
+    expect((await runMemberReminder(env, new Date("2027-04-06T13:43:00Z"))).drafted).toBe("2027-04");
+    expect(await runMemberReminder(env, new Date("2027-04-09T13:43:00Z"))).toEqual({ nudged: "2027-04" });
+    // But no new draft once the week is over.
+    const fresh = envWith(ON);
+    expect(await runMemberReminder(fresh.env, new Date("2027-04-09T13:43:00Z"))).toEqual({});
   });
 
   it("links the channels it found and leaves the rest as typed", () => {
@@ -164,7 +180,7 @@ describe("Post it and Edit the words", () => {
     const { env, store } = envWith(ON);
     await runMemberReminder(env, new Date("2027-04-01T13:43:00Z"));
     const { c, done } = ctx();
-    await routeReminderInteraction(env, press(reminderCustomId("post", "2027-04")), c)!;
+    await routeReminderInteraction(env, press(reminderCustomId("post", "2027-04"), "900000001", draftMessage()), c)!;
     await done();
     expect(rest.postMessage).toHaveBeenCalledTimes(1);
     const [, channel, payload] = rest.postMessage.mock.calls[0]! as [unknown, string, { content: string }];
@@ -194,20 +210,88 @@ describe("Post it and Edit the words", () => {
     const { env, store } = envWith(ON);
     await runMemberReminder(env, new Date("2027-04-01T13:43:00Z"));
     const { c } = ctx();
-    const modal = (await (await routeReminderInteraction(env, press(reminderCustomId("edit", "2027-04")), c)!).json()) as { type: number; data: unknown };
+    const modal = (await (await routeReminderInteraction(env, press(reminderCustomId("edit", "2027-04"), "900000001", draftMessage()), c)!).json()) as { type: number; data: unknown };
     expect(modal.type).toBe(9);
     expect(JSON.stringify(modal.data)).toContain("Looking for more ways");
 
     const submit = press(reminderCustomId("save", "2027-04"), "900000001", {
       type: 5,
+      ...draftMessage(),
       data: { custom_id: reminderCustomId("save", "2027-04"), components: [{ component: { custom_id: "text", value: "New words in #diamonds-bot" } }] },
     } as never);
-    const saved = await (await routeReminderInteraction(env, submit, c)!).json();
-    expect(JSON.stringify(saved)).toContain("Not posted yet");
+    const saved = (await (await routeReminderInteraction(env, submit, c)!).json()) as { type: number; data: { content: string; components: unknown[] } };
+    // The draft is redrawn in the same answer.
+    expect(saved.type).toBe(7);
+    expect(saved.data.content).toContain("New words in #diamonds-bot");
+    expect(saved.data.components).toHaveLength(1);
     expect(store.get("config:member_reminder.text")).toBe("New words in #diamonds-bot");
-    const edit = rest.editMessage.mock.calls.at(-1)! as [unknown, string, string, { content: string }];
-    expect(edit[3].content).toContain("New words in #diamonds-bot");
     expect(rest.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("Post it sends the words the director read on the draft, even if KV says otherwise", async () => {
+    const { env, store } = envWith(ON);
+    await runMemberReminder(env, new Date("2027-04-01T13:43:00Z"));
+    const read = draftMessage();
+    store.set("config:member_reminder.text", "Someone else's newer words");
+    const { c, done } = ctx();
+    await routeReminderInteraction(env, press(reminderCustomId("post", "2027-04"), "900000001", read), c)!;
+    await done();
+    const [, , payload] = rest.postMessage.mock.calls[0]! as [unknown, string, { content: string }];
+    expect(payload.content).toContain("Looking for more ways to grow in RISK?");
+    expect(payload.content).not.toContain("newer words");
+  });
+
+  it("the draft says who will be tagged", async () => {
+    const { env } = envWith({ ...ON, "config:member_reminder.role": "700000001" });
+    await runMemberReminder(env, new Date("2027-04-01T13:43:00Z"));
+    expect(draftMessage().message!.content).toContain("tagging @everyone");
+  });
+
+  it("saving after someone posted keeps the words for next time and puts no buttons back", async () => {
+    const { env, store } = envWith(ON);
+    const { c } = ctx();
+    const submit = press(reminderCustomId("save", "2027-04"), "900000001", {
+      type: 5,
+      channel_id: "dirs",
+      message: { id: "draft1", content: "✅ **Posted**\n───\nold", components: [] },
+      data: { custom_id: reminderCustomId("save", "2027-04"), components: [{ component: { custom_id: "text", value: "Later words" } }] },
+    } as never);
+    const res = (await (await routeReminderInteraction(env, submit, c)!).json()) as { type: number; data: { content: string } };
+    expect(res.type).toBe(4);
+    expect(res.data.content).toContain("already posted");
+    expect(store.get("config:member_reminder.text")).toBe("Later words");
+  });
+
+  it("Post it does nothing while switched off", async () => {
+    const { env } = envWith({ ...ON, "config:features.member_reminder": "false" });
+    const { c } = ctx();
+    const res = await routeReminderInteraction(env, press(reminderCustomId("post", "2027-04")), c)!;
+    expect(JSON.stringify(await res.json())).toContain("switched off");
+    expect(rest.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("an early post counts for the quarter it's close to: no January draft or nudge after a Dec 30 post", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-30T20:00:00Z"));
+    try {
+      const { env, store } = envWith(ON);
+      const { c, done } = ctx();
+      await handleDirectorReminder(env, press("", "900000001"), c, [{ name: "draft_now", value: true }]);
+      await done();
+      const occurrence = [...store.keys()].find((k) => k.startsWith("reminder:quarterly:now-"))!.split(":")[2]!;
+      const post = ctx();
+      await routeReminderInteraction(env, press(reminderCustomId("post", occurrence), "900000001", draftMessage()), post.c)!;
+      await post.done();
+      expect(JSON.parse(store.get("reminder:quarterly:2027-01")!).postedBy).toBe("900000001");
+      rest.postToChannelByName.mockClear();
+      rest.postMessage.mockClear();
+      expect(await runMemberReminder(env, new Date("2027-01-01T13:43:00Z"))).toEqual({});
+      expect(await runMemberReminder(env, new Date("2027-01-04T13:43:00Z"))).toEqual({});
+      expect(rest.postToChannelByName).not.toHaveBeenCalled();
+      expect(rest.postMessage).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

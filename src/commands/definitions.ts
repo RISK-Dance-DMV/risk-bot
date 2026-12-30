@@ -974,11 +974,11 @@ export const DIRECTOR_COMMAND = {
       name: "reminder",
       description: "The quarterly reminder to members: lead a dance, Diamonds, M&M",
       options: [
-        { type: ApplicationCommandOptionType.BOOLEAN, name: "switched_on", description: "Put the draft here on the 1st of Jan, Apr, Jul and Oct (on or off)", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "switched_on", description: "Draft it in #directors-bot-confirmation on the 1st of Jan, Apr, Jul, Oct (on or off)", required: false },
         { type: ApplicationCommandOptionType.CHANNEL, name: "channel", description: "Where members see it when a director presses Post it", required: false, channel_types: [0, 5] },
         { type: ApplicationCommandOptionType.ROLE, name: "mention_role", description: "Tag this role with it (pick @everyone for everyone)", required: false },
         { type: ApplicationCommandOptionType.BOOLEAN, name: "no_mention", description: "Tag nobody", required: false },
-        { type: ApplicationCommandOptionType.BOOLEAN, name: "draft_now", description: "Put a draft here now, for a test or to post one early", required: false },
+        { type: ApplicationCommandOptionType.BOOLEAN, name: "draft_now", description: "Draft one in #directors-bot-confirmation now, for a test or to post early", required: false },
       ],
     },
   ],

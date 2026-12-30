@@ -47,12 +47,12 @@ export const DEFAULT_REMINDER_TEXT = [
 
 /** The #channel-names a text mentions, once each. Pure. */
 export function channelNames(text: string): string[] {
-  return [...new Set([...text.matchAll(/(?<![\w#&<])#([a-z0-9][a-z0-9_-]*)/gi)].map((m) => m[1]!.toLowerCase()))];
+  return [...new Set([...text.matchAll(/(?<![\w#&<\/=?.`])#([a-z][a-z0-9_-]*)/gi)].map((m) => m[1]!.toLowerCase()))];
 }
 
 /** Turns #channel-name into a Discord channel link where the channel was found; the rest stay as typed. Pure. */
 export function linkChannels(text: string, ids: ReadonlyMap<string, string>): string {
-  return text.replace(/(?<![\w#&<])#([a-z0-9][a-z0-9_-]*)/gi, (whole, name: string) => {
+  return text.replace(/(?<![\w#&<\/=?.`])#([a-z][a-z0-9_-]*)/gi, (whole, name: string) => {
     const id = ids.get(name.toLowerCase());
     return id ? `<#${id}>` : whole;
   });
@@ -82,17 +82,17 @@ export function parseReminderCustomId(customId: string): { action: ReminderActio
 }
 
 /** The draft in the directors' channel. Pure. */
-export function draftPayload(text: string, occurrence: string, where: string | undefined): {
+export function draftPayload(text: string, occurrence: string, where: string | undefined, tag = "nobody"): {
   content: string;
   components: unknown[];
   allowed_mentions: { parse: never[] };
   flags: number;
 } {
   const header = where
-    ? `📣 **The quarterly reminder for members is ready.** Read it, then press **Post it** to post it in ${where}.`
+    ? `📣 **The quarterly reminder for members is ready.** Read it, then press **Post it** to post it in ${where}, tagging ${tag}.`
     : "📣 **The quarterly reminder for members is ready**, but no channel is set. Pick one with `/director reminder channel:`, then press **Post it**.";
   return {
-    content: `${header}\n───\n${text}`.slice(0, 2000),
+    content: `${header}${SEPARATOR}${text}`.slice(0, 2000),
     components: [
       {
         type: ComponentType.ACTION_ROW,
@@ -108,10 +108,34 @@ export function draftPayload(text: string, occurrence: string, where: string | u
   };
 }
 
+const SEPARATOR = "\n───\n";
+
+/** The words a draft message shows, which is what Post it sends: what the director read. Pure. */
+export function textFromDraft(content: string | undefined): string | undefined {
+  const at = content?.indexOf(SEPARATOR) ?? -1;
+  if (!content || at < 0) return undefined;
+  return content.slice(at + SEPARATOR.length).trim() || undefined;
+}
+
+/**
+ * The quarter a reminder posted now counts for: from 14 days before its 1st to
+ * 7 days after. Lets an early post (or a late nudge) find its quarter. Pure.
+ */
+export function quarterNear(now: Date): string | undefined {
+  const DAY = 86_400_000;
+  for (const year of [now.getUTCFullYear(), now.getUTCFullYear() + 1]) {
+    for (const { month, day } of QUARTER_DAYS) {
+      const due = Date.UTC(year, month, day);
+      if (now.getTime() >= due - 14 * DAY && now.getTime() < due + 7 * DAY) return `${year}-${String(month + 1).padStart(2, "0")}`;
+    }
+  }
+  return undefined;
+}
+
 /** The draft once it's out: no buttons. Pure. */
 export function postedPayload(text: string, by: string, where: string): { content: string; components: never[]; allowed_mentions: { parse: never[] }; flags: number } {
   return {
-    content: `✅ **Posted in ${where} by <@${by}>.**\n───\n${text}`.slice(0, 2000),
+    content: `✅ **Posted in ${where} by <@${by}>.**${SEPARATOR}${text}`.slice(0, 2000),
     components: [],
     allowed_mentions: { parse: [] },
     flags: 1 << 2,
