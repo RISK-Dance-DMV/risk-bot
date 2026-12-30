@@ -18,7 +18,8 @@
  *   to the newest dance of that name, never to one that finished before it.
  *   Cancelled and test dances, and rows it can't match, are left to Alina.
  * - A season tab is hidden once its season is over and every booking in it
- *   says Paid or Settled. Hidden, never deleted; a tab someone shows again
+ *   says Paid, Settled or Free (a rehearsal in a free space, set by hand;
+ *   added Dec 30). Hidden, never deleted; a tab someone shows again
  *   stays shown.
  * - Dance Loft check-in: three days before a dance's first Dance Loft
  *   rehearsal (Studio & Room starting "DL"), its leaders get the check-in
@@ -111,7 +112,7 @@ export function newTabsWanted(tabs: string[], today: string): NewTab[] {
 }
 
 /** Paid column values that mean a booking is sorted. */
-const SORTED = ["paid", "settled"];
+const SORTED = ["paid", "settled", "free"];
 
 /** The Paid column: "Paid" as its header (any case, spaces around ignored). */
 export function paidColumn(headers: string[]): number {
@@ -120,7 +121,7 @@ export function paidColumn(headers: string[]): number {
 
 /**
  * Season tabs to hide: the season is over, the tab has a Paid column, and
- * every row with a dance in it says Paid or Settled. `done` are tabs already hidden once,
+ * every row with a dance in it says Paid, Settled or Free. `done` are tabs already hidden once,
  * so one shown again by hand isn't hidden again.
  */
 export function tabsToHide(tabs: BookingTab[], today: string, done: string[] = []): string[] {
@@ -230,7 +231,7 @@ export function rowsOf<R extends { dance: string; date: string }>(dance: DanceSp
  * The Paid cells to fill: rows of the bot's dances whose Paid cell is empty
  * or holds one of the bot's own words, and says something else. A row no
  * single dance owns is left alone, and so is anything with Paid, Requested,
- * N/A or another hand-set value.
+ * N/A, Free or another hand-set value.
  */
 export function statusWrites(tabs: BookingTab[], dances: DanceStatus[], today: Date): StatusWrite[] {
   const groups = byName(dances);

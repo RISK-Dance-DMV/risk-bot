@@ -219,7 +219,7 @@ const DEFAULTS: Record<Flag, boolean> = {
   /**
    * The booking sheet looking after itself, each morning: a new season tab
    * (January to June, July to December) a week before the season starts, and
-   * old season tabs hidden once every row says Paid or Settled. Never deletes
+   * old season tabs hidden once every row says Paid, Settled or Free. Never deletes
    * a tab or changes a cell in an existing one. Needs Apps Script's
    * `tidyBookingSheet` deployed.
    */

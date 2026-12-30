@@ -6,7 +6,7 @@
  * (all off by default), sharing one read of the sheet:
  *
  * - `booking_sheet_auto`: makes the next season's tab a week ahead, and hides
- *   old season tabs that are all Paid or Settled.
+ *   old season tabs that are all Paid, Settled or Free.
  * - `booking_sheet_paid`: fills the Paid column for the bot's own dances with
  *   Covered, Short or Settled, never over a value set by hand.
  * - `dance_loft_checkin`: DMs a dance's leaders the Dance Loft check-in

@@ -98,8 +98,8 @@ describe("hiding old season tabs", () => {
     rows: [HEADER, ...statuses.map((s, i) => [s, `Dance ${i}`, "Avi", "Friday, 6/5", "7:00 PM", "9:00 PM", "DL - Studio 4", "60", ""]), ["", "", "", "", "", "", "", "0", ""]],
   });
 
-  it("hides an ended season where every booking is Paid or Settled", () => {
-    const tabs = [tab("Studio Bookings - Summer-Fall 2025", ["Paid", "paid ", "Settled"])];
+  it("hides an ended season where every booking is Paid, Settled or Free", () => {
+    const tabs = [tab("Studio Bookings - Summer-Fall 2025", ["Paid", "paid ", "Settled", "Free"])];
     expect(tabsToHide(tabs, "2026-01-02")).toEqual(["Studio Bookings - Summer-Fall 2025"]);
   });
 
@@ -141,7 +141,7 @@ describe("Paid status", () => {
   it("fills empty cells and its own words, never a hand-set value", () => {
     const t: BookingTab = {
       tab: "Studio Bookings - Winter 2027",
-      rows: [HEADER, row("", "Loco", "Sunday, 1/10"), row("Short", "LOCO", "1/17/2027"), row("Requested", "Loco", "1/24"), row("Paid", "Loco", "1/31"), row("Covered", "Loco", "2/7"), row("", "Gnarly", "2/7")],
+      rows: [HEADER, row("", "Loco", "Sunday, 1/10"), row("Short", "LOCO", "1/17/2027"), row("Requested", "Loco", "1/24"), row("Paid", "Loco", "1/31"), row("Covered", "Loco", "2/7"), row("Free", "Loco", "2/14"), row("", "Gnarly", "2/7")],
     };
     expect(statusWrites([t], [loco], today)).toEqual([
       { tab: t.tab, row: 2, dance: "Loco", date: "Sunday, 1/10", status: "Covered" },
